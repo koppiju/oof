@@ -1,0 +1,227 @@
+//! What the functions that may be calling a function hold while it runs: the premises of a destruction proof
+//! about the variables of calling functions ([`super::Candidates::proven_checks`]).
+//!
+//! The call graph backwards and the holders at the calls of every body are computed once for the program
+//! ([`Callers`]); each function with a destruction check then asks for the functions it is reached from and what
+//! their variables hold at the calls on the way.
+
+use std::cell::OnceCell;
+use std::collections::{BTreeSet, HashMap};
+
+use super::link_target;
+use crate::datastructures::ir::mir::{Body, Callee, Local, Operand, Place, StatementKind, TerminatorKind};
+use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyId;
+use crate::passes::hbc::types::{TySet, TypeRel};
+use crate::utils::fx_hash::FxHashMap;
+
+/// The holders at the calls of a body: for every call (and destructor run), the function called and the locals
+/// that may hold a value meanwhile ([`holders_across_calls`]).
+type CallHolders = Vec<(Option<DefId>, BTreeSet<Local>)>;
+
+/// The callers of every function and the holders at the calls of every body, built on first use.
+pub(super) struct Callers<'a> {
+    rel: &'a TypeRel<'a>,
+    bodies: &'a HashMap<DefId, Body>,
+    /// the bodies that call each function directly or run it as a destructor
+    callers: OnceCell<FxHashMap<DefId, Vec<DefId>>>,
+    /// the holders of every body, of any type
+    held: OnceCell<FxHashMap<DefId, CallHolders>>,
+    /// the holders of every body that are links
+    linked: OnceCell<FxHashMap<DefId, CallHolders>>,
+}
+
+impl<'a> Callers<'a> {
+    pub(super) fn new(rel: &'a TypeRel<'a>, bodies: &'a HashMap<DefId, Body>) -> Callers<'a> {
+        Callers { rel, bodies, callers: OnceCell::new(), held: OnceCell::new(), linked: OnceCell::new() }
+    }
+
+    /// The functions from which `f` is reached by direct calls and by the destructors that destructions run (`f`
+    /// itself: it may be running further up).
+    fn reaching(&self, f: DefId) -> BTreeSet<DefId> {
+        let callers = self.callers.get_or_init(|| {
+            let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
+            for (d, body) in self.bodies {
+                for callee in crate::passes::hbc::summaries::callees(self.rel, body).into_iter().flatten() {
+                    callers.entry(callee).or_default().push(*d);
+                }
+            }
+            callers
+        });
+        let mut reaching: BTreeSet<DefId> = [f].into_iter().collect();
+        let mut pending = vec![f];
+        while let Some(g) = pending.pop() {
+            for c in callers.get(&g).into_iter().flatten() {
+                if reaching.insert(*c) {
+                    pending.push(*c);
+                }
+            }
+        }
+        reaching
+    }
+
+    /// The holders at the calls of every body, of the locals `wanted` says.
+    fn holders(
+        &self,
+        cell: &'a OnceCell<FxHashMap<DefId, CallHolders>>,
+        wanted: &dyn Fn(&Body, Local) -> bool,
+    ) -> &'a FxHashMap<DefId, CallHolders> {
+        cell.get_or_init(|| {
+            let of = |body: &Body| holders_across_calls(self.rel, body, &|l| wanted(body, l));
+            self.bodies.iter().map(|(d, body)| (*d, of(body))).collect()
+        })
+    }
+
+    /// The types of the locals of functions that may be *calling* `f` (directly or through other functions; `f`
+    /// itself may be running further up) which may hold a value at a call from which `f` can be reached.
+    pub(super) fn held_by_callers(&'a self, f: DefId) -> Vec<TyId> {
+        let reaching = self.reaching(f);
+        let mut out = BTreeSet::new();
+        for (d, holders) in self.holders(&self.held, &|_, _| true) {
+            let body = &self.bodies[d];
+            for (callee, held) in holders {
+                if callee.is_none_or(|c| reaching.contains(&c)) {
+                    out.extend(held.iter().map(|l| body.locals[l.0 as usize].ty));
+                }
+            }
+        }
+        out.into_iter().collect()
+    }
+
+    /// The heap root types that a counted link held by a local of a function that may be *calling* `f` (directly
+    /// or through other functions) may point into: the possible roots (by the link's target type) of every counted
+    /// holder that may hold a link at a call from which `f` can be reached (a call through a pointer, or a
+    /// destructor run, may reach every function). A destruction check of `f` on other roots reads counts to which
+    /// only stored links and the locals of `f` contribute; the window check accounts for both.
+    pub(super) fn unbound_roots(&'a self, f: DefId) -> TySet {
+        let reaching = self.reaching(f);
+        let rel = self.rel;
+        let linkish = |body: &Body, l: Local| rel.is_linkish(body.locals[l.0 as usize].ty);
+        let mut out = TySet::default();
+        for (d, holders) in self.holders(&self.linked, &linkish) {
+            let body = &self.bodies[d];
+            for (callee, held) in holders {
+                if callee.is_some_and(|c| !reaching.contains(&c)) {
+                    continue;
+                }
+                for l in held.iter().filter(|l| !body.uncounted_links.contains(l)) {
+                    match link_target(rel, body.locals[l.0 as usize].ty) {
+                        Some(target) => out.extend(&rel.heap_containers(target)),
+                        None => out.all = true,
+                    }
+                }
+            }
+        }
+        out
+    }
+}
+
+/// For every call of the body and every destructor that a destruction runs: the function that is called (`None`
+/// if it is not known: a call through a pointer, the destruction of a value of unknown type) and the locals of the
+/// wanted kind (`wanted`: of link type, for the callers) that may hold a value meanwhile.
+fn holders_across_calls(
+    rel: &TypeRel,
+    body: &Body,
+    wanted: &dyn Fn(Local) -> bool,
+) -> Vec<(Option<DefId>, BTreeSet<Local>)> {
+    type Held = BTreeSet<Local>;
+    let linkish = wanted;
+    let read = |held: &mut Held, o: &Operand| {
+        if let Operand::Move(p) = o
+            && let Some(l) = p.whole_local()
+        {
+            held.remove(&l);
+        }
+    };
+    // (a write to a part of the variable fills it too; a write behind a pointer or to an element does not)
+    let write = |held: &mut Held, dest: &Place| {
+        let inline = dest.global.is_none()
+            && matches!(rel.first_crossing(&body.locals, dest), (_, crate::passes::hbc::types::Crossing::None));
+        if inline && linkish(dest.local) {
+            held.insert(dest.local);
+        }
+    };
+    // the effect of a statement; `Some` with the holders at a destruction that runs user code
+    let statement = |held: &mut Held, st: &StatementKind| -> Option<Held> {
+        match st {
+            StatementKind::Assign(dest, rv) => {
+                rv.operands().into_iter().for_each(|o| read(held, o));
+                write(held, dest);
+                None
+            }
+            StatementKind::SetNone(p) => {
+                if let Some(l) = p.whole_local() {
+                    held.remove(&l);
+                }
+                None
+            }
+            StatementKind::StorageLive(l) | StatementKind::StorageDead(l) => {
+                held.remove(l);
+                None
+            }
+            StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => {
+                let places = crate::passes::hbc::summaries::destroyed_places(st).map_or(&[][..], |(places, _)| places);
+                places.iter().filter_map(Place::whole_local).for_each(|l| {
+                    held.remove(&l);
+                });
+                crate::passes::hbc::summaries::runs_destructors(rel, body, st).then(|| held.clone())
+            }
+            _ => None,
+        }
+    };
+    // (intrinsics that run no code of the program: no function is called from them)
+    let quiet = |callee: &Callee| {
+        use crate::datastructures::ir::hir::Intrinsic;
+        crate::passes::hbc::facts::is_transparent(callee)
+            || matches!(callee, Callee::Intrinsic { kind, .. } if kind.is_memory_predicate())
+            || matches!(callee, Callee::Intrinsic {
+                kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap, ..
+            })
+    };
+    // the holders at the call that ends the block (after its arguments are moved), and after it
+    let terminator = |held: &mut Held, t: &TerminatorKind| -> Option<(Option<DefId>, Held)> {
+        let TerminatorKind::Call { callee, args, destination, .. } = t else { return None };
+        args.iter().for_each(|o| read(held, o));
+        let known = match callee {
+            Callee::Fn(f) => Some(*f),
+            _ => None,
+        };
+        let during = (!quiet(callee)).then(|| (known, held.clone()));
+        write(held, destination);
+        during
+    };
+    let transfer = |b: usize, s: &Held| {
+        let mut held = s.clone();
+        let bb = &body.blocks[b];
+        for st in &bb.statements {
+            statement(&mut held, &st.kind);
+        }
+        terminator(&mut held, &bb.terminator.kind);
+        crate::passes::hbc::dataflow::same_on_all_edges(body, b, Some(held))
+    };
+    let join = |acc: &mut Held, new: &Held| {
+        let before = acc.len();
+        acc.extend(new.iter().copied());
+        acc.len() != before
+    };
+    let params: Held = (1..=body.arg_count).map(|i| Local(i as u32)).filter(|l| linkish(*l)).collect();
+    let mut out = Vec::new();
+    for (b, s) in crate::passes::hbc::dataflow::forward(body, params, &join, &transfer).into_iter().enumerate() {
+        let Some(mut held) = s else { continue };
+        let bb = &body.blocks[b];
+        for st in &bb.statements {
+            if let Some(during) = statement(&mut held, &st.kind) {
+                // the destructors of the types of the destroyed values
+                let places = crate::passes::hbc::summaries::destroyed_places(&st.kind).map_or(&[][..], |(places, _)| places);
+                for p in places {
+                    match rel.place_ty(&body.locals, p) {
+                        Some(t) => out.extend(rel.destructors(t).into_iter().map(|d| (Some(d), during.clone()))),
+                        None => out.push((None, during.clone())),
+                    }
+                }
+            }
+        }
+        out.extend(terminator(&mut held, &bb.terminator.kind));
+    }
+    out
+}
