@@ -295,3 +295,26 @@ fn literals_in_ext_types_take_a_type() {
     let t = ok(&format!("{decl}u8 main() {{ x := X(3)\n n := number(X(4))\n 0 }}"));
     assert_eq!(local_args(&t, "x"), ["i32"]);
 }
+
+/// Impls overlap if any type is an instance of both, whatever kind of type it is.
+#[test]
+fn overlapping_impls_are_found_in_every_kind_of_type() {
+    let decl = "struct Q[T](T x)\next Q[T] as X[T: Affine]\nuse [T; N] as A[T: Affine, usize N]\nstruct L[T](T x)\n";
+    let program = |a: &str, b: &str| {
+        format!("{decl}impl L[{a}] {{ pub u32 ID = 1 }}\nimpl L[{b}] {{ pub u32 ID = 2 }}\nu8 main() {{ 0 }}")
+    };
+    for (a, b) in [("fn T ()", "fn u8 ()"), ("fn u8 (T)", "fn u8 (u16)"), ("fn T (u8 n: n > 0)", "fn u8 (u8 n: n > 0)"), ("X[T: Affine]", "X[u8]"), ("A[T: Affine, N]", "[u8; 4]"), ("A[u8, N]", "A[T: Affine, 4]")] {
+        err(&program(a, b), "`ID` is defined twice for the instances");
+    }
+    for (a, b) in [("fn T ()", "fn u8 (u8)"), ("fn u8 (u8)", "fn u8 (u16)"), ("X[u16]", "X[u8]"), ("X[u8]", "Q[u8]"), ("fn u8 (u8 n: n > 0)", "fn u8 (u8)"), ("fn u8 (u8 n: n > 0)", "fn T (u8 n: n > 1)"), ("[u8; 3]", "[u8; 4]"), ("A[u16, N]", "[u8; 4]")] {
+        ok(&program(a, b));
+    }
+}
+
+/// Each instance has its own constructor with the field types, which replaces the field-wise one.
+#[test]
+fn constructors_of_two_instances_replace_the_field_wise_one() {
+    let decl = "struct L[T](T x)\nimpl L[u8] { pub Self init(u8 x) { Self(x) } }\nimpl L[u16] { pub Self init(u16 x) { Self(x + 1) } }\n";
+    let t = ok(&format!("{decl}u8 main() {{ a := L[u8](5)\n b := L[u16](5)\n c := L[u32](5)\n 0 }}"));
+    assert_eq!(["a", "b", "c"].map(|n| local_args(&t, n).concat()), ["u8", "u16", "u32"]);
+}

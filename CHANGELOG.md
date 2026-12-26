@@ -62,6 +62,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   only, the call `twice(Box(5))` was accepted because `5` could be a `u8`; it became an `i32`, and the function copied a
   value that cannot be cloned, so its destructor ran twice. Such a call is an error now, which points at the literal and
   proposes `5u8`. The same holds for `==`, `<` and the arguments of a generic trait.
+- Impls that overlap are found in function types, `ext` types, results, `sync` types and arrays of a generic length too, and
+  the impls of two instances may each declare a constructor with the types of the fields, which `Box[u8](5)` and
+  `Box[u16](5)` call.
 - Conditions can compare with the constants of types: `u32 at(usize i: i < Ring[u8]::SIZE)`, `u8 n: n < u8::MAX`.
 - A read outside of an array in safe code is fixed, also in strict mode: the condition of a variable or field was
   believed although something that it reads had changed. It read an object behind an owner, which an older link can

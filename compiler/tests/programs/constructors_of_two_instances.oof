@@ -1,0 +1,12 @@
+//@ run
+// Two instances with a constructor of the field types each: every call takes the one of its instance.
+use std.io
+struct L[T](T x)
+impl L[u8] { pub Self init(u8 x) { Self(x) } }
+impl L[u16] { pub Self init(u16 x) { Self(x + 1) } }
+u8 main() {
+    a := L[u8](5)
+    b := L[u16](5)
+    io::println(f"{a.x} {b.x}")
+    0
+}

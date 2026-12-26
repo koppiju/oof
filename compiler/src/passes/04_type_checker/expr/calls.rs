@@ -963,7 +963,7 @@ impl<'p> Checker<'p> {
             cands.push(self.cand_of(*f, false, &known, ex));
         }
         // an `init` with the field types replaces the field-wise constructor (D140); an enum has none
-        let replaced = self.replacing_ctor(def).is_some_and(|f| self.path_type_args(f, known).is_some());
+        let replaced = self.replacing_ctors(def).into_iter().any(|f| self.path_type_args(f, known).is_some());
         if self.structs.contains_key(&def) && !replaced {
             let field_wise = self.field_wise_cand(def, known, ex);
             if self.sees_privates_of(self.program.def(def).module) || self.ctor_is_public(def) {

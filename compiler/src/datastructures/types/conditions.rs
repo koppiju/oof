@@ -343,6 +343,36 @@ impl<B: Clone + PartialEq> CondExpr<B> {
         }
     }
 
+    /// Replaces every type in the condition (those of its terms and the type arguments of its calls) by `f` of it.
+    pub fn map_types(&mut self, f: &mut dyn FnMut(TyId) -> TyId) {
+        self.visit_terms_mut(&mut |t| match t {
+            Term::Call { type_args, ty, .. } => {
+                type_args.iter_mut().for_each(|a| *a = f(*a));
+                *ty = f(*ty);
+            }
+            Term::Place { ty, .. }
+            | Term::Ref { ty, .. }
+            | Term::Arith { ty, .. }
+            | Term::Int { ty, .. }
+            | Term::Float { ty, .. } => *ty = f(*ty),
+            Term::Bool(_) | Term::Char(_) => {}
+        });
+    }
+
+    /// The condition with one and the same type in place of all of its types, and these types in their order: two
+    /// conditions are the same if both parts are.
+    pub fn split_types(&self) -> (Self, Vec<TyId>)
+    where
+        B: Clone,
+    {
+        let (mut shape, mut types) = (self.clone(), Vec::new());
+        shape.map_types(&mut |t| {
+            types.push(t);
+            TyId(0)
+        });
+        (shape, types)
+    }
+
     /// The condition with every term `Place { base, path, .. }` replaced by `f(base, path, ty)` (also the arguments
     /// of calls; a [`Term::Ref`] to a place becomes a link to the place `f` gives).
     pub fn map_terms<C>(&self, f: &mut TermMap<B, C>) -> CondExpr<C> {

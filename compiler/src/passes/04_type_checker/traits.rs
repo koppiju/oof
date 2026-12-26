@@ -12,6 +12,8 @@ use super::{Checker, FnInfo};
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
+use crate::datastructures::types::conditions::CondExpr;
+use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::generics::{IndexItems, IterItems, LangItems, OpaqueRet, TraitImpl, TraitSig};
 use crate::datastructures::types::numeric::NumMarkers;
@@ -545,13 +547,16 @@ impl<'p> Checker<'p> {
         match (ka, kb) {
             (TyKind::Param { .. }, _) | (_, TyKind::Param { .. }) => true,
             (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
-            | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 }) => {
+            | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 })
+            | (TyKind::Ext { def: d1, args: a1 }, TyKind::Ext { def: d2, args: a2 }) => {
                 d1 == d2 && a1.iter().zip(a2).all(|(x, y)| self.may_overlap(*x, *y))
             }
             (TyKind::Optional(x), TyKind::Optional(y))
             | (TyKind::Buffer(x), TyKind::Buffer(y))
             | (TyKind::Future(x), TyKind::Future(y)) => self.may_overlap(*x, *y),
-            (TyKind::Array { elem: x, len: lx }, TyKind::Array { elem: y, len: ly }) => lx == ly && self.may_overlap(*x, *y),
+            (TyKind::Array { elem: x, len: lx }, TyKind::Array { elem: y, len: ly }) => {
+                self.lengths_may_overlap(*lx, *ly) && self.may_overlap(*x, *y)
+            }
             (TyKind::Tuple(xs), TyKind::Tuple(ys)) => {
                 xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.may_overlap(*x, *y))
             }
@@ -563,8 +568,44 @@ impl<'p> Checker<'p> {
             (TyKind::Raw { mutable: mx, own: ox, target: x }, TyKind::Raw { mutable: my, own: oy, target: y }) => {
                 mx == my && ox == oy && self.may_overlap(*x, *y)
             }
+            (TyKind::Sync { writable: wx, inner: x }, TyKind::Sync { writable: wy, inner: y }) => {
+                wx == wy && self.may_overlap(*x, *y)
+            }
+            (TyKind::Result { ok: x, err: e }, TyKind::Result { ok: y, err: f }) => {
+                self.may_overlap(*x, *y) && self.may_overlap(*e, *f)
+            }
+            (TyKind::Fn(f), TyKind::Fn(g)) => {
+                let errors = match (f.error_ty, g.error_ty) {
+                    (Some(x), Some(y)) => self.may_overlap(x, y),
+                    (x, y) => x == y,
+                };
+                errors
+                    && f.is_unsafe == g.is_unsafe
+                    && f.caps == g.caps
+                    && f.params.len() == g.params.len()
+                    && self.may_overlap(f.ret, g.ret)
+                    && f.params.iter().zip(&g.params).all(|(x, y)| self.may_overlap(*x, *y))
+                    && f.conds.len() == g.conds.len()
+                    && f.conds.iter().zip(&g.conds).all(|(x, y)| self.conditions_may_overlap(x.as_ref(), y.as_ref()))
+            }
+            // the values of two sets with parameters may become the same ones in any order
+            (TyKind::EnumSet(_), TyKind::EnumSet(_)) | (TyKind::ConstExpr { .. }, _) | (_, TyKind::ConstExpr { .. }) => {
+                self.types.has_params(a) || self.types.has_params(b)
+            }
             _ => false,
         }
+    }
+
+    /// Whether two preconditions of a parameter of function types may be the same one.
+    fn conditions_may_overlap(&self, a: Option<&CondExpr>, b: Option<&CondExpr>) -> bool {
+        let (Some(a), Some(b)) = (a, b) else { return a.is_none() && b.is_none() };
+        let ((a, of_a), (b, of_b)) = (a.split_types(), b.split_types());
+        a == b && of_a.iter().zip(&of_b).all(|(x, y)| self.may_overlap(*x, *y))
+    }
+
+    /// Whether two array lengths of impl self types may be the same number.
+    fn lengths_may_overlap(&self, a: ArrayLen, b: ArrayLen) -> bool {
+        a == b || matches!(a, ArrayLen::Generic(_)) || matches!(b, ArrayLen::Generic(_))
     }
 
     // --------------------------------------------------------------------------------------------

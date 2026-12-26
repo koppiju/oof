@@ -57,15 +57,18 @@ impl<'p> Checker<'p> {
         (sig.receiver.is_some() || sig.ret != self_ty).then_some(CtorProblem::Malformed)
     }
 
-    /// The `init` of the struct `def` with exactly its field types, if it has one: it replaces the field-wise
-    /// constructor for calls `T(..)` (D140).
-    pub(super) fn replacing_ctor(&mut self, def: DefId) -> Option<DefId> {
-        let fields: Vec<TyId> = self.structs.get(&def)?.fields.iter().map(|f| f.ty).collect();
-        self.ctors_of(def).into_iter().find(|f| {
+    /// The constructors `init` of the struct `def` with exactly its field types: one replaces the field-wise constructor
+    /// for calls `T(..)` of the instances that its impl covers (D140).
+    pub(super) fn replacing_ctors(&mut self, def: DefId) -> Vec<DefId> {
+        let Some(sig) = self.structs.get(&def) else { return Vec::new() };
+        let fields: Vec<TyId> = sig.fields.iter().map(|f| f.ty).collect();
+        let mut ctors = self.ctors_of(def);
+        ctors.retain(|f| {
             let sig = self.fns[f].clone();
             let self_ty = sig.self_ty.expect("inherent impl");
             self.has_field_tys(self_ty, &fields, &sig)
-        })
+        });
+        ctors
     }
 
     /// Checks the signature of the constructor `def` (registered in `fns`): declared for a struct or enum, as an
