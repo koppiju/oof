@@ -162,7 +162,7 @@ type Proof = Result<Premises, Option<String>>;
 fn disturbs(rel: &TypeRel, body: &Body, c: &Candidates) -> bool {
     // (a body that may hold an object with a `Detached` candidate in a variable has to show its link `none` at
     // its sync points)
-    let passes = c.detached.iter().any(|s| body.locals.iter().any(|l| super::may_hold_free(rel, l.ty, *s)));
+    let passes = !c.detached.is_empty() && body.locals.iter().any(|l| !c.detached_free(rel, l.ty).is_empty());
     passes || c.touches_elements(body) || body.blocks.iter().any(|bb| {
         bb.statements.iter().any(|st| c.disturbs(rel, body, &st.kind))
             || matches!(&bb.terminator.kind, TerminatorKind::Call { destination, args, .. }
@@ -651,10 +651,13 @@ impl Window<'_> {
                 if !quiet {
                     let ty = self.rel.place_ty(&self.body.locals, destination);
                     let named = destination.whole_local().is_some();
-                    let unnamed = |s: &&TyId| {
-                        ty.is_none_or(|t| super::may_hold_free(self.rel, t, **s) && !(named && super::holds_plainly(self.rel, t, **s)))
+                    let unseen: Vec<TyId> = match ty {
+                        None => self.inv.detached.iter().copied().collect(),
+                        Some(t) => {
+                            let free = self.inv.detached_free(self.rel, t).into_iter();
+                            free.filter(|s| !(named && super::holds_plainly(self.rel, t, *s))).collect()
+                        }
                     };
-                    let unseen: Vec<TyId> = self.inv.detached.iter().filter(unnamed).copied().collect();
                     exec.st.unseen_free.extend(unseen);
                 }
                 vec![(target.0 as usize, exec.done().0)]
@@ -726,7 +729,7 @@ impl Window<'_> {
         self.sharpen(&mut st);
         let violated: Vec<Candidate> = st.violated.clone();
         let broken: Vec<Candidate> = self.inv.set.iter().filter(|c| violated.contains(c)).copied().collect();
-        let broken = self.inv.may_break(st.live_structs()).into_iter().filter(|c| self.broken(&st, c).is_some()).chain(broken);
+        let broken = self.inv.may_break(st.named_structs()).into_iter().filter(|c| self.broken(&st, c).is_some()).chain(broken);
         let broken: BTreeSet<Candidate> = broken.collect();
         for c in broken {
             self.windowless.entry(c).or_default().insert(f);
@@ -745,7 +748,7 @@ impl Window<'_> {
         for c in &st.violated {
             failed.push((*c, format!("an owner field is written below an unknown holder in {name}")));
         }
-        for c in &self.inv.may_break(st.live_structs()) {
+        for c in &self.inv.may_break(st.named_structs()) {
             if (st.viewed.is_some() || !self.failed.contains_key(c))
                 && let Some(why) = self.broken(st, c)
             {

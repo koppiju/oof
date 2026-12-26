@@ -249,8 +249,7 @@ pub(crate) struct Candidates {
     up: BTreeSet<TyId>,
     /// the structs with a `Detached` candidate
     detached: BTreeSet<TyId>,
-    /// the candidates by the structs whose named objects alone decide whether a window breaks them
-    /// ([`Candidates::may_break`])
+    /// the candidates by the structs that a state must name for a window to break them ([`Candidates::may_break`])
     by_struct: FxHashMap<TyId, Vec<Candidate>>,
     /// the candidates whose check at the end of a window looks at more than the named objects of some structs
     everywhere: Vec<Candidate>,
@@ -837,6 +836,7 @@ struct TypeMemo {
     owner: Memo<(TyId, u32), bool>,
     relevant: Memo<(TyId, TyId), std::rc::Rc<Vec<u32>>>,
     above: Memo<TyId, std::rc::Rc<BTreeSet<TyId>>>,
+    free: Memo<TyId, std::rc::Rc<FreeStructs>>,
 }
 
 impl TypeMemo {
@@ -853,6 +853,11 @@ impl TypeMemo {
     /// [`held_by`]
     fn above(&self, holders: &Holders, s: TyId) -> std::rc::Rc<BTreeSet<TyId>> {
         self.above.borrow_mut().entry(s).or_insert_with(|| std::rc::Rc::new(held_by(holders, s))).clone()
+    }
+
+    /// [`free_structs`]
+    fn free(&self, rel: &TypeRel, t: TyId) -> std::rc::Rc<FreeStructs> {
+        self.free.borrow_mut().entry(t).or_insert_with(|| std::rc::Rc::new(free_structs(rel, t))).clone()
     }
 
     /// Whether field `i` of the struct type `ty` holds an owner.
@@ -1002,32 +1007,55 @@ fn held_elsewhere(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> TySet {
 /// itself or an owner of it, also inside optionals, tuples, arrays and payloads — but not inside another struct
 /// value, which is an object and holds it.
 fn may_hold_free(rel: &TypeRel, t: TyId, s: TyId) -> bool {
-    fn go(rel: &TypeRel, t: TyId, s: TyId, seen: &mut BTreeSet<TyId>) -> bool {
+    let free = free_structs(rel, t);
+    free.any || free.structs.contains(&s)
+}
+
+/// The structs of which a variable of a type may hold objects that no object holds ([`may_hold_free`]).
+#[derive(Debug, Default)]
+struct FreeStructs {
+    structs: BTreeSet<TyId>,
+    /// it may hold objects of any struct (generic or foreign contents)
+    any: bool,
+}
+
+/// [`FreeStructs`] of the type `t`.
+fn free_structs(rel: &TypeRel, t: TyId) -> FreeStructs {
+    fn go(rel: &TypeRel, t: TyId, out: &mut FreeStructs, seen: &mut BTreeSet<TyId>) {
         if !seen.insert(t) {
-            return false;
+            return;
         }
         match rel.kind(t) {
-            TyKind::Struct { .. } => t == s,
+            TyKind::Struct { .. } => {
+                out.structs.insert(t);
+            }
             TyKind::Owner { target, .. } => match rel.kind(*target) {
-                TyKind::Struct { .. } => *target == s,
-                _ => go(rel, *target, s, seen),
+                TyKind::Struct { .. } => {
+                    out.structs.insert(*target);
+                }
+                _ => go(rel, *target, out, seen),
             },
             TyKind::Optional(x)
             | TyKind::Buffer(x)
             | TyKind::Array { elem: x, .. }
             | TyKind::Future(x)
-            | TyKind::Sync { inner: x, .. } => go(rel, *x, s, seen),
-            TyKind::Result { ok, err } => go(rel, *ok, s, seen) || go(rel, *err, s, seen),
-            TyKind::Tuple(xs) => xs.iter().any(|x| go(rel, *x, s, seen)),
+            | TyKind::Sync { inner: x, .. } => go(rel, *x, out, seen),
+            TyKind::Result { ok, err } => {
+                go(rel, *ok, out, seen);
+                go(rel, *err, out, seen);
+            }
+            TyKind::Tuple(xs) => xs.iter().for_each(|x| go(rel, *x, out, seen)),
             TyKind::Enum { def, .. } => {
                 let variants = rel.tcx.typed.enums.get(def).map_or(&[][..], |e| &e.variants);
-                variants.iter().flat_map(|v| &v.fields).any(|f| go(rel, *f, s, seen))
+                variants.iter().flat_map(|v| &v.fields).for_each(|f| go(rel, *f, out, seen));
             }
-            TyKind::Param { .. } | TyKind::Error | TyKind::Ext { .. } => true,
-            _ => false,
+            TyKind::Param { .. } | TyKind::Error | TyKind::Ext { .. } => out.any = true,
+            _ => {}
         }
     }
-    go(rel, t, s, &mut BTreeSet::new())
+    let mut out = FreeStructs::default();
+    go(rel, t, &mut out, &mut BTreeSet::new());
+    out
 }
 
 /// The proven invariants of a program.
@@ -1075,14 +1103,23 @@ impl Candidates {
         let (mut by_struct, mut everywhere) = (FxHashMap::<TyId, Vec<Candidate>>::default(), Vec::new());
         let mut up_fields = FxHashMap::<TyId, Vec<u32>>::default();
         for c in &set {
-            match c.decided_by_structs() {
-                Some([a, b]) => {
-                    by_struct.entry(a).or_default().push(*c);
-                    if b != a {
-                        by_struct.entry(b).or_default().push(*c);
-                    }
+            let mut structs: Vec<TyId> = match *c {
+                // (`window::unseen_holder`: owners stored in unknown arrays, objects of the holders' structs)
+                Candidate::Up(f) => {
+                    let holders = holder_fields.get(&f.strukt).into_iter().flatten().map(|g| g.strukt);
+                    holders.chain([f.strukt]).collect()
                 }
-                None => everywhere.push(*c),
+                // (`window::displaced`: objects that left their holders unseen, arrays of such objects)
+                Candidate::Detached(f) => vec![f.strukt],
+                _ => c.decided_by_structs().map(Vec::from).unwrap_or_default(),
+            };
+            structs.sort_unstable();
+            structs.dedup();
+            if structs.is_empty() {
+                everywhere.push(*c);
+            }
+            for t in structs {
+                by_struct.entry(t).or_default().push(*c);
             }
             if let Candidate::Up(f) | Candidate::Detached(f) = c {
                 up_fields.entry(f.strukt).or_default().push(f.field);
@@ -1104,9 +1141,9 @@ impl Candidates {
         }
     }
 
-    /// The candidates a window may have broken at its end, given the structs of the live objects its state names,
-    /// in the order of the set: those that only objects of these structs can break, and those whose check looks at
-    /// more of the state.
+    /// The candidates a window may have broken at its end, given the structs its state names
+    /// ([`state::State::named_structs`]), in the order of the set: those about these structs, and those whose check
+    /// looks at more of the state.
     fn may_break(&self, live: impl Iterator<Item = TyId>) -> Vec<Candidate> {
         let mut out = self.everywhere.clone();
         let mut structs: Vec<TyId> = live.collect();
@@ -1116,6 +1153,16 @@ impl Candidates {
         out.sort_unstable();
         out.dedup();
         out
+    }
+
+    /// The structs with a `Detached` candidate of which a variable of type `t` may hold objects that no object
+    /// holds ([`may_hold_free`]).
+    fn detached_free(&self, rel: &TypeRel, t: TyId) -> Vec<TyId> {
+        let free = self.types.free(rel, t);
+        match free.any {
+            true => self.detached.iter().copied().collect(),
+            false => free.structs.intersection(&self.detached).copied().collect(),
+        }
     }
 
     /// The link fields of the struct `t` with an `Up` or a `Detached` candidate.
