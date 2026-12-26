@@ -216,7 +216,8 @@ u8
 ```
 
 1. Functions with other names or another number of parameters, and functions whose parameters do not accept the
-   arguments, are left out.
+   arguments, are left out. A lambda is only accepted by a function type with as many parameters; a link such as `&x`
+   or a literal never is. So `xs.count(&x)` and `xs.count(x => *x > 3)` call different functions.
 2. For each argument, the necessary conversion is compared. From best to worst:
    1. no conversion; also a literal that takes its default type (`7` as `i32`),
    2. `&mut T` to `&T`, an owner to a link, an array to a slice,

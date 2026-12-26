@@ -3,6 +3,7 @@
 //! source order (`docs/language-reference/src/expr/calls.md#overload-resolution`).
 
 use super::format::TextConversion;
+use super::lambda_args::as_lambda;
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalKind};
@@ -130,8 +131,9 @@ fn better(a: &[u8], b: &[u8]) -> bool {
 }
 
 impl<'p> Checker<'p> {
+    /// Checks the arguments of a call that was rejected (after reporting the error) for their own errors.
     pub(super) fn check_args_unhinted(&mut self, args: &[ast::Arg]) -> Vec<ExprId> {
-        args.iter().map(|a| self.check_expr(&a.value, Expect::None)).collect()
+        args.iter().map(|a| self.check_arg_unhinted(&a.value)).collect()
     }
 
     /// The candidate for function `def`; `with_receiver` for a method called as a function (`T::m(&x, ..)`).
@@ -178,7 +180,7 @@ impl<'p> Checker<'p> {
         span: Span,
     ) -> Option<ResolvedCall> {
         let mut errors = Vec::new();
-        let matching: Vec<(usize, Vec<usize>)> = cands
+        let mut matching: Vec<(usize, Vec<usize>)> = cands
             .iter()
             .enumerate()
             .filter_map(|(i, c)| match match_args(&c.params, args) {
@@ -189,6 +191,9 @@ impl<'p> Checker<'p> {
                 }
             })
             .collect();
+        if matching.len() > 1 {
+            matching.retain(|(ci, map)| self.args_may_fit(&cands[*ci], args, map));
+        }
         if matching.is_empty() {
             if cands.len() == 1 {
                 let sig = self.sig_str(name, &cands[0]);
@@ -378,7 +383,8 @@ impl<'p> Checker<'p> {
 
     /// Checks the arguments of the only candidate, a generic one, inferring its type arguments
     /// (`generics.rs`): an argument whose parameter type is known by the time it is checked is checked against it,
-    /// the others are checked without expectation and matched against their parameter types, then converted.
+    /// the others are checked without expectation and matched against their parameter types, then converted. Lambdas
+    /// come after all other arguments (`lambda_args.rs`).
     /// Returns the arguments (in source order) and the type arguments.
     fn check_generic_args(
         &mut self,
@@ -389,14 +395,19 @@ impl<'p> Checker<'p> {
         span: Span,
     ) -> (Vec<ExprId>, Vec<TyId>) {
         let mut subst = g.known.clone();
-        let mut ids = Vec::new();
+        let mut ids: Vec<Option<ExprId>> = vec![None; args.len()];
         let mut pending = Vec::new();
+        let mut lambdas = Vec::new();
         for (i, a) in args.iter().enumerate() {
             let pty = cand.params[map[i]].1;
-            match self.subst_known(pty, &subst) {
+            if as_lambda(&a.value).is_some() && self.fn_ty_of(pty).is_some() {
+                lambdas.push(i);
+                continue;
+            }
+            ids[i] = Some(match self.subst_known(pty, &subst) {
                 Some(t) => {
                     let because = self.param_label(cand, map[i]);
-                    ids.push(self.check_coerce_because(&a.value, t, because))
+                    self.check_coerce_because(&a.value, t, because)
                 }
                 None => {
                     // an f-string has no type of its own to infer from: it is checked against the parameter type,
@@ -408,17 +419,22 @@ impl<'p> Checker<'p> {
                         }
                         false => self.check_expr(&a.value, Expect::None),
                     };
-                    let at = self.ety(id);
-                    self.match_ty(pty, at, &mut subst);
-                    ids.push(id);
-                    pending.push(i);
+                    if !self.reject_non_function(id, pty, cand, map[i], &mut subst) {
+                        let at = self.ety(id);
+                        self.match_ty(pty, at, &mut subst);
+                        pending.push(i);
+                    }
+                    id
                 }
-            }
+            });
         }
+        pending.extend(&lambdas);
+        let open_result = self.check_lambda_args(cand, g, args, map, lambdas, &mut subst, &mut ids);
         if let Some(expected) = g.expected {
-            self.match_expected_result(g, expected, &mut subst);
+            self.match_expected_result(g, expected, &mut subst, |_| true);
         }
-        let ty_args = self.finish_inference(g.owner, subst, span);
+        let ty_args = self.finish_inference(g.owner, subst, open_result, span);
+        let mut ids: Vec<ExprId> = ids.into_iter().map(|id| id.expect("every argument is checked")).collect();
         for i in pending {
             let t = self.types.subst(cand.params[map[i]].1, &ty_args);
             let because = self.param_label(cand, map[i]);
@@ -431,13 +447,20 @@ impl<'p> Checker<'p> {
     /// argument inferred as a new owner `*mut T` (or `?*mut T`) is frozen if the expected type asks for `*T`
     /// (`Pair[u8, *i32] p = Pair(7, new 40)`): the argument freezes on the way. A type argument that only an untyped
     /// literal determined takes the expected type if the literal can have it (`u8 x = id(1)`,
-    /// `T x = arith::shl_wrap(1, n)`): the literal's own type would otherwise be its default.
-    fn match_expected_result(&mut self, g: &CandGenerics, expected: TyId, subst: &mut [Option<TyId>]) {
+    /// `T x = arith::shl_wrap(1, n)`): the literal's own type would otherwise be its default. Of the type arguments
+    /// that are still open, only those are taken whose index `fill` accepts.
+    pub(super) fn match_expected_result(
+        &mut self,
+        g: &CandGenerics,
+        expected: TyId,
+        subst: &mut [Option<TyId>],
+        fill: impl Fn(usize) -> bool,
+    ) {
         let mut from_expected = vec![None; subst.len()];
         self.match_ty(g.result, expected, &mut from_expected);
-        for (s, e) in subst.iter_mut().zip(from_expected) {
+        for (i, (s, e)) in subst.iter_mut().zip(from_expected).enumerate() {
             match (*s, e) {
-                (None, e) => *s = e,
+                (None, e) if fill(i) => *s = e,
                 (Some(a), Some(e)) if self.freezes(a, e, false) => *s = Some(e),
                 (Some(a), Some(e)) if self.is_literal_var(a) && self.eq_infer(a, e, false).is_some() => {
                     self.eq_infer(a, e, true);

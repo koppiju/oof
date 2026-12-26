@@ -21,6 +21,7 @@ pub(super) mod inner_locks;
 mod read_locks;
 mod iterators;
 mod joint_assign;
+mod lambda_args;
 mod lambdas;
 mod membership;
 mod memory;
@@ -485,7 +486,7 @@ impl<'p> Checker<'p> {
         {
             return args;
         }
-        self.finish_inference(def, vec![None; g.len()], span)
+        self.finish_inference(def, vec![None; g.len()], None, span)
     }
 
     /// Whether the enum variant `variant` has a payload.

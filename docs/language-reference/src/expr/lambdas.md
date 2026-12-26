@@ -62,8 +62,9 @@ hello
   without a type needs no parentheses.
 - **The result type** is never written. It is the expected one, or that of the body.
 - **The body** goes as far to the right as possible: `f(a => a + 1, 2)` passes two arguments, a lambda and `2`.
-- **In a call of a generic function**, a parameter type can only be left out if the types in the function type are
-  already known, from the arguments before the lambda or from type arguments. Otherwise, write it.
+- **In a call of a generic function**, the parameter types come from the value the method is called on and from the
+  other arguments, also from those after the lambda. The body then determines the type parameters in the result, such as
+  `K` in `min[K: Ord](fn K (&T) key)`: `words.min(w => w.len)`. If a type stays open, the error shows how to write it.
 - **After a pattern** or the head of an `if`, `while` or `for`, `=>` has [another
   meaning](control-flow.md#bodies-with-one-expression). Inside of parentheses or brackets it always starts the body of
   a lambda.

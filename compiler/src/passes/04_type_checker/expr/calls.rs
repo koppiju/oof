@@ -503,7 +503,7 @@ impl<'p> Checker<'p> {
         for a in args {
             match &unparen(&a.value).kind {
                 ast::ExprKind::FStr(parts) => self.fstring_to_str(parts, a.value.span, a.value.id),
-                _ => self.check_expr(&a.value, Expect::None),
+                _ => self.check_arg_unhinted(&a.value),
             };
         }
         self.error_expr(span, origin)

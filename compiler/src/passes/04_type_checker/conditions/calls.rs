@@ -224,7 +224,7 @@ impl Checker<'_> {
             }
             if subst.iter().any(Option::is_none) {
                 if callee.cands.len() == 1 {
-                    return Some((*f, self.finish_inference(*f, subst, span)));
+                    return Some((*f, self.finish_inference(*f, subst, None, span)));
                 }
                 continue;
             }

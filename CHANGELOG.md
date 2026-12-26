@@ -94,6 +94,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   because the compiler took the branch for unreachable.
 - In conditions, a literal that is too large for `f32` or a whole number that a float cannot represent exactly is an error
   now, as it is everywhere else (`a < 1e39`, `a < 16777217`).
+- The types of lambdas are inferred in calls of generic functions: in `smallest(words, w => w.len)` with
+  `?&T smallest[T, K: Ord]([]T xs, fn K (&T) key)`, `w` gets its type from `words` and `K` from the body of the lambda.
+  Before, `w` needed a type or the call the type arguments. Lambdas are looked at after all other arguments. A type that
+  stays open is one error, at the parameter of the lambda, and its hint shows how to write the type. Among functions with
+  the same name, a lambda selects one that takes a function with as many parameters.
 - A further use after free in safe code is fixed: if a node was moved into the node it used to own
   (`a.next = none`, then `g.spare = [none, some(a)]`) and that one was destroyed, a link to the first could lose its
   lifetime check. The compiler took the former owner for an object that survives. The same held for the payload of an

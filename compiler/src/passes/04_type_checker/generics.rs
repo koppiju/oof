@@ -253,8 +253,14 @@ impl<'p> Checker<'p> {
     }
 
     /// The inferred type arguments of a call of `def`: reports those that remain unknown (they become the error
-    /// type).
-    pub(super) fn finish_inference(&mut self, def: DefId, subst: Vec<Option<TyId>>, span: Span) -> Vec<TyId> {
+    /// type). `open_lambda` is the body of a lambda argument whose type leaves some of them open.
+    pub(super) fn finish_inference(
+        &mut self,
+        def: DefId,
+        subst: Vec<Option<TyId>>,
+        open_lambda: Option<Span>,
+        span: Span,
+    ) -> Vec<TyId> {
         let g = self.generics_of(def);
         let unknown: Vec<&str> =
             subst.iter().zip(&g.params).filter(|(s, _)| s.is_none()).map(|(_, p)| p.name.as_str()).collect();
@@ -276,11 +282,20 @@ impl<'p> Checker<'p> {
                 ),
                 false => format!("neither the arguments nor the expected type determine the type argument{s}"),
             };
-            let d = self
-                .err(span, msg)
-                .with_label(label)
-                .note(note)
-                .hint(format!("give the arguments explicitly: `{}[{}]`", name, all.join(", ")));
+            // the type arguments of its impl are those of the receiver: a method call takes only the method's own
+            let is_method = self.fns.get(&def).is_some_and(|s| s.receiver.is_some());
+            let hint = match is_method && subst[..g.inherited].iter().all(Option::is_some) {
+                true => {
+                    let own = all[g.inherited..].join(", ");
+                    format!("give the arguments explicitly: `.{}[{own}](..)`", self.program.def(def).name)
+                }
+                false => format!("give the arguments explicitly: `{}[{}]`", name, all.join(", ")),
+            };
+            let d = self.err(span, msg).with_label(label).note(note).hint(hint);
+            let d = match open_lambda {
+                Some(body) => d.local_label(body, "the result of this lambda does not determine it either"),
+                None => d,
+            };
             self.emit(d);
         }
         let error = self.common.error;
@@ -359,6 +374,8 @@ impl<'p> Checker<'p> {
             _ if self.lang.num.class_of(ob.trait_).is_some() => self.marker_note(ob.trait_).unwrap_or_default(),
             _ if Some(ob.trait_) == self.lang.affine => "`Affine` cannot be implemented: the affine types are the copy \
                 types, structs and enums declared without `@linear`, and types with an `@implicit pub` destructor"
+                .to_string(),
+            TyKind::Link { .. } => "hint: use the value the link leads to: `*x`, or a slice `x[..]` of an array or a text"
                 .to_string(),
             _ => format!("hint: implement it: `impl {} for {} {{ .. }}`", tr, ts),
         };

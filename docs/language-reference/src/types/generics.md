@@ -63,7 +63,9 @@ The types that stand for the parameters are the *type arguments*. A generic type
 Each must fulfil the bounds of its parameter.
 
 **Calls.** At a call, the type arguments are usually inferred from the arguments, from left to right, and otherwise
-from the type that is expected of the result. They can also be given in brackets:
+from the type that is expected of the result. [Lambdas](../expr/lambdas.md) are looked at after all other arguments:
+their parameters take the types that are known by then, and their bodies determine further type arguments. Type
+arguments can also be given in brackets:
 
 ```oof
 struct Stack[T]([T] items)
