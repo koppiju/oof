@@ -1,0 +1,28 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `make` returns heap storage together with a link into it that nobody follows, because it also moves an owner out
+// of sight. `z` is read through that link, and the destruction of `y` keeps its check.
+use std.io
+struct Y(i64 v)
+struct Node(?&Y next)
+struct X(*mut Node n)
+struct R(?&mut Node l, X x)
+@tls mut ?*Y junk = none
+R make() {
+    junk = some(new Y(1))
+    x := X(new Node(none))
+    h := &mut *x.n
+    R(some(h), x)
+}
+u8 main() {
+    mut ?&Y z = none
+    {
+        y := new Y(41)
+        mut r := make()
+        r.x.n.next = some(&*y)
+        z = r.l?!.next
+        r.l = none
+        discard r
+    }
+    io::println(f"{z?!.v}")
+    0
+}

@@ -1,0 +1,24 @@
+//@ panic: runtime check L0003 in main failed: the object is destroyed or relocated while links to it still exist
+// `make` keeps a link to the object it returns. A link into the payload of `v` is stored in that object after `swap` took it out of a matched value.
+use std.io
+struct K(?&i64 l)
+enum V(P(i64 v), Q([char] s))
+enum W(Has(?*mut K k), No)
+@tls
+mut ?&mut K GK = none
+W make() {
+    k := new K(none)
+    GK = some(&mut *k)
+    W::Has(some(k))
+}
+u8 main() {
+    mut v := V::P(5)
+    mut w := make()
+    mut ?*mut K z = none
+    if W::Has(k) = &mut w { swap(&mut k, &mut z) }
+    if some(o) = &mut z { if V::P(p) = &v { o.l = some(&p) } }
+    v = V::Q(new ['a', 'b'])
+    if some(g) = GK { if some(l) = g.l { io::println(f"{*l}") } }
+    GK = none
+    0
+}

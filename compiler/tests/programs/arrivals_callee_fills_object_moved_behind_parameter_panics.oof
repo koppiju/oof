@@ -1,0 +1,42 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `fill` leaves an object that `gn` links to in the node `l` points to, which has moved behind `t` by then.
+use std.io
+
+struct Y(i64 v)
+struct N(?*mut N next, ?&mut N other, ?&Y y)
+
+@tls mut ?&mut N gn = none
+@tls mut ?&Y gy = none
+
+*mut N node() { new N(none, none, none) }
+
+u0 copy() {
+    gy = gn?!.y
+    gn = none
+}
+
+u0 fill(&mut N l) {
+    k := node()
+    gn = some(&mut *k)
+    l.next = some(k)
+}
+
+u0 extend(&mut N t) {
+    n := node()
+    l := &mut *n
+    t.next = some(n)
+    fill(l)
+}
+
+u8 main() {
+    {
+        y := new Y(41)
+        t := node()
+        extend(&mut *t)
+        t.next?!.next?!.y = some(&*y)
+        copy()
+        discard t
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

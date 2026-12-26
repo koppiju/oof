@@ -1,0 +1,39 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `refill` puts storage that `gx` links into into the global `held` and moves it on behind `to`. The analysis of the
+// thread-local globals hands `held` down as a parameter after `to`.
+use std.io
+
+struct Y(i64 v)
+impl Y { @implicit pub u0 drop(Self self) { io::println(f"~Y{self.v}") } }
+struct Node(?&Y next)
+struct X(*mut Node n)
+
+@tls mut ?&mut Node gx = none
+@tls mut ?&Y gy = none
+
+u0 copy() {
+    gy = gx?!.next
+    gx = none
+}
+@tls mut ?X held = none
+
+u0 refill(&mut [X] to) {
+    x := X(new Node(none))
+    gx = some(&mut *x.n)
+    held = some(x)
+    to.push(replace(&mut held, none)?!)
+}
+
+u8 main() {
+    {
+        y := new Y(41)
+        {
+            mut a := new [X]
+            refill(&mut a)
+            a[0].n.next = some(&*y)
+            copy()
+        }
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

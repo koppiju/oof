@@ -165,6 +165,8 @@ pub(crate) struct TypeRel<'a> {
     owners: OnceLock<Owners>,
     /// memo of [`TypeRel::carries_links`]
     carries: Memo<TyId, bool>,
+    /// memo of [`TypeRel::links_in_heap`]
+    links_in_heap: Memo<TyId, bool>,
     /// growable-array types `[E]` that are also the target of an owner type `*([E])`: their root type id names
     /// heap objects holding a handle as well as element buffers
     owned_buffers: BTreeSet<TyId>,
@@ -241,6 +243,7 @@ impl<'a> TypeRel<'a> {
             owners: Default::default(),
             inline_inverse: Default::default(),
             carries: Default::default(),
+            links_in_heap: Default::default(),
             owned_buffers,
             escaping: Default::default(),
             writes: Default::default(),
@@ -894,9 +897,11 @@ impl<'a> TypeRel<'a> {
     /// Whether a value of the type stores links in heap storage it owns (in objects behind owners, or in the
     /// elements of growable arrays).
     pub fn links_in_heap(&self, t: TyId) -> bool {
-        let roots = self.heap_roots_of_value(t);
-        let link = |x: &TyId| matches!(self.kind(*x), TyKind::Link { .. } | TyKind::Slice { .. });
-        roots.all || roots.set.iter().any(|r| self.contents(*r).1) || self.stored_in_heap(t).iter().any(link)
+        self.links_in_heap.get(t, || {
+            let roots = self.heap_roots_of_value(t);
+            let link = |x: &TyId| matches!(self.kind(*x), TyKind::Link { .. } | TyKind::Slice { .. });
+            roots.all || roots.set.iter().any(|r| self.contents(*r).1) || self.stored_in_heap(t).iter().any(link)
+        })
     }
 
     /// The types stored inline in the heap objects and element buffers a value of type `t` owns (transitively).

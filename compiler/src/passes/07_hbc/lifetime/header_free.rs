@@ -130,6 +130,8 @@ pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> L
         | Event::Mixes { .. }
         | Event::Departs { .. }
         | Event::Result(_)
+        | Event::Arrives { .. }
+        | Event::ExposesDeparted
         | Event::Strays { .. }
         | Event::Shuffles(_)
         | Event::HeapLink(_)

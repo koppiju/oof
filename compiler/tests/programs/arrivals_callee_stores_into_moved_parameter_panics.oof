@@ -1,0 +1,33 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `work` is given storage that `q` links into and lets `set` store `y` there: `set` is given a link to the variable `x`
+// and stores into heap storage of `x`, which is the storage of `p`.
+use std.io
+
+struct Y(i64 v)
+impl Y { @implicit pub u0 drop(Self self) { io::println(f"~Y{self.v}") } }
+struct Node(?&Y next)
+struct X(*mut Node n)
+
+@tls mut ?&Y gy = none
+struct Q(?&mut Node l)
+
+u0 set(&mut X x, &Y y) { x.n.next = some(y) }
+
+u0 work(X p, &mut Q q, &Y y) {
+    mut x := p
+    set(&mut x, y)
+    gy = q.l?!.next
+    q.l = none
+    discard x
+}
+
+u8 main() {
+    {
+        y := new Y(41)
+        x := X(new Node(none))
+        mut q := Q(some(&mut *x.n))
+        work(x, &mut q, &*y)
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

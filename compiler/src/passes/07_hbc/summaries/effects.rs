@@ -4,9 +4,9 @@
 
 use std::collections::BTreeSet;
 
-use super::{Lodge, LodgeAt, Mix, Mixed, Returned, Summaries};
+use super::{Arrivals, Lodge, LodgeAt, Mix, Mixed, Returned, Summaries};
 use crate::datastructures::ir::mir::{Body, Local};
-use crate::passes::hbc::lifetime::{Escape, Event, LinkFlow, Tgt};
+use crate::passes::hbc::lifetime::{Escape, Event, LinkFlow, Marks, Tgt};
 use crate::passes::hbc::types::TypeRel;
 
 /// The receiver `self` of a destructor: its first parameter.
@@ -16,11 +16,22 @@ const RECEIVER: Local = Local(1);
 #[derive(Default)]
 pub(super) struct Departures {
     /// into storage the callers do not know (the `departs` summary)
-    pub anywhere: bool,
+    pub elsewhere: bool,
     /// into storage these parameters give access to (`departs_into`)
     pub into: Vec<usize>,
     /// into storage reached through links the callers stored (`departs_found`)
     pub found: bool,
+}
+
+/// What arrives in heap storage of the function's own regions after that storage may have left them, for the result or
+/// for the storage of a parameter. No target tells where it is by then, so it counts for every place where owned
+/// storage has gone ([`Effects::spread`]).
+#[derive(Default)]
+struct Strayed {
+    /// the marks of the heap storage that arrives there, or that a link which got out of sight leads into
+    marks: BTreeSet<Tgt>,
+    /// whether links that the callers do not follow are stored there
+    links: bool,
 }
 
 /// The effects of a body, with the current summaries of its callees (see the module documentation of
@@ -28,6 +39,8 @@ pub(super) struct Departures {
 pub(super) struct Effects {
     /// the targets of the links that may be kept, as far as they name parameters (`keeps`)
     pub kept: Vec<Tgt>,
+    /// the marks of the heap storage that may arrive in the result and behind the parameters (`arrivals`)
+    pub arrivals: Arrivals,
     /// the parameters into whose storage links may be stored (`stores_into`)
     pub written: Vec<usize>,
     /// where owned storage may leave the regions of the locals (`departs`, `departs_into`, `departs_found`)
@@ -48,6 +61,7 @@ impl Effects {
         let flow = LinkFlow::new(rel, body, sums);
         let mut out = Effects {
             kept: Vec::new(),
+            arrivals: Arrivals::none(body.arg_count),
             written: Vec::new(),
             departures: Departures::default(),
             lodged: BTreeSet::new(),
@@ -56,13 +70,49 @@ impl Effects {
             mixed: vec![Mixed::default(); body.arg_count],
         };
         let destructor = rel.tcx.destructor_owners().implicit_destructor_owner(body.owner).is_some();
-        flow.run(&mut |_, e| out.record(&flow, destructor, e));
+        let mut strayed = Strayed::default();
+        flow.run(&mut |_, e| out.record(&flow, destructor, e, &mut strayed));
+        out.spread(strayed);
+        out.join_storage();
         out
     }
 
+    /// Adds what `strayed` to the effects on the result and on every parameter behind which owned storage may be left.
+    /// (Storage that went elsewhere is out of sight for the callers.)
+    fn spread(&mut self, strayed: Strayed) {
+        self.arrivals.result.extend(&strayed.marks);
+        for i in &self.departures.into {
+            if let Some(behind) = self.arrivals.behind.get_mut(*i) {
+                behind.extend(&strayed.marks);
+            }
+        }
+        if strayed.links {
+            self.returns_foreign = true;
+            self.written.extend(&self.departures.into);
+        }
+    }
+
+    /// Where heap storage moves from what parameter `j` gives access to behind parameter `i`, the links behind `j` go on
+    /// pointing into it: what is stored there behind `i` is read back behind `j`. So the links found behind `i` count
+    /// as stored behind `j`. (The other direction is a store like any other: the storage carries its links along.)
+    fn join_storage(&mut self) {
+        for (i, marks) in self.arrivals.behind.iter().enumerate() {
+            for mark in marks {
+                let (j, reached) = match mark {
+                    Tgt::TakenFrom(j) => (*j as usize, false),
+                    Tgt::TakenBehind(j) => (*j as usize, true),
+                    _ => continue,
+                };
+                if i != j {
+                    self.mixed[i].insert(Mix { found: true, below: false, behind: j, reached });
+                }
+            }
+        }
+    }
+
     /// Adds what the event `e` of the run of `flow` (over an `@implicit` destructor if `destructor`) contributes to
-    /// the effects.
-    fn record(&mut self, flow: &LinkFlow, destructor: bool, e: Event) {
+    /// the effects, and to what `strayed`.
+    fn record(&mut self, flow: &LinkFlow, destructor: bool, e: Event, strayed: &mut Strayed) {
         match e {
             // a destructor leaves its receiver to the destructors after it: a link into heap storage of its own
             // that it stores there is theirs to find (and the destruction's to check), whether it settles or not
@@ -74,25 +124,64 @@ impl Effects {
             Event::Escape(targets, Escape::Returned) => self.returned_links(flow, &targets),
             // a link stored behind a parameter is the business of `mixes` and `lodges`
             Event::Escape(_, Escape::IntoParam) => {}
-            // every other escape keeps the link where the callers do not follow it
+            // every other escape keeps the link where the callers do not follow it (a link into storage of this
+            // function concerns them only if the storage has left it: `ExposesDeparted`; one of unknown origin has
+            // been out of sight before)
             Event::Escape(targets, _) => self.kept.extend(targets.iter().filter(|t| t.param().is_some())),
-            Event::StoresInto(targets) => self.written.extend(targets.iter().filter_map(|t| param_index(*t))),
-            Event::Departs { into, found } => {
-                self.departures.found |= found;
-                match into {
-                    None => self.departures.anywhere = true,
-                    Some(params) => self.departures.into.extend(params.into_iter().map(|i| i as usize)),
-                }
+            Event::StoresInto(targets) => {
+                self.written.extend(targets.iter().filter_map(|t| param_index(*t)));
+                // (a link of unknown origin leads to storage that has got out of sight, for the callers as well if it
+                // is theirs: they expect unknown links there)
+                strayed.links |= targets.iter().any(|t| matches!(t, Tgt::Owned(_)));
             }
+            Event::Departs { into, elsewhere, found } => {
+                self.departures.elsewhere |= elsewhere;
+                self.departures.found |= found;
+                self.departures.into.extend(into.into_iter().map(|i| i as usize));
+            }
+            Event::ExposesDeparted => strayed.marks.extend(Marks::unknown().iter()),
             Event::Mixes { from, into } => self.mixes(flow, &from, &into),
+            Event::Arrives { into, marks } => self.arrive(into.as_ref(), &marks, strayed),
             Event::Result(targets) => {
+                // (what else the result may contain is said by `Escape::Returned`)
                 for t in targets.iter().filter(|t| matches!(t, Tgt::Carried(_))) {
                     if let Some(r) = param_index(*t).and_then(|i| self.returned.get_mut(i)) {
                         r.read = true;
                     }
                 }
             }
-            _ => {}
+            // storage of the function's own locals
+            Event::StoredIn { .. } | Event::HeapLink(_) => {}
+            // where a link is stored is reported by `Escape`, `Mixes` and `StoresInto` as well
+            Event::StoredBehind { .. } => {}
+            // checks and headers, which have summaries of their own
+            Event::Inspect { .. } | Event::Uses(_) | Event::Retain(..) | Event::ViewPlace { .. } => {}
+            // the region analysis, which this run does not report
+            Event::Owners { .. }
+            | Event::Strays { .. }
+            | Event::Shuffles(_)
+            | Event::Opens(_)
+            | Event::RegionCheck(_)
+            | Event::Install(_)
+            | Event::CallSite(_)
+            | Event::DestructorSite(_)
+            | Event::Fresh(_)
+            | Event::LockTarget(_)
+            | Event::LockEnd { .. }
+            | Event::OwnersOut(_)
+            | Event::Leaves { .. } => {}
+        }
+    }
+
+    /// Heap storage with the `marks` arrives in the storage links with the targets `into` point into, or in the result
+    /// (`None`).
+    fn arrive(&mut self, into: Option<&BTreeSet<Tgt>>, marks: &Marks, strayed: &mut Strayed) {
+        let Some(into) = into else { return self.arrivals.result.extend(marks.iter()) };
+        for t in into {
+            match param_index(*t) {
+                Some(i) => self.arrivals.behind[i].extend(marks.iter()),
+                None => strayed.marks.extend(marks.iter()),
+            }
         }
     }
 

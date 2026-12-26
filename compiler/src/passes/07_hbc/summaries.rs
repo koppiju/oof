@@ -9,6 +9,11 @@
 //!   future parameter yields. Returning a link is *not* keeping it (`returns`), and neither is storing it behind a
 //!   parameter (`mixes`): the callers follow both. [`Summaries::forgets`] is the question most analyses ask:
 //!   nothing derived from the parameter is left anywhere but in the result.
+//! - `arrivals`: who may have links the callers do not follow into the heap storage the function leaves in its result
+//!   and behind its parameters ([`Arrivals`], `lifetime::link_flow`, "Storage with other links into it"). A
+//!   constructor may keep a link into the storage it returns (`X make() { mut x := ..; G = some(&mut *x.n); x }`),
+//!   or push it behind a parameter; for the callers it is storage they exposed themselves, and a link they store
+//!   there has escaped. Storage taken from an argument has the marks it has there.
 //! - `mixes(j)`: the parameters behind which the function may store a link it was given through parameter `j` (the
 //!   link, a link derived from it, or a link the callers stored in what `j` gives access to): `put(&mut Shelf s,
 //!   &Item x) { s.items.push(x) }` mixes `x` into `s`. Such a store is neither a retain nor a leak: the caller adds
@@ -148,9 +153,27 @@ impl Kept {
             Tgt::Param(_) => &mut self.direct,
             Tgt::ParamOwned(_) => &mut self.owned,
             Tgt::Carried(_) => &mut self.found,
-            Tgt::Local(_) | Tgt::Owned(_) | Tgt::Other | Tgt::Exposed => return false,
+            _ => return false,
         };
         !std::mem::replace(flag, true)
+    }
+}
+
+/// The marks ([`Tgt::is_mark`]) of the heap storage a function may leave with its callers, in its own terms: `Exposed`
+/// if code out of sight may have links into it, `TakenFrom(i)` or `TakenBehind(i)` if it comes from what parameter
+/// `i` gives access to.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub(crate) struct Arrivals {
+    /// in its result
+    pub result: BTreeSet<Tgt>,
+    /// in what parameter `i` gives access to
+    pub behind: Vec<BTreeSet<Tgt>>,
+}
+
+impl Arrivals {
+    /// No marked storage arrives anywhere (a function with `params` parameters).
+    pub(crate) fn none(params: usize) -> Arrivals {
+        Arrivals { result: BTreeSet::new(), behind: vec![BTreeSet::new(); params] }
     }
 }
 
@@ -181,6 +204,8 @@ pub(crate) type Mixed = BTreeSet<Mix>;
 pub(crate) struct Summaries {
     /// per function with a body: what it may keep of what parameter `i` gives it
     pub keeps: FxHashMap<DefId, Vec<Kept>>,
+    /// per function with a body: the marks of the heap storage it may leave in its result and behind its parameters
+    pub arrivals: FxHashMap<DefId, Arrivals>,
     /// per function with a body: the parameters behind which links given through parameter `j` may be stored
     pub mixes: FxHashMap<DefId, Vec<Mixed>>,
     /// per function with a body: whether it may move owned storage out of the regions of its locals into storage
@@ -260,6 +285,12 @@ impl Summaries {
     /// them behind another parameter (where the callers would find it after the call).
     pub fn forgets(&self, f: DefId, i: usize) -> bool {
         self.keeps(f, i).is_some_and(Kept::nothing) && self.mixes(f, i).is_empty()
+    }
+
+    /// The marks of the heap storage `f` may leave with its callers; `None` for unknown callees, whose result may
+    /// have links into it anywhere (and which keep the links they are given).
+    pub fn arrivals(&self, f: DefId) -> Option<&Arrivals> {
+        self.arrivals.get(&f)
     }
 
     /// The parameters behind which `f` may store links it is given through parameter `j` (none for unknown callees,
@@ -468,6 +499,7 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summari
     let defs = callees_first(bodies);
     let mut sums = Summaries {
         keeps: bodies.iter().map(|(d, b)| (*d, vec![Kept::default(); b.arg_count])).collect(),
+        arrivals: bodies.iter().map(|(d, b)| (*d, Arrivals::none(b.arg_count))).collect(),
         departs: bodies.keys().map(|d| (*d, false)).collect(),
         departs_into: no_params(bodies),
         departs_found: bodies.keys().map(|d| (*d, false)).collect(),
@@ -516,19 +548,20 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summari
 type Update = fn(&mut Summaries, DefId, &mut Effects) -> bool;
 
 /// The summaries read from the link flow, in the order they are applied.
-const UPDATES: [Update; 7] = [
+const UPDATES: [Update; 8] = [
     |sums, d, e| keep(sums.keeps.get_mut(&d).expect("summary"), std::mem::take(&mut e.kept)),
     |sums, d, e| mark(sums.stores_into.get_mut(&d).expect("summary"), std::mem::take(&mut e.written)),
     |sums, d, e| {
         let departures = std::mem::take(&mut e.departures);
-        let anywhere = set(sums.departs.get_mut(&d).expect("summary"), departures.anywhere);
+        let elsewhere = set(sums.departs.get_mut(&d).expect("summary"), departures.elsewhere);
         let found = set(sums.departs_found.get_mut(&d).expect("summary"), departures.found);
-        mark(sums.departs_into.get_mut(&d).expect("summary"), departures.into) | anywhere | found
+        mark(sums.departs_into.get_mut(&d).expect("summary"), departures.into) | elsewhere | found
     },
     |sums, d, e| replace(sums.lodges.get_mut(&d).expect("summary"), std::mem::take(&mut e.lodged)),
     |sums, d, e| set(sums.returns_foreign.get_mut(&d).expect("summary"), e.returns_foreign),
     |sums, d, e| replace(sums.returns.get_mut(&d).expect("summary"), std::mem::take(&mut e.returned)),
     |sums, d, e| replace(sums.mixes.get_mut(&d).expect("summary"), std::mem::take(&mut e.mixed)),
+    |sums, d, e| replace(sums.arrivals.get_mut(&d).expect("summary"), std::mem::take(&mut e.arrivals)),
 ];
 
 /// Updates the summaries of the function of `body` that depend on its link flow; returns whether one changed.
@@ -631,6 +664,7 @@ fn add_noescape_externs(rel: &TypeRel, sums: &mut Summaries) {
     for (d, sig) in rel.tcx.typed.fns.iter().filter(|(_, sig)| sig.noescape) {
         let none = vec![false; sig.params.len()];
         sums.keeps.insert(*d, vec![Kept::default(); sig.params.len()]);
+        sums.arrivals.insert(*d, Arrivals::none(sig.params.len()));
         sums.departs_into.insert(*d, none.clone());
         sums.stores_into.insert(*d, none);
         sums.mixes.insert(*d, vec![Mixed::default(); sig.params.len()]);

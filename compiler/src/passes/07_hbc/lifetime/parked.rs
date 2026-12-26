@@ -59,13 +59,13 @@ impl LinkFlow<'_> {
         let mut changed = false;
         loop {
             let mut grown = false;
-            for (i, arg) in given.iter().enumerate().filter(|(i, a)| !a.targets.is_empty() && stores(*i)) {
+            for (i, arg) in given.iter().enumerate().filter(|(i, _)| stores(*i)) {
                 if arg.link && self.seals(f, i) {
                     grown |= self.sealed_stores(s, &arg.targets);
                     continue;
                 }
                 if sums.stores_into(f, i) != Some(false) {
-                    grown |= self.weak_store(s, &self.reachable(s, &arg.targets), &[Tgt::Other].into());
+                    grown |= self.weak_store(s, &self.reachable(s, &arg.storage()), &[Tgt::Other].into());
                 }
                 for mix in sums.mixes(f, i) {
                     let Some(other) = given.get(mix.behind) else { continue };

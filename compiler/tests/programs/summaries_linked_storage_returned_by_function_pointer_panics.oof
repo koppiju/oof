@@ -1,0 +1,30 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// A function called through a pointer keeps a link into the storage it returns. The link to `y` that `main` stores
+// there afterwards escapes, and the destruction of `y` keeps its check.
+use std.io
+struct Y(i64 v)
+struct Node(?&Y next)
+@tls mut ?&mut Node gx = none
+@tls mut ?&Y gy = none
+struct X(*mut Node n)
+u0 copy() {
+    gy = gx?!.next
+    gx = none
+}
+X make() {
+    x := X(new Node(none))
+    gx = some(&mut *x.n)
+    x
+}
+u8 main() {
+    f := make
+    {
+        y := new Y(41)
+        x := f()
+        x.n.next = some(&*y)
+        copy()
+        discard x
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

@@ -1,0 +1,25 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `shift` moves an object from behind `b` to behind `t`, stores `y` in it there, and reads it back through a link from
+// before the move: its result links to `y`.
+use std.io
+
+struct Y(i64 v)
+struct N(?*mut N next, ?&Y y)
+
+&Y shift(&mut N t, &mut N b, &Y y) {
+    l := &mut *b.next?!
+    t.next = replace(&mut b.next, none)
+    t.next?!.y = some(y)
+    l.y?!
+}
+
+u8 main() {
+    mut t := N(none, none)
+    mut b := N(some(new N(none, none)), none)
+    y := new Y(41)
+    r := shift(&mut t, &mut b, &*y)
+    discard t
+    discard y
+    io::println(f"{r.v}")
+    0
+}

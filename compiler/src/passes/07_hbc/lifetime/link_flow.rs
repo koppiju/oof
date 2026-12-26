@@ -30,6 +30,40 @@
 //! [`Tgt::Exposed`] for good, code the analysis does not see may store into it any link that exists outside the
 //! tracked regions (reads from it yield `Other` as well), and every link stored into it escapes too.
 //!
+//! *Storage with other links into it.* The invariant above is about the links stored in a carrier; reading them
+//! back through a link into its heap storage finds them too, because such a link is labelled `Owned` and every
+//! carrier of the function is asked then. That fails for heap storage that links outside the holders of the function
+//! may point into, and owning values bring such storage along: a value moved out of an exposed carrier, taken from a
+//! global, returned by a constructor that kept a link into it, or taken from what a parameter gives access to, where
+//! the links of the callers point into it. So a carrier has *marks* for the heap storage that arrived in its region
+//! ([`Tgt::is_mark`]): `Exposed` if code out of sight may have links into it, `TakenFrom(i)` or `TakenBehind(i)` if
+//! only links behind parameter `i` may (those of the callers, which are read as `Carried`). The marks move with the
+//! owning values ([`LinkFlow::marks_at`]). A link stored into heap storage of a carrier with one of the latter two
+//! is stored behind the parameter as well ([`LinkFlow::store_aliased`]), which is what the callers and the reads
+//! through `Carried(i)` see. For the callers a function says which marks the storage has that it leaves in its
+//! result and behind its parameters (the `arrivals` summary, [`LinkFlow::resolve_marks`]).
+//!
+//! *Storage without a mark is private*: only holders and carriers of this function link into it. That is a claim, and
+//! every place where owning values arrive in a carrier has to justify it; what is not known gets the mark `Exposed`.
+//!
+//! - A new object: nothing links to it yet.
+//! - A value moved out of a place of the function: it keeps the marks of the carriers it may lie in. If an owning value
+//!   has left the regions, a link into heap storage may lead anywhere (`Exposed`).
+//! - A value taken from what a parameter gives access to: links behind that parameter (`TakenFrom`, `TakenBehind`).
+//! - A value from a global, a raw pointer, a task, a function pointer, a lock value or an unknown type, and everything
+//!   a callee without a summary leaves: `Exposed`.
+//! - What a callee leaves in its result and behind its parameters: what its summary says, resolved in the state that
+//!   contains all effects of the call ([`LinkFlow::during_call`]). A callee that seals its parameter or returns a fresh
+//!   value was proven to leave no storage that anybody else links into (`regions::sealed`).
+//!
+//! Afterwards a link into private storage can get out of sight only by an escape, and every escape marks the carriers
+//! whose storage it reaches ([`LinkFlow::expose`]), or by a store behind a parameter, which is an escape too.
+//!
+//! *Order.* Inside a body the state follows the statements in the order they run. The effects of a callee, and those of
+//! the destructors of one destruction, have no known order: nothing may be resolved in a state that contains only some
+//! of them. A summary may start from "no mark", because the summaries of all functions grow together until none
+//! changes, and a finite execution contains only finitely many calls.
+//!
 //! *Escapes are transitive.* Whoever is given a link can read the links stored in its target, and so on
 //! ([`LinkFlow::reachable`]): an escape reports all of them, a callee may return any of them, and a callee that
 //! uses the metadata of what it is given may use the metadata of all the roots reached.
@@ -69,6 +103,7 @@ use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ops::Deref;
 
+use super::marks::Marks;
 use super::places::Pos;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
@@ -111,6 +146,11 @@ pub(crate) enum Tgt {
     /// into its region has escaped). It may contain any link that exists outside the tracked regions, whatever is
     /// assigned to it later
     Exposed,
+    /// not a target: marks a carrier in whose region heap storage arrived that was owned by what link parameter `i`
+    /// points to, or by the value parameter `i`: links of the callers may point into it
+    TakenFrom(u32),
+    /// not a target: like `TakenFrom`, for storage reached through the links found behind parameter `i`
+    TakenBehind(u32),
 }
 
 impl Tgt {
@@ -121,15 +161,22 @@ impl Tgt {
             Tgt::Local(x) | Tgt::Owned(x) => Tgt::Owned(x),
             Tgt::Param(i) | Tgt::ParamOwned(i) => Tgt::ParamOwned(i),
             Tgt::Carried(i) => Tgt::Carried(i),
-            Tgt::Other | Tgt::Exposed => Tgt::Other,
+            Tgt::Other | Tgt::Exposed | Tgt::TakenFrom(_) | Tgt::TakenBehind(_) => Tgt::Other,
         }
+    }
+
+    /// Whether it is no target but a mark on a carrier: who may have links into the heap storage in its region that
+    /// the function does not follow.
+    pub(crate) fn is_mark(self) -> bool {
+        matches!(self, Tgt::Exposed | Tgt::TakenFrom(_) | Tgt::TakenBehind(_))
     }
 
     /// The parameter the target names: an escape of the link is an escape of what that parameter gives access to.
     pub(crate) fn param(self) -> Option<u32> {
         match self {
             Tgt::Param(i) | Tgt::ParamOwned(i) | Tgt::Carried(i) => Some(i),
-            Tgt::Local(_) | Tgt::Owned(_) | Tgt::Other | Tgt::Exposed => None,
+            Tgt::Local(_) | Tgt::Owned(_) | Tgt::Other => None,
+            Tgt::Exposed | Tgt::TakenFrom(_) | Tgt::TakenBehind(_) => None,
         }
     }
 
@@ -138,7 +185,7 @@ impl Tgt {
         match self {
             Tgt::Local(x) | Tgt::Owned(x) => Some(Root::Local(x)),
             Tgt::Param(i) | Tgt::ParamOwned(i) => Some(Root::Param(i)),
-            Tgt::Carried(_) | Tgt::Other | Tgt::Exposed => None,
+            Tgt::Carried(_) | Tgt::Other | Tgt::Exposed | Tgt::TakenFrom(_) | Tgt::TakenBehind(_) => None,
         }
     }
 
@@ -368,13 +415,13 @@ pub(crate) enum Event {
         from: BTreeSet<Tgt>,
         into: BTreeSet<Tgt>,
     },
-    /// a value that owns heap storage leaves the regions of the function's locals (for the `departs` summary):
-    /// `into: None` into storage the callers do not know either; `Some(params)` only into storage these
-    /// parameters give access to (the `departs_into` summary), which the callers know. `found`: some of that
-    /// storage is reached through links the callers stored (`departs_found`), the rest is the storage link
-    /// parameters point into, or owned by it
+    /// a value that owns heap storage leaves the regions of the function's locals: for storage these parameters give
+    /// access to (`into`, the `departs_into` summary), which the callers know, or for storage they do not know either
+    /// (`elsewhere`, the `departs` summary). `found`: some of the storage behind parameters is reached through links
+    /// the callers stored (`departs_found`), the rest is the storage link parameters point into, or owned by it
     Departs {
-        into: Option<BTreeSet<u32>>,
+        into: BTreeSet<u32>,
+        elsewhere: bool,
         found: bool,
     },
     /// a holder receives a link into heap storage of these regions (or a callee given a link into them may create
@@ -450,6 +497,16 @@ pub(crate) enum Event {
     /// it there, a context. `labelled`: the regions that some holder or carrier of the function is labelled with
     /// at that point (region analysis: such a link may point into the storage that left, so the region opens)
     Leaves { from: BTreeSet<Root>, labelled: BTreeSet<Root> },
+    /// a value whose heap storage has these marks ([`Tgt::is_mark`]) arrives in storage that belongs to no local of
+    /// the function, which links with the targets `into` point into, or in the result (`None`): for the `arrivals`
+    /// summary
+    Arrives {
+        into: Option<BTreeSet<Tgt>>,
+        marks: Marks,
+    },
+    /// a link into heap storage of the function's own regions gets out of sight that may have left them already, for
+    /// its result or for the storage of a parameter (for the `arrivals` summary)
+    ExposesDeparted,
 }
 
 /// What a check that reads link counts of heap storage inspects, for the region analysis.
@@ -591,7 +648,8 @@ impl ChunkLinks {
     fn of(entries: &mut dyn Iterator<Item = (Local, &BTreeSet<Tgt>)>) -> ChunkLinks {
         let mut out = ChunkLinks::default();
         for (h, ts) in entries {
-            for t in ts {
+            // (under the return place only the lodged links count as held)
+            for t in ts.iter().filter(|t| h != RETURN_PLACE || matches!(t, Tgt::Owned(_))) {
                 match t {
                     Tgt::Owned(_) | Tgt::ParamOwned(_) => out.heap.extend(t.root().map(|r| (h, r))),
                     Tgt::Local(x) => out.frames.entry(*x).or_default().push(h),
@@ -839,17 +897,35 @@ impl<'r> LinkFlow<'r> {
         (p.global.is_none() && self.through_holder(p, p.projection.len())).then_some(p.local)
     }
 
+    /// Whether the operand reads a raw pointer.
+    pub(super) fn reads_raw(&self, o: &Operand) -> bool {
+        let ty = o.place().and_then(|p| self.rel.place_ty(&self.body.locals, p));
+        ty.is_some_and(|t| matches!(self.rel.kind(t), TyKind::Raw { .. }))
+    }
+
     /// The targets of the links in the value of `rv`.
     fn rvalue_targets(&self, s: &Pts, rv: &Rvalue) -> BTreeSet<Tgt> {
         let of = |o: &Operand| self.operand_targets(s, o).unwrap_or_default();
         match rv {
             _ if self.makes_address(rv) => BTreeSet::new(),
+            // the links in what a raw pointer owns are not known
+            Rvalue::Cast(o, to) if self.reads_raw(o) && self.rel.carries_links(*to) => [Tgt::Other].into(),
             Rvalue::Use(o) | Rvalue::Some(o) | Rvalue::Cast(o, _) | Rvalue::New(o) | Rvalue::Repeat(o, _) => of(o),
             // an error value leaves the function in its result like a returned value (D228)
             Rvalue::Failure(o, _) => of(o),
             Rvalue::Aggregate(_, ops) => ops.iter().flat_map(of).collect(),
             Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => self.link_root(s, place),
-            _ => BTreeSet::new(),
+            // a number, a new empty array, or a raw pointer (its target escapes where it is made)
+            Rvalue::RawAddr { .. }
+            | Rvalue::Unary(..)
+            | Rvalue::Binary(..)
+            | Rvalue::UncheckedBinary(..)
+            | Rvalue::Overflows(..)
+            | Rvalue::NewBuffer
+            | Rvalue::Len(_)
+            | Rvalue::IsSome(_)
+            | Rvalue::Discriminant(_)
+            | Rvalue::SizeOf(_) => BTreeSet::new(),
         }
     }
 
@@ -958,20 +1034,16 @@ impl<'r> LinkFlow<'r> {
             return;
         }
         let reached = self.reachable(s, targets);
-        if kind == Escape::IntoParam {
-            // lodged links stay in sight: whoever reads the storage behind a parameter finds them there, so the
-            // carriers they lead to are written only by code the analysis sees
-            let (lodged, rest): (BTreeSet<Tgt>, BTreeSet<Tgt>) = reached.iter().partition(|t| self.lodges(**t));
-            for x in self.writable(s, &rest) {
-                s.entry_or_default(x).insert(Tgt::Exposed);
-            }
-            if !lodged.is_empty() {
-                s.entry_or_default(RETURN_PLACE).extend(lodged);
-            }
-        } else if kind != Escape::Returned {
-            for x in self.writable(s, &reached) {
-                s.entry_or_default(x).insert(Tgt::Exposed);
-            }
+        // lodged links stay in sight: whoever reads the storage behind a parameter, or the result, finds them there,
+        // so the carriers they lead to are written only by code the analysis sees
+        let stays = |t: &Tgt| matches!(kind, Escape::IntoParam | Escape::Returned) && self.lodges(*t);
+        let (lodged, rest): (BTreeSet<Tgt>, BTreeSet<Tgt>) = reached.iter().partition(|t| stays(t));
+        self.expose(s, &rest);
+        if self.exposes_departed(s, &rest) || kind == Escape::Returned && self.own_heap(&rest) {
+            ev(Event::ExposesDeparted);
+        }
+        if kind == Escape::IntoParam && !lodged.is_empty() {
+            s.entry_or_default(RETURN_PLACE).extend(lodged);
         }
         if kind == (Escape::Context { quiet: true }) {
             let beyond: BTreeSet<Tgt> = reached.difference(targets).copied().collect();
@@ -981,6 +1053,24 @@ impl<'r> LinkFlow<'r> {
             }
         } else {
             ev(Event::Escape(reached, kind));
+        }
+    }
+
+    /// Whether one of the `targets` is heap storage of the function's own regions that may contain links.
+    fn own_heap(&self, targets: &BTreeSet<Tgt>) -> bool {
+        targets.iter().any(|t| matches!(t, Tgt::Owned(_)) && self.may_store_links(*t))
+    }
+
+    /// Whether links with the targets `reached` may lead into storage of the function that has left its regions.
+    fn exposes_departed(&self, s: &Pts, reached: &BTreeSet<Tgt>) -> bool {
+        Self::departed(s) && self.own_heap(reached)
+    }
+
+    /// Code out of sight has links with the targets `reached` from now on: the holders and carriers it can store into
+    /// are marked.
+    fn expose(&self, s: &mut Pts, reached: &BTreeSet<Tgt>) {
+        for x in self.writable(s, reached) {
+            s.entry_or_default(x).insert(Tgt::Exposed);
         }
     }
 
@@ -1003,8 +1093,9 @@ impl<'r> LinkFlow<'r> {
         });
         // the context may write to what it reaches until it is joined
         let reached = self.reachable(s, targets);
-        for x in self.writable(s, &reached) {
-            s.entry_or_default(x).insert(Tgt::Exposed);
+        self.expose(s, &reached);
+        if self.exposes_departed(s, &reached) {
+            ev(Event::ExposesDeparted);
         }
         if !rest.is_empty() {
             ev(Event::Escape(rest, Escape::Context { quiet: how == Lending::Quiet }));
@@ -1073,12 +1164,8 @@ impl<'r> LinkFlow<'r> {
 
     /// Link values with the targets `tg` are stored into the storage at `pos`: the region of a local of the
     /// function, or storage a link points into. Storage that belongs to no local of the function makes them
-    /// escape (as `outside` says). `owning`: the links are part of a value that owns heap storage, which other code
-    /// may still reach if it reached the place the value comes from.
-    fn store(&self, s: &mut Pts, pos: Pos, mut tg: BTreeSet<Tgt>, into: &Stored, ev: &mut dyn FnMut(Event)) {
-        if !into.owning {
-            tg.remove(&Tgt::Exposed);
-        }
+    /// escape (as `outside` says).
+    fn store(&self, s: &mut Pts, pos: Pos, tg: BTreeSet<Tgt>, into: &Stored, ev: &mut dyn FnMut(Event)) {
         match pos {
             Pos::In { local, .. } if local == RETURN_PLACE => {
                 if !tg.is_empty() {
@@ -1092,54 +1179,115 @@ impl<'r> LinkFlow<'r> {
                 } else {
                     self.escape(s, &tg, Escape::Returned, ev);
                 }
+                Self::send(s, &tg);
                 // an owning value in the return place belongs to no carrier any more; for the callers it arrives
                 // in the call's destination, which their own analysis follows
                 if into.owning {
                     Self::mark_departed(s);
                 }
+                if !into.marks.is_private() {
+                    ev(Event::Arrives { into: None, marks: into.marks.clone() });
+                }
             }
-            Pos::In { local, .. } => {
+            Pos::In { local, heap } => {
                 if !tg.is_empty() {
                     ev(Event::StoredIn { carrier: local, via: BTreeSet::new(), links: tg.clone() });
                 }
-                self.store_in(s, local, tg, into.whole, ev)
+                if heap || into.anywhere {
+                    self.store_aliased(s, local, &tg, into, ev);
+                }
+                self.store_in(s, local, tg, into.whole, ev);
+                self.mark(s, local, &into.marks);
             }
             Pos::At(at) => {
-                // an object in heap storage lies in the region of some carrier, as long as no value that owns heap
-                // storage has left the regions; after that it may lie outside them, or still in one: a store into
-                // it goes to both (the carriers read it back through their own places, [`Self::held`])
-                let departed = Self::departed(s);
+                // a store into an object that may lie in a region or outside goes to both (the carriers read it back
+                // through their own places, [`Self::held`])
+                let outside = self.outside(s, &at);
                 let tracked = |t: &Tgt| matches!(t, Tgt::Local(x) if self.tracks(*x));
                 let heap = |t: &Tgt| matches!(t, Tgt::Owned(_));
-                let inside: BTreeSet<Tgt> = at.iter().copied().filter(|t| tracked(t) || heap(t)).collect();
-                let outside: BTreeSet<Tgt> = at.into_iter().filter(|t| !tracked(t) && (departed || !heap(t))).collect();
+                let inside: BTreeSet<Tgt> = at.into_iter().filter(|t| tracked(t) || heap(t)).collect();
                 if into.owning && !outside.is_empty() {
                     Self::depart_into(s, &outside, ev);
                 }
-                if tg.is_empty() {
+                if tg.is_empty() && into.marks.is_private() {
                     return;
                 }
+                let into_heap = into.anywhere || inside.iter().any(heap);
                 for x in self.writable(s, &inside) {
-                    ev(Event::StoredIn { carrier: x, via: inside.clone(), links: tg.clone() });
-                    self.store_in(s, x, tg.clone(), false, ev);
+                    if !tg.is_empty() {
+                        ev(Event::StoredIn { carrier: x, via: inside.clone(), links: tg.clone() });
+                        self.store_in(s, x, tg.clone(), false, ev);
+                    }
+                    if into_heap {
+                        self.store_aliased(s, x, &tg, into, ev);
+                    }
+                    self.mark(s, x, &into.marks);
                 }
                 if !outside.is_empty() {
-                    ev(Event::StoredBehind { into: outside.clone(), links: tg.clone() });
-                    // links derived from the parameters stored behind parameters are the `mixes` summary, and
-                    // lodged links the `lodges` summary: they tell the callers exactly what is stored where;
-                    // anything else is a link they cannot follow
-                    let behind_params = outside.iter().all(|t| t.param().is_some());
-                    if !behind_params || tg.iter().any(|t| t.param().is_none() && !self.lodges(*t)) {
-                        ev(Event::StoresInto(outside.clone()));
-                    }
-                    if behind_params {
-                        ev(Event::Mixes { from: tg.clone(), into: outside });
-                        self.escape(s, &tg, Escape::IntoParam, ev);
-                    } else {
-                        self.escape(s, &tg, into.outside.clone(), ev);
-                    }
+                    self.store_outside(s, outside, &tg, into, ev);
                 }
             }
+        }
+    }
+
+    /// Link values with the targets `tg` are stored into storage that belongs to no local of the function, which links
+    /// with the targets `outside` point into: they escape there.
+    fn store_outside(
+        &self,
+        s: &mut Pts,
+        outside: BTreeSet<Tgt>,
+        tg: &BTreeSet<Tgt>,
+        into: &Stored,
+        ev: &mut dyn FnMut(Event),
+    ) {
+        if !into.marks.is_private() {
+            ev(Event::Arrives { into: Some(outside.clone()), marks: into.marks.clone() });
+        }
+        if tg.is_empty() {
+            return;
+        }
+        ev(Event::StoredBehind { into: outside.clone(), links: tg.clone() });
+        // links derived from the parameters stored behind parameters are the `mixes` summary, and lodged links the
+        // `lodges` summary: they tell the callers exactly what is stored where; anything else is a link they cannot
+        // follow
+        let behind_params = outside.iter().all(|t| t.param().is_some());
+        if !behind_params || tg.iter().any(|t| t.param().is_none() && !self.lodges(*t)) {
+            ev(Event::StoresInto(outside.clone()));
+        }
+        if behind_params {
+            ev(Event::Mixes { from: tg.clone(), into: outside });
+            self.escape(s, tg, Escape::IntoParam, ev);
+            Self::send(s, tg);
+        } else {
+            self.escape(s, tg, into.outside.clone(), ev);
+        }
+    }
+
+    /// Link values with the targets `tg` are stored into heap storage in the region of the carrier `x`. If some of
+    /// that storage was taken from what a parameter gives access to, links behind that parameter may point into it:
+    /// what is stored there is stored behind the parameter, too.
+    fn store_aliased(&self, s: &mut Pts, x: Local, tg: &BTreeSet<Tgt>, into: &Stored, ev: &mut dyn FnMut(Event)) {
+        let aliases = Self::aliases(s, x);
+        if !aliases.is_empty() {
+            self.store_outside(s, aliases, tg, into, ev);
+        }
+    }
+
+    /// The targets of links of the callers that may point into heap storage in the region of the carrier `x`, by its
+    /// marks.
+    fn aliases(s: &Pts, x: Local) -> BTreeSet<Tgt> {
+        let behind = |t: &Tgt| match t {
+            Tgt::TakenFrom(i) => Some(Tgt::ParamOwned(*i)),
+            Tgt::TakenBehind(i) => Some(Tgt::Carried(*i)),
+            _ => None,
+        };
+        s.get(&x).into_iter().flatten().filter_map(behind).collect()
+    }
+
+    /// Heap storage with the `marks` arrives in the region of the local `x`.
+    fn mark(&self, s: &mut Pts, x: Local, marks: &Marks) {
+        if !marks.is_private() && self.heap_carrier(x) {
+            s.entry_or_default(x).extend(marks.iter());
         }
     }
 
@@ -1154,7 +1302,7 @@ impl<'r> LinkFlow<'r> {
     /// [`departed`](Self::departed); the mark is kept under the return place, which holds no links otherwise).
     fn depart(s: &mut Pts, ev: &mut dyn FnMut(Event)) {
         Self::mark_departed(s);
-        ev(Event::Departs { into: None, found: false });
+        ev(Event::Departs { into: BTreeSet::new(), elsewhere: true, found: false });
     }
 
     /// Records that a value that owns heap storage may have left the regions of the function's locals, without an
@@ -1166,16 +1314,56 @@ impl<'r> LinkFlow<'r> {
     /// Records that a value that owns heap storage leaves the regions of the function's locals for storage that
     /// links with the `targets` reach: for the callers, it stays in their storage if all of them name parameters.
     fn depart_into(s: &mut Pts, targets: &BTreeSet<Tgt>, ev: &mut dyn FnMut(Event)) {
-        let into: Option<BTreeSet<u32>> = targets.iter().map(|t| t.param()).collect();
         Self::mark_departed(s);
-        ev(Event::Departs { into, found: targets.iter().any(|t| matches!(t, Tgt::Carried(_))) });
+        ev(Event::Departs {
+            into: targets.iter().filter_map(|t| t.param()).collect(),
+            elsewhere: targets.iter().any(|t| t.param().is_none()),
+            found: targets.iter().any(|t| matches!(t, Tgt::Carried(_))),
+        });
     }
 
-    /// The value of `rv` is stored into `dest`.
-    fn assign(&self, s: &mut Pts, dest: &Place, tg: BTreeSet<Tgt>, ev: &mut dyn FnMut(Event)) {
+    /// Remembers that links with the targets `tg` were stored behind a parameter or in the result, under the return
+    /// place like the departure mark: an object that has left the regions may contain them ([`Self::held_in_heap`]).
+    /// (Only those the callers follow: a link that is not lodged has escaped, and is of unknown origin from then on.)
+    fn send(s: &mut Pts, tg: &BTreeSet<Tgt>) {
+        if tg.iter().any(|t| t.param().is_some()) {
+            s.entry_or_default(RETURN_PLACE).extend(tg.iter().filter(|t| t.param().is_some()));
+        }
+    }
+
+    /// The targets of the links stored behind parameters or in the result so far, as far as they are followed: the
+    /// lodged ones ([`Self::lodged`]) and those that name parameters ([`Self::send`]).
+    pub(super) fn sent(s: &Pts) -> impl Iterator<Item = Tgt> + '_ {
+        s.get(&RETURN_PLACE).into_iter().flatten().copied().filter(|t| !t.is_mark())
+    }
+
+    /// The `targets` that may lie in storage that belongs to no local of the function. An object in heap storage lies in
+    /// the region of some carrier as long as no value that owns heap storage has left the regions; after that it may
+    /// lie outside them, or still in one.
+    fn outside(&self, s: &Pts, targets: &BTreeSet<Tgt>) -> BTreeSet<Tgt> {
+        let departed = Self::departed(s);
+        let inside = |t: &Tgt| match t {
+            Tgt::Local(x) => self.tracks(*x),
+            Tgt::Owned(_) => !departed,
+            _ => false,
+        };
+        targets.iter().copied().filter(|t| !inside(t)).collect()
+    }
+
+    /// A value whose links have the targets `tg` and whose heap storage has the `marks` is stored into `dest`.
+    fn assign(
+        &self,
+        s: &mut Pts,
+        dest: &Place,
+        tg: BTreeSet<Tgt>,
+        marks: Marks,
+        ev: &mut dyn FnMut(Event),
+    ) {
         let into = Stored {
             whole: dest.whole_local().is_some(),
             owning: self.owns(dest),
+            marks,
+            anywhere: false,
             outside: Escape::Stored(Sink::Place(dest.clone())),
         };
         self.store(s, self.locate(s, dest), tg, &into, ev);
@@ -1202,6 +1390,9 @@ impl<'r> LinkFlow<'r> {
         let (arg, sums) = (&given[i], self.summaries);
         let t = &arg.targets;
         if t.is_empty() {
+            if !arg.aliased.is_empty() && f.and_then(|f| sums.stores_into(f, i)) != Some(false) {
+                self.foreign_stores(s, &arg.aliased, ev);
+            }
             return;
         }
         if f.and_then(|f| sums.uses_metadata(f, i)) != Some(false) {
@@ -1212,7 +1403,7 @@ impl<'r> LinkFlow<'r> {
             return;
         }
         if f.and_then(|f| sums.stores_into(f, i)) != Some(false) {
-            self.foreign_stores(s, t, ev);
+            self.foreign_stores(s, &arg.storage(), ev);
         }
         let Some((f, kept)) = f.and_then(|f| Some((f, sums.keeps(f, i)?))) else {
             return self.escape(s, t, Escape::Callee(None), ev);
@@ -1222,10 +1413,58 @@ impl<'r> LinkFlow<'r> {
         for mix in sums.mixes(f, i) {
             let Some(other) = given.get(mix.behind) else { continue };
             let stored = arg.mixed(&mix, || self.reachable(s, &found));
-            let into = Stored { whole: false, owning: false, outside: how.clone() };
-            self.store(s, Pos::At(self.behind(s, other, mix.reached)), stored, &into, ev);
+            self.store(s, Pos::At(self.behind(s, other, mix.reached)), stored, &Stored::by_callee(how.clone()), ev);
         }
         self.escape(s, &arg.kept(kept, found), how, ev);
+    }
+
+    /// Heap storage that the callee `f` leaves behind its arguments (`Summaries::arrivals`) arrives there with its
+    /// marks: in the carriers of this function that the arguments reach, or in storage that belongs to none of them.
+    fn arrives_behind_args(&self, s: &mut Pts, f: DefId, given: &[Arg], ev: &mut dyn FnMut(Event)) {
+        let unknown = BTreeSet::from([Tgt::Exposed]);
+        let arrivals = self.summaries.arrivals(f);
+        // (that a callee seals its parameter is a proof that no link from outside points into what it moves there)
+        for (i, arg) in given.iter().enumerate().filter(|(i, _)| !self.seals(f, *i)) {
+            let marks = arrivals.and_then(|a| a.behind.get(i)).unwrap_or(&unknown);
+            let marks = self.resolve_marks(s, marks, given);
+            if marks.is_private() {
+                continue;
+            }
+            let reached = self.reachable(s, &arg.storage());
+            for x in self.writable(s, &reached) {
+                self.mark(s, x, &marks);
+            }
+            let outside = self.outside(s, &reached);
+            if !outside.is_empty() {
+                ev(Event::Arrives { into: Some(outside), marks });
+            }
+        }
+    }
+
+    /// The marks of heap storage for which a callee given `given` reports the `marks` in its own terms: what it took
+    /// from an argument has the marks of the storage that argument gives access to.
+    fn resolve_marks(&self, s: &Pts, marks: &BTreeSet<Tgt>, given: &[Arg]) -> Marks {
+        let resolve = |mark: &Tgt| match mark {
+            Tgt::TakenFrom(i) => match given.get(*i as usize) {
+                // (a link without a known target)
+                Some(arg) if arg.link && arg.targets.is_empty() => Marks::unknown(),
+                Some(arg) if arg.link => self.marks_at(s, &Pos::At(arg.targets.clone())),
+                Some(arg) => arg.marks.clone(),
+                None => Marks::unknown(),
+            },
+            Tgt::TakenBehind(i) => match given.get(*i as usize) {
+                Some(arg) => self.marks_at(s, &Pos::At(self.reachable(s, &self.found_in(s, arg)))),
+                None => Marks::unknown(),
+            },
+            Tgt::Exposed
+            | Tgt::Local(_)
+            | Tgt::Owned(_)
+            | Tgt::Param(_)
+            | Tgt::ParamOwned(_)
+            | Tgt::Carried(_)
+            | Tgt::Other => Marks::unknown(),
+        };
+        marks.iter().map(resolve).collect()
     }
 
     /// Where a callee stores what its summary says it stores behind the argument `arg`: in what the argument
@@ -1233,7 +1472,7 @@ impl<'r> LinkFlow<'r> {
     /// those are the links it carries.
     pub(super) fn behind(&self, s: &Pts, arg: &Arg, reached: bool) -> BTreeSet<Tgt> {
         if !reached {
-            return arg.targets.clone();
+            return if arg.link { arg.targets.clone() } else { arg.aliased.clone() };
         }
         let mut dest = self.reachable(s, &self.found_in(s, arg));
         dest.retain(|t| self.may_store_links(*t));
@@ -1275,9 +1514,13 @@ impl<'r> LinkFlow<'r> {
                 Pos::At(targets) => labels.extend(targets.into_iter().map(Tgt::owned)),
             }
         }
+        if !self.summaries.settles(f) {
+            // (a destructor lodges links in its receiver whatever it does with the storage they point into)
+            labels.insert(Tgt::Other);
+        }
         let mut returned = BTreeSet::new();
         for lodge in lodges {
-            let into = Stored { whole: false, owning: false, outside: Escape::Callee(Some(f)) };
+            let into = Stored::by_callee(Escape::Callee(Some(f)));
             match lodge.at {
                 LodgeAt::Result => returned.extend(labels.iter().copied()),
                 LodgeAt::Behind(j) => {
@@ -1295,13 +1538,57 @@ impl<'r> LinkFlow<'r> {
     /// a value that carries those links.
     pub(super) fn arg(&self, s: &Pts, op: &Operand) -> Arg {
         if let Some(targets) = self.yielded(s, op) {
-            return Arg { targets, link: false };
+            // (who links into what the task leaves in its value is not known)
+            return Arg { targets, link: false, aliased: BTreeSet::new(), marks: Marks::unknown() };
         }
         let ty = op.place().and_then(|p| self.rel.place_ty(&self.body.locals, p));
-        Arg {
-            targets: self.operand_targets(s, op).unwrap_or_default(),
-            link: ty.is_some_and(|t| self.rel.is_linkish(t)),
+        let targets = self.operand_targets(s, op).unwrap_or_default();
+        if ty.is_some_and(|t| self.rel.is_linkish(t)) {
+            // (the marks of the storage it points into are looked up there, `resolve_marks`)
+            return Arg { targets, link: true, aliased: BTreeSet::new(), marks: Marks::unknown() };
         }
+        let marks = self.value_marks(s, op);
+        Arg { targets, link: false, aliased: self.aliased_storage(s, op, &marks), marks }
+    }
+
+    /// The storage of the value an operand reads in which the callee may store links that are read back through a link
+    /// other than those it derives from the value, as the targets of links into it. The heap storage of the value, if
+    /// it has `marks`, or if another holder or carrier links into heap storage of the function (whichever region that
+    /// lies in by now); only the value itself, if it links into heap storage; nothing otherwise.
+    fn aliased_storage(&self, s: &Pts, op: &Operand, marks: &Marks) -> BTreeSet<Tgt> {
+        let Some(p) = op.place().filter(|p| self.links_in_heap_of(p)) else { return BTreeSet::new() };
+        let own = p.global.is_none().then_some(p.local);
+        let holders = self.heap_holders(s);
+        let linking = |other: bool| {
+            let mut roots = holders.iter().filter(|(h, _)| (Some(*h) != own) == other).map(|(_, r)| r);
+            roots.any(|r| matches!(r, Root::Local(x) if self.heap_carrier(*x)))
+        };
+        match self.locate(s, p) {
+            Pos::In { local, .. } if marks.is_private() && !linking(true) => {
+                if linking(false) { [Tgt::Local(local)].into() } else { BTreeSet::new() }
+            }
+            Pos::In { local, .. } => [Tgt::Owned(local)].into(),
+            Pos::At(targets) => targets.into_iter().map(Tgt::owned).collect(),
+        }
+    }
+
+    /// The marks of the heap storage owned by the value an operand reads (none for a value that stores no links in
+    /// heap storage, where nothing depends on them).
+    fn value_marks(&self, s: &Pts, op: &Operand) -> Marks {
+        // (a constant owns nothing)
+        let Some(p) = op.place() else { return Marks::private() };
+        match self.rel.place_ty(&self.body.locals, p) {
+            Some(ty) if self.rel.links_in_heap(ty) => self.marks_at(s, &self.locate(s, p)),
+            // an owner made from a raw pointer may own anything
+            Some(ty) if matches!(self.rel.kind(ty), TyKind::Raw { .. }) => Marks::unknown(),
+            Some(_) => Marks::private(),
+            None => Marks::unknown(),
+        }
+    }
+
+    /// Whether the value at `p` may store links in heap storage it owns.
+    fn links_in_heap_of(&self, p: &Place) -> bool {
+        self.rel.place_ty(&self.body.locals, p).is_none_or(|t| self.rel.links_in_heap(t))
     }
 
     /// The targets of the links that joining the futures an operand reads may yield, if it reads a future holder: the
@@ -1317,10 +1604,13 @@ impl<'r> LinkFlow<'r> {
     fn foreign_stores(&self, s: &mut Pts, targets: &BTreeSet<Tgt>, ev: &mut dyn FnMut(Event)) {
         let mut reached = self.reachable(s, targets);
         reached.retain(|t| self.may_store_links(*t));
+        let mut outside = self.outside(s, &reached);
         for x in self.writable(s, &reached) {
             s.entry_or_default(x).insert(Tgt::Other);
+            // links of the callers may point into the storage the callee stores into
+            outside.extend(Self::aliases(s, x));
         }
-        ev(Event::StoresInto(reached));
+        ev(Event::StoresInto(outside));
     }
 
     /// Whether the function `f` seals its link parameter `i` (only known to the analysis of sealed regions).
@@ -1349,9 +1639,13 @@ impl<'r> LinkFlow<'r> {
     /// of the locals it reaches: anywhere, or into storage an argument gives access to (which may belong to no
     /// local of this function).
     fn called(&self, s: &mut Pts, f: Option<DefId>, args: &[Arg], ev: &mut dyn FnMut(Event)) {
-        let Some(f) = f.filter(|f| self.summaries.departs(*f) == Some(false)) else {
-            return Self::depart(s, ev);
-        };
+        let departs = f.and_then(|f| self.summaries.departs(f));
+        if departs != Some(false) {
+            Self::depart(s, ev);
+        }
+        // (an unknown callee may also leave it behind its arguments, but their links escape to it, which marks the
+        // storage they lead to)
+        let Some(f) = f.filter(|_| departs.is_some()) else { return };
         let mut into: BTreeSet<Tgt> = BTreeSet::new();
         for (_, a) in args.iter().enumerate().filter(|(i, _)| self.summaries.departs_into(f, *i)) {
             // storage in the regions of tracked locals stays in them; the callers' storage this function reaches
@@ -1372,9 +1666,8 @@ impl<'r> LinkFlow<'r> {
         for p in destroyed_values(st) {
             let Some(ty) = self.rel.place_ty(&self.body.locals, p) else {
                 self.called(s, None, &[], ev);
-                if let Some(targets) = self.operand_targets(s, &Operand::Copy(p.clone())) {
-                    self.callee_effects(s, None, 0, &[Arg { targets, link: false }], ev);
-                }
+                let given = [self.arg(s, &Operand::Copy(p.clone()))];
+                self.callee_effects(s, None, 0, &given, ev);
                 continue;
             };
             // The destructors run one after the other, each on what the ones before it left: a link one of them
@@ -1384,13 +1677,11 @@ impl<'r> LinkFlow<'r> {
             loop {
                 let before = s.clone();
                 for d in &destructors {
-                    let targets = self.operand_targets(s, &Operand::Copy(p.clone()));
-                    let carried = [Arg { targets: targets.clone().unwrap_or_default(), link: false }];
+                    let carried = [self.arg(s, &Operand::Copy(p.clone()))];
+                    self.arrives_behind_args(s, *d, &carried, ev);
                     self.lodged_by(s, *d, &carried, p, ev);
                     self.called(s, Some(*d), &carried, ev);
-                    if targets.is_some() {
-                        self.callee_effects(s, Some(*d), 0, &carried, ev);
-                    }
+                    self.callee_effects(s, Some(*d), 0, &carried, ev);
                 }
                 if *s == before {
                     break;
@@ -1409,6 +1700,10 @@ impl<'r> LinkFlow<'r> {
                 // a contained address gives no access to its target
                 let contained = dest.whole_local().is_some_and(|l| self.contained.contains(&l));
                 let tg = self.rvalue_targets(s, rv);
+                let marks = match self.links_in_heap_of(dest) {
+                    true => rv.operands().into_iter().map(|o| self.value_marks(s, o)).collect(),
+                    false => Marks::private(),
+                };
                 if !contained {
                     self.address_escapes(s, dest, rv, ev);
                 }
@@ -1420,7 +1715,7 @@ impl<'r> LinkFlow<'r> {
                     }
                 }
                 if !contained {
-                    self.assign(s, dest, tg, ev);
+                    self.assign(s, dest, tg, marks, ev);
                 }
             }
             StatementKind::DestroyGroup { places, partial, check } => {
@@ -1492,6 +1787,37 @@ impl<'r> LinkFlow<'r> {
         }
     }
 
+    /// Everything a call of `f` may do to the state, given the arguments that `resolve` reads from a state. Returns the
+    /// arguments, and the targets of the links into its own storage that the callee returns, in the state after it.
+    ///
+    /// A callee acts in an order its summaries do not tell: it may take storage out of an argument after it kept a link
+    /// into it, or put it behind one parameter on its way to another. So each effect is resolved in a state that
+    /// contains all of them, the least one with that property. By induction on the steps of the callee it covers the state at
+    /// every moment of the call, so whatever is read from it afterwards (the result, its marks) is covered as well.
+    fn during_call(
+        &self,
+        s: &mut Pts,
+        f: DefId,
+        resolve: &dyn Fn(&Pts) -> Vec<Arg>,
+        destination: &Place,
+        ev: &mut dyn FnMut(Event),
+    ) -> (Vec<Arg>, BTreeSet<Tgt>) {
+        loop {
+            let before = s.clone();
+            let given = resolve(s);
+            self.arrives_behind_args(s, f, &given, ev);
+            self.park(s, f, &given);
+            let lodged = self.lodged_by(s, f, &given, destination, ev);
+            self.called(s, Some(f), &given, ev);
+            for i in 0..given.len() {
+                self.callee_effects(s, Some(f), i, &given, ev);
+            }
+            if *s == before {
+                return (given, lodged);
+            }
+        }
+    }
+
     /// The locals moved as a whole into a call that are not exposed before it, while no argument gives the callee a
     /// link to their frame storage: what the callee does with the links in the moved value concerns the heap
     /// storage that leaves with the value, not the local, which may hold a new value later. (Only the analysis of
@@ -1536,47 +1862,66 @@ impl<'r> LinkFlow<'r> {
 
     /// The effects of an intrinsic on the links: `push`, `replace` and `swap` store the values they are given
     /// into the places their first arguments name; `pop` and `replace` return what was stored there. Returns the
-    /// targets of the links in the result.
-    fn intrinsic(&self, s: &mut Pts, kind: Intrinsic, args: &[Operand], ev: &mut dyn FnMut(Event)) -> BTreeSet<Tgt> {
+    /// targets of the links in the result, and the marks of its heap storage.
+    fn intrinsic(
+        &self,
+        s: &mut Pts,
+        kind: Intrinsic,
+        args: &[Operand],
+        ev: &mut dyn FnMut(Event),
+    ) -> (BTreeSet<Tgt>, Marks) {
+        let nothing = (BTreeSet::new(), Marks::private());
+        let unknown = ([Tgt::Other].into(), Marks::unknown());
         let place = |i: usize| args.get(i).and_then(Operand::place);
         let given = |s: &Pts, i: usize| args.get(i).and_then(|a| self.operand_targets(s, a)).unwrap_or_default();
         // the place a link argument points at
         let pointee = |i: usize| place(i).map(|p| p.project(Projection::Deref));
-        let into = |p: &Place, what: &'static str| Stored {
+        let into = |p: &Place, marks: Marks, what: &'static str| Stored {
             whole: false,
             owning: self.owns(p),
+            marks: if self.links_in_heap_of(p) { marks } else { Marks::private() },
+            anywhere: false,
             outside: Escape::Stored(Sink::IntrinsicArgument(what)),
         };
+        let marks_of = |s: &Pts, i: usize| args.get(i).map_or_else(Marks::unknown, |a| self.value_marks(s, a));
         match kind {
             Intrinsic::Push => {
                 if let Some(buffer) = place(0) {
                     let (elements, value) = (self.elements(s, buffer), given(s, 1));
                     let owning = place(1).is_some_and(|p| self.owns(p));
-                    self.store(s, elements, value, &Stored { owning, ..into(buffer, "push") }, ev);
+                    // (`push` is given a link to the array: its own type says nothing about the value)
+                    let into = Stored { owning, marks: marks_of(s, 1), ..into(buffer, Marks::unknown(), "push") };
+                    self.store(s, elements, value, &into, ev);
                 }
-                BTreeSet::new()
+                nothing
             }
             Intrinsic::Pop => match place(0) {
-                Some(buffer) => self.contents(s, &self.elements(s, buffer)),
-                None => [Tgt::Other].into(),
+                Some(buffer) => {
+                    let elements = self.elements(s, buffer);
+                    (self.contents(s, &elements), self.marks_at(s, &elements))
+                }
+                None => unknown,
             },
             Intrinsic::Replace => {
-                let Some(target) = pointee(0) else { return [Tgt::Other].into() };
+                let Some(target) = pointee(0) else { return unknown };
                 let pos = self.locate(s, &target);
-                let (old, new) = (self.contents(s, &pos), given(s, 1));
-                self.store(s, pos, new, &into(&target, "replace"), ev);
+                let old = (self.contents(s, &pos), self.marks_at(s, &pos));
+                let (new, marks) = (given(s, 1), marks_of(s, 1));
+                self.store(s, pos, new, &into(&target, marks, "replace"), ev);
                 old
             }
             Intrinsic::Swap => {
                 if let (Some(a), Some(b)) = (pointee(0), pointee(1)) {
                     let (at_a, at_b) = (self.locate(s, &a), self.locate(s, &b));
                     let (in_a, in_b) = (self.contents(s, &at_a), self.contents(s, &at_b));
-                    self.store(s, at_a, in_b, &into(&a, "swap"), ev);
-                    self.store(s, at_b, in_a, &into(&b, "swap"), ev);
+                    let (marks_a, marks_b) = (self.marks_at(s, &at_a), self.marks_at(s, &at_b));
+                    self.store(s, at_a, in_b, &into(&a, marks_b, "swap"), ev);
+                    self.store(s, at_b, in_a, &into(&b, marks_a, "swap"), ev);
                 }
-                BTreeSet::new()
+                nothing
             }
-            Intrinsic::Join | Intrinsic::Cancel => [Tgt::Other].into(),
+            // (the task may have kept links into the value it returned)
+            Intrinsic::Join | Intrinsic::Cancel => unknown,
             // memory predicates are lowered to tests, never called
             Intrinsic::Println
             | Intrinsic::Print
@@ -1590,7 +1935,7 @@ impl<'r> LinkFlow<'r> {
             // growing stores nothing and returns a `u1`
             | Intrinsic::Reserve
             // the `cix` intrinsics take and return numbers and raw pointers, never links or owners
-            | Intrinsic::Cix(_) => BTreeSet::new(),
+            | Intrinsic::Cix(_) => nothing,
         }
     }
 
@@ -1604,24 +1949,18 @@ impl<'r> LinkFlow<'r> {
             false => Vec::new(),
         };
         let joined = self.future_steps(s, self.futures.terminator(t), ev);
-        let mut given: Vec<Arg> = args.iter().map(|a| self.arg(s, a)).collect();
-        for (i, targets) in yielded {
-            given[i].targets = targets;
-        }
-        // first of all: what the callee finds, returns or keeps afterwards may be a link it lodged or parked
-        let lodged = match callee {
-            Callee::Fn(f) => {
-                self.park(s, *f, &given);
-                let lodged = self.lodged_by(s, *f, &given, destination, ev);
-                // (the callee may store on what it finds behind the links it lodged)
-                if !self.summaries.lodges(*f).is_empty() {
-                    self.park(s, *f, &given);
-                }
-                lodged
+        let resolve = |s: &Pts| -> Vec<Arg> {
+            let mut given: Vec<Arg> = args.iter().map(|a| self.arg(s, a)).collect();
+            for (i, targets) in &yielded {
+                given[*i].targets.clone_from(targets);
             }
-            _ => BTreeSet::new(),
+            given
         };
-        let unexposed = self.unexposed_moves(s, args, &given);
+        let unexposed = self.unexposed_moves(s, args, &resolve(s));
+        let (given, lodged) = match callee {
+            Callee::Fn(f) => self.during_call(s, *f, &resolve, destination, ev),
+            _ => (resolve(s), BTreeSet::new()),
+        };
         // a function may return a link it is given, one it reads from what it is given, or one into storage owned
         // by what it reaches; and, unless its summary says otherwise, any other link
         let derived_only = matches!(callee, Callee::Fn(f) if self.summaries.returns_foreign(*f) == Some(false));
@@ -1633,12 +1972,15 @@ impl<'r> LinkFlow<'r> {
             };
             result.extend(self.returned(s, a, how));
         }
+        // the marks of the heap storage in the result
+        let mut marks = Marks::unknown();
         match callee {
+            // (its effects are in the state already)
             Callee::Fn(f) => {
-                self.called(s, Some(*f), &given, ev);
-                for i in 0..given.len() {
-                    self.callee_effects(s, Some(*f), i, &given, ev);
-                }
+                marks = match self.summaries.arrivals(*f) {
+                    Some(arrivals) => self.resolve_marks(s, &arrivals.result, &given),
+                    None => Marks::unknown(),
+                };
             }
             Callee::Indirect(_) => {
                 self.called(s, None, &given, ev);
@@ -1648,6 +1990,7 @@ impl<'r> LinkFlow<'r> {
             }
             Callee::Spawn(sp) => {
                 self.called(s, Some(sp.func), &given, ev);
+                self.arrives_behind_args(s, sp.func, &given, ev);
                 let future = destination.whole_local().filter(|p| self.futures.holder(*p) && !self.pin_in_place);
                 for (i, a) in given.iter().enumerate().filter(|(_, a)| !a.targets.is_empty()) {
                     // views and isolation checks of the context, and the context itself, may read the headers of
@@ -1670,7 +2013,7 @@ impl<'r> LinkFlow<'r> {
                     }
                 }
             }
-            Callee::Intrinsic { kind, .. } => result = self.intrinsic(s, *kind, args, ev),
+            Callee::Intrinsic { kind, .. } => (result, marks) = self.intrinsic(s, *kind, args, ev),
         }
         result.extend(lodged);
         // the value of a joined context may contain links derived from those it was given
@@ -1701,6 +2044,7 @@ impl<'r> LinkFlow<'r> {
             && let Some(links) = self.returns_fresh(*f)
         {
             result = if links { [Tgt::Owned(d)].into() } else { BTreeSet::new() };
+            marks = Marks::private();
         }
         // a result that may link into an inline payload is a source of links of its own (pin mode)
         if let (Callee::Fn(f), Some(d)) = (callee, destination.whole_local())
@@ -1709,8 +2053,20 @@ impl<'r> LinkFlow<'r> {
             result.retain(|t| *t == Tgt::Other);
             result.insert(Tgt::Local(d));
         }
-        let carries = self.rel.place_ty(&self.body.locals, destination).is_some_and(|t| self.rel.carries_links(t));
-        self.assign(s, destination, if carries { result } else { BTreeSet::new() }, ev);
+        let carries = self.rel.place_ty(&self.body.locals, destination).is_none_or(|t| self.rel.carries_links(t));
+        if !carries {
+            result.clear();
+        }
+        if !self.links_in_heap_of(destination) {
+            marks = Marks::private();
+        }
+        if let Callee::Fn(f) = callee
+            && marks.is_exposed()
+        {
+            // the links the callee stored in heap storage of the result are read by whoever reaches that storage
+            self.escape(s, &result, Escape::Callee(Some(*f)), ev);
+        }
+        self.assign(s, destination, result, marks, ev);
     }
 
     /// The targets of a link that a callee derives from the argument `a` in the ways `how` and returns: the
@@ -1738,6 +2094,7 @@ impl<'r> LinkFlow<'r> {
             } else if self.carrier(p) || self.futures.holder(p) {
                 // (a future parameter holds what the callers lent to its context: joining it yields those links)
                 s.insert(p, [Tgt::Carried(i as u32)].into());
+                self.mark(&mut s, p, &Marks::of(Tgt::TakenFrom(i as u32)));
             }
         }
         s
@@ -1855,9 +2212,20 @@ pub(super) struct Arg {
     pub targets: BTreeSet<Tgt>,
     /// the argument is a link (or slice); otherwise a value that carries links
     pub link: bool,
+    /// for a value: the heap storage it owns, as the targets of links into it, if links that are not moved with the
+    /// value may point there ([`LinkFlow::aliased_storage`])
+    pub aliased: BTreeSet<Tgt>,
+    /// for a value: the marks of the heap storage it owns ([`LinkFlow::value_marks`])
+    marks: Marks,
 }
 
 impl Arg {
+    /// The targets of links into the storage the callee may store into so that the caller finds it there: what the
+    /// argument's links point into, and heap storage of a value that other links point into.
+    pub(super) fn storage(&self) -> BTreeSet<Tgt> {
+        self.targets.union(&self.aliased).copied().collect()
+    }
+
     /// The targets of the links a callee stores by `mix` out of what the argument gives it (`found`: what it reaches
     /// through the links it finds there): the argument's link or a link it finds there, or a link into what such a
     /// link's target owns.
@@ -1896,8 +2264,20 @@ struct Stored {
     whole: bool,
     /// as part of a value that owns heap storage
     owning: bool,
+    /// the marks of that heap storage ([`Tgt::is_mark`])
+    marks: Marks,
+    /// a callee stores them, and its summary does not tell where in the storage its argument gives access to: in the
+    /// frame storage the argument points into, or in heap storage that one owns
+    anywhere: bool,
     /// the escape to report if the storage belongs to no local of the function
     outside: Escape,
+}
+
+impl Stored {
+    /// Links that a callee stores, on their own, not as part of an owning value.
+    fn by_callee(outside: Escape) -> Stored {
+        Stored { whole: false, owning: false, marks: Marks::private(), anywhere: true, outside }
+    }
 }
 
 /// A point of a body for the region events, with its block.

@@ -148,6 +148,7 @@ mod explain;
 mod header_free;
 mod link_counts;
 mod link_flow;
+mod marks;
 mod linkable;
 mod lock_regions;
 mod parked;
@@ -167,6 +168,7 @@ pub(crate) use self::link_counts::{
 };
 pub(crate) use self::link_flow::{Escape, Event, LinkFlow, Location, PinnedResults, Point, Pts, Tgt, rt_places};
 pub(crate) use self::linkable::{LinkCreations, link_target, linkable_roots};
+pub(crate) use self::marks::Marks;
 pub(crate) use self::refutation::{BufferLinks, CallBufferLinks, MustLinks};
 pub(crate) use self::relocating::ArrayParams;
 pub(crate) use self::verdicts::{

@@ -1,0 +1,37 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `pass` keeps the link `l`, which points into the storage of `p`, and returns `p`: the
+// link reaches the storage of the result.
+use std.io
+
+struct Y(i64 v)
+impl Y { @implicit pub u0 drop(Self self) { io::println(f"~Y{self.v}") } }
+struct Node(?&Y next)
+struct X(*mut Node n)
+
+@tls mut ?&mut Node gx = none
+@tls mut ?&Y gy = none
+
+u0 copy() {
+    gy = gx?!.next
+    gx = none
+}
+
+X pass(X p, &mut Node l) {
+    gx = some(l)
+    p
+}
+
+u8 main() {
+    {
+        y := new Y(41)
+        {
+            x := X(new Node(none))
+            l := &mut *x.n
+            r := pass(x, l)
+            r.n.next = some(&*y)
+            copy()
+        }
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

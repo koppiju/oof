@@ -1,0 +1,31 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `make` pushes heap storage behind its parameter first and keeps a link into it afterwards. The link to `y` that
+// `main` stores there afterwards escapes, and the destruction of `y` keeps its check.
+use std.io
+struct Y(i64 v)
+struct Node(?&Y next)
+@tls mut ?&mut Node gx = none
+@tls mut ?&Y gy = none
+struct X(*mut Node n)
+u0 copy() {
+    gy = gx?!.next
+    gx = none
+}
+u0 make(&mut [X] o) {
+    x := X(new Node(none))
+    h := &mut *x.n
+    o.push(x)
+    gx = some(h)
+}
+u8 main() {
+    {
+        y := new Y(41)
+        mut x := new [X]
+        make(&mut x)
+        x[0].n.next = some(&*y)
+        copy()
+        discard x
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

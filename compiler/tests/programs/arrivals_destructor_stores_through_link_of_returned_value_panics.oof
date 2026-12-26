@@ -1,0 +1,48 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The destructor of `_f` runs after the result was formed: it finds the link to `b` in the returned node, and leaves an
+// object that `gn` links to behind it.
+use std.io
+
+struct Y(i64 v)
+struct N(?*mut N next, ?&mut N other, ?&Y y)
+
+@tls mut ?&mut N gn = none
+@tls mut ?&Y gy = none
+
+*mut N node() { new N(none, none, none) }
+
+u0 copy() {
+    gy = gn?!.y
+    gn = none
+}
+
+struct Fill(&mut N from)
+impl Fill {
+    @implicit pub u0 drop(Self self) {
+        k := node()
+        gn = some(&mut *k)
+        self.from.other?!.next = some(k)
+    }
+}
+
+*mut N linked(&mut N b) {
+    n := node()
+    n.other = some(b)
+    _f := Fill(&mut *n)
+    n
+}
+
+u8 main() {
+    {
+        y := new Y(41)
+        t := node()
+        b := node()
+        t.next = some(linked(&mut *b))
+        b.next?!.y = some(&*y)
+        copy()
+        discard t
+        discard b
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

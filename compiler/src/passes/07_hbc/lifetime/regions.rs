@@ -921,6 +921,8 @@ impl FnRegions {
             | Event::StoredIn { .. }
             | Event::StoredBehind { .. }
             | Event::OwnersOut(_)
+            | Event::Arrives { .. }
+            | Event::ExposesDeparted
             | Event::Result(_) => {}
         });
         let steps = Steps::new(steps);

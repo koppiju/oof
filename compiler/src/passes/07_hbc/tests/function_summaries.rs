@@ -179,3 +179,56 @@ fn summaries_lodge_links_to_objects_handed_to_the_callers() {
         assert!(lodges("shelve").is_empty());
     });
 }
+
+#[test]
+fn summaries_say_who_links_into_the_storage_that_arrives_with_the_callers() {
+    use crate::passes::hbc::lifetime::Tgt;
+    let src = "struct N(?&i64 v)\nstruct X(*mut N n)\n@tls\nmut ?&mut N G = none\n\
+               X fresh() { X(new N(none)) }\n\
+               X kept() { mut x := X(new N(none))\n G = some(&mut *x.n)\n x }\n\
+               X after() { kept()\n X(new N(none)) }\n\
+               X outer() { x := kept()\n x }\n\
+               u0 put(&mut [X] to) { to.push(kept()) }\n\
+               X last(&mut [X] of) { of.pop()?! }\nX same(X x) { x }\n\
+               i64 plain(i64 a) { G = none\n a }\nu8 main() { 0 }";
+    summaries_of(src, |s, def| {
+        let result = |f: &str| s.arrivals(def(f)).expect("summary").result.iter().copied().collect::<Vec<_>>();
+        assert!(result("fresh").is_empty(), "nothing else links into the object");
+        assert_eq!(result("kept"), [Tgt::Exposed], "a global links into the object");
+        assert!(result("after").is_empty(), "the link points into the object of the first call");
+        assert_eq!(result("outer"), [Tgt::Exposed], "effects of callees are included");
+        assert_eq!(s.arrivals(def("put")).expect("summary").behind, [[Tgt::Exposed].into()]);
+        assert_eq!(result("last"), [Tgt::TakenFrom(0)], "the links of the callers into the array");
+        assert_eq!(result("same"), [Tgt::TakenFrom(0)], "the links of the callers into the value");
+        assert!(result("plain").is_empty());
+    });
+}
+
+#[test]
+fn summaries_follow_storage_that_has_left_the_function() {
+    use crate::passes::hbc::lifetime::Tgt;
+    // `n` moves behind `t` first; then something arrives in it, or a link to it gets out of sight
+    let src = "struct N(?*mut N next, ?&mut N other)\n@tls\nmut ?&mut N G = none\n@tls\nmut ?*mut N S = none\n\
+               *mut N node() { new N(none, none) }\n\
+               u0 fill(&mut N l) { k := node()\n G = some(&mut *k)\n l.next = some(k) }\n\
+               u0 filled(&mut N t) { n := node()\n l := &mut *n\n t.next = some(n)\n fill(l) }\n\
+               u0 stored(&mut N t, *mut N p) { n := node()\n l := &mut *n\n t.next = some(n)\n l.next = some(p) }\n\
+               u0 leave(&mut N t, *mut N n, u1 out) { if out { S = some(n) } else { t.next = some(n) } }\n\
+               u0 left(&mut N t) { n := node()\n l := &mut *n\n leave(t, n, false)\n G = some(l) }\n\
+               u0 linked(&mut N t, &mut N b) { n := node()\n l := &mut *n\n t.next = some(n)\n l.other = some(b) }\n\
+               u0 read(&mut N t, &mut N b) { n := node()\n n.other = some(b)\n l := &mut *n\n t.next = some(n)\n\
+               G = l.other }\n\
+               u0 shift(&mut N t, &mut N b) { t.next = replace(&mut b.next, none) }\nu8 main() { 0 }";
+    summaries_of(src, |s, def| {
+        let behind = |f: &str| s.arrivals(def(f)).expect("summary").behind[0].iter().copied().collect::<Vec<_>>();
+        assert_eq!(behind("filled"), [Tgt::Exposed], "a global links into what a callee leaves in the node");
+        assert_eq!(behind("stored"), [Tgt::TakenFrom(1)], "the links of the callers into the value stored in the node");
+        assert_eq!(s.departs(def("leave")), Some(true));
+        assert!(s.departs_into(def("leave"), 0), "the node may still end behind the parameter");
+        assert_eq!(behind("left"), [Tgt::Exposed], "which is where the global then links to");
+        assert_eq!(s.stores_into(def("linked"), 0), Some(true), "the link in the node lies behind the parameter");
+        assert!(retains(s, def("read"), 1) == Some(true), "the link read from the node is the parameter");
+        let back = summaries::Mix { found: true, below: false, behind: 1, reached: false };
+        assert!(s.mixes(def("shift"), 0).contains(&back), "links behind the source lead to the node behind the other");
+    });
+}

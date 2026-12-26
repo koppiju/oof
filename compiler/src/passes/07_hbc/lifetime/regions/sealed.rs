@@ -334,8 +334,7 @@ fn requirements(flow: &LinkFlow, regions: &FnRegions, i: usize) -> Option<Vec<(D
                 Event::Escape(_, Escape::IntoParam | Escape::Returned) => true,
                 Event::Escape(targets, _) => !targets.iter().any(sensitive),
                 Event::StoredBehind { into, links } => !into.iter().any(sensitive) || links.iter().all(inside),
-                Event::Departs { into: None, .. } => false,
-                Event::Departs { into: Some(params), .. } => params.iter().all(|p| *p == param),
+                Event::Departs { into, elsewhere, .. } => !elsewhere && into.iter().all(|p| *p == param),
                 Event::Owners { into, from, .. } if into.contains(&Root::Param(param)) => {
                     passed_on || (!from.foreign && from_closed(step.at, &from.roots))
                 }

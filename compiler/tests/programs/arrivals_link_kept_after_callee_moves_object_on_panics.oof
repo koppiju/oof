@@ -1,0 +1,45 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `leave` moves the node behind `t` or into a global; `extend` keeps a link to it afterwards.
+use std.io
+
+struct Y(i64 v)
+struct N(?*mut N next, ?&mut N other, ?&Y y)
+
+@tls mut ?&mut N gn = none
+@tls mut ?&Y gy = none
+@tls mut ?*mut N store = none
+
+*mut N node() { new N(none, none, none) }
+
+u0 copy() {
+    gy = gn?!.y
+    gn = none
+}
+
+u0 leave(&mut N t, *mut N n, u1 out) {
+    if out {
+        store = some(n)
+    } else {
+        t.next = some(n)
+    }
+}
+
+u0 extend(&mut N t) {
+    n := node()
+    l := &mut *n
+    leave(t, n, false)
+    gn = some(l)
+}
+
+u8 main() {
+    {
+        y := new Y(41)
+        t := node()
+        extend(&mut *t)
+        t.next?!.y = some(&*y)
+        copy()
+        discard t
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

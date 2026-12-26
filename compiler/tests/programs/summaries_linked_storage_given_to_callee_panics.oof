@@ -1,0 +1,29 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `main` keeps a link into heap storage and gives the storage to `work`, which stores the link to `y` there: it may
+// be read outside, and the destruction of `y` keeps its check.
+use std.io
+struct Y(i64 v)
+struct Node(?&Y next)
+@tls mut ?&mut Node gx = none
+@tls mut ?&Y gy = none
+struct X(*mut Node n)
+u0 copy() {
+    gy = gx?!.next
+    gx = none
+}
+u0 work(X p, &Y y) {
+    x := p
+    x.n.next = some(y)
+    copy()
+    discard x
+}
+u8 main() {
+    {
+        y := new Y(41)
+        x := X(new Node(none))
+        gx = some(&mut *x.n)
+        work(x, &*y)
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

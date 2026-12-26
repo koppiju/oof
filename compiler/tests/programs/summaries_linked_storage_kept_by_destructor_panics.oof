@@ -1,0 +1,31 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The destructor of `_guard` keeps a link into the storage `make` returns when the result is already in place. The link
+// to `y` that `make` stored there is readable from then on, and the destruction of `y` keeps its check.
+use std.io
+struct Y(i64 v)
+struct Node(?&Y next)
+@tls mut ?&mut Node gx = none
+@tls mut ?&Y gy = none
+struct X(*mut Node n)
+u0 copy() {
+    gy = gx?!.next
+    gx = none
+}
+struct Guard(?&mut Node n)
+impl Guard { @implicit pub u0 drop(Self self) { gx = self.n } }
+X make(&Y y) {
+    x := X(new Node(none))
+    _guard := Guard(some(&mut *x.n))
+    x.n.next = some(y)
+    x
+}
+u8 main() {
+    {
+        y := new Y(41)
+        x := make(&*y)
+        copy()
+        discard x
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

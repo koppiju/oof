@@ -1,0 +1,38 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `refill` puts storage that `gx` links into behind `b` and moves it on behind `a`, the parameter after it.
+use std.io
+
+struct Y(i64 v)
+impl Y { @implicit pub u0 drop(Self self) { io::println(f"~Y{self.v}") } }
+struct Node(?&Y next)
+struct X(*mut Node n)
+
+@tls mut ?&mut Node gx = none
+@tls mut ?&Y gy = none
+
+u0 copy() {
+    gy = gx?!.next
+    gx = none
+}
+
+u0 refill(&mut [X] b, &mut [X] a) {
+    x := X(new Node(none))
+    gx = some(&mut *x.n)
+    b.push(x)
+    a.push(b.pop()?!)
+}
+
+u8 main() {
+    {
+        y := new Y(41)
+        {
+            mut a := new [X]
+            mut b := new [X]
+            refill(&mut b, &mut a)
+            a[0].n.next = some(&*y)
+            copy()
+        }
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

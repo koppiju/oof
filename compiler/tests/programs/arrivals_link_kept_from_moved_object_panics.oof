@@ -1,0 +1,39 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `share` stores the link `b` in a node, moves the node behind `t`, and keeps the link it reads from the node.
+use std.io
+
+struct Y(i64 v)
+struct N(?*mut N next, ?&mut N other, ?&Y y)
+
+@tls mut ?&mut N gn = none
+@tls mut ?&Y gy = none
+
+*mut N node() { new N(none, none, none) }
+
+u0 copy() {
+    gy = gn?!.y
+    gn = none
+}
+
+u0 share(&mut N t, &mut N b) {
+    n := node()
+    n.other = some(b)
+    l := &mut *n
+    t.next = some(n)
+    gn = l.other
+}
+
+u8 main() {
+    {
+        y := new Y(41)
+        t := node()
+        b := node()
+        share(&mut *t, &mut *b)
+        b.y = some(&*y)
+        copy()
+        discard t
+        discard b
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

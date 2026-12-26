@@ -133,11 +133,11 @@ fn carried_roots(rel: &TypeRel, ty: Option<TyId>, roots_of: &dyn Fn(TyId) -> TyS
     }
 }
 
-/// Possible root types of the link stored in a retained place.
+/// Possible root types of the link stored in a retained place. (A link without a known target may point anywhere.)
 pub(crate) fn retain_roots(rel: &TypeRel, body: &Body, link: &Place, targets: Option<&BTreeSet<Tgt>>) -> TySet {
     let any = || link_target_roots(rel, rel.place_ty(&body.locals, link));
     match targets {
-        Some(ts) => {
+        Some(ts) if !ts.is_empty() => {
             let mut out = TySet::default();
             for t in ts {
                 match t {
@@ -150,7 +150,7 @@ pub(crate) fn retain_roots(rel: &TypeRel, body: &Body, link: &Place, targets: Op
             }
             out
         }
-        None => any(),
+        _ => any(),
     }
 }
 
@@ -211,7 +211,7 @@ impl Retains {
 fn retain_heap_roots(rel: &TypeRel, body: &Body, link: &Place, targets: Option<&BTreeSet<Tgt>>) -> TySet {
     let any = || carried_roots(rel, rel.place_ty(&body.locals, link), &|u| rel.heap_containers(u));
     match targets {
-        Some(ts) if ts.iter().all(|t| matches!(t, Tgt::Local(_))) => TySet::default(),
+        Some(ts) if !ts.is_empty() && ts.iter().all(|t| matches!(t, Tgt::Local(_))) => TySet::default(),
         _ => any(),
     }
 }

@@ -12,6 +12,7 @@
 use std::collections::BTreeSet;
 
 use super::link_flow::{LinkFlow, Pts, Reach, Tgt};
+use super::marks::Marks;
 use crate::datastructures::ir::mir::{Local, Operand, Place, RETURN_PLACE};
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::types::Crossing;
@@ -41,10 +42,14 @@ impl LinkFlow<'_> {
     /// The targets of the links the holder or carrier `x` may contain. One that code outside of the analysis may
     /// write to may contain any link that exists outside the tracked regions.
     pub(super) fn held(&self, s: &Pts, x: Local) -> BTreeSet<Tgt> {
-        let unexposed = |t: &Tgt| if *t == Tgt::Exposed { Tgt::Other } else { *t };
+        let link = |t: &Tgt| match t {
+            Tgt::Exposed => Some(Tgt::Other),
+            t if t.is_mark() => None,
+            t => Some(*t),
+        };
         // what a lock value held when its block began is not known
         let unseen = self.lock_values.contains(&x).then_some(Tgt::Other);
-        s.get(&x).into_iter().flatten().map(unexposed).chain(unseen).collect()
+        s.get(&x).into_iter().flatten().filter_map(link).chain(unseen).collect()
     }
 
     /// Whether the local is a carrier that keeps links in heap storage it owns (not only in its frame storage).
@@ -62,7 +67,7 @@ impl LinkFlow<'_> {
             Tgt::Local(x) => self.tracks(x),
             Tgt::Owned(x) => self.rel.links_in_heap(self.body.local(x).ty),
             Tgt::Param(i) | Tgt::ParamOwned(i) | Tgt::Carried(i) => !self.typed_params || self.param_reaches_links(i),
-            Tgt::Other | Tgt::Exposed => true,
+            Tgt::Other | Tgt::Exposed | Tgt::TakenFrom(_) | Tgt::TakenBehind(_) => true,
         }
     }
 
@@ -82,12 +87,14 @@ impl LinkFlow<'_> {
 
     /// The targets of the links stored in heap storage of some region of this function, whichever it is. Heap
     /// storage that was owned by a local lies in the region of some carrier, until a value that owns heap storage
-    /// may have left the regions of the locals ([`LinkFlow::departed`]): then it may lie anywhere.
+    /// may have left the regions of the locals ([`LinkFlow::departed`]): then it may lie anywhere, and contain any link
+    /// that has escaped or was stored where the callers follow it ([`LinkFlow::sent`]).
     fn held_in_heap(&self, s: &Pts) -> BTreeSet<Tgt> {
         let carriers = s.keys().filter(|x| self.heap_carrier(*x));
         let mut out: BTreeSet<Tgt> = carriers.flat_map(|x| self.held(s, x)).collect();
         if Self::departed(s) {
             out.insert(Tgt::Other);
+            out.extend(Self::sent(s));
         }
         out
     }
@@ -105,7 +112,37 @@ impl LinkFlow<'_> {
             Tgt::Param(i) | Tgt::ParamOwned(i) | Tgt::Carried(i) => {
                 [Tgt::Carried(i)].into_iter().chain(Self::lodged(s)).collect()
             }
-            Tgt::Other | Tgt::Exposed => [Tgt::Other].into(),
+            Tgt::Other | Tgt::Exposed | Tgt::TakenFrom(_) | Tgt::TakenBehind(_) => [Tgt::Other].into(),
+        }
+    }
+
+    /// The marks of the heap storage owned by a value at `pos` ([`Tgt::is_mark`]): who may have links into it that the
+    /// function does not follow.
+    pub(super) fn marks_at(&self, s: &Pts, pos: &Pos) -> Marks {
+        // (where the storage of a lock value comes from is not known)
+        let of = |x: Local| -> Marks {
+            let unseen = self.lock_values.contains(&x).then(Marks::unknown);
+            let marks = s.get(&x).into_iter().flatten().filter(|t| t.is_mark());
+            marks.map(|t| Marks::of(*t)).chain(unseen).collect()
+        };
+        let at = |t: &Tgt| -> Marks {
+            match t {
+                // (a link to an in-place binding or to a call's result stands for storage that is not known)
+                Tgt::Local(x) if self.pin_in_place && self.holder(*x) => Marks::unknown(),
+                Tgt::Local(x) => of(*x),
+                // in the region of some carrier, or anywhere once an owning value has left the regions
+                Tgt::Owned(_) => {
+                    let departed = Self::departed(s).then(Marks::unknown);
+                    s.keys().filter(|x| self.heap_carrier(*x)).map(of).chain(departed).collect()
+                }
+                Tgt::Param(i) | Tgt::ParamOwned(i) => Marks::of(Tgt::TakenFrom(*i)),
+                Tgt::Carried(i) => Marks::of(Tgt::TakenBehind(*i)),
+                Tgt::Other | Tgt::Exposed | Tgt::TakenFrom(_) | Tgt::TakenBehind(_) => Marks::unknown(),
+            }
+        };
+        match pos {
+            Pos::In { local, .. } => of(*local),
+            Pos::At(targets) => targets.iter().map(at).collect(),
         }
     }
 
@@ -174,8 +211,8 @@ impl LinkFlow<'_> {
     /// owns (`None` if the value contains no link).
     pub fn operand_targets(&self, s: &Pts, op: &Operand) -> Option<BTreeSet<Tgt>> {
         let p = op.place()?;
-        let ty = self.rel.place_ty(&self.body.locals, p)?;
-        if !self.rel.carries_links(ty) {
+        // (a value of an unknown type may contain links)
+        if self.rel.place_ty(&self.body.locals, p).is_some_and(|ty| !self.rel.carries_links(ty)) {
             return None;
         }
         if self.pinned(p) || (self.pin_in_place && p.global.is_none() && self.body.in_place.contains(&p.local)) {

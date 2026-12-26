@@ -1,0 +1,41 @@
+//@ run
+//@ report: 1 check (1 arithmetic), 0 bookkeeping operations
+// Constructors and other callees that hand heap storage to `main` and keep no link into it: the links `main` stores
+// there afterwards stay in sight, and every destruction is proven.
+use std.io
+struct Y(i64 v)
+struct Node(?&Y next)
+struct X(*mut Node n)
+struct W(X x, i64 k)
+@tls mut i64 seen = 0
+
+u0 count(&mut Node n) { if some(y) = n.next { seen += y.v } }
+X make() { x := X(new Node(none)); count(&mut *x.n); x }
+W wrap() { W(make(), 3) }
+u0 fill(&mut [X] to) { to.push(make()) }
+X same(X x) { x }
+u8 main() {
+    {
+        y := new Y(20)
+        x := same(make())
+        x.n.next = some(&*y)
+        count(&mut *x.n)
+    }
+    {
+        y := new Y(1)
+        w := wrap()
+        w.x.n.next = some(&*y)
+        count(&mut *w.x.n)
+    }
+    {
+        y := new Y(21)
+        mut xs := new [X]
+        fill(&mut xs)
+        for x in &mut xs {
+            x.n.next = some(&*y)
+            count(&mut *x.n)
+        }
+    }
+    io::println(f"{seen}")
+    0
+}

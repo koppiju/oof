@@ -1,0 +1,26 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `work` stores its link `y` into the value it is given and reads it back through `q`, which links there: it keeps
+// `y`, and the destruction of the object keeps its check.
+use std.io
+struct Y(i64 v)
+struct Node(?&Y next)
+@tls mut ?&Y gy = none
+struct X(*mut Node n)
+struct Q(?&mut Node l)
+u0 work(X p, &mut Q q, &Y y) {
+    x := p
+    x.n.next = some(y)
+    gy = q.l?!.next
+    q.l = none
+    discard x
+}
+u8 main() {
+    {
+        y := new Y(41)
+        s := X(new Node(none))
+        mut q := Q(some(&mut *s.n))
+        work(s, &mut q, &*y)
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

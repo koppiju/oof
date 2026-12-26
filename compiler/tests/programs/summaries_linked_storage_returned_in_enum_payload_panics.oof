@@ -1,0 +1,30 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `make` keeps a link into heap storage in a global and returns the storage in an enum payload. The link to `y` that
+// `main` stores there afterwards escapes, and the destruction of `y` keeps its check.
+use std.io
+struct Y(i64 v)
+struct Node(?&Y next)
+@tls mut ?&mut Node gx = none
+@tls mut ?&Y gy = none
+struct X(*mut Node n)
+u0 copy() {
+    gy = gx?!.next
+    gx = none
+}
+enum E(A(X x), B)
+E make() {
+    x := X(new Node(none))
+    gx = some(&mut *x.n)
+    E::A(x)
+}
+u8 main() {
+    {
+        y := new Y(41)
+        mut x := make()
+        if E::A(a) = &mut x { a.n.next = some(&*y) }
+        copy()
+        discard x
+    }
+    io::println(f"{gy?!.v}")
+    0
+}

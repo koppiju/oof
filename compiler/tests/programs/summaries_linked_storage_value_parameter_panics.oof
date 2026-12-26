@@ -1,0 +1,26 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `work` is given heap storage by value while `q` links into it: what it stores there is found behind `q`, and the
+// destruction of `y` keeps its check.
+use std.io
+struct Y(i64 v)
+struct Node(?&Y next)
+struct X(*mut Node n)
+struct Q(?&mut Node l)
+i64 work(X p, &mut Q q) {
+    mut ?&Y z = none
+    {
+        y := new Y(41)
+        x := p
+        x.n.next = some(&*y)
+        z = q.l?!.next
+        q.l = none
+        discard x
+    }
+    z?!.v
+}
+u8 main() {
+    s := X(new Node(none))
+    mut q := Q(some(&mut *s.n))
+    io::println(f"{work(s, &mut q)}")
+    0
+}
