@@ -283,6 +283,38 @@ true
    ([Generic impls](../types/generics.md#generic-impls)). Two impls that could both apply to the same type are an error,
    such as one for `Box[T]` and one for `Box[i32]`.
 
+### Default values
+
+The [default value](functions.md#default-values) of a parameter is written in the trait and holds for every type that
+implements it. An implementation declares the parameter without it:
+
+```oof
+use std.io
+
+trait Greeter {
+    u0 .greet([]char name = "world")
+}
+
+struct Polite()
+
+impl Greeter for Polite {
+    u0 .greet([]char name) { io::println(f"Good day, {name}") }
+}
+
+u8 main() {
+    Polite().greet()
+    Polite().greet("Ada")
+    0
+}
+```
+
+```text
+Good day, world
+Good day, Ada
+```
+
+A default value in the implementation is an error.
+
 ### `override`
 
 Replacing a provided function must be said explicitly, so that it does not happen by accident:

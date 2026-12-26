@@ -144,7 +144,8 @@ Just(value: 5) Maybe::Just(value: 5) true
 
 ### Construction
 
-A variant with a payload is constructed like a struct, with the values in order or by name:
+A variant with a payload is constructed like a struct, with the values in order or by name. The named fields of a payload
+can have [default values](structs.md#default-values), as in `Rect(f64 w = 1.0, f64 h = 1.0)`:
 
 ```oof
 # use std.io

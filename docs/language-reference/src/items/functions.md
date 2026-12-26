@@ -26,7 +26,7 @@ function_decl = [ "unsafe" ] type identifier [ generic_params ]
                 "(" [ params ] ")" [ error_clause ] body ;
 body          = block | "=>" expression ;
 params        = param { "," param } [ "," ] ;
-param         = [ "mut" ] type identifier [ ":" condition ] ;
+param         = [ "mut" ] type identifier [ ":" condition ] [ "=" expression ] ;
 error_clause  = "!" type ;
 ```
 
@@ -89,8 +89,64 @@ u8 main() {
   its callers.
 - The function destroys the values that were moved into it, unless it moves them on.
 - The names of the parameters are different, and no parameter has the type `u0`.
-- A call may name its arguments, as in `fill(data: &mut buffer, value: 7)`. There are no default values. See
+- A call may name its arguments, as in `fill(data: &mut buffer, value: 7)`. See
   [Calls](../expr/calls.md#arguments).
+
+## Default values
+
+A parameter can have a default value, written after `=`. A call may then leave the argument out:
+
+```oof
+use std.io
+
+u0 rule(u32 width = 20, char c = '-') {
+    for _ in 0..width { io::print(c) }
+    io::println("")
+}
+
+u8 main() {
+    rule()
+    rule(5)
+    rule(c: '=')             // leaves out `width`
+    0
+}
+```
+
+```text
+--------------------
+-----
+====================
+```
+
+1. A call that leaves an argument out computes the default value at that moment, as if the expression stood in the
+   call. Two calls get two values, so a default value like `new [1, 2]` is never shared between calls.
+2. The names in a default value are those that are visible where the function is declared. They may be private to its
+   module, even if the call is in another module.
+3. A default value cannot use `this` or the other parameters. If it depends on them, make the parameter optional and choose
+   the value in the body:
+
+   ```oof,error
+   u32 area(u32 width, u32 height = width) { width * height }       // error: uses `width`
+
+   u32 area_of(u32 width, ?u32 height = none) {                     // fine
+       h := height else width
+       width * h
+   }
+   ```
+
+4. The default value converts to the type of the parameter like an argument: `?u32 height = 5` is fine.
+5. Parameters with and without default values may be mixed. An argument that follows one that is left out is given by
+   name.
+6. If the parameter has a [precondition](#preconditions), the default value comes after it: `u32 n: n > 0 = 1`. It is
+   checked at the call like a written argument. A constant that does not satisfy the condition is an error at the
+   declaration.
+7. A default value cannot leave the function that calls: `return` and the error operator `!` are errors in it.
+8. A default value cannot call its own function in a way that leaves the same argument out, since it would never end.
+9. Default values belong to the function, not to its type. A call through a function pointer or a lambda gives all
+   arguments, and so does a call in a [condition](../conditions.md).
+
+The fields of [structs](structs.md#default-values) and [enum variants](enums.md#construction) can have default values,
+too. The default values of a trait function are [declared in the trait](traits.md#default-values).
 
 ## Preconditions
 

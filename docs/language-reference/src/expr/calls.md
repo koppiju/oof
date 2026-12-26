@@ -66,8 +66,35 @@ draw(width: 3, 1, 2)                 // error: arguments without a name come fir
 # }
 ```
 
-Every parameter gets exactly one argument; there are no default values. A call through a function pointer cannot use
-names. The arguments are evaluated in the order in which they are written.
+No parameter gets more than one argument, and only a parameter with a [default value](#default-values) may get none. A
+call through a function pointer cannot use names. The arguments are evaluated in the order in which they are written.
+
+### Default values
+
+An argument can be left out if its parameter has a [default value](../items/functions.md#default-values). The arguments
+without a name are for the parameters from the left on, so the arguments after one that is left out need a name:
+
+```oof
+# use std.io
+u0 draw(u32 x, u32 color = 7, u32 width = 1) { io::println(f"{x} {color} {width}") }
+
+# u8 main() {
+draw(4)
+draw(4, 5)
+draw(4, width: 3)
+#     0
+# }
+```
+
+```text
+4 7 1
+4 5 1
+4 7 3
+```
+
+The default values are evaluated after the written arguments, in the order of the parameters, and at every call anew. All
+that holds for a written argument holds for them, too: the value moves into the function, and the checks that it needs
+belong to the call.
 
 ### Argument transfer
 
@@ -215,8 +242,9 @@ text
 u8
 ```
 
-1. Functions with other names or another number of parameters, and functions whose parameters do not accept the
-   arguments, are left out. A lambda is only accepted by a function type with as many parameters; a link such as `&x`
+1. Functions with other names, functions with too few parameters or with parameters that get no value, and functions
+   whose parameters do not accept the arguments, are left out. If a function fits without its default values, those
+   that need theirs are left out, too. A lambda is only accepted by a function type with as many parameters; a link such as `&x`
    or a literal never is. So `xs.count(&x)` and `xs.count(x => *x > 3)` call different functions.
 2. For each argument, the necessary conversion is compared. From best to worst:
    1. no conversion; also a literal that takes its default type (`7` as `i32`),

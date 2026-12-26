@@ -136,6 +136,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   The same happened to a midpoint `lo + (hi - lo) / 2` computed in several statements if one of its parts was changed
   through a link in between, if the first statement overwrote one of its ends (`hi -= lo; mid := lo + hi / 2`), or if
   the last statement stood a second time where its operands were no parts of a midpoint any more.
+- Parameters and fields can have default values: `u0 rule(u32 width = 20, char c = '-')` is called as `rule()` or
+  `rule(c: '=')`, and `struct Point(u32 x = 0, u32 y = 0)` is constructed with `Point()`. The value is computed at every
+  call that leaves the argument out, with the names visible at the declaration. This works for functions, methods, trait
+  functions (declared in the trait), structs and the named fields of enum variants. Hover, completion and signature help
+  show the default values.
 - `new []` takes the element type that is expected, like `[]`: `[u32] a = new []`, `return new []` and an argument `new []`
   for a parameter `[u32]` were errors before, although the message suggested the first of them.
 - A name that is only used in an argument given out of order (`Pair(size: STEP, id: 1)`) is no longer reported as unused,

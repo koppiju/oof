@@ -95,12 +95,12 @@ named_type      = type "as" identifier [ generic_params ] ;
 
 // type declarations                                          (Structs, Enums)
 struct_decl     = "struct" identifier [ generic_params ] "(" [ field { "," field } [ "," ] ] ")" ;
-field           = { attribute } [ "pub" ] type identifier [ condition ] ;
+field           = { attribute } [ "pub" ] type identifier [ condition ] [ default_value ] ;
 enum_decl       = "enum" identifier [ generic_params ] "(" [ variant { "," variant } [ "," ] ] ")" ;
 variant         = { attribute } identifier [ "=" const_expr ]                    // without a payload
                 | { attribute } identifier "(" [ type { "," type } [ "," ] ] ")"
                 | { attribute } identifier "(" payload_field { "," payload_field } [ "," ] ")" ;
-payload_field   = type identifier ;
+payload_field   = type identifier [ default_value ] ;
 union_enum_decl = "enum" identifier "=" union_member { "|" union_member } terminator ;
 union_member    = path [ type_args ] ;
 
@@ -112,7 +112,8 @@ fn_name         = identifier                                   // function witho
                 | "mut" "." identifier ;                       // method that changes its receiver
 body            = block | "=>" expression ;                    // `=> e` is the block `{ e }`
 params          = param { "," param } [ "," ] ;
-param           = { attribute } [ "mut" ] type identifier [ condition ] ;
+param           = { attribute } [ "mut" ] type identifier [ condition ] [ default_value ] ;
+default_value   = "=" expression ;
 condition       = ":" range_expr ;
 error_clause    = "!" type ;
 ensure_clause   = ( "ensure" | "assume" ) expression ;         // postcondition, or invariant of a loop

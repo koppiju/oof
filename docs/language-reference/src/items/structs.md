@@ -33,7 +33,7 @@ Ada is at 2, 3
 ```ebnf
 struct_decl = { attribute } [ "pub" ] "struct" identifier [ generic_params ]
               "(" [ field { "," field } [ "," ] ] ")" ;
-field       = [ "pub" ] type identifier [ ":" condition ] ;
+field       = [ "pub" ] type identifier [ ":" condition ] [ "=" expression ] ;
 ```
 
 Functions of a struct, such as `move_by`, are written in an [`impl` block](traits.md). Structs with type parameters are
@@ -156,6 +156,36 @@ u8 main() {
 
 Other modules can use this constructor only if the struct and all its fields are public
 ([Construction](visibility.md#construction)).
+
+### Default values
+
+A field can have a default value, written after `=`. It is the value of the argument if a call of the field-wise
+constructor leaves it out:
+
+```oof
+use std.io
+
+@impl(Fmt)
+struct Window([]char title, u32 width = 800, u32 height = 600)
+
+u8 main() {
+    io::println(f"{Window("Editor")}")
+    io::println(f"{Window("Log", height: 200)}")
+    0
+}
+```
+
+```text
+Window(title: Editor, width: 800, height: 600)
+Window(title: Log, width: 800, height: 200)
+```
+
+If all fields have default values, `Point()` creates a value. The rules are those of the
+[default values of parameters](functions.md#default-values): the expression is computed for every new value, it cannot use the
+other fields, and a [condition](../conditions.md#conditions-on-struct-fields) of the field stands before it.
+
+The default values only serve this constructor. A user-defined constructor gives its own parameters default values, and
+patterns still name the fields as before.
 
 ### User-defined constructors
 
