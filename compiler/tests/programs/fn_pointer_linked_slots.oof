@@ -1,0 +1,55 @@
+//@ run
+// A function pointer in a place whose address is taken may be written through the link, so its targets are
+// those of every such place of its type. What is written into the place directly belongs to them too: the
+// argument bound to the parameter `f`, the fields of the `Route` built in `main` and the first value of the global
+// `hook`. Each call below reaches the function that was stored, although other functions of the type exist
+// (`double` reaches `g` through a link only).
+use std.io
+
+struct Hit(u32 count)
+
+struct Route(fn u0 (&mut Hit) before, ?fn u0 (&mut Hit) after)
+
+u0 bump(&mut Hit h) { h.count += 1 }
+
+u0 double(&mut Hit h) { h.count *= 2 }
+
+u0 add_ten(&mut Hit h) { h.count += 10 }
+
+@tls mut fn u0 (&mut Hit) hook = add_ten
+
+u0 peek(&fn u0 (&mut Hit) p) { }
+
+u0 set(&mut fn u0 (&mut Hit) p) { *p = double }
+
+u32 through_parameter(fn u0 (&mut Hit) f) {
+    mut hit := Hit(3)
+    peek(&f)
+    f(&mut hit)
+    hit.count
+}
+
+u32 through_fields(&Route r) {
+    mut hit := Hit(3)
+    peek(&r.before)
+    (r.before)(&mut hit)
+    if some(f) = &r.after { f(&mut hit) }
+    hit.count
+}
+
+u32 through_global() {
+    mut hit := Hit(3)
+    peek(&hook)
+    hook(&mut hit)
+    hit.count
+}
+
+u8 main() {
+    mut g := add_ten
+    set(&mut g)
+    mut hit := Hit(3)
+    g(&mut hit)
+    r := Route(bump, some(bump))
+    io::println(f"{hit.count} {through_parameter(bump)} {through_fields(&r)} {through_global()}")
+    0
+}

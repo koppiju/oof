@@ -82,3 +82,61 @@ fn full_instrumentation_keeps_calls_through_pointers() {
     );
     assert_eq!(calls(&o, "apply").1, 1);
 }
+
+/// A slot whose address is taken shares the slot of everything a link of its type may write, for the writes that
+/// name no place too: an argument bound to a parameter, a field of a struct value under construction and the
+/// first value of a global all reach the read of the slot.
+#[test]
+fn a_slot_whose_address_is_taken_keeps_what_is_written_into_it_directly() {
+    let peek = "u0 peek(&fn u0 (&mut Node) p) { }\n";
+    let parameter = run(&format!(
+        "{HOOKS}{peek}u0 apply(&mut Node n, fn u0 (&mut Node) f) {{ peek(&f)\n f(n) }}\n\
+         u8 main() {{ mut a := Node(1, none)\n apply(&mut a, bump)\n 0 }}"
+    ));
+    assert_eq!(calls(&parameter, "apply"), (vec!["bump".to_string(), "peek".to_string()], 0));
+    let field = run(&format!(
+        "{HOOKS}{peek}u0 walk(&mut Node n, &Hooks h) {{ peek(&h.safe)\n (h.safe)(n) }}\n\
+         u8 main() {{ mut a := Node(1, none)\n h := Hooks(bump, drop_next)\n walk(&mut a, &h)\n 0 }}"
+    ));
+    assert_eq!(calls(&field, "walk"), (vec!["bump".to_string(), "peek".to_string()], 0));
+    let optional = run(&format!(
+        "{HOOKS}struct Route(?fn u0 (&mut Node) after)\n\
+         u0 walk(&mut Node n, &Route r) {{ if some(f) = &r.after {{ f(n) }} }}\n\
+         u8 main() {{ mut a := Node(1, none)\n r := Route(some(twice))\n walk(&mut a, &r)\n 0 }}"
+    ));
+    assert_eq!(calls(&optional, "walk"), (vec!["twice".to_string()], 0));
+    let global = run(&format!(
+        "{HOOKS}{peek}@tls mut fn u0 (&mut Node) hook = bump\n\
+         u8 main() {{ mut a := Node(1, none)\n peek(&hook)\n hook(&mut a)\n 0 }}"
+    ));
+    assert_eq!(calls(&global, "main"), (vec!["bump".to_string(), "peek".to_string()], 0));
+}
+
+/// The result of a call and a write through a link meet in the same slot: the read sees both.
+#[test]
+fn a_linked_slot_joins_direct_writes_and_writes_through_links() {
+    let o = run(&format!(
+        "{HOOKS}u0 set(&mut fn u0 (&mut Node) slot) {{ *slot = twice }}\n\
+         u0 apply(&mut Node n, fn u0 (&mut Node) f) {{ mut g := f\n set(&mut g)\n g(n) }}\n\
+         u8 main() {{ mut a := Node(1, none)\n apply(&mut a, bump)\n 0 }}"
+    ));
+    assert_eq!(calls(&o, "apply"), (vec!["bump".to_string(), "set".to_string(), "twice".to_string()], 0));
+}
+
+/// A function type inside a generic struct is foreign with the struct: the field of the instance handed to foreign
+/// code keeps its call through the pointer.
+#[test]
+fn function_types_in_generic_structs_handed_to_foreign_code_stay_unknown() {
+    let program = |foreign: &str| {
+        format!(
+            "struct Slot[T](fn T (T) f)\nextern \"C\" {{ u0 fill({foreign} s) }}\n\
+             i32 same(i32 v) {{ v }}\n\
+             i32 call(&Slot[i32] s, i32 v) {{ (s.f)(v) }}\n\
+             u8 main() {{ s := Slot[i32](same)\n call(&s, 1) as u8 }}"
+        )
+    };
+    let handed_out = run(&program("#mut Slot[i32]"));
+    assert_eq!(calls(&handed_out, "call").1, 1);
+    let kept = run(&program("#mut i32"));
+    assert_eq!(calls(&kept, "call"), (vec!["same".to_string()], 0));
+}
