@@ -104,7 +104,7 @@ fn summaries_of(src: &str, check: impl FnOnce(&dyn Fn(&str) -> regions::RegionSu
     let mut s = summaries::compute(&rel, &mir.bodies);
     regions::analyze(&rel, &mir.bodies, &mut s);
     let def = |name: &str| program.defs.iter().find(|(_, d)| d.name == name && d.kind == DefKind::Fn).unwrap().0;
-    check(&|name| s.regions[&def(name)].clone());
+    check(&|name| s.region(def(name)).expect("summary").clone());
 }
 
 #[test]

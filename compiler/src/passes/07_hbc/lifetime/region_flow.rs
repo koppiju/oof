@@ -152,7 +152,7 @@ impl LinkFlow<'_> {
 
     /// Whether the function `f` may open the region of its parameter `i` (unknown functions do).
     fn opens_parameter(&self, f: DefId, i: usize) -> bool {
-        self.summaries.regions.get(&f).is_none_or(|r| r.open.get(i).copied().unwrap_or(true))
+        self.summaries.region(f).is_none_or(|r| r.open.get(i).copied().unwrap_or(true))
     }
 
     /// The region checks of the statement at `point`, in the state after it (the holders of a destruction group are
@@ -264,7 +264,7 @@ impl LinkFlow<'_> {
     /// callee may connect merge, and the ones it may open are opened.
     fn call_events(&self, s: &Pts, during: &Pts, point: &RegionPoint, f: DefId, dest: BTreeSet<Root>, ev: Sink) {
         let TerminatorKind::Call { args, .. } = &point.block.terminator.kind else { return };
-        let Some(summary) = self.summaries.regions.get(&f) else { return self.unknown_call(s, args, dest, ev) };
+        let Some(summary) = self.summaries.region(f) else { return self.unknown_call(s, args, dest, ev) };
         let mut reaches: Vec<ArgReach> = args.iter().map(|a| self.arg_reach(s, a)).collect();
         for (reach, arg) in reaches.iter_mut().zip(args).filter(|(r, _)| r.link) {
             reach.copied_from = self.copied_from(point.block, arg);
