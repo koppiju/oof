@@ -1,0 +1,23 @@
+//@ panic: runtime check L0001 in eat failed
+// A destructor takes a part out of its receiver and passes it on. The callee holds the part in a variable, but `v.b`,
+// above the destroyed `T`, still links to it.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct T(?*mut F c)
+impl T { @implicit pub u0 drop(Self self) { if some(x) = self.c { eat(x) }
+ io::println("T") } }
+u0 eat(*mut F f) { discard f }
+struct W(?&F b, *mut T c)
+struct P(?&W w)
+impl P { @implicit pub u0 drop(Self self) {
+ if some(w) = self.w { if some(x) = w.b { io::println(f"P sees {x.id}") } } } }
+u0 run() {
+ mut p := P(none)
+ mut v := W(none, new T(some(new F(1))))
+ if some(y) = &v.c.c { v.b = some(y) }
+ p.w = some(&v)
+ io::println("last")
+}
+u8 main() { run()
+ 0 }

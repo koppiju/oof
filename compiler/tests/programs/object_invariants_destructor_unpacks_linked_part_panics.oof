@@ -1,0 +1,22 @@
+//@ panic: runtime check L0001 in T::drop failed
+// The destructor of `T` destroys the `F` it takes out of its receiver, while the `T` still lies in `v` and `v.b` still
+// links to the `F`. The receiver is a copy: that a variable holds it does not mean that no object owns it.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct T(*mut F c)
+impl T { @implicit pub u0 drop(Self self) { _c, .. := self
+ io::println("T") } }
+struct W(?&F b, *mut T c)
+struct P(?&W w)
+impl P { @implicit pub u0 drop(Self self) {
+ if some(w) = self.w { if some(x) = w.b { io::println(f"P sees {x.id}") } } } }
+u0 run() {
+ mut p := P(none)
+ mut v := W(none, new T(new F(1)))
+ v.b = some(&*v.c.c)
+ p.w = some(&v)
+ io::println("last")
+}
+u8 main() { run()
+ 0 }

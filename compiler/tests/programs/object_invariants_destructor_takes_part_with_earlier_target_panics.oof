@@ -1,0 +1,24 @@
+//@ panic: runtime check L0001 in T::drop failed
+// `v.b` led to an object in a variable first, so all that is known of it is that its target is below the object or held
+// by nothing. The part that the destructor of `T` destroys is below `v`.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct T(?*mut F c)
+impl T { @implicit pub u0 drop(Self self) { if some(x) = self.c { discard x }
+ io::println("T") } }
+struct W(?&F b, *mut T c)
+struct P(?&W w)
+impl P { @implicit pub u0 drop(Self self) {
+ if some(w) = self.w { if some(x) = w.b { io::println(f"P sees {x.id}") } } } }
+u0 run() {
+ mut p := P(none)
+ spare := new F(9)
+ mut v := W(none, new T(some(new F(1))))
+ v.b = some(&*spare)
+ if some(y) = &v.c.c { v.b = some(y) }
+ p.w = some(&v)
+ io::println("last")
+}
+u8 main() { run()
+ 0 }

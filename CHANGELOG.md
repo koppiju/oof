@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A use after free in safe code is fixed, also in strict mode: a destructor that takes a part out of its value and destroys it,
+  itself or in a function it passes the part to, had no lifetime check there, although an object above the destroyed value
+  could still link to the part (`v.b = some(&*v.t.part)`, then `v` is destroyed). A destructor that ran later and followed the link
+  read freed memory. The check stays now (`--strict` rejects these programs).
 - A read outside of an array in safe code is fixed: the compiler believed that a field holds only the values that the
   program itself stores in it. The operations `add_overflow`, `sub_overflow` and `mul_overflow` of `cix.arith` (also as
   `x.overflowing_add(y)` and so on) and `compare_exchange` of `cix.atomic` return a struct that they fill themselves. If

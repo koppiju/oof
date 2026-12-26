@@ -1,0 +1,20 @@
+//@ panic: runtime check L0001 in F::drop failed
+// `F` is destroyed with `t.f` and destroys its sibling `t.g`, to which the `F` itself still links. That the receiver is in a
+// variable doesn't mean that no object held it.
+use std.io
+struct G(i64 id)
+impl G { @implicit pub u0 drop(Self self) { io::println(f"-g{self.id}") } }
+struct F(?&G g, ?&mut T t)
+impl F { @implicit pub u0 drop(Self self) { if some(t) = self.t { o := t.g
+  discard o }
+ if some(g) = self.g { io::println(f"f sees {g.id}") } } }
+struct T(?*mut F f, ?*mut G g)
+u8 main() {
+ t := new T(none, none)
+ t.g = some(new G(1))
+ t.f = some(new F(none, none))
+ if some(g) = &t.g { if some(f) = &mut t.f { f.g = some(g) } }
+ l := &mut *t
+ if some(f) = &mut t.f { f.t = some(l) }
+ t.f = none
+ 0 }

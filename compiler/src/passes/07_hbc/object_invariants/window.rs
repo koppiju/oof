@@ -41,6 +41,7 @@ mod ownership;
 mod places;
 mod seen;
 mod swap;
+mod unowned;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -386,6 +387,8 @@ struct Window<'r> {
     head_facts: BTreeMap<usize, std::rc::Rc<HeadFacts>>,
     /// what the links in the locals of the body were taken of, found when the first `swap` is met ([`swap`])
     links: std::cell::OnceCell<super::scan::Links>,
+    /// the variables that hold values of their own, found when first asked for ([`unowned`])
+    own_values: std::cell::OnceCell<BTreeSet<Local>>,
     /// the joins of a body that is executed in pieces ([`Through::joins`]), at which its windows end
     /// ([`Window::cut`]); empty for a body that is executed whole
     joins: Vec<bool>,
@@ -426,6 +429,7 @@ impl<'r> Window<'r> {
             viewed_candidates: BTreeMap::new(),
             head_facts: BTreeMap::new(),
             links: std::cell::OnceCell::new(),
+            own_values: std::cell::OnceCell::new(),
             joins: if through.in_pieces() { through.joins(rel) } else { Vec::new() },
             returned: 0,
         }

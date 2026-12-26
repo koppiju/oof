@@ -140,9 +140,9 @@ impl<'w, 'r> Exec<'w, 'r> {
     pub(super) fn split_pointer<T>(&self, slot: Slot, target: TyId, optional: bool) -> Res<T> {
         let (pre, inv) = (self.before(slot)?, self.w.inv);
         let from_start = pre.is_unwritten(slot);
-        // the target of an owner that a variable held at the start of the window was owned by no object (a cell may
-        // lie in an array or a payload in a field: it is no such variable)
-        let rooted = from_start && matches!(slot, Slot::Local(l) if self.is_owner(self.local_ty(l)) && !self.is_cell(l));
+        // the target of an owner that a variable held at the start of the window was owned by no object, if the variable
+        // holds a value of its own (a cell may lie in an array or a payload in a field: it is no variable)
+        let rooted = from_start && matches!(slot, Slot::Local(l) if self.is_owner(self.local_ty(l)) && self.w.holds_own_value(l));
         let mut states = Vec::new();
         // (an object that a variable held was held by no object: its `Detached` links are `none`, unless it was just
         // passed to the window)
@@ -284,7 +284,7 @@ impl<'w, 'r> Exec<'w, 'r> {
         s.obj_mut(n).name = self.slot_name(slot);
         // (`home` says that nothing owned the object at the start of the window: only a variable that held it then
         // gives it one, not one written in the window, whose value may have come from anywhere)
-        let home = home.filter(|_| from_start);
+        let home = home.filter(|l| from_start && self.w.holds_own_value(*l));
         for (mut s, e) in known.map(|e| (pre.clone(), e)).chain([(s, n)]) {
             let obj = s.obj_mut(e);
             obj.home = obj.home.or(home);

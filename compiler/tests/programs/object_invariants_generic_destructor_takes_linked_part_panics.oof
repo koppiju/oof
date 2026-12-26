@@ -1,0 +1,20 @@
+//@ panic: runtime check L0001 in T[F]::drop failed
+// The same for a generic type: the destructor of `T[X]` destroys the part it takes out of its receiver, while `v.b`
+// still links to it.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct T[X: Affine](?*mut X c)
+impl T[X: Affine] { @implicit pub u0 drop(Self self) { if some(x) = self.c { discard x } } }
+struct W(?&F b, *mut T[F] t)
+struct P(?&W w)
+impl P { @implicit pub u0 drop(Self self) {
+ if some(w) = self.w { if some(x) = w.b { io::println(f"P sees {x.id}") } } } }
+u0 run() {
+ mut p := P(none)
+ mut v := W(none, new T(some(new F(1))))
+ if some(y) = &v.t.c { v.b = some(y) }
+ p.w = some(&v)
+}
+u8 main() { run()
+ 0 }

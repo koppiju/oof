@@ -1,0 +1,22 @@
+//@ panic: runtime check L0001 in T::drop failed
+// The object that links to the part lies two owners above the destroyed `T`.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct T(?*mut F c)
+impl T { @implicit pub u0 drop(Self self) { if some(x) = self.c { discard x }
+ io::println("T") } }
+struct M(?*mut T t)
+struct W(?&F b, *mut M c)
+struct P(?&W w)
+impl P { @implicit pub u0 drop(Self self) {
+ if some(w) = self.w { if some(x) = w.b { io::println(f"P sees {x.id}") } } } }
+u0 run() {
+ mut p := P(none)
+ mut v := W(none, new M(some(new T(some(new F(1))))))
+ if some(t) = &v.c.t { if some(y) = &t.c { v.b = some(y) } }
+ p.w = some(&v)
+ io::println("last")
+}
+u8 main() { run()
+ 0 }

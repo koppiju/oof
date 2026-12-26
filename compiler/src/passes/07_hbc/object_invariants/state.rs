@@ -316,7 +316,7 @@ pub(super) struct Obj {
     pub vacant: bool,
     /// the local whose frame storage holds it, for objects first named as a local that held them at the start of
     /// the window, and for new objects stored in a local: either way nothing owned the object at the start (the
-    /// destruction proof relies on that for a root without a start parent)
+    /// destruction proof relies on that for a root without a start parent, see `window::unowned`)
     pub home: Option<Local>,
     /// how the source names it, if it does
     pub name: Option<String>,
