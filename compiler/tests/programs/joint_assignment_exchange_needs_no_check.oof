@@ -1,0 +1,31 @@
+//@ run
+//@ report: 0 checks
+// Storing elements changes no length: once the indexes are known to be in range, an exchange needs no check.
+use std.io
+
+@copy struct C(i64 a, i64 b)
+struct H([i64] xs, [C] cs)
+
+u0 numbers([]mut i64 a, usize i: i < a.len, usize j: j < a.len) { a[i], a[j] = a[j], a[i] }
+u0 fill([]mut i64 a, usize i: i < a.len, usize j: j < a.len) { a[i], a[j] = 7, 8 }
+u0 fields([]mut C a, usize i, usize j) { if i < a.len && j < a.len { a[i].a, a[j].b = a[j].b, a[i].a } }
+u0 behind_link(&mut H h, usize i, usize j) { if i < h.cs.len && j < h.cs.len { h.cs[i], h.cs[j] = h.cs[j], h.cs[i] } }
+
+u0 rotate(&mut H h, usize i, usize j, usize k) {
+    if i < h.xs.len && j < h.xs.len && k < h.xs.len { h.xs[i], h.xs[j], h.xs[k] = h.xs[j], h.xs[k], h.xs[i] }
+}
+
+u8 main() {
+    mut a := [1i64, 2, 3]
+    numbers(a[..], 0, 2)
+    mut cs := [C(5, 6), C(7, 8)]
+    fields(cs[..], 0, 1)
+    mut h := H(new [1i64, 2, 3], new [C(1, 2), C(3, 4)])
+    behind_link(&mut h, 0, 1)
+    rotate(&mut h, 0, 1, 2)
+    io::println(f"{a} {cs[0].a} {cs[1].b} {h.xs}")
+    for c in h.cs { io::println(f"{c.a}") }
+    fill(a[..], 0, 1)
+    io::println(f"{a}")
+    0
+}

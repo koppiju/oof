@@ -335,6 +335,8 @@ pub(crate) struct Facts<'r> {
     /// the conditions of the variables (D148) the body can see, each with the variable's place: they hold wherever
     /// the variable can be read, since every write establishes them
     pub axioms: Vec<(Place, CondExpr<Place>)>,
+    /// the places that the joint assignments of the body write, and the temporaries of these writes
+    pub joint_writes: Vec<Place>,
     /// the conditions of struct fields (D240), which hold for every value of their structs
     pub fields: FieldConds,
     /// the ranges of the values functions return, if the facts use them ([`Facts::with_result_ranges`])
@@ -356,6 +358,7 @@ impl<'r> Facts<'r> {
             lengths: Lengths::new(rel, body),
             midpoints: Midpoints::new(rel, body),
             axioms: axioms(rel, body),
+            joint_writes: joint_writes(body),
             fields: FieldConds::of(rel),
             results: None,
             elements: Elements::of(rel, body),
@@ -1060,7 +1063,7 @@ impl<'r> Facts<'r> {
         let constant = matches!(v, Val::Int(c) if fits((c, c)));
         // (contradictory facts, an unreachable point: no fact, which is always sound)
         let bounded = || {
-            let bounds = super::known(self, s, &[&v], &[]).bounds(&[&v])?;
+            let bounds = super::known(self, s, &[&v], super::Declared::All).bounds(&[&v])?;
             match bounds.first()? {
                 (Some(l), Some(h)) => Some(fits((*l, *h))),
                 _ => None,
@@ -1431,6 +1434,17 @@ pub(crate) fn translate(s: &State, map: &[(Place, Place)]) -> State {
         .filter(|f| matches!(f, Fact::Same(..) | Fact::Le { .. } | Fact::Ne(..)))
         .filter(|f| f.vals().all(|v| val(v).is_some()))
         .filter_map(|f| f.map_vals(&|v| val(v).expect("translatable")))
+        .collect()
+}
+
+/// The places written by the statements of the body that belong to joint assignments.
+fn joint_writes(body: &Body) -> Vec<Place> {
+    let statements = body.blocks.iter().flat_map(|bb| &bb.statements).filter(|st| st.origin.joint_assignment);
+    statements
+        .filter_map(|st| match &st.kind {
+            StatementKind::Assign(dest, _) => Some(dest.clone()),
+            _ => None,
+        })
         .collect()
 }
 

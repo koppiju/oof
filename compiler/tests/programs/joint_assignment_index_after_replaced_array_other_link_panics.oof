@@ -1,0 +1,11 @@
+//@ panic: index 1 out of range for length 0
+// The same with two links to one object: `q.a` is replaced under the name `p.a`.
+struct A([i64] a, i64 z)
+
+u0 write(&mut A p, &mut A q) { p.a, q.a[1] = new [i64], 7 }
+
+u8 main() {
+    s := new A(new [1i64, 2], 0)
+    write(&mut *s, &mut *s)
+    s.a.len as u8
+}

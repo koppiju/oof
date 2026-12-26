@@ -44,7 +44,7 @@ use super::computed::corner_hull;
 use super::entail::Truth;
 use super::facts::{self, Fact, Facts, State, Val};
 use super::solver::{self, CheckGoal};
-use super::{entry_of, fields, known, query_facts, solve, statement};
+use super::{Declared, entry_of, fields, known, query_facts, solve, statement};
 use crate::datastructures::instrumentation::{SolverProof, SolverProofKind, SolverSettings};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
@@ -63,8 +63,8 @@ enum Check<'b> {
     Division(ArithOp, &'b Operand, &'b Operand),
     /// `x op y` of integers (`+`, `-`, `*`, checked): the exact result fits the type
     Overflow(ArithOp, &'b Operand, &'b Operand),
-    /// the bounds check `index < len` with its id
-    Bounds(InstrId, &'b Operand, &'b Operand),
+    /// the bounds check `index < len` with its id, and whether it lies between the writes of a joint assignment
+    Bounds(InstrId, &'b Operand, &'b Operand, bool),
     /// the measure check `new < old` with its id
     Measure(InstrId, &'b Operand, &'b Operand),
 }
@@ -80,7 +80,7 @@ impl<'b> Check<'b> {
                 Some(Check::Overflow(ArithOp::of(*op)?, x, y))
             }
             StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckBounds { index, len }, test: None }) => {
-                Some(Check::Bounds(*id, index, len))
+                Some(Check::Bounds(*id, index, len, st.origin.joint_assignment))
             }
             StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckMeasure { new, old }, test: None }) => {
                 Some(Check::Measure(*id, new, old))
@@ -101,6 +101,15 @@ impl<'b> Check<'b> {
         }
     }
 
+    /// The declared conditions that are facts at the check: only bounds checks lie between the writes of a joint
+    /// assignment, whose values are computed before.
+    fn declared<'c>(self, cx: &'c Facts) -> Declared<'c> {
+        match self {
+            Check::Bounds(.., true) => Declared::BetweenWrites(&cx.joint_writes),
+            Check::Division(..) | Check::Overflow(..) | Check::Bounds(..) | Check::Measure(..) => Declared::All,
+        }
+    }
+
     /// Whether the check passes in the state `s`: `Some(None)` if the facts show it, `Some(Some(query))` if they
     /// leave it to the query to the solver (with `solver`), `None` if neither does.
     fn decide(self, cx: &Facts, s: &State, solver: bool) -> Option<Option<String>> {
@@ -115,11 +124,11 @@ impl<'b> Check<'b> {
     /// the checked operation), the index of a bounds check is below the length. Only checks whose operands some fact
     /// relates are sent ([`solver::check_query`]).
     fn solver_query(self, cx: &Facts, s: &State) -> Option<String> {
-        let (Check::Division(_, x, y) | Check::Overflow(_, x, y) | Check::Bounds(_, x, y) | Check::Measure(_, x, y)) =
-            self;
+        let (Check::Division(_, x, y) | Check::Overflow(_, x, y) | Check::Bounds(_, x, y, _) | Check::Measure(_, x, y))
+            = self;
         let (vx, vy) = (operand_val(cx, s, x)?, operand_val(cx, s, y)?);
         let (tx, ty) = (operand_term(cx, s, x)?, operand_term(cx, s, y)?);
-        let mut facts = query_facts(cx, s, &[&vx, &vy], &[]);
+        let mut facts = query_facts(cx, s, &[&vx, &vy], self.declared(cx));
         // (in order and once each: the query's text is the key of the solver's cache)
         facts.sort();
         facts.dedup();
@@ -151,7 +160,7 @@ impl<'b> Check<'b> {
         match self {
             Check::Division(_, x, y) => division_cannot_fail(cx, s, x, y),
             Check::Overflow(op, x, y) => cannot_overflow(cx, s, op, x, y),
-            Check::Bounds(_, a, b) => below(cx, s, a, b),
+            Check::Bounds(_, a, b, _) => below(cx, s, a, b, self.declared(cx)),
             Check::Measure(_, new, old) => measures::measure_below(cx, s, new, old),
         }
     }
@@ -417,7 +426,7 @@ fn same_indices(s: &State, p: &Place) -> Place {
 fn division_cannot_fail(cx: &Facts, s: &State, x: &Operand, y: &Operand) -> bool {
     let Some(it) = operation_int(cx, x, y) else { return false };
     let (Some(vx), Some(vy)) = (operand_val(cx, s, x), operand_val(cx, s, y)) else { return false };
-    let k = known(cx, s, &[&vx, &vy], &[]);
+    let k = known(cx, s, &[&vx, &vy], Declared::All);
     let holds = |op, a: &Val, b: &Val| k.compare(op, a, b, false) == Truth::Holds;
     let nonzero = holds(CmpOp::Ne, &vy, &Val::Int(0));
     let no_overflow = !it.is_signed() || holds(CmpOp::Ne, &vy, &Val::Int(-1)) || holds(CmpOp::Ne, &vx, &Val::Int(it.range().0));
@@ -443,7 +452,7 @@ fn division_cannot_fail_anywhere(cx: &Facts, x: &Operand, y: &Operand) -> bool {
 fn cannot_overflow(cx: &Facts, s: &State, op: ArithOp, x: &Operand, y: &Operand) -> bool {
     let Some(it) = operation_int(cx, x, y) else { return false };
     let (Some(vx), Some(vy)) = (operand_val(cx, s, x), operand_val(cx, s, y)) else { return false };
-    let k = known(cx, s, &[&vx, &vy], &[]);
+    let k = known(cx, s, &[&vx, &vy], Declared::All);
     // (contradictory facts: the point is not reached)
     let Some(bounds) = k.bounds(&[&vx, &vy]) else { return true };
     let (lo, hi) = it.range();
@@ -457,10 +466,10 @@ fn cannot_overflow(cx: &Facts, s: &State, op: ArithOp, x: &Operand, y: &Operand)
     low && high
 }
 
-/// Whether `index < len` follows in the state `s`.
-fn below(cx: &Facts, s: &State, index: &Operand, len: &Operand) -> bool {
+/// Whether `index < len` follows in the state `s` and from the conditions `declared`.
+fn below(cx: &Facts, s: &State, index: &Operand, len: &Operand, declared: Declared) -> bool {
     let (Some(vi), Some(vl)) = (operand_val(cx, s, index), operand_val(cx, s, len)) else { return false };
-    known(cx, s, &[&vi, &vl], &[]).compare(CmpOp::Lt, &vi, &vl, false) == Truth::Holds
+    known(cx, s, &[&vi, &vl], declared).compare(CmpOp::Lt, &vi, &vl, false) == Truth::Holds
 }
 
 /// The integer type of the operation `x op y`, if it computes with integers.

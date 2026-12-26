@@ -327,7 +327,7 @@ fn decide_obligation(
     match solver {
         Some(settings) if truth == Truth::Unknown && !matches!(o.reason, ObligationReason::Assumed { .. }) => {
             let leaves = cond_leaves(cx, s, &o.cond);
-            let mut facts = query_facts(cx, s, &leaves.iter().collect::<Vec<_>>(), &o.written);
+            let mut facts = query_facts(cx, s, &leaves.iter().collect::<Vec<_>>(), Declared::Except(&o.written));
             // (in order and once each: the query's text is the key of the solver's cache)
             facts.sort();
             facts.dedup();
@@ -643,26 +643,38 @@ fn facts_of_conjunct(cx: &Facts, c: &CondExpr<Place>, val: &dyn Fn(&Term<Place>)
     }
 }
 
+/// The declared conditions (of variables, D148, and of struct fields, D240) that are facts of a query.
+#[derive(Clone, Copy)]
+enum Declared<'a> {
+    All,
+    /// all but those of the variables containing one of the places (just written, before their obligation is decided)
+    Except(&'a [Place]),
+    /// those that hold between the writes of a joint assignment, with the places that joint assignments of the body
+    /// write ([`Facts::joint_writes`]): the conditions of the variables they lie in and those of struct fields may be
+    /// false there. What the state knows from before is still true, since every write ends the facts it changes
+    BetweenWrites(&'a [Place]),
+}
+
 /// Whether the condition holds, fails or is unknown in the state; the conditions of the variables containing places
-/// of `exclude` (just written) are no facts.
-fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: &[Place]) -> Truth {
+/// of `written` (just written) are no facts.
+fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, written: &[Place]) -> Truth {
     match c {
         CondExpr::Lit(true) => Truth::Holds,
         CondExpr::Lit(false) => Truth::Fails,
-        CondExpr::Not(x) => decide(cx, s, x, exclude).not(),
-        CondExpr::And(a, b) => match (decide(cx, s, a, exclude), decide(cx, s, b, exclude)) {
+        CondExpr::Not(x) => decide(cx, s, x, written).not(),
+        CondExpr::And(a, b) => match (decide(cx, s, a, written), decide(cx, s, b, written)) {
             (Truth::Holds, Truth::Holds) => Truth::Holds,
             (Truth::Fails, _) | (_, Truth::Fails) => Truth::Fails,
             _ => Truth::Unknown,
         },
-        CondExpr::Or(a, b) => match (decide(cx, s, a, exclude), decide(cx, s, b, exclude)) {
+        CondExpr::Or(a, b) => match (decide(cx, s, a, written), decide(cx, s, b, written)) {
             (Truth::Holds, _) | (_, Truth::Holds) => Truth::Holds,
             (Truth::Fails, Truth::Fails) => Truth::Fails,
             _ => Truth::Unknown,
         },
         CondExpr::Cmp(op, a, b) => {
             let leaves: Vec<Val> = terms::leaves(cx, s, a).into_iter().chain(terms::leaves(cx, s, b)).collect();
-            let k = prepared(cx, s, &leaves.iter().collect::<Vec<_>>(), exclude, true);
+            let k = prepared(cx, s, &leaves.iter().collect::<Vec<_>>(), Declared::Except(written), true);
             let (Some(va), Some(vb)) = (terms::resolve(cx, s, &k, a), terms::resolve(cx, s, &k, b)) else {
                 return Truth::Unknown;
             };
@@ -672,22 +684,22 @@ fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: &[Place]) -> Trut
         }
         CondExpr::Test(t) => {
             let Some(v) = query_val(cx, s, t) else { return Truth::Unknown };
-            prepared(cx, s, &[&v], exclude, true).compare(CmpOp::Eq, &v, &Val::Int(1), false)
+            prepared(cx, s, &[&v], Declared::Except(written), true).compare(CmpOp::Eq, &v, &Val::Int(1), false)
         }
     }
 }
 
 /// The facts of the state prepared for queries about `query` (of checks: without what the equations give, see
 /// [`prepared`]).
-fn known(cx: &Facts, s: &State, query: &[&Val], exclude: &[Place]) -> Known {
-    prepared(cx, s, query, exclude, false)
+fn known(cx: &Facts, s: &State, query: &[&Val], declared: Declared) -> Known {
+    prepared(cx, s, query, declared, false)
 }
 
 /// The facts of the state prepared for queries about `query`; with `equations`, also what the equations give with
 /// the constants put in (`t = issued + left` with `left = 0`, [`facts::linear::derived`]): for the obligations of
 /// conditions, not for the many queries of checks, which pay for it in every body with arithmetic.
-fn prepared(cx: &Facts, s: &State, query: &[&Val], exclude: &[Place], equations: bool) -> Known {
-    let facts = query_facts(cx, s, query, exclude);
+fn prepared(cx: &Facts, s: &State, query: &[&Val], declared: Declared, equations: bool) -> Known {
+    let facts = query_facts(cx, s, query, declared);
     let mut nums = FxHashMap::default();
     let vals = facts.iter().flat_map(|f| match f {
         facts::Fact::Same(a, b) | facts::Fact::Le { a, b, .. } | facts::Fact::Ne(a, b) => vec![a, b],
@@ -709,25 +721,29 @@ fn prepared(cx: &Facts, s: &State, query: &[&Val], exclude: &[Place], equations:
     if computed.is_empty() { known } else { Known::new(facts.iter().chain(&computed), nums) }
 }
 
-/// The facts known for a query about `query` (except the conditions of the variables containing places of
-/// `exclude`): those of the state, the conditions of the variables and fields they mention, and the ranges of the
-/// elements the query reads.
-fn query_facts(cx: &Facts, s: &State, query: &[&Val], exclude: &[Place]) -> Vec<facts::Fact> {
+/// The facts known for a query about `query`: those of the state, the conditions of the variables and fields they
+/// mention (as far as `declared`), and the ranges of the elements the query reads.
+fn query_facts(cx: &Facts, s: &State, query: &[&Val], declared: Declared) -> Vec<facts::Fact> {
     let elements = query.iter().filter_map(|v| cx.element_facts(v)).flatten();
-    s.iter().cloned().chain(axiom_facts(cx, s, query, exclude)).chain(elements).collect()
+    s.iter().cloned().chain(axiom_facts(cx, s, query, declared)).chain(elements).collect()
 }
 
 /// The facts of the conditions of the variables the state or the query mention (a variable that is read is
-/// initialized, so its condition holds; D148), except those of the variables containing a place of `written` (the
-/// places of the assignment whose obligation is decided), and of the struct values whose fields with conditions they
-/// mention ([`fields`]).
-fn axiom_facts(cx: &Facts, s: &State, query: &[&Val], written: &[Place]) -> Vec<facts::Fact> {
+/// initialized, so its condition holds; D148), and of the struct values whose fields with conditions they mention
+/// ([`fields`]), as far as `declared`.
+fn axiom_facts(cx: &Facts, s: &State, query: &[&Val], declared: Declared) -> Vec<facts::Fact> {
+    let (written, half_written): (&[Place], &[Place]) = match declared {
+        Declared::All => (&[], &[]),
+        Declared::Except(written) => (written, &[]),
+        Declared::BetweenWrites(places) => (&[], places),
+    };
     let written: Vec<Place> = written.iter().map(|p| cx.normalize(s, p)).collect();
     let mentioned: Vec<&Val> = s.iter().flat_map(facts::Fact::vals).chain(query.iter().copied()).collect();
     let mut out = Vec::new();
-    for (var, cond) in &cx.axioms {
-        let var = cx.normalize(s, var);
-        if written.iter().any(|w| w.starts_with(&var)) {
+    for (declared_at, cond) in &cx.axioms {
+        let var = cx.normalize(s, declared_at);
+        let same_base = |p: &Place| (p.local, p.global) == (declared_at.local, declared_at.global);
+        if written.iter().any(|w| w.starts_with(&var)) || half_written.iter().any(same_base) {
             continue;
         }
         let facts: Vec<facts::Fact> = cond.conjuncts().into_iter().flat_map(|c| conjunct_facts(cx, s, c)).collect();
@@ -735,7 +751,9 @@ fn axiom_facts(cx: &Facts, s: &State, query: &[&Val], written: &[Place]) -> Vec<
             out.extend(facts);
         }
     }
-    out.extend(fields::axiom_facts(cx, s, &mentioned));
+    if !matches!(declared, Declared::BetweenWrites(_)) {
+        out.extend(fields::axiom_facts(cx, s, &mentioned));
+    }
     out
 }
 

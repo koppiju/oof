@@ -323,6 +323,8 @@ pub(crate) struct Builder<'a, 'b> {
     /// the writes of the joint assignment being lowered, before its last one: the places with the temporaries
     /// holding their values (`expr::joint_assign`)
     joint_writes: Vec<(ExprId, ExprId)>,
+    /// the bounds checks of the place being lowered, if its user emits them later ([`Self::place_with_checks`])
+    pending_checks: Option<Vec<places::IndexCheck>>,
     /// the variables the body links mutably, computed when first needed (`evaluation_order.rs`)
     linked_mutably: Option<HashSet<LocalId>>,
     /// the measure of the function (`decreases e`), checked before every call of itself
@@ -383,6 +385,7 @@ pub(crate) fn lower_body(
         tail_leaves: HashSet::new(),
         errors: Vec::new(),
         joint_writes: Vec::new(),
+        pending_checks: None,
         linked_mutably: None,
         fn_measure: None,
     };

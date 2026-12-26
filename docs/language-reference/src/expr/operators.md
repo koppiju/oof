@@ -618,6 +618,23 @@ io::println(f"{a} {b} {list}")
 There is one value for each place. The places are variables, fields, targets of pointers, and elements with a variable
 or literal as index. An index that must be calculated, such as `i + 1`, is stored in a variable first.
 
+The indexes are read together with the values, before the first place is written. Each index is checked right before
+its own place is written, against the array as it is then:
+
+```oof
+# use std.io
+# u8 main() {
+mut a := new [1]
+a, a[2] = new [1, 2, 3], 9       // the index 2 leads into the new array
+io::println(f"{a}")
+#     0
+# }
+```
+
+```text
+[1, 2, 9]
+```
+
 **Fields with conditions.** If the [conditions](../conditions.md) of two fields depend on each other, a joint
 assignment changes them together. The conditions are checked after the last field is written:
 

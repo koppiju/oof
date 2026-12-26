@@ -2,10 +2,24 @@
 
 use super::Builder;
 use super::field_conds::Written;
+use super::places::IndexCheck;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind, Joint};
 use crate::datastructures::ir::mir::{Callee, Operand, Place, Rvalue, StatementKind, TerminatorKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
+
+/// A write of a joint assignment ([`Builder::joint_assign`]).
+struct JointWrite {
+    /// the expression of the place
+    place: ExprId,
+    /// the place and its new value
+    written: Written,
+    /// the bounds checks of the indexes in the place
+    checks: Vec<IndexCheck>,
+    ty: TyId,
+    /// whether the old value is released before the write
+    destroying: bool,
+}
 
 impl Builder<'_, '_> {
     /// Writes the value of `e` into the fresh place `dest`.
@@ -117,9 +131,7 @@ impl Builder<'_, '_> {
             Joint::Last => {
                 let mut writes = std::mem::take(&mut self.joint_writes);
                 writes.push((place, value));
-                self.origin.joint_assignment = true;
                 self.joint_assign(&writes);
-                self.origin.joint_assignment = false;
             }
         }
     }
@@ -194,23 +206,36 @@ impl Builder<'_, '_> {
     }
 
     /// The writes of a joint assignment (D240): each place with the temporary holding its value (the values have been
-    /// computed). The places compute nothing (the type checker made sure); the obligations of the conditions of the
-    /// fields they lie in, over the new values, come before the first write, those of the variables written after
-    /// the last. The writes that destroy an old value come first, each released ([`Self::release`]) right before it;
-    /// if a place lies in a field with a condition, there is at most one (the type checker made sure), released before
-    /// the obligations, so no destructor runs while the struct value is half written.
+    /// computed). The places compute nothing but read their indexes (the type checker made sure), all before the first
+    /// write; the obligations of the conditions of the fields they lie in, over the new values, come there too, those
+    /// of the variables written after the last. The writes that destroy an old value come first, each released
+    /// ([`Self::release`]) right before it; if a place lies in a field with a condition, there is at most one (the type
+    /// checker made sure), released before the obligations, so no destructor runs while the struct value is half
+    /// written.
+    ///
+    /// The indexes of a place are checked right before its old value is released and it is written: an earlier write
+    /// may have replaced the sequence the index leads into (`a, a[7] = new [1], 9`), under any name, so a check before
+    /// all writes says nothing about this one. (A panic between the writes shows nobody the half-written places: it
+    /// runs no destructor and ends the program.)
     fn joint_assign(&mut self, writes: &[(ExprId, ExprId)]) {
-        let mut writes: Vec<(ExprId, Written, TyId, bool)> = writes
+        let mut writes: Vec<JointWrite> = writes
             .iter()
             .map(|(place, value)| {
                 let ty = self.ty(*place);
                 let destroying = self.tcx.needs_destroy(ty) || self.tcx.holds_owners(ty);
-                (*place, Written { place: self.place(*place), value: self.operand(*value) }, ty, destroying)
+                let (target, checks) = self.place_with_checks(*place);
+                let written = Written { place: target, value: self.operand(*value) };
+                JointWrite { place: *place, written, checks, ty, destroying }
             })
             .collect();
-        writes.sort_by_key(|w| !w.3);
-        let all: Vec<Written> = writes.iter().map(|w| w.1.clone()).collect();
-        for (k, (place, w, ty, destroying)) in writes.into_iter().enumerate() {
+        writes.sort_by_key(|w| !w.destroying);
+        let all: Vec<Written> = writes.iter().map(|w| w.written.clone()).collect();
+        self.origin.joint_assignment = true;
+        for (k, JointWrite { place, written: w, checks, ty, destroying }) in writes.into_iter().enumerate() {
+            for mut check in checks {
+                check.origin.joint_assignment = k > 0;
+                self.index_check(check);
+            }
             if let (true, Operand::Move(src)) = (destroying, &w.value) {
                 self.release(place, &w.place, src, ty);
             }
@@ -223,5 +248,6 @@ impl Builder<'_, '_> {
         for p in &joint {
             self.written_jointly(p, &joint);
         }
+        self.origin.joint_assignment = false;
     }
 }

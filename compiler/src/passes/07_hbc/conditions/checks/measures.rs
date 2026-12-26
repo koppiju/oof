@@ -18,7 +18,7 @@
 //! difference rule is arithmetic over exact integers: `hi1 - lo1 <= (hi0 + k1) - (lo0 - k2) = hi0 - lo0 + k1 + k2`.
 
 use super::super::facts::{Fact, Facts, State, Val};
-use super::super::{known, statement, transfer};
+use super::super::{Declared, known, statement, transfer};
 use super::operand_val;
 use crate::datastructures::ir::mir::Operand;
 use crate::datastructures::types::conditions::ArithOp;
@@ -77,7 +77,7 @@ impl<'a> Paths<'a> {
 /// Whether the measure `new` is below `old` in the state `s`: by the order of the values, or as differences
 /// (see the module).
 pub(super) fn measure_below(cx: &Facts, s: &State, new: &Operand, old: &Operand) -> bool {
-    super::below(cx, s, new, old) || difference_below(cx, s, new, old)
+    super::below(cx, s, new, old, Declared::All) || difference_below(cx, s, new, old)
 }
 
 /// Whether `new < old` follows from the differences they are computed as (see the module).
@@ -85,7 +85,8 @@ fn difference_below(cx: &Facts, s: &State, new: &Operand, old: &Operand) -> bool
     let (Some(new), Some(old)) = (operand_val(cx, s, new), operand_val(cx, s, old)) else { return false };
     let ((a, b), (c, d)) = (difference(s, &new), difference(s, &old));
     let vals = [a, b, c, d];
-    let Some(dist) = known(cx, s, &vals.iter().collect::<Vec<_>>(), &[]).distances(&vals) else { return true };
+    let facts = known(cx, s, &vals.iter().collect::<Vec<_>>(), Declared::All);
+    let Some(dist) = facts.distances(&vals) else { return true };
     // `a <= c + k1` and `d <= b + k2`
     matches!((dist[0][2], dist[3][1]), (Some(k1), Some(k2)) if k1.saturating_add(k2) < 0)
 }

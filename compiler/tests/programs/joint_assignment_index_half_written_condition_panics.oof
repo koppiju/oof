@@ -1,0 +1,17 @@
+//@ panic: index 1000000 out of range for length 1
+// The bounds check of `t[z]` lies between the writes of `p.at` and `p.n`: the condition `p.at < p.n` is false there, so
+// it does not show that `z` is below the old `p.n`.
+struct Q(usize at, usize n)
+
+i64 go([]mut i64 t, usize z, usize n: z < n) {
+    mut Q p: p.at < p.n = Q(0, 1)
+    old := p.n
+    if t.len != old { return 0 }
+    p.at, t[z], p.n = z, 5, n
+    t[0]
+}
+
+u8 main() {
+    mut t := [5i64]
+    go(t[..], 1000000, 1000001) as u8
+}

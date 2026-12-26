@@ -1,0 +1,16 @@
+//@ run
+// The indexes are read before the first write, and checked against the arrays as they are when their places are written.
+use std.io
+
+u8 main() {
+    mut [i64] a = new [1i64]
+    a, a[2] = new [1i64, 2, 3], 9
+    io::println(f"{a}")
+    mut i := 1usize
+    i, a[i] = 0, 8
+    io::println(f"{i} {a}")
+    mut [[i64]] g = new [new [1i64], new [2i64]]
+    g[i], g[i][3] = new [4i64, 5, 6, 7], 0
+    io::println(f"{g}")
+    0
+}

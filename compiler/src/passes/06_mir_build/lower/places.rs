@@ -3,9 +3,16 @@
 use super::Builder;
 use crate::datastructures::ir::hir::{self, Coercion, ExprId, ExprKind, LocalId};
 use crate::datastructures::ir::mir::{
-    Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind, UNWRAPPED_NONE,
+    Local, Operand, Origin, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind, UNWRAPPED_NONE,
 };
 use crate::datastructures::types::ty::TyKind;
+
+/// The bounds check of an index into the sequence at `base`, for the expression at `origin`.
+pub(super) struct IndexCheck {
+    base: Place,
+    index: Local,
+    pub origin: Origin,
+}
 
 impl Builder<'_, '_> {
     /// Whether the expression denotes a place (rather than a value that must be evaluated into a temporary).
@@ -139,11 +146,32 @@ impl Builder<'_, '_> {
             self.expr_into(&Place::local(i), index);
             i
         });
-        let len = self.temp(usize);
-        self.push(StatementKind::Assign(Place::local(len), Rvalue::Len(b.clone())));
-        let desc = format!("bounds check: index into `{}`", self.desc(&b));
-        self.bounds_check(i, len, desc);
+        let check = IndexCheck { base: b.clone(), index: i, origin: self.origin };
+        match &mut self.pending_checks {
+            Some(pending) => pending.push(check),
+            None => self.index_check(check),
+        }
         b.project(Projection::Index(i))
+    }
+
+    /// The place of the place expression `e`, whose indexes are read now, and the bounds checks of these indexes, in
+    /// the order they have to run in. They are left to the caller, who emits them ([`Self::index_check`]) right
+    /// before it uses the place. `e` must compute nothing but its indexes.
+    pub(super) fn place_with_checks(&mut self, e: ExprId) -> (Place, Vec<IndexCheck>) {
+        let outer = self.pending_checks.replace(Vec::new());
+        let p = self.place(e);
+        let checks = std::mem::replace(&mut self.pending_checks, outer).expect("the checks collected here");
+        (p, checks)
+    }
+
+    /// Emits the bounds check of an index: it reads the length of the sequence here.
+    pub(super) fn index_check(&mut self, check: IndexCheck) {
+        let origin = std::mem::replace(&mut self.origin, check.origin);
+        let len = self.temp(self.tcx.typed.common.usize);
+        self.push(StatementKind::Assign(Place::local(len), Rvalue::Len(check.base.clone())));
+        let desc = format!("bounds check: index into `{}`", self.desc(&check.base));
+        self.bounds_check(check.index, len, desc);
+        self.origin = origin;
     }
 
     /// The bounds check (`B`) `index < len`.

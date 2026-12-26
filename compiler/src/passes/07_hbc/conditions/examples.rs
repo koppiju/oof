@@ -15,7 +15,7 @@
 
 use super::diagnostics::Example;
 use super::facts::{Facts, State};
-use super::{cond_leaves, query_facts, solver};
+use super::{Declared, cond_leaves, query_facts, solver};
 use crate::datastructures::instrumentation::SolverSettings;
 use crate::datastructures::ir::mir::{
     Body, CondObligation, Local, ObligationReason, Place, RETURN_PLACE, TerminatorKind,
@@ -44,7 +44,7 @@ pub(super) fn example(
     let inputs = parameter_inputs(cx);
     let shown = shown_terms(cx, o);
     let leaves = cond_leaves(cx, s, &o.cond);
-    let mut facts = query_facts(cx, s, &leaves.iter().collect::<Vec<_>>(), &o.written);
+    let mut facts = query_facts(cx, s, &leaves.iter().collect::<Vec<_>>(), Declared::Except(&o.written));
     facts.sort();
     facts.dedup();
     let found = solver::counterexample(cx, s, &facts, &o.cond, settings, &inputs, &shown)?;

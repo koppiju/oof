@@ -1,0 +1,9 @@
+//@ panic: index 1 out of range for length 0
+// The first write replaces the object that the array of the second place lies in.
+struct A([i64] a, i64 z)
+
+u8 main() {
+    mut s := new A(new [1i64, 2], 0)
+    s, s.a[1] = new A(new [i64], 0), 7
+    s.a.len as u8
+}

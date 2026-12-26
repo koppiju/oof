@@ -106,7 +106,7 @@ fn failing_inputs(
     settings: SolverSettings,
     inputs: &[(String, Term<Place>)],
 ) -> Option<Vec<(String, i128)>> {
-    let (Check::Division(_, x, y) | Check::Overflow(_, x, y) | Check::Bounds(_, x, y) | Check::Measure(_, x, y)) =
+    let (Check::Division(_, x, y) | Check::Overflow(_, x, y) | Check::Bounds(_, x, y, _) | Check::Measure(_, x, y)) =
         check;
     let (vx, vy) = (operand_val(cx, s, x)?, operand_val(cx, s, y)?);
     let (tx, ty) = (operand_term(cx, s, x)?, operand_term(cx, s, y)?);
@@ -121,7 +121,7 @@ fn failing_inputs(
         }
         Check::Bounds(..) | Check::Measure(..) => CondExpr::Cmp(CmpOp::Lt, tx, ty),
     };
-    let mut facts = query_facts(cx, s, &[&vx, &vy], &[]);
+    let mut facts = query_facts(cx, s, &[&vx, &vy], check.declared(cx));
     facts.sort();
     facts.dedup();
     let found = solver::counterexample(cx, s, &facts, &cond, settings, inputs, &[])?;

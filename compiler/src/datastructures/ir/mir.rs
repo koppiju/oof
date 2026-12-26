@@ -374,9 +374,10 @@ pub struct Origin {
     pub span: Span,
     /// the AST node the operation was created for
     pub node: NodeId,
-    /// whether it belongs to the writes of a joint assignment (`p.x, p.y = a, b`): from the first of them to the last one a
-    /// declared condition over the written places may be false. What passes derive from a statement (the moves that
-    /// detach an old value, blocks for drop flags) keeps it, since they take over the origin.
+    /// whether it belongs to the writes of a joint assignment (`p.x, p.y = a, b`), with the bounds checks after the
+    /// first of them: from there to the last write a declared condition over the written places may be false. What
+    /// passes derive from a statement (the moves that detach an old value, blocks for drop flags) keeps it, since they
+    /// take over the origin.
     pub joint_assignment: bool,
 }
 

@@ -1,0 +1,11 @@
+//@ panic: index 1 out of range for length 0
+// The first write changes the link that leads to the array of the second place.
+struct A([i64] a, i64 z)
+
+u8 main() {
+    s := new A(new [1i64, 2], 0)
+    o := new A(new [i64], 0)
+    mut &mut A p = &mut *s
+    p, p.a[1] = &mut *o, 7
+    s.a.len as u8
+}

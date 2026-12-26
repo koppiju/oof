@@ -1,0 +1,9 @@
+//@ panic: index 3 out of range for length 1
+// The first write changes the slice: the second one would write behind `b`.
+u8 main() {
+    mut a := [1i64, 2, 3, 4]
+    mut b := [9i64]
+    mut []mut i64 s = a[..]
+    s, s[3] = b[..], 7
+    b[0] as u8
+}
