@@ -57,6 +57,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::mir_build::successors;
+use crate::utils::fx_hash::FxHashMap;
 
 /// How often the in-state of a loop head may grow towards landmarks before growing bounds jump to the bounds of the
 /// type.
@@ -336,7 +337,7 @@ impl Negation {
 }
 
 /// Intervals of tracked locals; a local without an entry may hold any value of its type.
-type LocalRanges = HashMap<Local, Interval>;
+type LocalRanges = FxHashMap<Local, Interval>;
 
 /// What is known at a program point.
 #[derive(Debug, Clone, Default)]
@@ -344,17 +345,17 @@ struct State {
     /// the intervals of the tracked locals known to be smaller than the range of their type
     ranges: LocalRanges,
     /// the comparisons held by boolean locals
-    cmps: HashMap<Local, Cmp>,
+    cmps: FxHashMap<Local, Cmp>,
     /// `(a, b)`: the tracked locals hold `a <= b` (from branches and copies). Intervals cannot express how two
     /// unknown values relate: these facts prove `b - a` non-negative and turn `a != b` into `a < b`
     orders: BTreeSet<(Local, Local)>,
     /// the boolean locals holding a known constant
-    bools: HashMap<Local, bool>,
+    bools: FxHashMap<Local, bool>,
     /// `(c, v) -> intervals`: whenever the boolean local `c` holds `v`, the locals are in these intervals (in
     /// addition to `ranges`; only intervals that say more are stored). Created where a path on which `c` is a
     /// constant joins others: the value of a short-circuit condition (`i < n && f(i)`) is `false` on the path that
     /// skips the right operand, so where it is `true` the facts of the other path hold (`i < n`)
-    implied: HashMap<(Local, bool), LocalRanges>,
+    implied: FxHashMap<(Local, bool), LocalRanges>,
     /// how often the state grew by a join, for the in-states of loop heads (see [`WIDENING_STEPS`])
     growths: u32,
 }
@@ -809,7 +810,7 @@ impl<'r> Ranges<'r> {
     /// The intervals that hold after the join of two states whenever a boolean has a value: for every boolean
     /// that is a constant in one of the states (or has implied intervals already), the hull of what holds on the
     /// edges of a branch on it in each state. Nothing needs to hold in a state where it never has the value.
-    fn joined_implied(&self, acc: &State, new: &State) -> HashMap<(Local, bool), LocalRanges> {
+    fn joined_implied(&self, acc: &State, new: &State) -> FxHashMap<(Local, bool), LocalRanges> {
         let conditions = |s: &State| -> Vec<(Local, bool)> {
             s.implied.keys().copied().chain(s.bools.iter().map(|(c, v)| (*c, !*v))).collect()
         };
@@ -830,7 +831,7 @@ impl<'r> Ranges<'r> {
     /// live across loop heads (they are not widened).
     fn join(&self, b: usize, acc: &mut State, new: &State) -> bool {
         let head = self.loop_heads[b];
-        let implied = if head { HashMap::new() } else { self.joined_implied(acc, new) };
+        let implied = if head { FxHashMap::default() } else { self.joined_implied(acc, new) };
         let mut changed = self.join_ranges(acc, new, head);
         let old_implied = std::mem::replace(&mut acc.implied, implied);
         acc.prune_implied();
