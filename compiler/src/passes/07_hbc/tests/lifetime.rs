@@ -445,6 +445,48 @@ fn addresses_passed_to_other_foreign_functions_escape() {
     assert!(!v.is_empty() && v.iter().all(|v| *v != Verdict::Proven), "{v:?}");
 }
 
+/// A program in which links to bytes are stored somewhere (`other`), with a function `same` of the given body that
+/// receives slices of the array `n`, which `main` replaces afterwards: the check of that replacement is proven
+/// only if `same` lets no link to the bytes escape.
+fn compared(items: &str, body: &str) -> String {
+    format!(
+        "extern \"C\" {{\n @noescape i32 memcmp(#u8 a, #u8 b, usize n)\n}}\n\
+         struct Holder(?&u8 link)\nu0 keep(&mut Holder h, &u8 b) {{ h.link = some(b) }}\n\
+         u0 other() {{\n mut h := Holder(none)\n x := new [1u8; 2]\n keep(&mut h, &x[0])\n h.link = none\n}}\n{items}\n\
+         u1 same([]u8 a, []u8 b) {{\n {body}\n}}\n\
+         u8 main() {{\n other()\n mut n := new [0u8; 4]\n m := new [0u8; 4]\n discard same(n[..], m[..])\n \
+         n = new [0u8; 2]\n 0\n}}"
+    )
+}
+
+/// A pointer made from a link stays contained when it is copied into another pointer variable or travels through a
+/// tuple of pointers before it reaches the `@noescape` function (`k, d := (a as #u8, b as #u8)`): the links `same`
+/// is given do not escape, so replacing `n` needs no check.
+#[test]
+fn addresses_copied_or_paired_before_noescape_functions_do_not_escape() {
+    let proven = |body: &str| run(&compared("", body)).all_proven("main", RtKind::LifetimeCheck);
+    assert!(proven("k, d := (a as #u8, b as #u8)\n unsafe memcmp(k, d, a.len) == 0"));
+    assert!(proven("k := a as #u8\n d := k\n unsafe memcmp(d, b as #u8, a.len) == 0"));
+    assert!(proven("p := (a as #u8, b as #u8, a.len)\n unsafe memcmp(p.0, p.1, p.2) == 0"));
+    assert!(proven("p := ((a as #u8, 7usize), b as #u8)\n q := p.0\n unsafe memcmp(q.0, p.1, a.len) == 0"));
+}
+
+/// The other side: a pointer of the pair that is also dereferenced, a pair that is linked or written in parts, and
+/// a pair that is handed to another function all give access to the target again, so the links escape and the
+/// check of `n` stays.
+#[test]
+fn paired_addresses_that_are_used_otherwise_escape() {
+    let stays = |items: &str, body: &str| {
+        let v = run(&compared(items, body)).verdicts("main", RtKind::LifetimeCheck);
+        v.iter().any(|v| *v != Verdict::Proven)
+    };
+    assert!(stays("", "k, d := (a as #u8, b as #u8)\n unsafe { *k == *d }"));
+    assert!(stays("", "k := a as #u8\n d := k\n discard unsafe memcmp(d, b as #u8, a.len)\n unsafe { *d == 0 }"));
+    assert!(stays("", "mut p := (a as #u8, b as #u8)\n q := &mut p\n unsafe memcmp(q.0, q.1, a.len) == 0"));
+    assert!(stays("", "mut p := (a as #u8, b as #u8)\n p.1 = a as #u8\n unsafe memcmp(p.0, p.1, a.len) == 0"));
+    assert!(stays("#u8 first((#u8, #u8) p) { p.0 }", "p := (a as #u8, b as #u8)\n first(p) == p.1"));
+}
+
 /// A link converted to a raw pointer that only reaches integer-only `cix` intrinsics, also through a conversion to
 /// another pointer type, does not escape either (D163): the atomic accesses in `bump` give the callers no link.
 #[test]

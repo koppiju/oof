@@ -62,6 +62,24 @@ operand of a conversion into another such pointer (`(s as #char) as #u8`) gives 
 call, so the link it was made from does not escape, and the conversion records no exposure. A call of a
 `@noescape` function also destroys nothing of the program, so links held across it need no count.
 
+*Since 0.0.9* such a pointer may also be copied into another pointer variable and travel in a tuple of
+pointers and numbers on its way to the call:
+
+```oof
+extern "C" {
+    @noescape i32 memcmp(#u8 a, #u8 b, usize n)
+}
+
+u1 same([]u8 a, []u8 b) {
+    k, d := (a as #u8, b as #u8)                    // a pair of pointers, taken apart again
+    a.len == b.len && unsafe memcmp(k, d, a.len) == 0   // the links `a` and `b` do not escape
+}
+```
+
+The variables and tuples it passes through must themselves be used in these ways only: a pointer that is also
+dereferenced, a tuple that is linked, written in parts or passed to a function of the program, and a pointer that
+is a parameter give access to the target again, and the link escapes as before.
+
 `@noescape` is a promise of the programmer, like every `extern` declaration: the foreign function must neither keep
 a pointer argument (or one derived from it) after it returns nor return it, and must not call back into oof code. A
 function that does, such as `strchr` (which returns a pointer into its argument), `pthread_create` (which hands its

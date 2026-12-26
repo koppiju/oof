@@ -1,0 +1,48 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations, 3 unsafe contexts
+// Pointers made from links stay contained on their way to a `@noescape` function: through a pair that is taken
+// apart again, through a copy, and through a tuple with a length. The links given to `same`, `starts` and `tail`
+// do not escape, so replacing the buffers in `main` needs no check, although links to bytes are stored elsewhere
+// (`Probe`).
+use std.io
+
+extern "C" {
+    @noescape i32 memcmp(#u8 a, #u8 b, usize n)
+}
+
+struct Probe(?&u8 seen)
+
+u0 look(&mut Probe p, &u8 b) { p.seen = some(b) }
+
+u1 same([]u8 a, []u8 b) {
+    k, d := (a as #u8, b as #u8)
+    a.len == b.len && unsafe memcmp(k, d, a.len) == 0
+}
+
+u1 starts([]u8 a, []u8 prefix) {
+    if prefix.len > a.len { return false }
+    p := a as #u8
+    q := p
+    unsafe memcmp(q, prefix as #u8, prefix.len) == 0
+}
+
+u1 tail([]u8 a, []u8 suffix) {
+    if suffix.len > a.len { return false }
+    span := (a[a.len - suffix.len..] as #u8, suffix as #u8, suffix.len)
+    unsafe memcmp(span.0, span.1, span.2) == 0
+}
+
+u8 main() {
+    mut probe := Probe(none)
+    mark := new [7u8; 1]
+    look(&mut probe, &mark[0])
+    mut text := new [1u8; 6]
+    text[5] = 9
+    part := new [1u8; 3]
+    io::println(f"{same(text[..], text[..])} {same(text[..], part[..])}")
+    io::println(f"{starts(text[..], part[..])} {tail(text[..], part[..])}")
+    text = new [1u8; 3]
+    io::println(f"{same(text[..], part[..])} {tail(text[..], part[..])}")
+    probe.seen = none
+    0
+}
