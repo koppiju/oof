@@ -1,0 +1,33 @@
+//@ panic: index 8 out of range for length 1
+// The condition of a struct value in a field of another one (`field_condition_joint_old_length_owner`).
+use std.io
+
+struct Leaf(*u32 v)
+struct S([Leaf] a, [Leaf] b, usize at: at < a.len && at < b.len)
+struct Outer(S s, usize limit: limit > 0)
+
+impl Leaf {
+    @implicit pub u0 drop(Self self) { discard *self.v }
+}
+
+[Leaf] row(usize n) {
+    mut r := new [Leaf]
+    for _ in 0..n { r.push(Leaf(new 1)) }
+    r
+}
+
+i64 go([Leaf] a1, [Leaf] b1, [Leaf] a2, [Leaf] b2, []i64 t, usize z: a1.len > 0 && b1.len > 0) {
+    o := new Outer(S(a1, b1, 0), 1)
+    old := o.s.b.len
+    if a2.len <= z || b2.len <= z || t.len != old { return 0 }
+    o.s.at, o.s.a, o.s.b = z, a2, b2
+    t[z]
+}
+
+u8 main() {
+    a := row(1)
+    b := row(1)
+    t := [5i64]
+    if a.len > 0 && b.len > 0 { io::println(f"{go(a, b, row(9), row(9), t[..], 8)}") }
+    0
+}

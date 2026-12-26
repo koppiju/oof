@@ -1,0 +1,32 @@
+//@ panic: index 8 out of range for length 1
+// A generic struct and function (`field_condition_joint_old_length_owner`).
+use std.io
+
+struct Leaf(*u32 v)
+struct S[T: Affine]([T] a, [T] b, usize at: at < a.len && at < b.len)
+
+impl Leaf {
+    @implicit pub u0 drop(Self self) { discard *self.v }
+}
+
+[Leaf] row(usize n) {
+    mut r := new [Leaf]
+    for _ in 0..n { r.push(Leaf(new 1)) }
+    r
+}
+
+i64 go[T: Affine]([T] a1, [T] b1, [T] a2, [T] b2, []i64 t, usize z: a1.len > 0 && b1.len > 0) {
+    o := new S[T](a1, b1, 0)
+    old := o.b.len
+    if a2.len <= z || b2.len <= z || t.len != old { return 0 }
+    o.at, o.a, o.b = z, a2, b2
+    t[z]
+}
+
+u8 main() {
+    a := row(1)
+    b := row(1)
+    t := [5i64]
+    if a.len > 0 && b.len > 0 { io::println(f"{go(a, b, row(9), row(9), t[..], 8)}") }
+    0
+}
