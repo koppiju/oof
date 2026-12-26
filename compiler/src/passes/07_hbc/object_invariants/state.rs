@@ -841,6 +841,11 @@ impl State {
         })
     }
 
+    /// The structs of the live objects the state names.
+    pub(super) fn live_structs(&self) -> impl Iterator<Item = TyId> + '_ {
+        self.objs.iter().filter(|o| !o.dead).map(|o| o.ty)
+    }
+
     /// The object `o`, to be written: copied first if another state shares it (every statement is executed on a
     /// copy of the state before it).
     pub(super) fn obj_mut(&mut self, o: Sym) -> &mut Obj {

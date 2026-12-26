@@ -94,6 +94,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items;
 use crate::utils::timing;
 
@@ -157,6 +158,25 @@ fn field_set(fields: u32) -> impl Iterator<Item = u32> {
 }
 
 impl Candidate {
+    /// The structs whose live named objects are all that the check at the end of a window looks at for this
+    /// candidate (`window::broken`): a state without a live named object of these structs does not break it.
+    /// `None` for candidates whose check also looks at arrays, at objects the state does not follow or at holders.
+    fn decided_by_structs(&self) -> Option<[TyId; 2]> {
+        match *self {
+            Candidate::NoneTogether { strukt, .. } => Some([strukt, strukt]),
+            Candidate::End { holder, target } => Some([holder.strukt, target.strukt]),
+            Candidate::Unique(f) | Candidate::Owned(f) => Some([f.strukt, f.strukt]),
+            Candidate::Mirror { back, forward } => Some([back.strukt, forward.strukt]),
+            Candidate::MirrorAny { back, forward, .. } => Some([back.strukt, forward]),
+            Candidate::Up(_)
+            | Candidate::Detached(_)
+            | Candidate::OwnedOrFree(_)
+            | Candidate::ElemOwned(_)
+            | Candidate::ElemPlaced { .. }
+            | Candidate::ElemDistinct { .. } => None,
+        }
+    }
+
     /// The fields whose values the invariant speaks about.
     fn fields(&self) -> Vec<FieldRef> {
         match *self {
@@ -228,6 +248,13 @@ pub(crate) struct Candidates {
     up: BTreeSet<TyId>,
     /// the structs with a `Detached` candidate
     detached: BTreeSet<TyId>,
+    /// the candidates by the structs whose named objects alone decide whether a window breaks them
+    /// ([`Candidates::may_break`])
+    by_struct: FxHashMap<TyId, Vec<Candidate>>,
+    /// the candidates whose check at the end of a window looks at more than the named objects of some structs
+    everywhere: Vec<Candidate>,
+    /// the link fields of each struct with an `Up` or a `Detached` candidate
+    up_fields: FxHashMap<TyId, Vec<u32>>,
     /// the functions every call of which is executed through ([`inlined_callees`]): their return is no sync point
     inlined: std::rc::Rc<BTreeSet<DefId>>,
     /// the functions among `inlined` that have no window of their own: their calls are no sync points either, and
@@ -1074,7 +1101,55 @@ impl Candidates {
         let up = set.iter().filter_map(|c| match c { Candidate::Up(f) | Candidate::Detached(f) => Some(f.strukt), _ => None }).collect();
         let holder_fields = holder_fields.clone();
         let detached = set.iter().filter_map(|c| match c { Candidate::Detached(f) => Some(f.strukt), _ => None }).collect();
-        Candidates { set, by_field, holders, paths, slot_types, holder_fields, up, detached, ..Candidates::default() }
+        let (mut by_struct, mut everywhere) = (FxHashMap::<TyId, Vec<Candidate>>::default(), Vec::new());
+        let mut up_fields = FxHashMap::<TyId, Vec<u32>>::default();
+        for c in &set {
+            match c.decided_by_structs() {
+                Some([a, b]) => {
+                    by_struct.entry(a).or_default().push(*c);
+                    if b != a {
+                        by_struct.entry(b).or_default().push(*c);
+                    }
+                }
+                None => everywhere.push(*c),
+            }
+            if let Candidate::Up(f) | Candidate::Detached(f) = c {
+                up_fields.entry(f.strukt).or_default().push(f.field);
+            }
+        }
+        Candidates {
+            set,
+            by_field,
+            holders,
+            paths,
+            slot_types,
+            holder_fields,
+            up,
+            detached,
+            by_struct,
+            everywhere,
+            up_fields,
+            ..Candidates::default()
+        }
+    }
+
+    /// The candidates a window may have broken at its end, given the structs of the live objects its state names,
+    /// in the order of the set: those that only objects of these structs can break, and those whose check looks at
+    /// more of the state.
+    fn may_break(&self, live: impl Iterator<Item = TyId>) -> Vec<Candidate> {
+        let mut out = self.everywhere.clone();
+        let mut structs: Vec<TyId> = live.collect();
+        structs.sort_unstable();
+        structs.dedup();
+        out.extend(structs.iter().filter_map(|t| self.by_struct.get(t)).flatten());
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// The link fields of the struct `t` with an `Up` or a `Detached` candidate.
+    fn up_fields(&self, t: TyId) -> &[u32] {
+        self.up_fields.get(&t).map_or(&[], Vec::as_slice)
     }
 
     /// For destruction checks that stay: the stored link (or variable) that still points into the destroyed object
