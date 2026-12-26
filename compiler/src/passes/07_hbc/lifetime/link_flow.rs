@@ -108,7 +108,7 @@ use super::places::Pos;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    BasicBlock, BlockId, Body, Callee, InstrId, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE,
+    BasicBlock, BlockId, Body, Callee, InstrId, Local, Operand, Place, Projection, RETURN_PLACE,
     RtOpKind, Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
@@ -117,7 +117,7 @@ use crate::datastructures::types::sigs::FieldSig;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::futures::{Futures, Step};
 use crate::passes::hbc::local_map::{ChunkSummaries, LocalMap, SeenChunks};
-use crate::passes::hbc::summaries::{Kept, LodgeAt, Mix, Returned, Summaries, destroyed_values};
+use crate::passes::hbc::summaries::{Kept, LodgeAt, Mix, Returned, Summaries, destroyed_values, ended_locals};
 use crate::passes::hbc::types::{Crossing, TypeRel};
 use crate::passes::mir_build::{effect_of, mentions_of_terminator};
 use crate::passes::resolver::Program;
@@ -1742,15 +1742,9 @@ impl<'r> LinkFlow<'r> {
                     self.assign(s, dest, tg, marks, ev);
                 }
             }
-            StatementKind::DestroyGroup { places, partial, check } => {
-                // a member that only takes part with its storage (the check before a move out of it) keeps its
-                // value, with the links in it
-                let destroyed = |i: &usize| !partial.iter().any(|(k, m)| k == i && *m == PartialMember::Storage);
-                for (_, p) in places.iter().enumerate().filter(|(i, _)| destroyed(i)) {
-                    if let Some(h) = p.whole_local() {
-                        Self::clear(s, h);
-                    }
-                }
+            StatementKind::DestroyGroup { places, check, .. } => {
+                // (a local of which a part outlives the group keeps the links in that part)
+                ended_locals(self.body, st).into_iter().for_each(|h| Self::clear(s, h));
                 if let Some(check) = *check {
                     for p in places {
                         if let Some(root) = self.local_root(p) {

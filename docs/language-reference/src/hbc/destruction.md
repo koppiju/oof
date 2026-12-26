@@ -91,6 +91,10 @@ took 10
 drop pair 1, b is 11
 ```
 
+If the field moves away on one path only (`if early { x := p.a }`), the destructor of `p` runs first and `p.b` is
+destroyed after it, possibly after other variables of the scope. The links in `p.b` count until then: if a value
+destroyed in between is still linked from there, its lifetime check fails.
+
 Three rules make this safe:
 
 - **A field that the destructor reads cannot be moved out.** This is a compile error. Using `self` as a whole, for

@@ -203,8 +203,8 @@ fn holders_across_calls(
                 None
             }
             StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => {
-                let places = crate::passes::hbc::summaries::destroyed_places(st).map_or(&[][..], |(places, _)| places);
-                places.iter().filter_map(Place::whole_local).for_each(|l| {
+                // (a local of which a part outlives the group still holds it)
+                crate::passes::hbc::summaries::ended_locals(body, st).into_iter().for_each(|l| {
                     held.remove(&l);
                 });
                 crate::passes::hbc::summaries::runs_destructors(rel, body, st).then(|| held.clone())

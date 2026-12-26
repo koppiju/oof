@@ -1,0 +1,32 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The link in the part that stays points into a variable of the function. The destructor of `p.y` would read an object
+// that the variable owned.
+use std.io
+
+struct Leaf(i64 id)
+struct Box(i64 id, *mut Leaf leaf)
+struct A(i64 id, ?&mut Box to)
+
+impl A {
+    @implicit pub u0 drop(Self self) {
+        if some(box) = self.to { io::println(f"~{self.id} sees {box.leaf.id}") } else { io::println(f"~{self.id}") }
+    }
+}
+
+struct Pair(*mut A x, *mut A y)
+
+impl Pair { @implicit pub u0 drop(Self self) { io::println("~pair") } }
+
+u0 take(*mut A a) { io::println(f"took {a.id}") }
+
+u0 pair(u1 early) {
+    p := Pair(new A(1, none), new A(2, none))
+    mut b := Box(3, new Leaf(33))
+    p.y.to = some(&mut b)
+    if early { take(p.x) }
+}
+
+u8 main() {
+    pair(true)
+    0
+}

@@ -1,0 +1,30 @@
+//@ run
+//@ report: 0 checks
+// The part moves away on every path: destructor and rest end in one group, so nothing is checked.
+use std.io
+
+struct A(i64 id, ?&mut A to)
+
+impl A {
+    @implicit pub u0 drop(Self self) {
+        if some(other) = self.to { io::println(f"~{self.id} sees {other.id}") } else { io::println(f"~{self.id}") }
+    }
+}
+
+struct Pair(*mut A x, *mut A y)
+
+impl Pair { @implicit pub u0 drop(Self self) { io::println("~pair") } }
+
+u0 take(*mut A a) { io::println(f"took {a.id}") }
+
+u0 pair() {
+    p := Pair(new A(1, none), new A(2, none))
+    b := new A(3, none)
+    p.y.to = some(&mut *b)
+    take(p.x)
+}
+
+u8 main() {
+    pair()
+    0
+}

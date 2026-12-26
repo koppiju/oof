@@ -93,7 +93,7 @@
 //! the other summaries recorded from the links lodged until then stays (an over-approximation).
 
 use std::cell::{OnceCell, RefCell};
-use crate::utils::fx_hash::FxHashMap;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
 
 mod effects;
@@ -104,8 +104,11 @@ use super::lifetime::{Event, LinkFlow, Tgt, buffer_roots, destruction_roots, own
 use super::{callees_first, sorted_defs};
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{Body, Callee, Operand, PartialMember, Place, RtOpKind, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{
+    Body, Callee, Local, Operand, PartialMember, Place, RETURN_PLACE, RtOpKind, StatementKind, TerminatorKind,
+};
 use crate::datastructures::types::def::DefId;
+use crate::passes::mir_build::{effect_of, mentions_of_terminator, successors};
 use crate::utils::{cancel, timing};
 
 /// One way in which a function may store links it is given through a parameter behind a parameter.
@@ -415,14 +418,86 @@ pub(crate) fn destroyed_places(st: &StatementKind) -> Option<(&[Place], bool)> {
 /// with their storage only (the check of a local's frame before a move out of it, or at the end of an `@implicit`
 /// destructor's receiver), which destroy nothing and run no destructor.
 pub(crate) fn destroyed_values(st: &StatementKind) -> Vec<&Place> {
-    let storage_only = |i: usize| match st {
-        StatementKind::DestroyGroup { partial, .. } => {
-            partial.iter().any(|(k, m)| *k == i && *m == PartialMember::Storage)
-        }
-        _ => false,
-    };
     let places = destroyed_places(st).map_or(&[][..], |(places, _)| places);
-    places.iter().enumerate().filter(|(i, _)| !storage_only(*i)).map(|(_, p)| p).collect()
+    let destroyed = |i: usize| part_of(st, i) != Some(&PartialMember::Storage);
+    places.iter().enumerate().filter(|(i, _)| destroyed(*i)).map(|(_, p)| p).collect()
+}
+
+/// How the member `i` of the destruction statement `st` takes part in it, if not as a whole.
+fn part_of(st: &StatementKind, i: usize) -> Option<&PartialMember> {
+    let StatementKind::DestroyGroup { partial, .. } = st else { return None };
+    partial.iter().find(|(k, _)| *k == i).map(|(_, m)| m)
+}
+
+/// The locals of `body` that hold no value any more after the destruction statement `st`.
+///
+/// A local that is destroyed as a whole holds none. A partially moved one takes part with its destructor or the
+/// storage of its target, and its remaining parts are members of their own ([`PartialMember`]). A drop flag
+/// separates them: with `if c { take(p.x) }`, the destructor of `p` runs in one group and `p.y` is destroyed in a
+/// later one, after values between the two that it may link to. So such a local, and one of which only parts are
+/// destroyed, holds no value once nothing names it any more before its storage ends: a part that still has a value
+/// is moved or destroyed later.
+///
+/// The body does not always do that itself. What is left of the receiver of an `@implicit` destructor is destroyed
+/// after the destructor returned, and only the receiver's storage takes part in the group before the return. So a
+/// member that takes part with its storage only keeps its value if the body may return before that storage ends.
+/// Today no program shows the difference: a destructor cannot unpack `self` if a link to its type is stored where a
+/// destructor may read it, and the remaining receivers cannot be written to. A change that relaxes the unpacking rule
+/// or gives the destructor the storage itself instead of a copy relies on this condition.
+pub(crate) fn ended_locals(body: &Body, st: &StatementKind) -> Vec<Local> {
+    let places = destroyed_places(st).map_or(&[][..], |(places, _)| places);
+    let mut out: Vec<Local> = Vec::new();
+    for (i, p) in places.iter().enumerate().filter(|(_, p)| p.global.is_none()) {
+        let part = part_of(st, i);
+        let whole = part.is_none() && p.projection.is_empty();
+        let returned = part == Some(&PartialMember::Storage);
+        if !out.contains(&p.local) && (whole || !named_later(body, st, p.local, returned)) {
+            out.push(p.local);
+        }
+    }
+    out
+}
+
+/// Whether something names the local `l` after the statement `st` of `body`, before the storage of `l` ends. (Returning
+/// reads the return place without naming it.) With `returned`, a return before that end counts as well: the caller may
+/// still use what is left in `l`.
+fn named_later(body: &Body, st: &StatementKind, l: Local, returned: bool) -> bool {
+    if l == RETURN_PLACE {
+        return true;
+    }
+    let found = body.blocks.iter().enumerate().find_map(|(b, bb)| {
+        bb.statements.iter().position(|other| std::ptr::eq(&other.kind, st)).map(|k| (b, k + 1))
+    });
+    let Some(start) = found else { return true };
+    let mut entered = FxHashSet::default();
+    let mut open = vec![start];
+    while let Some((b, first)) = open.pop() {
+        let bb = &body.blocks[b];
+        let mut ends = false;
+        for later in &bb.statements[first..] {
+            if matches!(later.kind, StatementKind::StorageDead(d) if d == l) {
+                ends = true;
+                break;
+            }
+            let (used, defined) = effect_of(&later.kind);
+            if used.contains(&l) || defined.contains(&l) {
+                return true;
+            }
+        }
+        if ends {
+            continue;
+        }
+        let stored = matches!(&bb.terminator.kind, TerminatorKind::Call { destination, .. } if destination.local == l);
+        if stored || mentions_of_terminator(&bb.terminator).contains(&l) {
+            return true;
+        }
+        if returned && matches!(bb.terminator.kind, TerminatorKind::Return) {
+            return true;
+        }
+        let next = successors(&bb.terminator.kind).map(|n| n.0 as usize);
+        open.extend(next.filter(|n| entered.insert(*n)).map(|n| (n, 0)));
+    }
+    false
 }
 
 /// Whether the statement may run user code: a destruction of a value whose type (or the type of an object it owns)
@@ -800,4 +875,39 @@ fn replace<T: PartialEq>(value: &mut T, now: T) -> bool {
     let changed = *value != now;
     *value = now;
     changed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::datastructures::ir::ast::NodeId;
+    use crate::datastructures::ir::mir::{BasicBlock, LocalDecl, Origin, Statement, Terminator};
+    use crate::datastructures::span::Span;
+    use crate::datastructures::types::ty::TyId;
+
+    /// The locals ended by a group with only the storage of local 1, in a body that returns after it and `later`.
+    fn ended_by_storage_group(later: Vec<StatementKind>) -> Vec<Local> {
+        let origin = Origin::new(Span::default(), NodeId(0));
+        let decl = LocalDecl { ty: TyId(0), mutable: true, sync: false, name: None, span: Span::default(), cond: None };
+        let group = StatementKind::DestroyGroup {
+            places: vec![Place::local(Local(1))],
+            partial: vec![(0, PartialMember::Storage)],
+            check: None,
+        };
+        let statements = std::iter::once(group).chain(later).map(|kind| Statement { kind, origin }).collect();
+        let terminator = Terminator { kind: TerminatorKind::Return, origin };
+        let block = BasicBlock { statements, terminator };
+        let body = Body::new(DefId(0), vec![decl.clone(), decl], 1, vec![block], Span::default());
+        ended_locals(&body, &body.blocks[0].statements[0].kind)
+    }
+
+    #[test]
+    fn a_receiver_keeps_its_value_when_its_destructor_returns() {
+        assert_eq!(ended_by_storage_group(vec![]), vec![]);
+    }
+
+    #[test]
+    fn an_empty_variable_ends_with_its_storage() {
+        assert_eq!(ended_by_storage_group(vec![StatementKind::StorageDead(Local(1))]), vec![Local(1)]);
+    }
 }

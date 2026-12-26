@@ -325,6 +325,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - An edit stops the language server's check of the older text sooner (preview): the object invariants, the checks
   proven by conditions, the overflow ranges and the call summaries stop at their next function, not at the end of
   the analysis (on a 50,000-line program up to 8 s later).
+- Fixed (memory safety): a struct with a destructor of its own whose field moves away on one path only
+  (`if early { take(p.x) }`) lost the links in its other fields for the analysis when its destructor ran, although the
+  fields are destroyed later. A value between the two that `p.y` still linked to was destroyed without a check, even
+  with `--strict`. The links now count until the last part of the struct is destroyed.
 - Fixed (memory safety): a destructor that left a link into storage its value owns in the value itself
   (`self.own.at = some(&*self.r)`), which a destructor running after it in the same destruction moved on
   (`self.out.at = self.at`), left a dangling link without a check: the destruction gave every destructor the links

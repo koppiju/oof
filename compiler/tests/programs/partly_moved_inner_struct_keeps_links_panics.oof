@@ -1,0 +1,30 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The part that moves away lies in an inner struct; the destructor that runs first is that of the outer one.
+use std.io
+
+struct A(i64 id, ?&mut A to)
+
+impl A {
+    @implicit pub u0 drop(Self self) {
+        if some(other) = self.to { io::println(f"~{self.id} sees {other.id}") } else { io::println(f"~{self.id}") }
+    }
+}
+
+struct Inner(*mut A x, *mut A y)
+struct Outer(Inner inner, *mut A last)
+
+impl Outer { @implicit pub u0 drop(Self self) { io::println("~outer") } }
+
+u0 take(*mut A a) { io::println(f"took {a.id}") }
+
+u0 nested(u1 early) {
+    p := Outer(Inner(new A(1, none), new A(2, none)), new A(4, none))
+    b := new A(3, none)
+    p.last.to = some(&mut *b)
+    if early { take(p.inner.x) }
+}
+
+u8 main() {
+    nested(true)
+    0
+}

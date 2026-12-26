@@ -87,7 +87,7 @@ use super::lifetime::{
     unlinked_test_roots,
 };
 use super::sorted_defs;
-use super::summaries::destroyed_places;
+use super::summaries::{destroyed_places, ended_locals};
 use super::summaries::Summaries;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -223,7 +223,7 @@ fn exposure(
             if let Some((places, checked)) = destroyed_places(&st.kind) {
                 let (by_destructors, by_group) = group_destroys(places, checked);
                 event(s, by_destructors);
-                for h in places.iter().filter_map(holder) {
+                for h in ended_locals(body, &st.kind) {
                     s.remove(&h);
                 }
                 event(s, by_group);

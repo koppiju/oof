@@ -1,0 +1,30 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `p.x` moves away on one path only, so the destructor of `p` runs before `p.y` is destroyed. `b` ends between the two,
+// and `p.y` still links to it.
+use std.io
+
+struct A(i64 id, ?&mut A to)
+
+impl A {
+    @implicit pub u0 drop(Self self) {
+        if some(other) = self.to { io::println(f"~{self.id} sees {other.id}") } else { io::println(f"~{self.id}") }
+    }
+}
+
+struct Pair(*mut A x, *mut A y)
+
+impl Pair { @implicit pub u0 drop(Self self) { io::println("~pair") } }
+
+u0 take(*mut A a) { io::println(f"took {a.id}") }
+
+u0 pair(u1 early) {
+    p := Pair(new A(1, none), new A(2, none))
+    b := new A(3, none)
+    p.y.to = some(&mut *b)
+    if early { take(p.x) }
+}
+
+u8 main() {
+    pair(true)
+    0
+}

@@ -1,0 +1,34 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The part that stays lies in the variable itself and holds the link directly; its destructor reads through it.
+use std.io
+
+struct A(i64 id, ?&mut A to)
+
+impl A {
+    @implicit pub u0 drop(Self self) {
+        if some(other) = self.to { io::println(f"~{self.id} sees {other.id}") } else { io::println(f"~{self.id}") }
+    }
+}
+
+struct Watch(i64 id, &mut A on)
+
+impl Watch { @implicit pub u0 drop(Self self) { io::println(f"~watch {self.id} sees {self.on.id}") } }
+
+struct Pair(*mut A x, Watch y)
+
+impl Pair { @implicit pub u0 drop(Self self) { io::println("~pair") } }
+
+u0 take(*mut A a) { io::println(f"took {a.id}") }
+
+u0 pair(u1 early) {
+    first := new A(4, none)
+    mut p := Pair(new A(1, none), Watch(2, &mut *first))
+    b := new A(3, none)
+    p.y = Watch(5, &mut *b)
+    if early { take(p.x) }
+}
+
+u8 main() {
+    pair(true)
+    0
+}
