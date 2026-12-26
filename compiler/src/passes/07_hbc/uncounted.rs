@@ -19,6 +19,12 @@
 //!   parameter may alias: `f(&mut S a, *S b)` called as `f(x, x)` gets a link to the object that `f` destroys
 //!   through `b` (even field by field, when `b` is partially moved).
 //!
+//! A link to `sync` storage is no candidate by the second case. Tasks hand such links to each other, so while `f` runs,
+//! another task may destroy the target, in code that `f` never calls: what `f` and its callees destroy says nothing.
+//! (Links into the value inside, which exist only in a `lock` block, need no such exception: the link or owner that the
+//! block locks through is in use, and counted, until the block ends.) All other storage is used by one task at a time,
+//! or lent to tasks that end before it does.
+//!
 //! Parameters are holders like any other (the callee-side rule of §4.2): whether a link parameter is counted is
 //! decided by the callee, from its own body and its callees' summaries. The parameters of functions whose address
 //! is taken are always counted (their callers are not known), and so are the parameters of contexts and the
@@ -64,10 +70,10 @@
 //! values from uncounted holders), and it releases nothing, so the counts of all roots are those of the fully
 //! instrumented program minus the contributions of uncounted values while they live. Every check that reads a
 //! count (`L` when a root is destroyed, `R` when a buffer is relocated) executes during the lifetime of an
-//! uncounted value only if the function owning the holder (or one of its callees) destroys or relocates a root
-//! of that type — excluded for every possible target of the value by the candidate condition — or relocates a
-//! buffer that no link value points into, whose count no value contributes to. So every check observes the same
-//! count as in the fully instrumented program.
+//! uncounted value only if the function owning the holder (or one of its callees; no other task, since the target is
+//! no `sync` storage) destroys or relocates a root of that type — excluded for every possible target of the value by
+//! the candidate condition — or relocates a buffer that no link value points into, whose count no value contributes
+//! to. So every check observes the same count as in the fully instrumented program.
 
 mod swaps;
 
@@ -130,7 +136,8 @@ pub(crate) fn compute(
             let ok = targets.get(&h).into_iter().flatten().all(|t| match t {
                 Tgt::Local(x) => links[d].header_free.contains(x),
                 _ => *outside_safe.get_or_init(|| {
-                    exposed.get(&h).is_none_or(|destroyed| !link_target_roots(rel, Some(link_ty)).intersects(destroyed))
+                    let safe = |destroyed| !link_target_roots(rel, Some(link_ty)).intersects(destroyed);
+                    !links_to_sync(rel, link_ty) && exposed.get(&h).is_none_or(safe)
                 }),
             });
             let param = body.args().any(|a| a == h);
@@ -155,6 +162,12 @@ pub(crate) fn compute(
         }
     }
     out
+}
+
+/// Whether a holder of the type `ty` may hold a link to `sync` storage, which other tasks may destroy.
+fn links_to_sync(rel: &TypeRel, ty: TyId) -> bool {
+    let sync = |target: &TyId| matches!(rel.kind(*target), TyKind::Sync { .. });
+    rel.carried_link_targets(ty).is_none_or(|targets| targets.iter().any(sync))
 }
 
 /// Holders that may hold a value at some point of the body.

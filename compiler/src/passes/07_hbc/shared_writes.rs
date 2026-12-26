@@ -45,12 +45,13 @@
 //! code that holds a raw pointer (directly, or as a `mut` link made through one): a body that may hold one, or
 //! foreign code. A link to a local of `f` exists only while `f` runs, and only code that `f` runs can use it: its
 //! callees, the destructors it runs and the contexts it starts (`sync` storage, the only storage other threads
-//! share, cannot hold links). The write to the local happens in such code, which is a writer, foreign or unknown
-//! and makes `f` a writer; a call given a shared link writes its target likewise only by running one. Trusted:
-//! foreign code and intrinsics never write through a pointer they were given as `#T` (the unsafe rules of the
-//! book), and the `@readonly` functions of the library and the intrinsics only read through it during the call and
-//! do not hand it back (a contract of the compiler with its own library, which programs cannot extend). What they
-//! read holds no pointer ([`confined`]), so no value they return is an address a `#mut` pointer could be made of.
+//! share, holds no links but those to `sync` storage, which is written only under its lock). The write to the local
+//! happens in such code, which is a writer, foreign or unknown and makes `f` a writer; a call given a shared link
+//! writes its target likewise only by running one. Trusted: foreign code and intrinsics never write through a pointer
+//! they were given as `#T` (the unsafe rules of the book), and the `@readonly` functions of the library and the
+//! intrinsics only read through it during the call and do not hand it back (a contract of the compiler with its own
+//! library, which programs cannot extend). What they read holds no pointer ([`confined`]), so no value they return is
+//! an address a `#mut` pointer could be made of.
 //!
 //! The rule is per function, not per link: a writer counts every linked local as writable, also those whose links
 //! reach none of the exposures. Programs without exposures are unaffected; std's `Atomic` is the usual exposure.

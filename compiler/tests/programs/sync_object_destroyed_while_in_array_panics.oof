@@ -1,0 +1,50 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The same with the link in an array of the other task (see `sync_object_destroyed_while_read_panics.oof`).
+use std.io
+use std.thread
+struct Cnt(i64 v)
+struct Hub(?&sync Cnt c)
+sync Hub hub = Hub(none)
+sync i64 step = 0
+u0 set(i64 v) { lock step as mut s { s = v } }
+u0 wait(i64 v) {
+    mut waiting := true
+    while waiting { lock step as s { if s >= v { waiting = false } } }
+}
+i64 rd(&sync Cnt c) {
+    mut r := 0i64
+    lock *c as x { r = x.v }
+    r
+}
+?&sync Cnt grab() {
+    wait(1)
+    mut ?&sync Cnt c = none
+    lock hub as mut h {
+        c = h.c
+        h.c = none
+    }
+    c
+}
+i64 late(?&sync Cnt c) {
+    mut [&sync Cnt] xs = new [&sync Cnt]
+    if some(x) = c { xs.push(x) }
+    set(2)
+    wait(3)
+    rd(xs[0])
+}
+i64 look() { late(grab()) }
+u0 work() {
+    *mut sync Cnt o := new Cnt(5)
+    l := &*o
+    lock hub as mut h { h.c = some(l) }
+    set(1)
+    wait(2)
+}
+u8 main() {
+    g := thread::spawn look()
+    f := thread::spawn work()
+    f->join()
+    set(3)
+    io::println(f"{g->join()}")
+    0
+}

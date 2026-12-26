@@ -13,6 +13,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that then failed, such as the test for a division by zero. The condition must hold for `none` now, otherwise it is an error;
   match a link (`if some(k) = &s.o`) to leave the value in place. Known gap: if the condition of a field passes a value to a
   function (`struct S(P p: top(&p) < 4)`), a change further inside of it (`s.p.a = 9`) is not checked yet.
+- A use after free in safe code is fixed: a task could destroy a `sync` object while another task still used a link to it.
+  In the default mode, the compiler did not count a link in a function that destroys no such object itself, so the
+  lifetime check of the other task found none (`--strict` rejected these programs, `--hbc=full` stopped them).
 - A deadlock in safe code is fixed: two tasks could exchange links to their `@tls sync` variables and each lock its own and
   the one of the other, also together in one `lock` block. A `@tls sync` variable that the program takes a link to is
   now ordered by its address like other `sync` storage: nesting such locks is a compile error (or checked at run time),

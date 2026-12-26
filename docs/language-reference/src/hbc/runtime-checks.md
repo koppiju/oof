@@ -418,6 +418,8 @@ u0 adopt(&mut Node n) {
 }
 ```
 
+Links to `sync` objects are the exception: another task may destroy the object at any time, so they are always counted.
+
 This covers links held in variables for a few statements, links passed to a function that releases its parameter
 before anything can be destroyed, links a function returns to a caller that drops them again, and links moved from
 one field to another. The two ends of such a pair may lie on different paths and in different functions; they are

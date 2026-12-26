@@ -25,6 +25,25 @@ fn links_into_types_destroyed_during_their_life_stay_counted() {
     assert!(o.verdicts("main", RtKind::LinkCount).iter().any(|v| *v != Verdict::Proven));
 }
 
+/// Another task may destroy a `sync` object while a function uses a link to it, whatever that function destroys itself:
+/// the link is counted, also in an optional or in an array of links. A link into the locked value needs no count.
+#[test]
+fn links_to_sync_storage_are_counted() {
+    let o = run("struct C(i64 v)\nu0 pause() { }\n\
+         i64 value(&i64 p) { *p }\n\
+         i64 read(&sync C c) { pause()\n mut r := 0i64\n lock *c as x { r = value(&x.v) }\n r }\n\
+         i64 maybe(?&sync C c) { pause()\n if some(l) = c { read(l) } else { 0 } }\n\
+         i64 all(&sync C c) { mut q := new [&sync C]\n q.push(c)\n pause()\n read(q[0]) }\n\
+         u8 main() { *sync C o = new C(1)\n discard read(&*o) + maybe(some(&*o)) + all(&*o)\n 0 }");
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
+    let parameter = |f: &str| o.mir.bodies[&o.def(f)].uncounted_links.contains(&crate::datastructures::ir::mir::Local(1));
+    for f in ["read", "maybe", "all"] {
+        assert!(!parameter(f), "{f}");
+    }
+    assert!(!uncounted_local(&o, "all", "q"));
+    assert!(parameter("value"));
+}
+
 /// Regression: `run` moves the array into a task, whose start checks its isolation, and the task destroys it. The
 /// link `l` of the caller must be counted across the call, or the check passes and `l` dangles.
 #[test]
