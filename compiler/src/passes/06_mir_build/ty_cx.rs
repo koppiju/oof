@@ -209,6 +209,18 @@ impl<'a> TyCx<'a> {
         })
     }
 
+    /// Whether a value of the type may hold (in itself, or in storage it owns) a pointer of the kind of `pointer`, a
+    /// link, slice or raw pointer. The types of the two are not compared, only what they are: a link may be seen as
+    /// one of another type (`&mut T` as `&T`, `&[]mut T` as `&[]T`). Raw pointers may be seen as anything.
+    pub fn may_hold_pointer(&self, ty: TyId, pointer: &TyKind) -> bool {
+        self.reaches(ty, true, &|k| match k {
+            TyKind::Param { .. } | TyKind::Ext { .. } | TyKind::Raw { .. } => true,
+            TyKind::Link { .. } => matches!(pointer, TyKind::Link { .. } | TyKind::Raw { .. }),
+            TyKind::Slice { .. } => matches!(pointer, TyKind::Slice { .. } | TyKind::Raw { .. }),
+            _ => false,
+        })
+    }
+
     /// Whether a value of the type may own storage outside itself (an object, the elements of a growable array), into
     /// which links may lead when it is destroyed. Types not known yet count as owners.
     pub fn owns_storage(&self, ty: TyId) -> bool {
@@ -697,8 +709,8 @@ impl<'a> TyCx<'a> {
         let mut s = match place.global {
             Some(g) if (g.0 as usize) < self.program.defs.len() => self.program.def(g).name.clone(),
             Some(g) => format!("global{}", g.0),
-            None => match &locals[place.local.0 as usize].name {
-                Some(n) => n.clone(),
+            None => match locals[place.local.0 as usize].shown_name() {
+                Some(n) => n.to_string(),
                 None if place.local == mir::RETURN_PLACE => "the return value".to_string(),
                 None => TEMPORARY.to_string(),
             },
@@ -757,7 +769,7 @@ impl<'a> TyCx<'a> {
     pub fn temp_place_ref(&self, temps: &Temporaries, place: &Place) -> String {
         let body = temps.body();
         let decl = &body.locals[place.local.0 as usize];
-        if place.global.is_some() || decl.name.is_some() || place.local == mir::RETURN_PLACE {
+        if place.global.is_some() || decl.shown_name().is_some() || place.local == mir::RETURN_PLACE {
             return format!("`{}`", self.place_desc(&body.locals, place));
         }
         let whole = self

@@ -635,7 +635,7 @@ fn rewrite_call(body: &mut Body, b: usize, targets: &[DefId], bool_ty: TyId) {
     };
     let span = body.span;
     let test = Local(body.locals.len() as u32);
-    body.locals.push(LocalDecl { ty: bool_ty, mutable: true, sync: false, name: None, span, cond: None });
+    body.locals.push(LocalDecl::temporary(bool_ty, span));
     let block = |statements: Vec<Statement>, kind: TerminatorKind| BasicBlock {
         statements,
         terminator: Terminator { kind, origin },

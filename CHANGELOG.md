@@ -117,6 +117,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   functions), or a C function that calls back into the program. It happened with links into lists and trees in a global
   variable. The program panics now.
   Such a lifetime check names the call in the report, and `@noescape` as the remedy where it is a C function.
+- A use after free in safe code is fixed: an assignment looked up its place again after the old value was freed. If the
+  path to the place goes through a link that the old value holds, it led through freed memory: `a.items[0].up.items =
+  new [Item]`, where `up` links back to `a`. The same happened with optionals and whole objects (`a.kid?!.up.kid = none`,
+  `*a.items[0].up = A(..)`) and in joint assignments. The place is looked up once now.
 - A write outside of an array in safe code is fixed: in a joint assignment such as `a, a[7] = new [1], 9` the index was
   checked against the old array, but the element was written into the new one. Every index is checked right before its
   place is written now, against the array as it is then.

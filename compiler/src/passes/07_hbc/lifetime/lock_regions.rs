@@ -243,7 +243,7 @@ impl LockRegions {
                 Some(block) if own_lock && binding.lasting => {
                     let value = *plan.shared.entry((block, binding.ty)).or_insert_with(|| {
                         let (ty, span) = (binding.ty, body.local(binding.local).span);
-                        locals.push(LocalDecl { ty, mutable: true, sync: false, name: None, span, cond: None });
+                        locals.push(LocalDecl::temporary(ty, span));
                         Local(locals.len() as u32 - 1)
                     });
                     plan.value_of.insert(binding.local, value);

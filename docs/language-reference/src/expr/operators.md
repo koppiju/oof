@@ -566,7 +566,9 @@ u8 main() {
 
 `p = e` stores the value of `e` in the [mutable place](index.md#mutable-places) `p` and destroys the old value, in
 this order: first `e` is evaluated, then the new value is stored, then the old value is destroyed. Its destructor
-sees the new value in `p` (see [Overwriting](../ownership/lifecycle.md#destruction)).
+sees the new value in `p` (see [Overwriting](../ownership/lifecycle.md#destruction)). The place is looked up once, before
+the old value is touched: in `a.items[0].up.items = new [Item]`, where `up` links back to `a`, the link belongs to the old
+array, and the new array is stored in `a.items`.
 `p op= e` calculates with the old value: `x += 1` is `x = x + 1`, but evaluates `x` only once. An assignment has no
 value.
 
@@ -641,7 +643,8 @@ There is one value for each place. The places are variables, fields, targets of 
 or literal as index. An index that must be calculated, such as `i + 1`, is stored in a variable first.
 
 The indexes are read after all values are calculated, before the first place is written. Each index is checked right
-before its own place is written, against the array as it is then:
+before its own place is written, against the array as it is then. If the places are fields of a struct value with
+conditions, the struct value is looked up once, before the first write.
 
 ```oof
 # use std.io

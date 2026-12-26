@@ -339,10 +339,25 @@ pub struct LocalDecl {
     pub sync: bool,
     /// `None` for temporaries
     pub name: Option<String>,
+    /// for a temporary that holds a copy of a pointer on the path to an assigned place: that pointer as the program
+    /// names it (`h.back?!`), for messages
+    pub path: Option<String>,
     pub span: Span,
     /// the condition of the variable (D148): every write to it (or, for a link that carries the condition of its
     /// target, through it) is followed by a [`CondObligation`]
     pub cond: Option<Box<VarCond>>,
+}
+
+impl LocalDecl {
+    /// A temporary of the type `ty`.
+    pub fn temporary(ty: TyId, span: Span) -> LocalDecl {
+        LocalDecl { ty, mutable: true, sync: false, name: None, path: None, span, cond: None }
+    }
+
+    /// How messages name the local: a variable by its name, a copied pointer by its path; `None` for other temporaries.
+    pub fn shown_name(&self) -> Option<&str> {
+        self.name.as_deref().or(self.path.as_deref())
+    }
 }
 
 /// A basic block: statements executed in order, then the terminator that leaves the block.

@@ -1,0 +1,12 @@
+//@ run
+// The second old value owns the object that the first place lies in: that is written already, so the object may go.
+use std.io
+struct A([B] items, i64 v)
+struct B(&mut A up, i64 k)
+u8 main() {
+    mut q := new [new A(new [B], 1)]
+    q[0].items.push(B(&mut *q[0], 1))
+    q[0].items[0].up.items, q = new [B], new [*mut A]
+    io::println(f"{q.len}")
+    0
+}

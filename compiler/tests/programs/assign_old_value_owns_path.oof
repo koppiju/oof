@@ -1,0 +1,13 @@
+//@ run
+// The old value owns the object with the link that the path goes through; the link leads out of it again.
+use std.io
+struct A([*mut A] kids, [B] to)
+struct B(&mut A up, i64 k)
+u8 main() {
+    a := new A(new [*mut A], new [B])
+    a.kids.push(new A(new [*mut A], new [B]))
+    a.kids[0].to.push(B(&mut *a, 1))
+    a.kids[0].to[0].up.kids = new [*mut A]
+    io::println(f"{a.kids.len}")
+    0
+}

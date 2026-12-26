@@ -61,7 +61,7 @@ mod tests {
         let origin = Origin::new(Span::default(), crate::datastructures::ir::ast::NodeId(0));
         let id = |kind, ordinal| InstrId { item: DefId(0), kind, ordinal };
         let st = |kind| Statement { kind, origin };
-        let decl = LocalDecl { ty: TyId(0), mutable: true, sync: false, name: None, span: Span::default(), cond: None };
+        let decl = LocalDecl::temporary(TyId(0), Span::default());
         let block = BasicBlock {
             statements: vec![
                 st(StatementKind::Rt(RtOp {
@@ -100,7 +100,7 @@ mod tests {
             kind: RtOpKind::CheckUnlinked { place: Place::local(Local(1)) },
             test: Some(Place::local(Local(0))),
         };
-        let decl = LocalDecl { ty: TyId(0), mutable: true, sync: false, name: None, span: Span::default(), cond: None };
+        let decl = LocalDecl::temporary(TyId(0), Span::default());
         let block = BasicBlock {
             statements: vec![Statement { kind: StatementKind::Rt(test), origin }],
             terminator: Terminator { kind: TerminatorKind::Return, origin },

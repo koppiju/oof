@@ -70,7 +70,7 @@ fn lowered(rel: &TypeRel, body: &Body) -> Option<Body> {
     for (b, link, slot) in calls {
         let (new, tmp) = (Local(out.locals.len() as u32), Local(out.locals.len() as u32 + 1));
         let span = out.blocks[b].terminator.origin.span;
-        let temporary = LocalDecl { ty: slot, mutable: false, sync: false, name: None, span, cond: None };
+        let temporary = LocalDecl { mutable: false, ..LocalDecl::temporary(slot, span) };
         out.locals.extend([temporary.clone(), temporary]);
         let block = &mut out.blocks[b];
         let origin = block.terminator.origin;

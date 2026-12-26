@@ -1,0 +1,13 @@
+//@ panic: L0002
+// The first old value owns the object that the path of the second place leads to: the object cannot be destroyed.
+use std.io
+struct A([*mut A] kids, [B] items, [B] to)
+struct B(&mut A up, i64 k)
+u8 main() {
+    a := new A(new [*mut A], new [B], new [B])
+    a.kids.push(new A(new [*mut A], new [B], new [B]))
+    a.to.push(B(&mut *a.kids[0], 1))
+    a.kids, a.to[0].up.items = new [*mut A], new [B]
+    io::println(f"{a.kids.len}")
+    0
+}

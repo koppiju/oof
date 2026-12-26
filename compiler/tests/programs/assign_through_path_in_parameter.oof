@@ -1,0 +1,17 @@
+//@ run
+// The path to the array starts at a parameter and goes through a link in an element of the array.
+use std.io
+struct A([B] bs, i64 v)
+struct B(&mut A up, i64 k)
+u0 clear(&mut B b) { b.up.bs = new [B] }
+u0 clear_a(&mut A a) { a.bs[0].up.bs = new [B] }
+u8 main() {
+    a := new A(new [B], 5)
+    a.bs.push(B(&mut *a, 1))
+    clear_a(&mut *a)
+    io::println(f"{a.bs.len} {a.v}")
+    a.bs.push(B(&mut *a, 1))
+    clear(&mut a.bs[0])
+    io::println(f"{a.bs.len} {a.v}")
+    0
+}

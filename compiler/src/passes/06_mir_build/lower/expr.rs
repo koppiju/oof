@@ -195,12 +195,23 @@ impl Builder<'_, '_> {
 
     /// Moves the value at `src` (of type `ty`) to the place `p` (of the place expression `place`), after
     /// [`Self::release`] and the obligations of the conditions of the fields `p` lies in (D240), and ends the
-    /// assignment ([`StatementKind::OverwriteEnd`]).
+    /// assignment ([`StatementKind::OverwriteEnd`]). If the value may contain a part of the path to `p`, the place is
+    /// named by what the write leaves alone ([`Self::anchored`]), and the obligations, which name the fields as the
+    /// program does, come before the release.
     fn install(&mut self, place: ExprId, p: &Place, src: Place, ty: TyId) {
-        let released = self.release(place, p, &src, ty);
-        self.write_field_checked(p, Rvalue::Use(Operand::Move(src)), ty);
+        let target = self.anchored(p, &[ty]);
+        let value = Operand::Move(src.clone());
+        let released;
+        if target == *p {
+            released = self.release(place, p, &src, ty);
+            self.write_field_checked(p, Rvalue::Use(value), ty);
+        } else {
+            self.field_obligations(&[Written { place: p.clone(), value: value.clone() }]);
+            released = self.release(place, &target, &src, ty);
+            self.assign(target.clone(), Rvalue::Use(value));
+        }
         if released {
-            self.push(StatementKind::OverwriteEnd(vec![p.clone()]));
+            self.push(StatementKind::OverwriteEnd(vec![target]));
         }
     }
 
@@ -232,8 +243,12 @@ impl Builder<'_, '_> {
     /// may have replaced the sequence the index leads into (`a, a[7] = new [1], 9`), under any name, so a check before
     /// all writes says nothing about this one. (A panic between the writes shows nobody the half-written places: it
     /// runs no destructor and ends the program.)
+    ///
+    /// A place is named by what its own write leaves alone ([`Self::anchored`]). The fields of a struct value with
+    /// conditions are all named before the first write if one of the writes may change the path to them: the
+    /// obligations are about the struct value that the path leads to now.
     fn joint_assign(&mut self, writes: &[(ExprId, ExprId)]) {
-        let writes: Vec<JointWrite> = writes
+        let mut writes: Vec<JointWrite> = writes
             .iter()
             .map(|(place, value)| {
                 let ty = self.ty(*place);
@@ -251,18 +266,26 @@ impl Builder<'_, '_> {
             .collect();
         let all: Vec<Written> = writes.iter().map(|w| w.written.clone()).collect();
         let mut released = Vec::new();
+        let conditioned = all.iter().any(|w| self.in_field_with_condition(&w.place));
+        let ahead = conditioned && self.name_ahead(&mut writes);
         self.origin.joint_assignment = true;
-        for (k, JointWrite { place, written: w, checks, ty, destroying }) in writes.into_iter().enumerate() {
+        if ahead {
+            self.field_obligations(&all);
+        }
+        for (k, JointWrite { place, written: mut w, checks, ty, destroying }) in writes.into_iter().enumerate() {
             for mut check in checks {
                 check.origin.joint_assignment = k > 0;
                 self.index_check(check);
+            }
+            if destroying && !ahead {
+                w.place = self.anchored(&w.place, &[ty]);
             }
             if let (true, Operand::Move(src)) = (destroying, &w.value)
                 && self.release(place, &w.place, src, ty)
             {
                 released.push(w.place.clone());
             }
-            if k == 0 {
+            if k == 0 && !ahead {
                 self.field_obligations(&all);
             }
             self.assign(w.place, Rvalue::Use(w.value));
@@ -275,5 +298,31 @@ impl Builder<'_, '_> {
             self.written_jointly(p, &joint);
         }
         self.origin.joint_assignment = false;
+    }
+
+    /// Names the places of `writes`, fields of one struct value, by what none of the writes changes; returns whether
+    /// that was needed. The indexes in front of the last pointer of a path are checked now, since the pointer is read
+    /// now. The checks of the others stay with their own write: an earlier write may replace the sequence they lead
+    /// into.
+    fn name_ahead(&mut self, writes: &mut [JointWrite]) -> bool {
+        let types: Vec<TyId> = writes.iter().map(|w| w.ty).collect();
+        if !writes.iter().any(|w| self.needs_anchor(&w.written.place, &types)) {
+            return false;
+        }
+        for w in writes {
+            if !self.needs_anchor(&w.written.place, &types) {
+                continue;
+            }
+            let steps = self.last_pointer(&w.written.place).expect("a pointer on the path");
+            let checks = std::mem::take(&mut w.checks).into_iter();
+            let (in_front, behind): (Vec<_>, Vec<_>) = checks.partition(|c| c.is_in_front_of(steps));
+            for check in in_front {
+                self.index_check(check);
+            }
+            w.written.place = self.anchored(&w.written.place, &types);
+            let pointer = w.written.place.local;
+            w.checks = behind.into_iter().map(|c| c.through(pointer, steps)).collect();
+        }
+        true
     }
 }

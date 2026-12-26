@@ -1,0 +1,17 @@
+//@ panic: index 2 out of range for length 1
+// The slice in `q` leads back to `a`: the first write replaces the array that the second place indexes. The path is
+// looked up before the writes, since the new array may hold a slice as well, but the index is checked after the first.
+struct A([C] items: items.len > 0 || true, Q q: q.k == q.k || true)
+struct Q([]mut A sl, usize k)
+struct C(?[]mut A up, i64 k)
+
+u0 replace_both(&mut A a) { a.items, a.q.sl[0].items[2].k = [C(none, 7)], 99 }
+
+u8 main() {
+    mut empty := new [A]
+    mut all := new [A]
+    all.push(A([C(none, 1), C(none, 2), C(none, 3)], Q(empty[..], 5)))
+    all[0].q.sl = all[..]
+    replace_both(&mut all[0])
+    0
+}

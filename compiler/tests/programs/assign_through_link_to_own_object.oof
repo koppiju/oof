@@ -1,0 +1,16 @@
+//@ run
+// The object with the link belongs to the value that is overwritten, and links change that lead to their own object.
+use std.io
+struct A(&mut Box b, i64 v)
+struct Box(?*mut A a, i64 v)
+u8 main() {
+ x := new Box(none, 1)
+ y := new Box(none, 2)
+ x.a = some(new A(&mut *x, 3))
+ y.a = some(new A(&mut *y, 4))
+ x.a?!.b.a = some(new A(&mut *y, 5))
+ io::println(f"{x.a?!.v} {x.a?!.b.v}")
+ x.a?!.b = &mut *x
+ x.a?!.b.a?!.b = &mut *y
+ io::println(f"{x.a?!.b.v}")
+ 0 }

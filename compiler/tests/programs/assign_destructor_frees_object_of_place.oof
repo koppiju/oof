@@ -1,0 +1,23 @@
+//@ run
+// The destructor of the old value frees the object that holds the place written: it runs after the write.
+use std.io
+struct Home([*mut A] list)
+struct A(?*mut B one, i64 v)
+struct B([&mut A] up, &mut Home home, i64 k)
+impl B {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"drop {self.k}")
+        self.home.list[0].v = self.k
+        l := self.home
+        if self.k == 7 { l.list = new [*mut A] }
+        io::println(f"freed {l.list.len}")
+    }
+}
+u8 main() {
+    home := new Home(new [*mut A])
+    home.list.push(new A(none, 1))
+    home.list[0].one = some(new B(new [&mut A], &mut *home, 7))
+    home.list[0].one?!.home.list[0].one = none
+    io::println(f"{home.list.len}")
+    0
+}

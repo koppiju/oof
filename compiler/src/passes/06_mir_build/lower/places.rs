@@ -1,17 +1,34 @@
 //! Places of place expressions and bounds checks (`B`).
 
 use super::Builder;
+use super::guards::GuardAccess;
 use crate::datastructures::ir::hir::{self, Coercion, ExprId, ExprKind, LocalId};
 use crate::datastructures::ir::mir::{
     Local, Operand, Origin, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind, UNWRAPPED_NONE,
 };
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::types::ty::{TyId, TyKind};
 
 /// The bounds check of an index into the sequence at `base`, for the expression at `origin`.
 pub(super) struct IndexCheck {
     base: Place,
     index: Local,
+    /// the sequence as the program names it, for the message
+    name: String,
     pub origin: Origin,
+}
+
+impl IndexCheck {
+    /// Whether the check belongs to one of the first `steps` steps of the path it was made for.
+    pub(super) fn is_in_front_of(&self, steps: usize) -> bool {
+        self.base.projection.len() < steps
+    }
+
+    /// The check for the same place named through `pointer`, which holds what lies after the first `steps` steps of the
+    /// path.
+    pub(super) fn through(self, pointer: Local, steps: usize) -> IndexCheck {
+        let base = Place::local(pointer).project_all(&self.base.projection[steps..]);
+        IndexCheck { base, ..self }
+    }
 }
 
 impl Builder<'_, '_> {
@@ -147,7 +164,7 @@ impl Builder<'_, '_> {
             self.expr_into(&Place::local(i), index);
             i
         });
-        let check = IndexCheck { base: b.clone(), index: i, origin: self.origin };
+        let check = IndexCheck { base: b.clone(), index: i, name: self.desc(&b), origin: self.origin };
         match &mut self.pending_checks {
             Some(pending) => pending.push(check),
             None => self.index_check(check),
@@ -165,12 +182,71 @@ impl Builder<'_, '_> {
         (p, checks)
     }
 
+    /// The place `p`, named so that writing values of the types `written` does not change where the name leads.
+    ///
+    /// The path to a place may go through storage that the write changes or frees: in `a.items[0].up.items = []`, where
+    /// `up` links back to `a`, the element with the link belongs to the old value. The statements of an assignment name
+    /// the place several times (the old value is released, the new one stored and counted), so the last pointer on
+    /// such a path is read into a temporary first, and the place is named through it. What follows the last pointer are
+    /// owners and arrays that contain the place, which the values written into it do not contain.
+    ///
+    /// A path keeps its name if its only pointer is a variable, or if no written value may hold a pointer like those
+    /// on the path ([`TyCx::may_hold_pointer`](crate::passes::mir_build::TyCx::may_hold_pointer)): a write reaches a
+    /// part of the path only if the path leaves the written value again through a pointer in it.
+    pub(super) fn anchored(&mut self, p: &Place, written: &[TyId]) -> Place {
+        if !self.needs_anchor(p, written) {
+            return p.clone();
+        }
+        let k = self.last_pointer(p).expect("a pointer on the path");
+        let cell = Place { projection: p.projection[..k].to_vec(), ..p.clone() };
+        self.check_guard_access(p, GuardAccess::Assign);
+        let copy = self.temp(self.place_ty_id(&cell));
+        self.body.locals[copy.0 as usize].path = Some(self.desc(&cell));
+        let pointer = Place::local(copy);
+        self.assign(pointer.clone(), Rvalue::Use(Operand::Copy(cell)));
+        pointer.project_all(&p.projection[k..])
+    }
+
+    /// The number of steps in front of the last pointer that the path to `p` follows ([`Self::stored_pointers`]).
+    pub(super) fn last_pointer(&self, p: &Place) -> Option<usize> {
+        self.stored_pointers(p).last().map(|(steps, _)| *steps)
+    }
+
+    /// Whether writing values of the types `written` may change where the place `p` leads ([`Self::anchored`]).
+    pub(super) fn needs_anchor(&self, p: &Place, written: &[TyId]) -> bool {
+        self.stored_pointers(p).iter().any(|(_, cell)| {
+            self.place_kind(cell).is_none_or(|kind| written.iter().any(|t| self.tcx.may_hold_pointer(*t, kind)))
+        })
+    }
+
+    /// The pointers that the path to `p` follows, each with the step that follows it, without one that is a whole
+    /// variable.
+    fn stored_pointers(&self, p: &Place) -> Vec<(usize, Place)> {
+        (0..p.projection.len())
+            .map(|k| (k, Place { projection: p.projection[..k].to_vec(), ..p.clone() }))
+            .filter(|(k, cell)| cell.whole_local().is_none() && self.follows_pointer(cell, &p.projection[*k]))
+            .collect()
+    }
+
+    /// Whether the step `step` from the place `base` follows a link, a slice or a raw pointer stored there.
+    fn follows_pointer(&self, base: &Place, step: &Projection) -> bool {
+        match step {
+            Projection::Deref => {
+                matches!(self.place_kind(base), Some(TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. }))
+            }
+            Projection::Index(_) | Projection::ConstIndex(_) => {
+                matches!(self.place_kind(base), Some(TyKind::Slice { .. }))
+            }
+            _ => false,
+        }
+    }
+
     /// Emits the bounds check of an index: it reads the length of the sequence here.
     pub(super) fn index_check(&mut self, check: IndexCheck) {
         let origin = std::mem::replace(&mut self.origin, check.origin);
         let len = self.temp(self.tcx.typed.common.usize);
         self.push(StatementKind::Assign(Place::local(len), Rvalue::Len(check.base.clone())));
-        let desc = format!("bounds check: index into `{}`", self.desc(&check.base));
+        let desc = format!("bounds check: index into `{}`", check.name);
         self.bounds_check(check.index, len, desc);
         self.origin = origin;
     }

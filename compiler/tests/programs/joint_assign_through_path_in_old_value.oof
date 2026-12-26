@@ -1,0 +1,18 @@
+//@ run
+// Joint assignments with a place whose path goes through a link that its old value holds.
+use std.io
+
+struct A([B] items, [i64] numbers)
+struct B(&mut A up, i64 k)
+
+u8 main() {
+    a := new A(new [B], [1i64])
+    a.items.push(B(&mut *a, 1))
+    a.items[0].up.items, a.numbers = new [B], [7i64, 8]
+    io::println(f"{a.items.len} {a.numbers}")
+
+    a.items.push(B(&mut *a, 1))
+    a.numbers, a.items[0].up.items = [9i64], new [B]
+    io::println(f"{a.items.len} {a.numbers}")
+    0
+}

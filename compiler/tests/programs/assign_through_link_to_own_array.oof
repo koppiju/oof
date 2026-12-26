@@ -1,0 +1,17 @@
+//@ run
+// `all` links to the array that holds it: the array is replaced through its own element, also by `replace`.
+use std.io
+
+struct A([B] items)
+struct B(&mut [B] all, i64 k)
+
+u8 main() {
+    a := new A(new [B])
+    a.items.push(B(&mut a.items, 1))
+    *a.items[0].all = new [B]
+    io::println(f"{a.items.len}")
+    a.items.push(B(&mut a.items, 2))
+    old := replace(a.items[0].all, new [B])
+    io::println(f"{a.items.len} {old.len} {old[0].k}")
+    0
+}

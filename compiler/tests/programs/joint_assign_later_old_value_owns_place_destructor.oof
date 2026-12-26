@@ -1,0 +1,15 @@
+//@ run
+// Like joint_assign_later_old_value_owns_place, with a destructor: both old values wait for the end of the assignment.
+use std.io
+struct A([B] items, i64 v)
+struct B(&mut A up, i64 k)
+impl B {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.k} {self.up.v}") }
+}
+u8 main() {
+    mut q := new [new A(new [B], 5)]
+    q[0].items.push(B(&mut *q[0], 1))
+    q[0].items[0].up.items, q = new [B], new [*mut A]
+    io::println(f"{q.len}")
+    0
+}

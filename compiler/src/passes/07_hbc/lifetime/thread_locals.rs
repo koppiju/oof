@@ -222,7 +222,7 @@ impl Plan {
         let globals = &self.used[&body.owner];
         let span = body.span;
         let decl =
-            |ty: TyId, name: String| LocalDecl { ty, mutable: true, sync: false, name: Some(name), span, cond: None };
+            |ty: TyId, name: String| LocalDecl { name: Some(name), ..LocalDecl::temporary(ty, span) };
         let link = |g: &DefId| decl(self.globals[g], "<link to a thread-local global>".to_string());
         if !self.roots.contains(&body.owner) {
             let (first, added) = (body.arg_count as u32 + 1, globals.len() as u32);

@@ -344,12 +344,12 @@ pub(crate) fn lower_body(
     let value = hir.expr(hir.value);
     let span = value.span;
     let origin = Origin::new(span, value.origin);
-    let mut locals = vec![LocalDecl { ty: ret, mutable: true, sync: false, name: None, span, cond: None }];
+    let mut locals = vec![LocalDecl::temporary(ret, span)];
     let mut map = HashMap::new();
     for (i, p) in hir.params.iter().enumerate() {
         let d = hir.local(*p);
-        let cond = d.cond.clone();
-        locals.push(LocalDecl { ty: d.ty, mutable: d.mutable, sync: false, name: Some(d.name.clone()), span: d.span, cond });
+        let (name, cond) = (Some(d.name.clone()), d.cond.clone());
+        locals.push(LocalDecl { mutable: d.mutable, name, cond, ..LocalDecl::temporary(d.ty, d.span) });
         map.insert(*p, Local(i as u32 + 1));
     }
     let arg_count = hir.params.len();

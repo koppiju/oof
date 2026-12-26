@@ -1,0 +1,20 @@
+//@ run
+// The destructor of the old value goes along the link that the path used: it sees the new value.
+use std.io
+struct A([B] items, i64 v)
+struct B(&mut A up, i64 k)
+impl B {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"drop {self.k} {self.up.items.len}")
+        self.up.v += 1
+    }
+}
+u8 main() {
+    a := new A(new [B], 1)
+    a.items.push(B(&mut *a, 1))
+    a.items[0].up.items = [B(&mut *a, 2), B(&mut *a, 3)]
+    io::println(f"{a.items.len} {a.v}")
+    a.items[1].up.items = new [B]
+    io::println(f"{a.items.len} {a.v}")
+    0
+}

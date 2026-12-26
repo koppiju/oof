@@ -1,0 +1,19 @@
+//@ run
+// Fields with a condition behind a link of the kind that the new array holds.
+use std.io
+struct A([B] items, usize n: n <= items.len)
+struct B(&mut A up, i64 k)
+struct Owner(&mut A link, i64 v)
+u0 fill(&mut Owner o) {
+    o.link.items, o.link.n = [B(o.link, 1), B(o.link, 2)], 2
+    o.link.n, o.link.items = 0, new [B]
+}
+u8 main() {
+    a := new A(new [B], 0)
+    mut o := Owner(&mut *a, 1)
+    o.link.items, o.link.n = [B(&mut *a, 3), B(&mut *a, 4)], 2
+    io::println(f"{a.items.len} {a.n}")
+    fill(&mut o)
+    io::println(f"{a.items.len} {a.n}")
+    0
+}

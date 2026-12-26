@@ -1,0 +1,35 @@
+//@ run
+// An assignment whose path goes through a link that the old value holds: `up` leads back to `a`, so the array or the
+// object that is replaced contains a part of the path to it. The place written stays the one the path led to.
+use std.io
+
+struct A([B] items, ?*mut B one, i64 value)
+struct B(&mut A up, i64 k)
+
+u8 main() {
+    a := new A(new [B], none, 1)
+
+    a.items.push(B(&mut *a, 1))
+    a.items[0].up.items = new [B]
+    io::println(f"array: {a.items.len}")
+
+    a.items.push(B(&mut *a, 2))
+    a.items[0].up.items = [B(&mut *a, 3), B(&mut *a, 4)]
+    io::println(f"new links: {a.items.len} {a.items[1].up.items[0].k}")
+
+    *a.items[0].up = A(new [B], none, 5)
+    io::println(f"object: {a.items.len} {a.value}")
+
+    a.one = some(new B(&mut *a, 6))
+    a.one?!.up.one = some(new B(&mut *a, 7))
+    io::println(f"optional: {a.one?!.k}")
+    a.one?!.up.one = none
+    io::println(f"none: {a.one == none}")
+
+    for i in 0..3 {
+        a.items.push(B(&mut *a, i))
+        a.items[0].up.items = new [B]
+    }
+    io::println(f"loop: {a.items.len}")
+    0
+}

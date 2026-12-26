@@ -896,7 +896,7 @@ mod tests {
     /// The locals ended by a group with only the storage of local 1, in a body that returns after it and `later`.
     fn ended_by_storage_group(later: Vec<StatementKind>) -> Vec<Local> {
         let origin = Origin::new(Span::default(), NodeId(0));
-        let decl = LocalDecl { ty: TyId(0), mutable: true, sync: false, name: None, span: Span::default(), cond: None };
+        let decl = LocalDecl::temporary(TyId(0), Span::default());
         let group = StatementKind::DestroyGroup {
             places: vec![Place::local(Local(1))],
             partial: vec![(0, PartialMember::Storage)],
