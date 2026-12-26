@@ -1,0 +1,25 @@
+//@ panic: L0001
+// Like `initializer_builds_list`, in a lambda that is given to another function.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    c := new N(3, none, none)
+    lc := &mut *c
+    b := new N(2, some(c), none)
+    lb := &mut *b
+    lc.prev = some(lb)
+    a := new N(1, some(b), none)
+    lb.prev = some(&mut *a)
+    a
+}
+u0 cut(&mut N a) { a.next = none }
+*mut N via(fn *mut N (i64) f) { f(1) }
+@tls mut *mut N g = via((x) => make())
+u8 main() {
+    if some(n) = &g.next {
+        cut(&mut *g)
+        x := new N(77, none, none)
+        io::println(f"{n.v} {x.v}")
+    }
+    0
+}

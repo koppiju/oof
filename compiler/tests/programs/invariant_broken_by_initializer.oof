@@ -1,0 +1,26 @@
+//@ panic: L0001
+// The initializer of a global builds a list whose links do not match; what it builds counts for the proofs of the program.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    c := new N(3, none, none)
+    lc := &mut *c
+    b := new N(2, some(c), none)
+    lb := &mut *b
+    lc.prev = some(lb)
+    a := new N(1, some(b), none)
+    lb.prev = some(&mut *a)
+    a.prev = some(lc)
+    a
+}
+@tls mut *mut N g = make()
+u0 cut(&mut N a) { a.next = none }
+u0 show(&N a) { if some(p) = a.prev { io::println(f"{p.v}") } }
+u8 main() {
+    cut(&mut *g)
+    x := new N(77, none, none)
+    y := new N(78, none, none)
+    show(&*g)
+    io::println(f"{x.v} {y.v}")
+    0
+}

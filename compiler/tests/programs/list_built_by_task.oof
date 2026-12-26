@@ -1,0 +1,29 @@
+//@ panic: L0001
+// The list is built by a task and cut by the function that joins it.
+use std.io
+use std.thread
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    c := new N(3, none, none)
+    lc := &mut *c
+    b := new N(2, some(c), none)
+    lb := &mut *b
+    lc.prev = some(lb)
+    a := new N(1, some(b), none)
+    lb.prev = some(&mut *a)
+    a
+}
+u0 cut(&mut N a) { a.next = none }
+u0 use_list(&mut N l) {
+    if some(n) = &l.next {
+        cut(l)
+        x := new N(77, none, none)
+        io::println(f"{n.v} {x.v}")
+    }
+}
+u8 main() {
+    t := thread::spawn make()
+    g := t->join()
+    use_list(&mut *g)
+    0
+}

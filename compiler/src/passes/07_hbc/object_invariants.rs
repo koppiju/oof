@@ -180,6 +180,7 @@ mod writes;
 
 use std::collections::{BTreeSet, HashMap};
 
+use super::entry_points::entry_points;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::mir::RETURN_PLACE;
 use crate::datastructures::ir::mir::{
@@ -2892,25 +2893,17 @@ fn inlined_callees(defs: &[DefId], executed: &FxHashMap<DefId, through::Through>
     through.into_iter().filter(|f| !plain.contains(f) && !entries.contains(f)).collect()
 }
 
-/// The functions that are called by something else than a call of a body: `main`, tests, contexts, `pub` functions,
-/// the functions that calls through pointers may reach, destructors. `None` in a program without `main`.
+/// The functions that may be called by something else than a call by name in a body: the entry points of the program
+/// ([`entry_points`]) and all destructors. `None` in a program without `main`.
 fn entries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<BTreeSet<DefId>> {
-    let program = rel.tcx.program;
-    let is_main = |d: &DefId| program.def(*d).name == "main" && program.def(*d).module == program.root;
-    let main = bodies.keys().copied().find(|d| is_main(d))?;
     let typed = rel.tcx.typed;
-    // (tests are run by the test driver, contexts by their threads; a `pub` function may be called by code that
-    // is not there yet)
-    let public = bodies.keys().copied().filter(|d| program.def(*d).is_pub);
-    let structs = typed.structs.values().filter_map(|s| s.destructor.as_ref());
-    let enums = typed.enums.values().filter_map(|e| e.destructor.as_ref());
-    let destructors = structs.chain(enums).map(|d| d.def);
+    let mut out = entry_points(rel, bodies)?;
+    out.extend(typed.destructors().map(|(_, d)| d.def));
     // (a function in static mode is checked on its own, without its callers: it keeps its window)
-    let static_mode = bodies.keys().copied().filter(|d| {
+    out.extend(bodies.keys().copied().filter(|d| {
         typed.fns.get(d).is_some_and(|s| s.static_mode.mode >= crate::datastructures::instrumentation::StaticMode::Checks)
-    });
-    let called = typed.tests.iter().copied().chain(typed.contexts.keys().copied()).chain([main]).chain(public).chain(static_mode);
-    Some(rel.called_indirectly(bodies).into_iter().chain(called).chain(destructors).collect())
+    }));
+    Some(out)
 }
 
 /// The destruction checks that the types of the frames prove at function exits ([`exits`]), by themselves.
@@ -2919,10 +2912,9 @@ pub(crate) fn frame_exit_proofs(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) 
     exits::prove(rel, bodies).into_iter().map(|(id, _)| id).collect()
 }
 
-/// The functions that can run in a program with a `main` function: those reached from it (and from the tests and
-/// every `pub` function) by direct calls and destructor runs, every function that may be called through a pointer,
-/// and what those reach. `None` if there is
-/// no `main` (a library that is checked without its users: every function may be called).
+/// The functions that can run in a program with a `main` function: its entry points ([`entries`]: `main`, but also the
+/// initializers of the globals) and what those reach by direct calls and destructor runs. `None` if there is no `main` (a
+/// library that is checked without its users: every function may be called).
 fn running(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<BTreeSet<DefId>> {
     // (a `pub` function may be called by code that is not there yet, so it takes part although nothing calls it;
     // the destructors among the entries are reached by the destructions that run them anyway)

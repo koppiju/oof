@@ -1,0 +1,26 @@
+//@ panic: L0001
+// Like `initializer_builds_list`, through a function pointer.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    c := new N(3, none, none)
+    lc := &mut *c
+    b := new N(2, some(c), none)
+    lb := &mut *b
+    lc.prev = some(lb)
+    a := new N(1, some(b), none)
+    lb.prev = some(&mut *a)
+    a
+}
+u0 cut(&mut N a) { a.next = none }
+[fn *mut N (); 1] T = [make]
+@tls mut usize z = 0
+@tls mut *mut N g = (T[z])()
+u8 main() {
+    if some(n) = &g.next {
+        cut(&mut *g)
+        x := new N(77, none, none)
+        io::println(f"{n.v} {x.v}")
+    }
+    0
+}

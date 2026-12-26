@@ -1,0 +1,32 @@
+//@ panic: L0001
+// The list is built and cut in a function that C calls after `main`.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    c := new N(3, none, none)
+    lc := &mut *c
+    b := new N(2, some(c), none)
+    lb := &mut *b
+    lc.prev = some(lb)
+    a := new N(1, some(b), none)
+    lb.prev = some(&mut *a)
+    a
+}
+u0 cut(&mut N a) { a.next = none }
+u0 use_list(&mut N l) {
+    if some(n) = &l.next {
+        cut(l)
+        x := new N(77, none, none)
+        io::println(f"{n.v} {x.v}")
+    }
+}
+extern "C" { i32 atexit(usize f) }
+struct Z(fn u0 () f)
+u0 bye() { g := make()
+    use_list(&mut *g) }
+u8 main() {
+    z := Z(bye)
+    p := unsafe *((&z as #Z) as #usize)
+    _x := unsafe atexit(p)
+    0
+}

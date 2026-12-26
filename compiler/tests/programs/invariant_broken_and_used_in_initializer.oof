@@ -1,0 +1,28 @@
+//@ panic: L0001
+// The list with links that do not match is built, cut and read in the initializer of a global.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    c := new N(3, none, none)
+    lc := &mut *c
+    b := new N(2, some(c), none)
+    lb := &mut *b
+    lc.prev = some(lb)
+    a := new N(1, some(b), none)
+    lb.prev = some(&mut *a)
+    a.prev = some(lc)
+    a
+}
+u0 cut(&mut N a) { a.next = none }
+u0 show(&N a) { if some(p) = a.prev { io::println(f"{p.v}") } }
+i64 start() {
+    g := make()
+    cut(&mut *g)
+    x := new N(77, none, none)
+    y := new N(78, none, none)
+    show(&*g)
+    io::println(f"{x.v} {y.v}")
+    1 }
+@tls mut i64 q = start()
+u8 main() { io::println(f"{q}")
+    0 }

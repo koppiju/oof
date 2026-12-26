@@ -1,0 +1,30 @@
+//@ panic: L0001
+// The link and the destruction are in a function that only an initializer calls.
+use std.io
+struct N(i64 v, ?*mut N next, ?&mut N prev)
+*mut N make() {
+    c := new N(3, none, none)
+    lc := &mut *c
+    b := new N(2, some(c), none)
+    lb := &mut *b
+    lc.prev = some(lb)
+    a := new N(1, some(b), none)
+    lb.prev = some(&mut *a)
+    a
+}
+u0 cut(&mut N a) { a.next = none }
+u0 use_list(&mut N l) {
+    if some(n) = &l.next {
+        cut(l)
+        x := new N(77, none, none)
+        io::println(f"{n.v} {x.v}")
+    }
+}
+i64 both() { g := make()
+    use_list(&mut *g)
+    1 }
+@tls mut i64 k = both()
+u8 main() {
+    io::println(f"{k}")
+    0
+}

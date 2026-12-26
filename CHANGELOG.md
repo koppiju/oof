@@ -87,6 +87,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   linked to it. It happened where a function moved an entry out of a structure with an index of links (`[&mut Entry]`) and
   did something else that the compiler does not follow (a `lock` block, a write through a link to an optional value),
   and where a function put an object that is still linked to into a new one (`new Holder(node)`). The program panics now.
+- A use after free in safe code is fixed: what the initializer of a global variable builds counts now when the compiler proves
+  that the links and owners of a data structure always match. Before, a function that only an initializer calls was left out,
+  and the check whether an object still has links was removed, for example for a list in a global that its initializer
+  builds. The program panics now.
 - C functions that call back into the program (`qsort` with a function of the program, for example) count as calls of these
   functions everywhere now. A lock that such a callback takes was removed beside a task, and so were the check for a lock
   that the caller already holds and the stack check of a recursion through C; the destructor of a global could use another
