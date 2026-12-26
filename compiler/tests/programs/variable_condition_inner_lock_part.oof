@@ -1,0 +1,12 @@
+//@ compile-fail: this locks a part of `p`, which has a condition
+// A `lock` inside a `lock` names a part of the shared variable: writes to it would not be checked.
+i64 get(&[i64; 4] xs, usize i: i < 4) { xs[i] }
+[i64; 4] data = [1, 2, 3, 4]
+struct P(usize at, usize other)
+sync P p: p.at < 4 = P(0, 1)
+
+u8 main() {
+    lock p as r { lock r.at as mut v { v = 100000000 } }
+    lock p as v { discard get(&data, v.at) }
+    0
+}

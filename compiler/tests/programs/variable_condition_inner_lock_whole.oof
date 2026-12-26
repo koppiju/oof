@@ -1,0 +1,9 @@
+//@ compile-fail: the condition `p.at < 4` of `p` never holds after this assignment
+// A `lock` of the whole binding of a write lock stands for the variable: its writes are checked.
+struct P(usize at, usize other)
+sync P p: p.at < 4 = P(0, 1)
+
+u8 main() {
+    lock p as mut r { lock r as mut v { v.at = 100000000 } }
+    0
+}

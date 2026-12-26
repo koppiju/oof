@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A write outside of an array in safe code is fixed: a `lock` inside a `lock` could name a part of a variable with a
+  condition (`lock p as v { lock v.at as mut a { a = 100 } }` with `sync P p: p.at < 4`), and no assignment to it was
+  checked. That is an error now if the condition reads the part. A `lock` of a part that the condition does not read is
+  allowed, also directly (`lock p.other as mut o`).
 - A write outside of an array in safe code is fixed: the initializer of a global variable could take a mutable link to a
   variable with a condition (`mut usize i: i < 4 = 0; bump(&mut i)`) and break the condition through it. That is an error,
   as in functions.

@@ -560,6 +560,8 @@ condition on one thread and break it on another.
 The compiler must see every change of the variable. Therefore no mutable link to it can be created: not with `&mut x`,
 not with a method that changes it, not with a mutable slice. Copy the value into a variable without a condition,
 change it there and assign it back. `lock x as mut v { .. }` is allowed, and assignments to `v` are checked.
+A `lock` of a part that the condition reads (`lock v.at as mut a` inside the block) is an error: nothing would check the
+assignments to `a`.
 
 The same holds for a `sync` variable with a condition: `&mut x`, a link of the type `&mut sync T`, is an error, because
 whoever locks the link does not know the condition. `&x`, which only lends the variable for reading, is allowed.

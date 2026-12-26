@@ -16,6 +16,7 @@
 //! read) the condition is a fact.
 
 mod eval;
+mod parts;
 mod values;
 
 use std::hash::{Hash, Hasher};
@@ -26,6 +27,7 @@ use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::span::Span;
 
 pub use self::eval::Values;
+pub use self::parts::PartStep;
 pub use self::values::{PlaceValues, literal};
 
 /// A condition as the compiler reasons about it. The places of its terms start at a `B`: a [`TermBase`] in
