@@ -42,8 +42,11 @@ pub(crate) fn forward_at<S: Clone>(
     queued[0] = true;
     while let Some(b) = queue.pop_front() {
         queued[b] = false;
-        let Some(state) = ins[b].clone() else { continue };
-        for (succ, out) in transfer(b, &state) {
+        // (the in-state is lent to the transfer, not copied: the edges are computed before any join)
+        let Some(state) = ins[b].take() else { continue };
+        let edges = transfer(b, &state);
+        ins[b] = Some(state);
+        for (succ, out) in edges {
             let Some(out) = out else { continue };
             let s = succ.0 as usize;
             let changed = match &mut ins[s] {
