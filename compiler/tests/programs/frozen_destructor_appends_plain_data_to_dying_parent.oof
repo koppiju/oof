@@ -1,0 +1,20 @@
+//@ run
+// Frozen storage (`hbc/destruction.md`): children append plain data to the array of their dying parent. Plain data
+// has no destruction to skip or repeat, so there is no frozen check.
+use std.io
+struct Child(i64 id, ?&mut Parent up)
+struct Parent([i64] log, [*mut Child] kids)
+impl Child {
+    @implicit pub u0 drop(Self self) {
+        if some(p) = self.up { p.log.push(self.id) }
+    }
+}
+u8 main() {
+    p := new Parent(new [i64], new [*mut Child])
+    p.kids.push(new Child(1, none))
+    p.kids.push(new Child(2, none))
+    p.kids[0].up = some(&mut *p)
+    p.kids[1].up = some(&mut *p)
+    io::println("end")
+    0
+}

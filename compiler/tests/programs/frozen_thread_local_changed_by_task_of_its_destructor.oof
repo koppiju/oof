@@ -1,0 +1,23 @@
+//@ compile-fail: the destructor of the `@tls` global `G` spawns a thread
+// A task has its own instance of a `@tls` global (`hbc/destruction.md`). A destructor of the elements must not start a
+// task all the same: the elements of the task's own instance could start the next one when the task ends.
+use std.io
+use std.thread
+struct Node(i64 id)
+@tls mut [*mut Node] G = new [*mut Node]
+u0 take() { if some(n) = G.pop() { io::println(f"popped {n.id}") } }
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"drop {self.id}")
+        if self.id == 1 {
+            t := thread::spawn { take()
+              1 }
+            discard t->join()
+        }
+    }
+}
+u8 main() {
+    G.push(new Node(2))
+    G.push(new Node(1))
+    0
+}

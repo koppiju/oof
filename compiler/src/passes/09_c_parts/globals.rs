@@ -167,7 +167,15 @@ impl<'a> Cx<'a> {
                 continue;
             }
             let g = self.glue(ty);
-            let _ = writeln!(out, "    {g}(&{});", self.global_value(def));
+            let value = self.global_value(def);
+            match self.freeze_span(ty, &format!("&{value}")) {
+                Some((freeze, thaw)) => {
+                    let _ = writeln!(out, "    {{ oofrt_frozen_span span; {freeze} {g}(&{value}); {thaw} }}");
+                }
+                None => {
+                    let _ = writeln!(out, "    {g}(&{value});");
+                }
+            }
         }
         for leave in self.rooted_in_group(tls).into_iter().filter_map(|def| self.rooted_global_leave(def)) {
             let _ = writeln!(out, "    {leave}");

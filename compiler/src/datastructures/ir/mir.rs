@@ -121,6 +121,10 @@ pub struct Body {
     /// function itself in the final body is one of them (a call through a function pointer that hybrid borrow
     /// checking resolves to the function itself checks nothing).
     pub measured_calls: Vec<Span>,
+    /// The temporaries into which an overwrite moves the old value before destroying it, with the place it was
+    /// moved out of (`mir_build::elaborate`): the bits of the old value stay there while it is destroyed, so the
+    /// walk freezes that place too (book: `hbc/destruction.md`, "Frozen storage").
+    pub overwritten: std::collections::BTreeMap<Local, Place>,
 }
 
 /// The evaluation of a measure (`decreases e`; book: `items/capabilities.md`, "Measures"): the temporaries computing
@@ -243,6 +247,14 @@ impl Body {
         binding.map_or(link, |(b, _)| *b)
     }
 
+    /// Whether a frozen check (`F`) remains in the body.
+    pub fn has_frozen_checks(&self) -> bool {
+        let mut statements = self.blocks.iter().flat_map(|bb| &bb.statements);
+        statements.any(|st| {
+            matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckNotFrozen { .. }))
+        })
+    }
+
     /// The body of `owner` with the locals `locals` (the return place, then `arg_count` parameters) and the blocks
     /// `blocks`, before hybrid borrow checking has decided anything about it.
     pub fn new(owner: DefId, locals: Vec<LocalDecl>, arg_count: usize, blocks: Vec<BasicBlock>, span: Span) -> Body {
@@ -266,6 +278,7 @@ impl Body {
             measures: Vec::new(),
             measured_loops: Vec::new(),
             measured_calls: Vec::new(),
+            overwritten: Default::default(),
         }
     }
 
@@ -1049,6 +1062,9 @@ pub enum RtKind {
     MeasureCheck,
     /// check `C`: the precondition of a called function holds where the compiler does not prove it (D-2026-12-22l)
     PreconditionCheck,
+    /// check `F`: an ownership-changing write does not touch storage whose destruction has begun (a root frozen by
+    /// the destruction walk that runs the destructors, book: `hbc/destruction.md`, "Frozen storage")
+    FrozenCheck,
 }
 
 impl RtKind {
@@ -1070,6 +1086,7 @@ impl RtKind {
             RtKind::Unreachable => 'N',
             RtKind::MeasureCheck => 'M',
             RtKind::PreconditionCheck => 'C',
+            RtKind::FrozenCheck => 'F',
         }
     }
 
@@ -1144,6 +1161,10 @@ pub enum RtOpKind {
     CheckIsolated { place: Place },
     /// `R`: the buffer must have a zero link count
     CheckBufferUnlinked { buffer: Place },
+    /// `F`: the root containing `place` must not be frozen: the place is about to change ownership (an owner or a
+    /// growable array is moved in or out, or the value is destroyed), and a destruction walk that has run the
+    /// destructor of that root, or is walking its parts, would destroy a value twice or miss one
+    CheckNotFrozen { place: Place },
     /// `a`: register a held view on the root of `place`, held by `holder` (a `lock` block or a match arm)
     EnterView { place: Place, mutable: bool, holder: ViewHolder },
     /// `a`: unregister the held view

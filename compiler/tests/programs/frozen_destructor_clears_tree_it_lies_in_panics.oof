@@ -1,0 +1,29 @@
+//@ panic: F0002 in Bomb::drop
+// A destructor deep in a heap tree clears the owner of the whole tree while the walk destroys it: the tree would be
+// destroyed a second time from its root, and the rest of the first walk would read freed objects.
+use std.io
+struct Tail(i64 v)
+impl Tail { @implicit pub u0 drop(Self self) { io::println(f"  tail {self.v}") } }
+struct Tree(*mut Bomb b, *mut Tail a)
+@tls mut u1 done = false
+struct Bomb(?&mut Hold home)
+struct Hold(?*mut Tree t)
+impl Bomb {
+    @implicit pub u0 drop(Self self) {
+        io::println("  bomb")
+        if done { return }
+        done = true
+        if some(h) = self.home { h.t = none }
+    }
+}
+u0 go() {
+    mut h := Hold(none)
+    t := new Tree(new Bomb(none), new Tail(5))
+    t.b.home = some(&mut h)
+    h.t = some(t)
+}
+u8 main() {
+    go()
+    io::println("end")
+    0
+}

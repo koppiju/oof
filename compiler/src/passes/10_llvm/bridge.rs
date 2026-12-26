@@ -39,6 +39,7 @@ const RUNTIME: &[(&str, &str, &[&str])] = &[
     ("oofrt_check_bounds", "void", &["uint64_t", "uint64_t", "const oofrt_site *"]),
     ("oofrt_check_measure", "void", &["uint64_t", "uint64_t", "const oofrt_site *"]),
     ("oofrt_check_unlinked", "void", &["oofrt_header *", "const oofrt_site *"]),
+    ("oofrt_check_not_frozen", "void", &["const void *", "const oofrt_site *"]),
     ("oofrt_check_unlinked_atomic", "void", &["oofrt_header *", "const oofrt_site *"]),
     ("oofrt_tally_end", "void", &[]),
     ("oofrt_check_linked_at_most", "void", &["oofrt_header *", "uint64_t", "const oofrt_site *"]),

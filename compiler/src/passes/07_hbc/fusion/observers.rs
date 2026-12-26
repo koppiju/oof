@@ -151,6 +151,7 @@ impl Observers {
             | RtOpKind::EnterView { .. }
             | RtOpKind::ExitView { .. }
             | RtOpKind::CheckAccess { .. }
+            | RtOpKind::CheckNotFrozen { .. }
             | RtOpKind::SetParent { .. }
             | RtOpKind::CheckNotAncestor { .. }
             | RtOpKind::CheckBounds { .. }

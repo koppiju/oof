@@ -54,8 +54,8 @@ Objects that a group only links to are not part of it.
 Links between members of the group are gone before the check, so they never stand in the way.
 
 **Destructors must not change who owns what in the group.** While the destructors run, do not move an owner into or
-out of another member of the group, and do not overwrite one. The program does not check this: a destructor may then
-run twice for an object, or not at all.
+out of another member of the group, and do not overwrite one. Otherwise a destructor could run twice for an object,
+or not at all. The [frozen check](#frozen-storage) stops the program at such a change, with the exceptions listed there.
 
 **`sync` objects** are checked twice. Another thread could be inside a `lock` block on such an object, while a
 destructor changes the object. So before step 1, the program also checks that only links from the group itself point to
@@ -195,6 +195,78 @@ u8 main() {
     0
 }
 ```
+
+## Frozen storage
+
+Destructors must not change who owns what in the group (see [the protocol](#the-protocol)). The check of this rule is
+the **frozen check** (`F`, *since 0.0.9*). A destructor can reach storage that a destruction walks through a link,
+through a raw pointer, through a slice or by naming a global. If it changes ownership there, the walk breaks. For
+example, it might pop an element of a growable array whose elements are being destroyed, push one (which may move
+the elements), clear the array, or overwrite or swap its elements. The walk would then destroy a value twice, keep
+one that was destroyed, or read freed memory.
+
+A destruction that runs destructors marks what it enters as *frozen*. An object or the elements of a growable array
+stay frozen until they are freed. A value destroyed in place (a variable, a global, the old value of an assignment and
+the place it is overwritten in) is frozen while it is destroyed; afterwards the place can be used again. An
+operation that changes ownership in storage reached through a link, a raw pointer, a slice or a global is preceded by
+a check if a walk could skip or repeat a destruction there: the storage holds values with a destructor, futures or
+owning raw pointers. The operations are a move out of the place, a store into it, its destruction, and `push`, `pop`, `replace`,
+`swap` or `reserve` on it (`clear`, `insert` and `remove` use these). For a growable array the check covers its
+elements too. If the container is given by a link, the check looks at the storage the link points to when the
+operation runs, no matter how the link was taken. The check panics if the storage is frozen, and the message names the destruction that walks it:
+
+```oof,panic
+struct Node(i32 id, [*mut Node] kids, ?&mut [*mut Node] up)
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        if some(u) = self.up { discard u.pop() }   // F: may pop from an array that is being destroyed
+    }
+}
+
+u8 main() {
+    root := new Node(0, new [*mut Node], none)
+    root.kids.push(new Node(1, new [*mut Node], none))
+    root.kids.push(new Node(2, new [*mut Node], none))
+    root.kids[1].up = some(&mut root.kids)
+    0
+}   // panic: ... while the destruction of a value of type `Node` (destructor `Node::drop`) walks it ...
+```
+
+A destruction inside a destructor (a value the destructor creates and lets go) runs within the outer walk, so what
+the outer walk has frozen stays frozen for it. A task that a destructor starts cannot take a link to a value being
+destroyed in place with it: a task cannot use a copy of a link, and a value that carries one fails the isolation check
+`T` when it moves into the task. Heap storage that a walk has frozen is frozen for every thread.
+
+The same change of an array that no destruction walks (an array of a parent that lives on, a pool in a global) passes
+the check and runs as written.
+
+**When the check is static.** The compiler proves the check unnecessary when the function that contains it cannot
+run during a destruction. Such a function is not reachable from an implicit destructor or an `on_error` destructor:
+not through calls, not through calls through function pointers or of functions without a body (`extern`, which may
+call back every function whose address is taken), and not through the functions of tasks started there. All other checks
+are reported with the reason *runs during a destruction*. Programs without destructors that change ownership through
+links have no frozen check left.
+
+**What the check does not cover yet.** The check protects the walk: no value is destroyed twice or left out because a
+destructor changed the storage that is walked. Three changes are not stopped yet, and can lead to a read of freed memory:
+
+- A destructor gets its value `self` as a copy. If the destructor, or code that it runs, changes the original through a
+  link, `self` still names the old storage. There is no check if the changed storage holds no value with a destructor,
+  for example if the destructor of a parent clears its array of texts through the link of a child and then reads
+  `self.names`.
+- A task that a destructor starts runs the initializers of the `@tls` globals first. The compiler does not look for changes
+  there, and may remove a check that is needed.
+- A task that runs already can change `sync` storage while it is walked, if a destructor hands out a link to it. That
+  check may be removed, too.
+
+So do not change a value through a link while its own destructor runs, and let destructors neither start tasks nor hand
+out links to `sync` storage.
+
+**Cost.** A remaining check reads one cell of the metadata table. For the check to find the root of any address,
+every heap object is registered in the table while such a check remains. A variable or global that a destruction
+walks in place is frozen for the duration of the walk without being registered (the check then also compares the
+address with the few values the running thread is destroying in place). The walks that run destructors write one
+cell per object and per element buffer that they enter. A program without remaining frozen checks pays nothing.
 
 ## Stack usage
 

@@ -28,6 +28,9 @@ enum Member {
 /// bridge checks that it fits).
 const SITE_BYTES: u64 = 64;
 
+/// The bytes the backend reserves for a frozen span (`oofrt_frozen_span`: two pointers, a size and a link).
+const FROZEN_SPAN_BYTES: u64 = 32;
+
 impl Ll<'_, '_> {
     /// The site record `site` of the C parts' data, as a pointer.
     fn site_value(&mut self, site: &str) -> Value {
@@ -57,6 +60,7 @@ impl Ll<'_, '_> {
             RtOpKind::Replace { new, old } => self.replace_link(f, new, old)?,
             RtOpKind::Expose { link, .. } => self.expose(f, link)?,
             RtOpKind::CheckUnlinked { place } => self.check_unlinked(f, place, &site, 0)?,
+            RtOpKind::CheckNotFrozen { place } => self.check_not_frozen(f, place, &site)?,
             RtOpKind::CheckIsolated { place } => self.check_isolated(f, place, &site)?,
             RtOpKind::CheckBufferUnlinked { buffer } => {
                 f.last_r_site = Some(site_name);
@@ -188,14 +192,13 @@ impl Ll<'_, '_> {
         if root == "NULL" || self.cx.headers.metadata() == Metadata::Table {
             return Ok(());
         }
-        let size = |ll: &mut Self, t: TyId| if ll.cx.is_zst(t) { "0".to_string() } else { format!("sizeof({})", ll.cx.cty_ref(t)) };
         let code = match self.cx.kind(ty).clone() {
             TyKind::Slice { elem, .. } => {
-                let size = size(self, elem);
+                let size = self.c_size(elem);
                 format!("oofrt_expose(({e}).ptr, ({e}).len * {size}, {root});")
             }
             _ => {
-                let size = size(self, self.cx.link_target(ty));
+                let size = self.c_size(self.cx.link_target(ty));
                 format!("oofrt_expose({}, {size}, {root});", self.cx.link_address(ty, e))
             }
         };
@@ -255,6 +258,29 @@ impl Ll<'_, '_> {
         }
         if let Some(g) = self.cx.phase_glue(Phase::Check, ty) {
             self.call_glue(&mut f.b, &g, &[p.addr.clone(), site.clone()]);
+        }
+        Ok(())
+    }
+
+    /// The C expression of the size of a `ty` value (`0` for a zero-sized type).
+    fn c_size(&mut self, ty: TyId) -> String {
+        if self.cx.is_zst(ty) { "0".to_string() } else { format!("sizeof({})", self.cx.cty_ref(ty)) }
+    }
+
+    /// The frozen check `F` of the storage at `place`: its root, found from its address, must not be frozen by a
+    /// destruction walk (`oofrt_check_not_frozen`); of a growable array, also the root of its elements
+    /// (`oofrt_check_not_frozen_buffer`).
+    fn check_not_frozen(&mut self, f: &mut FnLl, place: &Place, site: &Value) -> Gen<()> {
+        let p = self.place(f, place)?;
+        match p.sized().map(|ty| self.cx.kind(ty)) {
+            Some(TyKind::Buffer(elem)) => {
+                let code = format!("oofrt_check_not_frozen_buffer(b, {}, site);", self.c_size(*elem));
+                let params = [("const oofrt_buffer *".to_string(), "b"), ("const oofrt_site *".to_string(), "site")];
+                self.call_helper(&mut f.b, &params, &code, &[p.addr, site.clone()]);
+            }
+            _ => {
+                self.rt(&mut f.b, "oofrt_check_not_frozen", &[p.addr, site.clone()]);
+            }
         }
         Ok(())
     }
@@ -452,6 +478,8 @@ impl Ll<'_, '_> {
         });
         let site_arg = site.clone().unwrap_or_else(Value::null);
         let mut members: Vec<(PlaceLl, TyId, Member)> = Vec::new();
+        // the places the old values of an overwrite were moved out of, by member (`Body::overwritten`)
+        let mut sources: Vec<Option<Value>> = Vec::new();
         for (i, place) in places.iter().enumerate() {
             let p = self.place(f, place)?;
             let member = match partial.iter().find(|(k, _)| *k == i).map(|(_, m)| m) {
@@ -462,11 +490,17 @@ impl Ll<'_, '_> {
                 None => Member::Value,
             };
             if let Some(ty) = p.sized() {
+                let source = match place.whole_local().and_then(|l| f.body.overwritten.get(&l)) {
+                    Some(src) if self.cx.freezes => Some(self.place(f, src)?.addr),
+                    _ => None,
+                };
                 members.push((p, ty, member));
+                sources.push(source);
             }
         }
         let tys: Vec<TyId> = members.iter().map(|(_, t, _)| *t).collect();
         let tally = site.is_some() && self.cx.group_tallies(&tys);
+        let mut frozen = Vec::new();
         for phase in Phase::ALL {
             if (phase.checks() && site.is_none()) || (phase == Phase::Tally && !tally) {
                 continue;
@@ -474,7 +508,16 @@ impl Ll<'_, '_> {
             if phase == Phase::Hooks && tally {
                 self.rt(&mut f.b, "oofrt_tally_end", &[]);
             }
-            for (p, ty, member) in &members {
+            for ((p, ty, member), source) in members.iter().zip(&sources) {
+                // each member is frozen as the walk enters it (a destructor of a member destroyed before may still
+                // change it), and so is the place an overwrite moved it out of, which still holds its bits
+                let walked = matches!(member, Member::Value | Member::UncountedHolder | Member::Destructor(_));
+                if phase == Phase::Hooks && walked {
+                    frozen.extend(self.freeze_span(f, &p.addr, *ty));
+                    if let Some(src) = source {
+                        frozen.extend(self.freeze_span(f, src, *ty));
+                    }
+                }
                 // a destructor member destroys no storage: the storage of its remaining parts is checked by their
                 // own members; the root is checked before its parts (see `Phase::Check`)
                 if phase == Phase::Check && !p.root.is_null() && !matches!(member, Member::Destructor(_)) {
@@ -508,7 +551,30 @@ impl Ll<'_, '_> {
                 }
             }
         }
+        self.thaw(f, &frozen);
         Ok(())
+    }
+
+    /// Freezes the `ty` value at `addr` as a span while a destruction walks it in place, if the walk runs destructors
+    /// and frozen checks remain (`oofrt_freeze_span`, book: `hbc/destruction.md`, "Frozen storage"); returns the
+    /// node of the span, for [`Self::thaw`].
+    pub(crate) fn freeze_span(&mut self, f: &mut FnLl, addr: &Value, ty: TyId) -> Option<Value> {
+        if !self.cx.freezes || !self.cx.phase_needed(Phase::Hooks, ty) || self.cx.is_zst(ty) {
+            return None;
+        }
+        let span = f.b.alloca(FROZEN_SPAN_BYTES, 8);
+        let code = format!("oofrt_freeze_span(s, p, sizeof({}), {});", self.cx.cty_ref(ty), self.cx.frozen_mark(ty));
+        let params = [("oofrt_frozen_span *".to_string(), "s"), ("void *".to_string(), "p")];
+        self.call_helper(&mut f.b, &params, &code, &[span.clone(), addr.clone()]);
+        Some(span)
+    }
+
+    /// Ends the spans [`Self::freeze_span`] froze, innermost first.
+    pub(crate) fn thaw(&mut self, f: &mut FnLl, spans: &[Value]) {
+        for span in spans.iter().rev() {
+            let params = [("oofrt_frozen_span *".to_string(), "s")];
+            self.call_helper(&mut f.b, &params, "oofrt_thaw_span(s);", std::slice::from_ref(span));
+        }
     }
 
     /// Whether each field of a destructor member has been moved out (an `i1`; `None`: available).

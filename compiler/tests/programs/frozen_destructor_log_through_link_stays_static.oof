@@ -1,0 +1,15 @@
+//@ run
+//@ report: 1 check (1 bounds)
+// An ordinary destructor writes to a log it links to: no frozen check, the program stays strict.
+use std.io
+struct Log([i64] ids)
+struct Conn([i64] data, &mut Log log)
+impl Conn {
+    @implicit pub u0 drop(Self self) { self.log.ids.push(self.data[0]) }
+}
+u8 main() {
+    mut log := Log(new [i64])
+    for i in 0i64..3 { _c := Conn(new [i], &mut log) }
+    io::println(f"{log.ids}")
+    0
+}

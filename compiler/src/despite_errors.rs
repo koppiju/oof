@@ -158,7 +158,9 @@ fn basis(rt: Option<RtKind>) -> Basis {
             | RtKind::ParentUpdate
             | RtKind::IsolationCheck
             | RtKind::LockAcquire
-            | RtKind::DeadlockCheck,
+            | RtKind::DeadlockCheck
+            // (whether a destructor that can change the storage may run there)
+            | RtKind::FrozenCheck,
         ) => Basis::Data,
     }
 }

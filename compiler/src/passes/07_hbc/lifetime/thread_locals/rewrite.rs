@@ -42,11 +42,12 @@ impl Rewrite<'_> {
             measures,
             measured_loops: _,
             measured_calls: _,
+            overwritten,
         } = body;
         for set in [uncounted_roots, uncounted_links, unpacked, in_place] {
             *set = std::mem::take(set).into_iter().map(|l| self.mapped(l)).collect();
         }
-        for places in [sync_bindings, lock_links] {
+        for places in [sync_bindings, lock_links, overwritten] {
             *places = std::mem::take(places)
                 .into_iter()
                 .map(|(l, mut p)| {
@@ -174,6 +175,7 @@ impl Rewrite<'_> {
             | RtOpKind::EnterView { place, mutable: _, holder: _ }
             | RtOpKind::ExitView { place, mutable: _ } => (self.place)(place),
             RtOpKind::CheckBufferUnlinked { buffer } => (self.place)(buffer),
+            RtOpKind::CheckNotFrozen { place } => (self.place)(place),
             RtOpKind::CheckAccess { place, lent, .. } => {
                 (self.place)(place);
                 self.lent(lent);

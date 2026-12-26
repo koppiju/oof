@@ -1,0 +1,18 @@
+// The variable the link was taken through names a dying object afterwards; the array that changes is alive.
+use std.io
+struct Top([Elem] elems)
+struct Elem(*mut i64 id, ?&mut Top top, ?&mut Top other)
+impl Elem { @implicit pub u0 drop(Self self) { io::println(f"~{*self.id}")
+ if some(t) = self.top { if some(o) = self.other {
+  mut &mut Top q = o
+  x := &mut q.elems
+  q = t
+  l := replace(x, new [Elem])
+  io::println(f"{l.len}") } } } }
+u8 main() {
+ o := new Top(new [Elem])
+ t := new Top(new [Elem])
+ t.elems.push(Elem(new 1i64, some(&mut *t), some(&mut *o)))
+ discard t
+ io::println("end")
+ 0 }

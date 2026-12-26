@@ -1,0 +1,23 @@
+//@ compile-fail: the destruction of `G` runs code that uses `G` itself
+// Frozen storage (`hbc/destruction.md`): as `frozen_global_changed_by_task_of_its_destructor`, with the global
+// reached through a function pointer that the task calls.
+use std.io
+use std.thread
+struct Node(i64 id)
+struct Bag([*mut Node] nodes, [i64] nums)
+sync Bag G = Bag(new [*mut Node], new [i64])
+u0 take() { lock G as mut g { if some(n) = g.nums.pop() { io::println(f"popped {n}") } } }
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"drop {self.id}")
+        f := take
+        t := thread::spawn { f()
+          1 }
+        discard t->join()
+    }
+}
+u8 main() {
+    lock G as mut g { g.nums.push(5)
+      g.nodes.push(new Node(1)) }
+    0
+}

@@ -1,0 +1,11 @@
+//@ panic: F0002 in A::drop failed: the ownership of storage changes while the destruction of a value of type `A` (destructor `A::drop`) walks it
+// Frozen storage (`hbc/destruction.md`): `b` and the `A` it owns are destroyed before `a`; the destructor of `a` then
+// overwrites the owner in `b`, which would run the destructor of `c` a second time.
+use std.io
+struct A([char] n, ?*mut A next, ?&mut A peer)
+impl A { @implicit pub u0 drop(Self self) { io::println(self.n)
+ if some(p) = self.peer { p.next = none } } }
+u8 main() { a := new A("a", none, none)
+ b := new A("b", some(new A("c", none, none)), none)
+ a.peer = some(&mut *b)
+ 0 }

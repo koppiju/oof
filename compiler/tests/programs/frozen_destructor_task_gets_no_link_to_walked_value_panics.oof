@@ -1,0 +1,28 @@
+//@ panic: T0001 in Watcher::drop failed: the value is not isolated: it contains a link to storage outside of it
+// Frozen storage (`hbc/destruction.md`): a value that carries a link into a value being destroyed cannot move into a
+// task, so the task cannot change it on another thread, where the frozen spans of the walking thread are not seen.
+use std.io
+use std.thread
+struct Node(i64 id)
+impl Node { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+struct Watcher(?&mut [*mut Node] home)
+impl Watcher {
+    @implicit pub u0 drop(Self self) {
+        if some(h) = self.home {
+            w2 := Watcher(some(h))
+            t := thread::spawn { if some(hh) = w2.home { if some(n) = hh.pop() { io::println(f"popped {n.id}") } }
+              1 }
+            discard t->join()
+        }
+    }
+}
+u8 main() {
+    {
+        mut w := Watcher(none)
+        mut v := new [*mut Node]
+        v.push(new Node(1))
+        w.home = some(&mut v)
+        io::println("end")
+    }
+    0
+}

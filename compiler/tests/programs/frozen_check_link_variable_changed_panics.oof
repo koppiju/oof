@@ -1,0 +1,21 @@
+//@ panic: F0001 in Elem::drop failed: the ownership of storage changes while
+// The check reads the target of the link: the variable `q`, through which `x` was taken, names another object by then.
+use std.io
+struct Top([Elem] elems, i64 n)
+struct Elem(*mut i64 id, ?&mut Top top, ?&mut Top other)
+u0 pr(i64 x) { io::println(f"~{x}") }
+impl Elem { @implicit pub u0 drop(Self self) { pr(*self.id)
+ if some(t) = self.top { if some(o) = self.other {
+  mut &mut Top q = t
+  x := &mut q.elems
+  q = o
+  e := replace(x, new [Elem])
+  pr(e.len as i64) } } } }
+u8 main() {
+ o := new Top(new [Elem], 0)
+ t := new Top(new [Elem], 0)
+ t.elems.push(Elem(new 1i64, some(&mut *t), some(&mut *o)))
+ t.elems.push(Elem(new 2i64, none, none))
+ discard t
+ io::println("end")
+ 0 }

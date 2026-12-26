@@ -1,0 +1,23 @@
+//@ run
+// Frozen storage (`hbc/destruction.md`): a span appends its record to the children of its parent when it ends. The
+// parent lives on, so no destruction walks its storage: the check passes and the push runs as written.
+use std.io
+struct Span(i64 id, [*Span] children, ?&mut Span parent)
+impl Span {
+    @implicit pub u0 drop(Self self) {
+        if some(p) = self.parent { p.children.push(new Span(self.id, new [*Span], none)) }
+    }
+}
+u8 main() {
+    mut root := Span(0, new [*Span], none)
+    {
+        s := Span(1, new [*Span], some(&mut root))
+        io::println(f"{s.id}")
+    }
+    {
+        s := Span(2, new [*Span], some(&mut root))
+        io::println(f"{s.id}")
+    }
+    io::println(f"{root.children.len} {root.children[1].id}")
+    0
+}

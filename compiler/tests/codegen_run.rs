@@ -1106,7 +1106,9 @@ fn links_are_c_pointers() {
                 assert!(!c.contains(counting), "`{counting}` in\n{c}");
             }
         }
-        if mode == HbcMode::Optimized || metadata == Metadata::Table {
+        // a program with remaining frozen checks (all of them, with full instrumentation) keeps its metadata in the
+        // table whatever was asked for
+        if mode == HbcMode::Optimized || checked.headers.metadata() == Metadata::Table {
             let node_ptr = node.lines().find(|l| l.ends_with(" f1; /* next */")).expect("`next`").replace(" f1; /* next */", "");
             assert!(node.ends_with(&format!("{node_ptr} f2; /* prev */\n")), "`prev` is a `Node*`: {node}");
             assert!(!c.contains("oofrt_link"), "a link with a root word in\n{c}");

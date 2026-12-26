@@ -1,0 +1,23 @@
+//@ compile-fail: the destruction of `G` runs code that uses `G` itself
+// Frozen storage (`hbc/destruction.md`): a shared global is destroyed in place, frozen only for the walking thread.
+// A destructor of its elements that starts a task changing the global (here through a callee) is rejected, so no
+// other thread can change a global while its destruction walks it.
+use std.io
+use std.thread
+struct Node(i64 id)
+struct Bag([*mut Node] nodes, [i64] nums)
+sync Bag G = Bag(new [*mut Node], new [i64])
+u0 take() { lock G as mut g { if some(n) = g.nums.pop() { io::println(f"popped {n}") } } }
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"drop {self.id}")
+        t := thread::spawn { take()
+          1 }
+        discard t->join()
+    }
+}
+u8 main() {
+    lock G as mut g { g.nums.push(5)
+      g.nodes.push(new Node(1)) }
+    0
+}

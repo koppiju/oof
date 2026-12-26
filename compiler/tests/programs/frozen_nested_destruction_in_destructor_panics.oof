@@ -1,0 +1,32 @@
+//@ panic: F0001 in Watcher::drop failed: the ownership of storage changes while the destruction of a value of type `[*mut Node]` walks it
+// Frozen storage (`hbc/destruction.md`): the destructor of `w` destroys a `Watcher` of its own, whose destructor pops
+// from `v`. The nested destruction runs inside the walk of the group of `w` and `v`, so `v` is still frozen.
+use std.io
+struct Node(i64 id)
+impl Node { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+struct Watcher(?&mut [*mut Node] home)
+impl Watcher {
+    @implicit pub u0 drop(Self self) {
+        if some(h) = self.home { if some(n) = h.pop() { io::println(f"popped {n.id}") } }
+    }
+}
+struct Outer(?&mut [*mut Node] home)
+impl Outer {
+    @implicit pub u0 drop(Self self) {
+        io::println("outer")
+        if some(h) = self.home {
+            _inner := Watcher(some(h))
+            io::println("inner made")
+        }
+    }
+}
+u8 main() {
+    {
+        mut w := Outer(none)
+        mut v := new [*mut Node]
+        v.push(new Node(1))
+        w.home = some(&mut v)
+        io::println("end")
+    }
+    0
+}

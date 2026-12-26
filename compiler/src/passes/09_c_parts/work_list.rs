@@ -160,7 +160,8 @@ impl<'a> Cx<'a> {
         if let Some(target) = self.owner_target(ty) {
             if let Some(g) = self.part_glue(Phase::Hooks, target) {
                 let tcty = self.cty_ref(target);
-                let _ = writeln!(b, "    {tcty} *o = *p;\n    if (o) {g}(o, site);");
+                let freeze = self.freeze(target, "o").unwrap_or_default();
+                let _ = writeln!(b, "    {tcty} *o = *p;\n    if (o) {{ {freeze} {g}(o, site); }}");
             }
             return b;
         }
@@ -211,8 +212,9 @@ impl<'a> Cx<'a> {
         let g = self.part_glue(Phase::Hooks, elem)?;
         let name = format!("oof_hooks_{}_elem{WORK_ITEM_SUFFIX}", ty.0);
         let ecty = self.cty(elem);
+        let freeze = self.freeze(elem, "b->data").map(|f| format!("    if (aux == 0) {f}\n")).unwrap_or_default();
         let body = format!(
-            "    oofrt_buffer *b = p;\n    if (aux >= b->len) return;\n    \
+            "    oofrt_buffer *b = p;\n    if (aux >= b->len) return;\n{freeze}    \
              if (aux + 1 < b->len) oofrt_work_push({name}, p, aux + 1, site);\n    \
              {g}(&(({ecty} *)b->data)[aux], site);\n"
         );

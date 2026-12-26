@@ -432,6 +432,9 @@ pub enum ReasonKind {
     /// the facts the analysis knows at a call do not show the precondition of the called function (D-2026-12-22l);
     /// the detail names the precondition and, where the solver found one, inputs for which it fails
     UnprovenPrecondition,
+    /// a destructor may run the code while a destruction walks storage that the operation may change (frozen check
+    /// `F`); the detail names a destructor that reaches the function
+    RunByDestructor,
 }
 
 /// Why a runtime operation could not be removed, with what would let the analysis remove it.
@@ -808,6 +811,7 @@ pub fn category(kind: RtKind) -> &'static str {
         RtKind::Unreachable => "reachability",
         RtKind::MeasureCheck => "termination",
         RtKind::PreconditionCheck => "precondition",
+        RtKind::FrozenCheck => "destruction",
     }
 }
 

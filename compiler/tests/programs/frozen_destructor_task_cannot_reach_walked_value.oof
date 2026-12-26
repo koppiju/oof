@@ -1,0 +1,28 @@
+//@ compile-fail: a task cannot use a copy of the link `h`
+// Frozen storage (`hbc/destruction.md`): a task cannot reach a value that a destruction walks in place, so the frozen
+// spans of the walking thread are all a frozen check needs: a link copied into a task is rejected (and a value
+// carrying one fails the isolation check `T` when it moves into the task).
+use std.io
+use std.thread
+struct Node(i64 id)
+impl Node { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+struct Watcher(?&mut [*mut Node] home)
+impl Watcher {
+    @implicit pub u0 drop(Self self) {
+        if some(h) = self.home {
+            t := thread::spawn { if some(n) = h.pop() { io::println(f"popped {n.id}") }
+              1 }
+            discard t->join()
+        }
+    }
+}
+u8 main() {
+    {
+        mut w := Watcher(none)
+        mut v := new [*mut Node]
+        v.push(new Node(1))
+        w.home = some(&mut v)
+        io::println("end")
+    }
+    0
+}

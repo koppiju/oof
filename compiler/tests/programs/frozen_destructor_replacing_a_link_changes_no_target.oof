@@ -1,0 +1,15 @@
+//@ run
+//@ report: 0 checks
+// Replacing a link changes only the variable that holds it, not the target of the link: no frozen check for the target.
+use std.io
+struct D([i64] data, ?&mut D me)
+impl D { @implicit pub u0 drop(Self self) {
+  if some(m) = self.me { mut o := &mut *m
+    p := &mut *m
+    discard replace(&mut o, p)
+    io::println("replaced") } } }
+u8 main() {
+    d := new D(new [1i64], none)
+    d.me = some(&mut *d)
+    0
+}

@@ -1,0 +1,25 @@
+//@ panic: F0001 in W::drop failed
+// Frozen storage (`hbc/destruction.md`): `j` is destroyed before `w`, whose destructor then stores a future into the
+// destroyed `j` through a stored link. Nothing would ever join that future, so the store is stopped by the frozen
+// check instead of being lost.
+use std.io
+use std.thread
+struct J(?Future[u32] f)
+impl J { @implicit pub u0 drop(Self self) { if some(f) = self.f { discard f->join() } } }
+struct W(?&mut J home)
+impl W {
+    @implicit pub u0 drop(Self self) {
+        if some(h) = self.home {
+            if some(old) = replace(&mut h.f, some(thread::spawn { 7u32 })) { discard old->join() }
+        }
+    }
+}
+u8 main() {
+    {
+        mut w := W(none)
+        mut j := J(none)
+        w.home = some(&mut j)
+    }
+    io::println("not reached")
+    0
+}

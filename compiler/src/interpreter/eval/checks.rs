@@ -33,6 +33,7 @@ impl<'a> Machine<'a> {
             // the table finds the root of every address; parents are not needed by the descent (module documentation)
             RtOpKind::Expose { .. } | RtOpKind::SetParent { .. } => Ok(()),
             RtOpKind::CheckUnlinked { place } => self.check_unlinked(place, 0, site),
+            RtOpKind::CheckNotFrozen { place } => self.check_not_frozen(place, site),
             RtOpKind::CheckBufferUnlinked { buffer } => {
                 self.frame_mut().last_r_site = Some(site);
                 let p = self.place(buffer)?;
@@ -197,6 +198,31 @@ impl<'a> Machine<'a> {
             Ok(!found)
         })?;
         Ok(found)
+    }
+
+    /// The frozen check `F` of the storage at `place` (`oofrt_check_not_frozen`).
+    fn check_not_frozen(&mut self, place: &Place, site: InstrId) -> Run<()> {
+        let p = self.place(place)?;
+        let mut what = self.roots.frozen_at(p.addr, 1).map(str::to_string);
+        // a growable array: its elements too (`oofrt_check_not_frozen_buffer`)
+        if what.is_none()
+            && let Some(ty) = p.sized()
+            && let TyKind::Buffer(elem) = self.layouts.kind(ty)
+        {
+            let elem = *elem;
+            let len = self.read_member_u64(p.addr, ty, Member::Len)?;
+            let bytes = len * self.layouts.size(elem);
+            if bytes > 0 {
+                let data = self.read_member_addr(p.addr, ty, Member::Data)?;
+                what = self.roots.frozen_at(data, bytes).map(str::to_string);
+            }
+        }
+        let Some(what) = what else { return Ok(()) };
+        let msg = format!(
+            "the ownership of storage changes while {what} walks it, which would then destroy a value twice, keep a \
+             destroyed one or miss one"
+        );
+        Err(self.check_failed(site, &msg, self.span))
     }
 
     /// The failure of the runtime check `id` with `msg` at `span`, as `oofrt_fail` writes it.

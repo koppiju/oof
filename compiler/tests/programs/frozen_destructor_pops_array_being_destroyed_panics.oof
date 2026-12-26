@@ -1,0 +1,20 @@
+//@ panic: F0001 in Node::drop failed: the ownership of storage changes while the destruction of a value of type `Node` (destructor `Node::drop`) walks it
+// Frozen storage (`hbc/destruction.md`): the second child links to the growable array that holds it. When the tree
+// is destroyed, its destructor pops the first child out of the array that the destruction is walking; without the
+// frozen check the walk would destroy that child twice and read the freed one.
+use std.io
+struct Node(i64 id, [*mut Node] kids, ?&mut [*mut Node] up)
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"drop {self.id}")
+        if some(u) = self.up { if some(n) = u.pop() { io::println(f"popped {n.id}") } }
+    }
+}
+u8 main() {
+    root := new Node(0, new [*mut Node], none)
+    root.kids.push(new Node(1, new [*mut Node], none))
+    root.kids.push(new Node(2, new [*mut Node], none))
+    root.kids[1].up = some(&mut root.kids)
+    io::println("end")
+    0
+}

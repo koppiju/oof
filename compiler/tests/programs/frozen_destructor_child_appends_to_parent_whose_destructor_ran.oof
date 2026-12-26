@@ -1,0 +1,16 @@
+//@ run
+//@ report: 0 checks
+// The parent has a destructor of its own, which has already run when the children append to its log: the appends need
+// no check.
+use std.io
+struct Child(i64 id, ?&mut Parent up)
+struct Parent([i64] log, [*mut Child] kids)
+impl Parent { @implicit pub u0 drop(Self self) { io::println(f"parent {self.log.len}") } }
+impl Child { @implicit pub u0 drop(Self self) { if some(p) = self.up { p.log.push(self.id) } } }
+u8 main() {
+    p := new Parent(new [i64], new [*mut Child])
+    p.kids.push(new Child(1, none))
+    p.kids[0].up = some(&mut *p)
+    io::println("end")
+    0
+}

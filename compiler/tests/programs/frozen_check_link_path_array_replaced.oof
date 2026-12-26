@@ -1,0 +1,17 @@
+// The link was taken through an element of an array that is replaced before the operation.
+use std.io
+struct Top([Elem] elems)
+struct Elem(*mut i64 id)
+impl Elem { @implicit pub u0 drop(Self self) { io::println(f"~{*self.id}")
+ a := new Top(new [Elem])
+ b := new Top(new [Elem])
+ mut ls := new [&mut Top]
+ ls.push(&mut *a)
+ x := &mut ls[0].elems
+ ls = new [&mut Top]
+ swap(x, &mut b.elems)
+ io::println(f"{a.elems.len}") } }
+u8 main() {
+ discard new Elem(new 1i64)
+ io::println("end")
+ 0 }

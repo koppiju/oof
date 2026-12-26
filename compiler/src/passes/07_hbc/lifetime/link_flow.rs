@@ -685,6 +685,7 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
         | RtOpKind::ExitView { place, .. }
         | RtOpKind::CheckAccess { place, .. } => vec![place],
         RtOpKind::CheckBufferUnlinked { buffer } => vec![buffer],
+        RtOpKind::CheckNotFrozen { place } => vec![place],
         RtOpKind::SetParent { owner, parent_place } => {
             let mut v = vec![owner];
             v.extend(parent_place.iter());

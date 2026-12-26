@@ -1,0 +1,16 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
+// Frozen storage (`hbc/destruction.md`): `take` pops from an array through a link, but no destructor can reach it,
+// so it never runs during a destruction and the frozen check is static.
+use std.io
+struct Node(i64 id)
+impl Node { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+u0 take(&mut [*mut Node] v) { if some(n) = v.pop() { io::println(f"took {n.id}") } }
+u8 main() {
+    mut v := new [*mut Node]
+    v.push(new Node(1))
+    v.push(new Node(2))
+    take(&mut v)
+    io::println("end")
+    0
+}

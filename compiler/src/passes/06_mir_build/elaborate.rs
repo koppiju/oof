@@ -132,10 +132,12 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
         locals: std::mem::take(&mut body.locals),
         out: (0..blocks.len()).map(|_| None).collect(),
         prefix: FxHashMap::default(),
+        overwritten: Default::default(),
     };
     for (b, bb) in blocks.into_iter().enumerate() {
         rw.block(b, bb, &plans);
     }
+    body.overwritten = std::mem::take(&mut rw.overwritten);
     let mut out: Vec<BasicBlock> = rw.out.into_iter().map(|b| b.expect("block")).collect();
     for (b, stmts) in rw.prefix {
         out[b].statements.splice(0..0, stmts);

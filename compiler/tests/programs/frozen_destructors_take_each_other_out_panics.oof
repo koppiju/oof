@@ -1,0 +1,30 @@
+//@ panic: F0001 in C::drop failed: the ownership of storage changes while the destruction of a value of type `P`
+// Two objects that take each other out of their slots end with the object that holds them: both slots are being
+// destroyed, so the change stops the program.
+use std.io
+
+struct P(?*mut C x, ?*mut C y)
+struct C(i64 v, u1 first, ?&mut P up)
+
+impl C {
+    @implicit pub u0 drop(Self self) {
+        if some(p) = self.up {
+            mut ?*mut C o = none
+            if self.first { swap(&mut o, &mut p.y) } else { swap(&mut o, &mut p.x) }
+            if some(z) = o { io::println(f"{self.v} took {z.v}") }
+        }
+        io::println(f"~{self.v}")
+    }
+}
+
+u0 fill(&mut P p) {
+    p.x = some(new C(1, true, some(p)))
+    p.y = some(new C(2, false, some(p)))
+}
+
+u8 main() {
+    p := new P(none, none)
+    fill(p)
+    io::println("end")
+    0
+}

@@ -1,0 +1,16 @@
+//@ run
+//@ report: 0 checks
+// Pushing a link into a local array changes only the array, not the target of the link: no frozen check for the target.
+use std.io
+struct D([i64] data, ?&mut D me)
+impl D { @implicit pub u0 drop(Self self) {
+  if some(m) = self.me {
+    mut ls := new [&mut D]
+    ls.push(m)
+    io::println(f"{ls.len}")
+  } } }
+u8 main() {
+    d := new D(new [1i64], none)
+    d.me = some(&mut *d)
+    0
+}

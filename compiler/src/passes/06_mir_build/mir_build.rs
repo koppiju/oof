@@ -26,7 +26,8 @@
 //!    drops: drops of definitely uninitialized places are removed, drops of maybe-initialized places get drop
 //!    flags, partially moved structs run their destructor (told which fields are available), scope-exit groups get
 //!    their lifetime check `L`, overwrites destroy the old value as a group of its own; then unreachable blocks are
-//!    removed ([`cfg`]);
+//!    removed ([`cfg`]); then the frozen checks `F` go before the operations that change ownership through links
+//!    ([`frozen_checks`]);
 //! 4. finalization: the access checks on globals no view is held on are removed ([`viewed_globals`]), and per body
 //!    instrumentation ids get their final ordinals ([`sites`]).
 //!
@@ -45,6 +46,7 @@
 //! - `ty_cx.rs`: type queries on places ([`TyCx`]: place types, destruction needs, ownership containers, place
 //!   descriptions), shared with `hbc` and code generation,
 //! - `freers.rs`: the functions that free an owning raw pointer (for hints, and completion in the language server),
+//! - `frozen_checks.rs`: the frozen checks `F` before changes of ownership through links,
 //! - `last_use.rs`: links held in local variables end at their last use (liveness), with the sub-module `passed`
 //!   (links into locals that are only passed to calls),
 //! - `lower.rs`: lowering, with the sub-modules in `lower/`: `scopes`, `places`, `operands`, `rvalues`,
@@ -65,6 +67,7 @@ mod closures;
 mod contexts;
 mod elaborate;
 mod freers;
+mod frozen_checks;
 mod generic_check;
 mod init_order;
 mod lambdas;
@@ -211,6 +214,7 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
             }
         }
         cfg::remove_unreachable(&mut body);
+        frozen_checks::insert(&tcx, &mut body, &mut sites);
         elaborated_bodies.push((body, sites));
     }
     // phase 4

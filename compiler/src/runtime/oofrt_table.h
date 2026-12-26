@@ -14,8 +14,9 @@
  * - per word of these bitmaps (64 granules), the root its first granule belongs to if that root starts before the
  *   word, so that the root containing an address is found without scanning the bitmap back to its start;
  * - one byte: the link count of the root that starts there;
- * - in columns mapped when they are first used, one word each for the view state, for the ownership word and for a
- *   link count that outgrew its byte.
+ * - in columns mapped when they are first used, one word each for the view state, for the ownership word, for a
+ *   link count that outgrew its byte, and for the frozen mark of a root that a destruction walks (see "Frozen
+ *   storage" below).
  *
  * Only the cells of the first granule of a root are used, and a granule belongs to at most one root: registered
  * roots start at addresses that are multiples of 16 (the allocator guarantees it for heap storage, the generated
@@ -47,6 +48,7 @@ typedef struct oofrt_leaf {
     uint64_t *views;
     uint64_t *owners;
     uint64_t *wide;
+    uint64_t *frozen;
     /* one bit per granule: a root starts in it / it belongs to a root */
     uint64_t starts[OOFRT_LEAF_GRANULES / 64];
     uint64_t covered[OOFRT_LEAF_GRANULES / 64];
@@ -174,7 +176,9 @@ static inline void oofrt_root_enter(void *start, size_t size) {
 /* clears the cells of the root starting in the granule `g` of `leaf` and hands them over */
 static inline void oofrt_root_clear(oofrt_leaf *leaf, size_t g) {
     leaf->counts[g] = 0;
-    uint64_t *columns[] = {oofrt_column(&leaf->views), oofrt_column(&leaf->owners), oofrt_column(&leaf->wide)};
+    uint64_t *columns[] = {
+        oofrt_column(&leaf->views), oofrt_column(&leaf->owners), oofrt_column(&leaf->wide), oofrt_column(&leaf->frozen),
+    };
     for (size_t i = 0; i < sizeof columns / sizeof *columns; i++) {
         if (columns[i]) {
             columns[i][g] = 0;
@@ -229,6 +233,88 @@ static inline oofrt_header *oofrt_root_at(const void *addr) {
  * be the end of its root, where another root may start), so it has none. */
 static inline oofrt_header *oofrt_slice_root(const void *ptr, uint64_t len) {
     return len ? oofrt_root_at(ptr) : NULL;
+}
+
+/* Frozen storage (book: `hbc/destruction.md`, "Frozen storage"). A destruction walk freezes what it enters: from
+ * then on the frozen check `F` fails for any change of ownership there (an owner or growable array moved in or out,
+ * a value in it destroyed), which would make the walk destroy a value twice, keep a destroyed one alive or follow
+ * storage that has moved. Only programs with remaining frozen checks emit these operations. Two kinds of storage:
+ *
+ * - A heap root (an object, the elements of a growable array) is frozen in its cell of the column `frozen` when the
+ *   walk enters it, until its storage ends (the walk frees it). Every heap root is registered while frozen checks
+ *   remain.
+ * - A value destroyed in place (a member of a destruction group: a variable, a global, the old value of an
+ *   assignment) is frozen as a *span*, its address range, for the walk of the value only: the storage lives on
+ *   afterwards (a variable may be assigned again). Spans need no registration, so links into variables stay
+ *   uncounted where they were. The spans of a thread form a stack of nodes in the frames of the walks.
+ *
+ * A mark is the description of the walk, a static string for the panic message; 0 is "not frozen". Only one thread
+ * walks a value (other threads reach the storage of a destroyed value only through counted links, which the group's
+ * checks exclude before its destructors run); the cells are accessed with relaxed atomics, like the other columns of
+ * roots that other threads may inspect. */
+static inline uint64_t *oofrt_frozen_cell(oofrt_header *h) {
+    return oofrt_column_cell(h, &oofrt_leaf_of(h)->frozen);
+}
+
+/* the mark of the root `h` (NULL: not frozen, or no root) */
+static inline const char *oofrt_frozen_mark(oofrt_header *h) {
+    if (!h) {
+        return NULL;
+    }
+    uint64_t *cells = oofrt_column(&oofrt_leaf_of(h)->frozen);
+    return cells ? (const char *)(uintptr_t)__atomic_load_n(&cells[oofrt_granule_of(h)], __ATOMIC_RELAXED) : NULL;
+}
+
+/* freezes the heap root that starts at `p` with the mark `what`, if `p` is the start of a registered root (a value
+ * inside a root is frozen with its root) */
+static inline void oofrt_freeze_at(const void *p, const char *what) {
+    oofrt_header *h = oofrt_root_at(p);
+    if (h && (const void *)h == p && !oofrt_frozen_mark(h)) {
+        __atomic_store_n(oofrt_frozen_cell(h), (uint64_t)(uintptr_t)what, __ATOMIC_RELAXED);
+    }
+}
+
+/* a value destroyed in place, frozen while it is walked: `size` bytes from `lo` (a node in the frame of the walk) */
+typedef struct oofrt_frozen_span {
+    const char *lo;
+    size_t size;
+    const char *what;
+    struct oofrt_frozen_span *next;
+} oofrt_frozen_span;
+
+/* the innermost frozen span of the running thread (NULL: none) */
+extern OOFPORT_TLS oofrt_frozen_span *oofrt_frozen_spans;
+
+/* freezes the `size` bytes at `p` with the mark `what` until oofrt_thaw_span(span) */
+static inline void oofrt_freeze_span(oofrt_frozen_span *span, const void *p, size_t size, const char *what) {
+    *span = (oofrt_frozen_span){(const char *)p, size, what, oofrt_frozen_spans};
+    oofrt_frozen_spans = span;
+}
+
+/* ends the innermost frozen span (`span`) */
+static inline void oofrt_thaw_span(oofrt_frozen_span *span) {
+    oofrt_frozen_spans = span->next;
+}
+
+/* the mark of the `size` bytes at `addr` (at least 1) if a walk has frozen any of them: their heap root, or a span */
+static inline const char *oofrt_frozen_range(const void *addr, size_t size) {
+    const char *what = oofrt_frozen_mark(oofrt_root_at(addr));
+    const char *lo = (const char *)addr;
+    for (oofrt_frozen_span *s = oofrt_frozen_spans; s && !what; s = s->next) {
+        if (s->lo < lo + size && lo < s->lo + s->size) {
+            what = s->what;
+        }
+    }
+    return what;
+}
+
+/* F: the ownership of the storage at `addr` is about to change; it must not be frozen */
+void oofrt_frozen_failed(const oofrt_site *site, const char *what);
+static inline void oofrt_check_not_frozen(const void *addr, const oofrt_site *site) {
+    const char *what = oofrt_frozen_range(addr, 1);
+    if (what) {
+        oofrt_frozen_failed(site, what);
+    }
 }
 
 static inline int64_t *oofrt_views_of(oofrt_header *h) {

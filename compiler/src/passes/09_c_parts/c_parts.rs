@@ -204,6 +204,9 @@ pub(crate) struct Cx<'a> {
     pub(crate) traces: traces::TraceSites,
     /// the mutable globals a view may be held on, rooted (`globals.rs`, [`viewed_globals`])
     pub(crate) viewed_globals: BTreeSet<DefId>,
+    /// whether a frozen check (`F`) remains: the destruction walks then freeze the roots they enter
+    /// (`destruction.rs`, [`Cx::freeze`], [`Cx::freeze_span`])
+    pub(crate) freezes: bool,
     /// the functions a probe executable runs (`probe_main.rs`); empty when generating the program itself
     probes: Vec<DefId>,
 
@@ -319,6 +322,7 @@ impl<'a> Cx<'a> {
             stack_checks: HashMap::new(),
             traces: traces::TraceSites::default(),
             viewed_globals: viewed_globals(typed, bodies.values()),
+            freezes: bodies.values().any(mir::Body::has_frozen_checks),
             probes: Vec::new(),
             fwd: String::new(),
             fwd_done: HashSet::new(),

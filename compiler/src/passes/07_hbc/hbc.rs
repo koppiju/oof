@@ -49,6 +49,7 @@
 //! | [`call_summaries`] | transitive summaries over the call graph, with the chains that explain them |
 //! | [`summaries`] | function summaries (`keeps` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
+//! | [`frozen`] | `F` in code that no destructor runs |
 //! | [`fusion`] | link-count updates (`l`) that are undone before any check can observe them (count fusion) |
 //! | [`elements`] | element ranges of arrays assigned only literals, and of the slices of them (for `ranges`, `conditions`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
@@ -94,6 +95,7 @@ pub(crate) mod endless_tasks;
 pub(crate) mod entry_points;
 pub(crate) mod erase;
 pub(crate) mod facts;
+pub(crate) mod frozen;
 pub(crate) mod feasibility;
 pub(crate) mod fusion;
 pub(crate) mod headers;
@@ -395,12 +397,14 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         overflow = Some(prover);
         let _phase = timing::phase("headers and start roots");
         root_headers = headers::root_headers(&rel, &mir.bodies, &counted, &plan);
+        // (a frozen check reads no count: the releases nothing reads stay out, as their retains do)
         if settings.unread_counts {
             let read = lifetime::read_count_roots(&rel, &mir.bodies);
             let unread = lifetime::unread_link_targets(&rel, &mir.bodies, &read);
             root_headers.set_unread_link_targets(unread);
         }
-        if settings.start_roots {
+        // a frozen check finds the root of an address in the table: every heap root stays registered there
+        if settings.start_roots && !freezes(mir) {
             let starts = start_roots::of_headers(&rel, &mir.bodies, &root_headers);
             root_headers.set_start_roots(starts.types, starts.links);
         }
@@ -413,7 +417,9 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     for id in &disabled {
         verdicts.insert(*id, Verdict::Proven);
     }
-    if settings.metadata == Metadata::Table {
+    // a frozen check finds the root of an address, which only the table can
+    let metadata = if freezes(mir) { Metadata::Table } else { settings.metadata };
+    if metadata == Metadata::Table {
         // The table finds the root of every address, so converting a link to a raw pointer records nothing. The
         // analyses above have still seen the conversions: the roots they may point into keep their metadata.
         let exposures = exposures(mir);
@@ -444,10 +450,10 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         })
         .collect();
     let mirrors = timing::time("mirrors", || {
-        mirrors::plan(&rel, &mir.bodies, settings.mirror_tier, settings.metadata, settings.ownership_repr)
+        mirrors::plan(&rel, &mir.bodies, settings.mirror_tier, metadata, settings.ownership_repr)
     });
     if settings.pins {
-        timing::time("pins", || pins::plan(&rel, &mut mir.bodies, settings.metadata));
+        timing::time("pins", || pins::plan(&rel, &mut mir.bodies, metadata));
     }
     // after every analysis: changes the order of count updates only, no verdict
     timing::time("release order", || release_order::release_after_retains(&tcx, &mut mir.bodies));
@@ -466,7 +472,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         solver_proofs: conditions.solver_proofs,
         unproven_claims: conditions.unproven_claims,
         precondition_errors: conditions.unproven_preconditions.into_iter().map(|(id, u)| (id, u.error)).collect(),
-        headers: root_headers.stored(settings.metadata),
+        headers: root_headers.stored(metadata),
         ownership: plan,
         stack,
         mirrors,
@@ -486,6 +492,11 @@ pub fn ownership_plan(
 ) -> OwnershipPlan {
     let tcx = TyCx::new(program, typed);
     ownership::descent::plan(&TypeRel::new(&tcx), bodies, repr)
+}
+
+/// Whether a frozen check remains in `mir` (`frozen`): every root is then registered in the metadata table.
+fn freezes(mir: &MirOutput) -> bool {
+    mir.bodies.values().any(Body::has_frozen_checks)
 }
 
 /// The ownership (cycle) checks of `mir`: the ones `--no-cycle-checks` removes. (The ownership analysis never
@@ -740,6 +751,7 @@ impl Hbc<'_, '_> {
             self.verdicts.insert(id, Verdict::Proven);
         }
         self.verdicts.extend(access::classify(rel, &mir.bodies, &regions));
+        self.verdicts.extend(frozen::classify(rel, self.program, &mir.bodies));
         let (verdicts, diags) = concurrency::classify(
             rel,
             self.program,

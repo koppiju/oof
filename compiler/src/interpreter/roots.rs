@@ -30,6 +30,10 @@ pub(crate) struct Roots {
     allocs: FxHashMap<u32, RootMeta>,
     /// the roots of locals: start address (in a stack allocation), mapped to the end address and the metadata
     stack: BTreeMap<u64, (u64, RootMeta)>,
+    /// the marks of the heap roots a destruction walk has frozen (`oofrt_table.h`, "Frozen storage"), by key
+    frozen: BTreeMap<u64, String>,
+    /// the values frozen while a destruction walks them in place, innermost last: start, size and mark
+    spans: Vec<(u64, u64, String)>,
 }
 
 impl Roots {
@@ -41,6 +45,7 @@ impl Roots {
     /// Ends the root of the allocation starting at `start` (if it is one).
     pub(crate) fn leave_alloc(&mut self, start: Addr) {
         self.allocs.remove(&start.alloc());
+        self.frozen.remove(&Addr::new(start.alloc(), 0).0);
     }
 
     /// Registers (again) the `size` bytes of a stack at `at` as the root of a local, with no links and the view
@@ -51,8 +56,9 @@ impl Roots {
 
     /// Ends the roots of the locals at or above `base` in its stack (a frame that returns).
     pub(crate) fn leave_frames_from(&mut self, base: Addr) {
+        let end = Addr::new(base.alloc() + 1, 0).0;
         // the common case: no root lies in the frames left (most frames have none)
-        if self.stack.range(base.0..Addr::new(base.alloc() + 1, 0).0).next().is_none() {
+        if self.stack.range(base.0..end).next().is_none() {
             return;
         }
         let mut above = self.stack.split_off(&base.0);
@@ -70,6 +76,35 @@ impl Roots {
         }
         let (start, (end, _)) = self.stack.range(..=addr.0).next_back()?;
         (addr.0 < *end).then_some(Addr(*start))
+    }
+
+    /// The mark of the heap root with the key `key` if a destruction walk has frozen it.
+    pub(crate) fn frozen(&self, key: Addr) -> Option<&str> {
+        self.frozen.get(&key.0).map(String::as_str)
+    }
+
+    /// Freezes the heap root with the key `key` with the mark `mark` (`oofrt_freeze_at`).
+    pub(crate) fn freeze(&mut self, key: Addr, mark: String) {
+        self.frozen.insert(key.0, mark);
+    }
+
+    /// The mark of the `size` bytes at `addr` (at least 1) if a destruction walk has frozen any of them: their heap
+    /// root, or a span (`oofrt_frozen_range`).
+    pub(crate) fn frozen_at(&self, addr: Addr, size: u64) -> Option<&str> {
+        let root = self.root_at(addr).and_then(|key| self.frozen(key));
+        let mut spans = self.spans.iter().rev();
+        let overlaps = |(lo, len, _): &&(u64, u64, String)| *lo < addr.0 + size && addr.0 < lo + len;
+        root.or_else(|| spans.find(overlaps).map(|(_, _, m)| m.as_str()))
+    }
+
+    /// Freezes the `size` bytes at `at` with the mark `mark` until [`Self::thaw_span`] (`oofrt_freeze_span`).
+    pub(crate) fn freeze_span(&mut self, at: Addr, size: u64, mark: String) {
+        self.spans.push((at.0, size, mark));
+    }
+
+    /// Ends the innermost frozen span (`oofrt_thaw_span`).
+    pub(crate) fn thaw_span(&mut self) {
+        self.spans.pop();
     }
 
     /// The metadata of the root with the key `key`, if it is registered.

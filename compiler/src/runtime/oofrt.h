@@ -1104,6 +1104,20 @@ typedef struct oofrt_buffer {
 /* the empty growable array that a read-only link `&[T]` made from the empty list `[]` points to; never written */
 extern const oofrt_buffer oofrt_empty_buffer;
 
+#ifndef OOFRT_HEADERS
+/* F of a change of the growable array `b` with elements of `elem_size` bytes (`hbc/destruction.md`, "Frozen
+ * storage"): neither its handle nor its elements may be frozen. A walk may have frozen a single element (destroyed
+ * in place, the old value of an assignment) that `pop`, `push` or the destruction of the array would move or destroy
+ * as well. */
+static inline void oofrt_check_not_frozen_buffer(const oofrt_buffer *b, size_t elem_size, const oofrt_site *site) {
+    oofrt_check_not_frozen(b, site);
+    const char *what = b->len && elem_size ? oofrt_frozen_range(b->data, b->len * elem_size) : NULL;
+    if (what) {
+        oofrt_frozen_failed(site, what);
+    }
+}
+#endif
+
 /* ensures capacity for one more element of an array whose storage has a header of `header_words` fields (0: none);
  * checks that no link points into the old storage if it has to be relocated (`site` not NULL; needs a header).
  * `storage_owner` is the (tagged) parent or root label the storage gets, see oofrt_storage_parent_of /

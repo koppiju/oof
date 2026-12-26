@@ -1,0 +1,21 @@
+//@ panic: F0001 in mem::[*mut Node]::clear failed: the ownership of storage changes while the destruction of a value of type `*mut Node` walks it
+// Frozen storage (`hbc/destruction.md`): overwriting an element moves the old value out and destroys it before the
+// new one is stored, so the element still holds the old value while its destructor runs. That destructor clears the
+// growable array through its link: `clear` would destroy the old value a second time, so the element is frozen with
+// it, and changing the array stops the program.
+use std.io
+struct Node(i32 id, [*mut Node] kids, ?&mut [*mut Node] up)
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"drop {self.id}")
+        if some(u) = self.up { u.clear() }
+    }
+}
+u8 main() {
+    mut root := Node(0, new [*mut Node], none)
+    root.kids.push(new Node(1, new [*mut Node], none))
+    root.kids[0].up = some(&mut root.kids)
+    root.kids[0] = new Node(2, new [*mut Node], none)
+    io::println(f"{root.kids.len}")
+    0
+}

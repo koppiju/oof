@@ -1,0 +1,24 @@
+//@ run
+//@ report: 1 check (1 bounds)
+// Frozen storage (hbc/destruction.md): the children append plain data to the log of their dying parent. A type with a
+// destructor elsewhere in the program (Other, which also holds an [i64]) must not add a check here.
+use std.io
+struct Other([i64] x)
+impl Other { @implicit pub u0 drop(Self self) { io::println(f"other {self.x.len}") } }
+struct Child(i64 id, ?&mut Parent up)
+struct Parent([i64] log, [*mut Child] kids)
+impl Child {
+    @implicit pub u0 drop(Self self) {
+        if some(p) = self.up { p.log.push(self.id) }
+    }
+}
+u8 main() {
+    { _o := Other(new [1i64]) }
+    p := new Parent(new [i64], new [*mut Child])
+    p.kids.push(new Child(1, none))
+    p.kids.push(new Child(2, none))
+    p.kids[0].up = some(&mut *p)
+    p.kids[1].up = some(&mut *p)
+    io::println("end")
+    0
+}

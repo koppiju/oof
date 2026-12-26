@@ -1,0 +1,19 @@
+//@ run
+// Frozen storage (`hbc/destruction.md`): a handle overwrites a slot of a registry that outlives it. The registry is
+// not being destroyed when the handle is, so the store runs, and the replaced value is destroyed right away.
+use std.io
+struct Entry(i64 id)
+impl Entry { @implicit pub u0 drop(Self self) { io::println(f"entry {self.id}") } }
+struct Handle(usize slot, &mut [*mut Entry] reg)
+impl Handle { @implicit pub u0 drop(Self self) { self.reg[self.slot] = new Entry(10 + (self.slot as i64)) } }
+u8 main() {
+    mut reg := new [*mut Entry]
+    reg.push(new Entry(0))
+    reg.push(new Entry(1))
+    {
+        h := Handle(1, &mut reg)
+        io::println(f"slot {h.slot}")
+    }
+    io::println(f"{reg[1].id}")
+    0
+}

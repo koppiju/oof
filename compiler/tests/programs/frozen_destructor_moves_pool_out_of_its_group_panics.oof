@@ -1,0 +1,23 @@
+//@ panic: F0003 in Thief::drop
+// Frozen storage (`hbc/destruction.md`): a destructor moves a thread pool out of a variable destroyed in the same
+// group, into storage that outlives it. The group would then shut the pool down and the caller would start tasks on
+// it; the frozen check stops the move instead.
+use std.io
+use std.thread
+struct Thief(&mut ?thread::Pool from, &mut ?thread::Pool to)
+impl Thief { @implicit pub u0 drop(Self self) { *self.to = replace(self.from, none) } }
+i64 job() { 3 }
+u0 go(&mut ?thread::Pool out) {
+    mut ?Thief _thief = none
+    mut ?thread::Pool r = some(thread::pool(1))
+    _thief = some(Thief(&mut r, out))
+}
+u8 main() {
+    mut ?thread::Pool out = none
+    go(&mut out)
+    if some(p) = &out {
+        f := p.spawn job()
+        io::println(f"{f->join()}")
+    }
+    0
+}

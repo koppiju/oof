@@ -311,7 +311,7 @@ impl<'a> Machine<'a> {
             let ty = self.global_ty(def);
             if self.layouts.needs_drop(ty) {
                 let addr = self.global_addr(def)?;
-                self.destroy_value(addr, ty)?;
+                self.drop_in_place(addr, ty)?;
             }
         }
         Ok(())

@@ -1,0 +1,19 @@
+//@ run
+//@ report: 0 checks
+// An ordinary destructor builds a text in a local array with a helper of the standard library: no frozen check, also
+// none inside the library.
+use std.io
+use std.mem
+struct Conn([char] name, i64 id)
+impl Conn {
+    @implicit pub u0 drop(Self self) {
+        mut line := self.name[..].to_array()
+        line.append("!")
+        io::println(line)
+    }
+}
+u8 main() {
+    c := Conn("db".to_array(), 1)
+    io::println(f"{c.id}")
+    0
+}

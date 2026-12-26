@@ -220,6 +220,18 @@ void oofrt_fail_measure(uint64_t now, uint64_t before, const oofrt_site *site) {
     oofrt_fail(site, msg);
 }
 
+#ifndef OOFRT_HEADERS
+OOFPORT_TLS oofrt_frozen_span *oofrt_frozen_spans;
+
+void oofrt_frozen_failed(const oofrt_site *site, const char *what) {
+    char msg[512];
+    snprintf(msg, sizeof msg,
+             "the ownership of storage changes while %s walks it, which would then destroy a value twice, keep a "
+             "destroyed one or miss one", what);
+    oofrt_fail(site, msg);
+}
+#endif
+
 /* --------------------------------------------------------------------------------------------- */
 /* stack                                                                                         */
 /* --------------------------------------------------------------------------------------------- */

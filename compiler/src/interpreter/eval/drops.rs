@@ -49,6 +49,8 @@ pub(crate) struct GroupMember {
     pub(crate) ty: TyId,
     pub(crate) member: Member,
     pub(crate) root: Option<Addr>,
+    /// the place an overwrite moved the value out of, which still holds its bits (`Body::overwritten`)
+    pub(crate) source: Option<Addr>,
 }
 
 impl<'a> Machine<'a> {
@@ -56,8 +58,49 @@ impl<'a> Machine<'a> {
     pub(crate) fn drop_place(&mut self, place: &Place) -> Run<()> {
         let p = self.place(place)?;
         match p.sized() {
-            Some(ty) => self.destroy_value(p.addr, ty),
+            Some(ty) => self.drop_in_place(p.addr, ty),
             None => Ok(()),
+        }
+    }
+
+    /// Destroys the `ty` value at `addr` in place ([`Self::destroy_value`]), frozen while it is walked.
+    pub(crate) fn drop_in_place(&mut self, addr: Addr, ty: TyId) -> Run<()> {
+        let frozen = self.freeze_span(addr, ty);
+        self.destroy_value(addr, ty)?;
+        self.thaw(&[frozen]);
+        Ok(())
+    }
+
+    /// Freezes the `ty` value at `addr` as a span while a destruction walks it in place, if the walk runs
+    /// destructors and frozen checks remain (`oofrt_freeze_span`); returns whether it did, for [`Self::thaw`].
+    fn freeze_span(&mut self, addr: Addr, ty: TyId) -> bool {
+        if !self.layouts.cx.freezes || !self.layouts.phase_needed(Phase::Hooks, ty) {
+            return false;
+        }
+        let size = self.layouts.size(ty);
+        if size == 0 {
+            return false;
+        }
+        let mark = self.layouts.cx.frozen_mark_text(ty);
+        self.roots.freeze_span(addr, size, mark);
+        true
+    }
+
+    /// Ends the spans [`Self::freeze_span`] froze (`oofrt_thaw_span`).
+    fn thaw(&mut self, frozen: &[bool]) {
+        for _ in frozen.iter().filter(|f| **f) {
+            self.roots.thaw_span();
+        }
+    }
+
+    /// Freezes the root that starts at `p` as the walk of a `ty` value enters it (`oofrt_freeze_at`).
+    fn freeze_at(&mut self, p: Addr, ty: TyId) {
+        if self.layouts.cx.freezes
+            && self.layouts.phase_needed(Phase::Hooks, ty)
+            && self.roots.root_at(p) == Some(p)
+            && self.roots.frozen(p).is_none()
+        {
+            self.roots.freeze(p, self.layouts.cx.frozen_mark_text(ty));
         }
     }
 
@@ -94,7 +137,11 @@ impl<'a> Machine<'a> {
                 None => Member::Value,
             };
             let root = self.roots.root_at(p.addr);
-            members.push(GroupMember { addr: p.addr, ty, member, root });
+            let source = match place.whole_local().and_then(|l| self.frame().body.overwritten.get(&l)) {
+                Some(src) if self.layouts.cx.freezes => Some(self.place(&src.clone())?.addr),
+                _ => None,
+            };
+            members.push(GroupMember { addr: p.addr, ty, member, root, source });
         }
         self.run_protocol(&members, check)
     }
@@ -126,7 +173,15 @@ impl<'a> Machine<'a> {
         if let Some(site) = check {
             self.precheck_group(members, site)?;
         }
+        let mut frozen = Vec::new();
         for m in members {
+            // frozen as the walk enters it, with the place it was moved out of (`destroy_group` of the native backend)
+            if !matches!(m.member, Member::Shell | Member::Storage) {
+                frozen.push(self.freeze_span(m.addr, m.ty));
+                if let Some(src) = m.source {
+                    frozen.push(self.freeze_span(src, m.ty));
+                }
+            }
             match m.member {
                 Member::Value | Member::UncountedHolder => self.hooks(m.addr, m.ty)?,
                 Member::Destructor => {
@@ -161,6 +216,7 @@ impl<'a> Machine<'a> {
                 Member::Destructor | Member::Storage => {}
             }
         }
+        self.thaw(&frozen);
         Ok(())
     }
 
@@ -272,6 +328,22 @@ impl<'a> Machine<'a> {
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
                 let def = *def;
                 Ok(!m.run_destructor(def, addr, ty)?)
+            }
+            // the walk enters the object or the element storage: frozen from now on
+            TyKind::Owner { target, .. } => {
+                let (target, object) = (*target, m.mem.read_addr(addr).or_fault(m)?);
+                if !object.is_null() {
+                    m.freeze_at(object, target);
+                }
+                Ok(true)
+            }
+            TyKind::Buffer(elem) => {
+                let elem = *elem;
+                let data = m.read_member_addr(addr, ty, layout::Member::Data)?;
+                if !data.is_null() {
+                    m.freeze_at(data, elem);
+                }
+                Ok(true)
             }
             _ => Ok(true),
         })

@@ -48,6 +48,7 @@ pub fn checks(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<Strin
         RtKind::Unreachable => "that the `unreachable` is never reached",
         RtKind::MeasureCheck => "that the measure (`decreases`) decreased",
         RtKind::PreconditionCheck => "that the precondition of the called function holds",
+        RtKind::FrozenCheck => "that the storage is not being destroyed by a destruction that has run its destructor",
         RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire => return None,
     }
     .to_string())
@@ -196,6 +197,10 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
         | ReasonKind::MaybeNotDecreasing
         | ReasonKind::UnprovenPrecondition
         | ReasonKind::HeldLink => return None,
+        ReasonKind::RunByDestructor => {
+            "the compiler does not track which storage a destruction has entered when its destructors run code that \
+             changes ownership through a link or a global"
+        }
     })
 }
 
@@ -216,6 +221,7 @@ fn goal(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> {
         RtKind::Unreachable => "that this point is never reached",
         RtKind::MeasureCheck => "that the measure decreases",
         RtKind::PreconditionCheck => "that it holds here",
+        RtKind::FrozenCheck => "that the storage is not being destroyed at that moment",
         RtKind::Assumption
         | RtKind::LinkCount
         | RtKind::ViewRegistration
@@ -291,6 +297,13 @@ fn checked(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> 
             "before the call, the program checks the precondition at run time; if it does not hold, the program \
              stops with a panic that names the condition and the call, instead of calling the function with \
              arguments it does not accept."
+        }
+        RtKind::FrozenCheck => {
+            "before an owner or growable array is moved in or out of the storage (or a value in it is destroyed), \
+             the program checks at run time that no destruction running at that moment has already run the \
+             destructor of that storage or is walking its parts; if one has, it stops with a panic instead of \
+             destroying a value twice, keeping a destroyed value alive, or leaving a value whose destructor never \
+             runs."
         }
         RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire => return None,
     }
@@ -538,6 +551,13 @@ pub fn hints(kind: RtKind, operation: &str, reasons: &[Reason], bindings: &[Stri
             }
             out.extend(remedies);
         }
+        RtKind::FrozenCheck => out.push(
+            "the check is only needed in code that a destructor may run, where the storage is reached through a \
+             link or a global: change ownership through owned paths of the destructor's receiver (`self.items.pop()`), \
+             let the destructor only record what to do and do it after the destruction (in the code that drops the \
+             value), or, if the storage is destroyed beside the value whose destructor changes it, let it be \
+             destroyed after that value (fields: declare it later; variables: earlier).",
+        ),
         RtKind::MeasureCheck => out.push(
             "let the compiler see why the measure decreases: change its variables by plain arithmetic in the loop (or \
              pass the arguments computed from the parameters), and keep the measure defined at the end of every \

@@ -1,0 +1,23 @@
+//@ panic: F0001 in It::drop
+// A destructor of an element pushes into the array that is being destroyed around it: the push would grow (and
+// move) the elements the walk still has to destroy.
+use std.io
+struct It(i64 v, ?&mut [It] home)
+impl It {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"  it {self.v}")
+        if some(h) = self.home { for i in 0..50 { h.push(It(100 + i as i64, none)) } }
+    }
+}
+u0 go() {
+    mut [It] a = new [It]
+    a.push(It(1, none))
+    a.push(It(2, none))
+    h := &mut a
+    a[0].home = some(h)
+}
+u8 main() {
+    go()
+    io::println("end")
+    0
+}

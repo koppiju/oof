@@ -170,13 +170,15 @@ struct HeaderUses<'a> {
     ownership: TySet,
     /// whether the program starts a context
     contexts: bool,
+    /// whether a frozen check (`F`) remains: every heap root is then registered (see `add_rt_op`)
+    freezes: bool,
 }
 
 impl<'a> HeaderUses<'a> {
     fn new(rel: &'a TypeRel<'a>, counted: &'a TySet, plan: &'a OwnershipPlan) -> Self {
         let none = TySet::default;
         let (count, views, ownership) = (none(), none(), none());
-        HeaderUses { rel, counted, plan, count, views, ownership, contexts: false }
+        HeaderUses { rel, counted, plan, count, views, ownership, contexts: false, freezes: false }
     }
 
     fn add_body(&mut self, body: &Body) {
@@ -219,6 +221,9 @@ impl<'a> HeaderUses<'a> {
                 self.count.extend(&owned_roots(self.rel, body, place).intersection(self.counted));
             }
             RtOpKind::CheckBufferUnlinked { buffer } => self.add_relocation_check(body, Some(buffer)),
+            // the frozen mark of the root lives in a column of the table, which every registered root has: the
+            // roots it may find must be registered, and the walks that freeze them must find theirs
+            RtOpKind::CheckNotFrozen { .. } => self.freezes = true,
             RtOpKind::EnterView { place, .. }
             | RtOpKind::ExitView { place, .. }
             | RtOpKind::CheckAccess { place, .. } => {
@@ -298,7 +303,7 @@ impl<'a> HeaderUses<'a> {
     /// are not known by type: then every header must be full.
     fn close(&mut self, candidates: &BTreeSet<TyId>) -> bool {
         let unknown = [&self.count, &self.views, &self.ownership].iter().any(|s| s.all);
-        if self.contexts || unknown {
+        if self.contexts || self.freezes || unknown {
             return false;
         }
         self.close_ownership(candidates);

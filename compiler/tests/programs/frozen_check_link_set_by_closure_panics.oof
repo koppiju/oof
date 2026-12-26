@@ -1,0 +1,21 @@
+//@ panic: F0001 in Elem::drop failed: the ownership of storage changes while
+// As frozen_check_link_set_through_link_panics, where a closure that captures the link sets it.
+use std.io
+struct Top([Elem] elems)
+struct Elem(*mut i64 id, ?&mut Top top)
+u8 main() {
+ t := new Top(new [Elem])
+ t.elems.push(Elem(new 1i64, some(&mut *t)))
+ t.elems.push(Elem(new 2i64, none))
+ discard t
+ io::println("end")
+ 0 }
+impl Elem { @implicit pub u0 drop(Self self) { io::println(f"~{*self.id}")
+ if some(t) = self.top {
+  o := new Top(new [Elem])
+  mut &mut [Elem] x = &mut o.elems
+  run(() => { x = &mut t.elems })
+  l := replace(x, new [Elem])
+  io::println(f"{l.len}")
+ } } }
+u0 run(fn u0 () f) { f() }

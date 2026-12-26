@@ -208,6 +208,7 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
         RtOpKind::CheckUnlinked { place: p } => format!("check_unlinked({})", place(p)),
         RtOpKind::CheckIsolated { place: p } => format!("check_isolated({})", place(p)),
         RtOpKind::CheckBufferUnlinked { buffer } => format!("check_buffer_unlinked({})", place(buffer)),
+        RtOpKind::CheckNotFrozen { place: p } => format!("check_not_frozen({})", place(p)),
         RtOpKind::EnterView { place: p, mutable, .. } => format!("enter_view({}, mut={mutable})", place(p)),
         RtOpKind::ExitView { place: p, mutable } => format!("exit_view({}, mut={mutable})", place(p)),
         RtOpKind::CheckAccess { place: p, write, moves, lent, beside } => {

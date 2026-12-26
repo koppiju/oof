@@ -34,6 +34,8 @@ pub(super) struct Rewriter<'r, 't, 'a> {
     pub out: Vec<Option<BasicBlock>>,
     /// statements to insert at the start of a block (flag updates for call destinations)
     pub prefix: FxHashMap<usize, Vec<Statement>>,
+    /// the temporaries of overwrites, with the place each one's old value was moved out of (`Body::overwritten`)
+    pub overwritten: std::collections::BTreeMap<Local, Place>,
 }
 
 impl Rewriter<'_, '_, '_> {
@@ -194,6 +196,7 @@ impl Rewriter<'_, '_, '_> {
                 origin,
             });
             members.push((Place::local(t), partial));
+            self.overwritten.insert(t, p);
             temps.push(t);
         }
         if members.is_empty() {

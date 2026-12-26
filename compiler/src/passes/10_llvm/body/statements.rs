@@ -88,8 +88,10 @@ impl Ll<'_, '_> {
         let Some(ty) = p.sized() else { return Ok(()) };
         let uncounted = place.whole_local().is_some_and(|l| f.body.uncounted_links.contains(&l));
         if self.cx.needs_drop(ty) && !uncounted {
+            let frozen: Vec<_> = self.freeze_span(f, &p.addr, ty).into_iter().collect();
             let glue = self.cx.glue(ty);
             self.call_glue(&mut f.b, &glue, &[p.addr]);
+            self.thaw(f, &frozen);
         }
         Ok(())
     }

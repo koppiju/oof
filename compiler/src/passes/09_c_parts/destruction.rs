@@ -127,6 +127,9 @@ impl<'a> Cx<'a> {
             }
             TyKind::Buffer(elem) => {
                 if self.needs_drop(elem) {
+                    if let Some(freeze) = self.freeze(elem, "p->data") {
+                        let _ = writeln!(b, "    {freeze}");
+                    }
                     let ecty = self.cty(elem);
                     let g = self.glue(elem);
                     let _ = writeln!(b, "    {ecty} *d = ({ecty} *)p->data;");
@@ -187,6 +190,47 @@ impl<'a> Cx<'a> {
         self.define_glue(format!("{INTERNAL} void {name}({cty} *p) {{\n{b}}}\n"));
     }
 
+    /// The statement freezing the root that starts at `ptr` (a C pointer expression) as a walk that runs destructors
+    /// enters it (`oofrt_freeze_at`, book: `hbc/destruction.md`, "Frozen storage"): only if frozen checks remain and
+    /// the walk of a `ty` value runs destructors.
+    pub(crate) fn freeze(&self, ty: TyId, ptr: &str) -> Option<String> {
+        let runs_destructors = self.freezes && self.phase_needed(Phase::Hooks, ty);
+        runs_destructors.then(|| format!("oofrt_freeze_at({ptr}, {});", self.frozen_mark(ty)))
+    }
+
+    /// The statements freezing the `ty` value at `ptr` as the span `span` (a variable `oofrt_frozen_span span` the
+    /// caller declares) while a walk destroys it in place, and ending the span: only if frozen checks remain and the
+    /// walk of a `ty` value runs destructors.
+    pub(crate) fn freeze_span(&self, ty: TyId, ptr: &str) -> Option<(String, String)> {
+        let runs_destructors = self.freezes && self.phase_needed(Phase::Hooks, ty) && !self.is_zst(ty);
+        runs_destructors.then(|| {
+            let freeze = format!("oofrt_freeze_span(&span, {ptr}, sizeof(*{ptr}), {});", self.frozen_mark(ty));
+            (freeze, "oofrt_thaw_span(&span);".to_string())
+        })
+    }
+
+    /// The mark of a root frozen by the walk of a `ty` value, a C string (see [`Self::frozen_mark_text`]).
+    pub(crate) fn frozen_mark(&self, ty: TyId) -> String {
+        super::c_str(self.frozen_mark_text(ty).as_bytes())
+    }
+
+    /// The mark of a root frozen by the walk of a `ty` value, for the message of a failing frozen check: the type
+    /// and its destructor.
+    pub(crate) fn frozen_mark_text(&self, ty: TyId) -> String {
+        let destructor = match self.kind(ty) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.typed.implicit_destructor(*def),
+            _ => None,
+        };
+        match destructor {
+            Some(d) => format!(
+                "the destruction of a value of type `{}` (destructor `{}`)",
+                self.ty_text(ty),
+                crate::utils::items::item_path(self.program, d)
+            ),
+            None => format!("the destruction of a value of type `{}`", self.ty_text(ty)),
+        }
+    }
+
     /// The call of the implicit destructor of the struct or enum `def` (if any) on the complete value `*p`, followed
     /// by `parts` (the code for the parts of the value), which is skipped if the destructor unpacks its receiver.
     pub(crate) fn destructor_then_parts(&mut self, b: &mut String, def: DefId, parts: &str) {
@@ -232,6 +276,9 @@ impl<'a> Cx<'a> {
         let tcty = self.cty_ref(target);
         let _ = writeln!(b, "    {tcty} *o = *p;");
         let _ = writeln!(b, "    if (o) {{");
+        if let Some(freeze) = self.freeze(target, "o") {
+            let _ = writeln!(b, "        {freeze}");
+        }
         if self.needs_drop(target) {
             let g = self.glue(target);
             let _ = writeln!(b, "        {g}(o);");
@@ -348,6 +395,11 @@ impl<'a> Cx<'a> {
             {
                 let _ = writeln!(b, "        {}", self.root_check(phase, target, h));
             }
+            if phase == Phase::Hooks
+                && let Some(freeze) = self.freeze(target, "o")
+            {
+                let _ = writeln!(b, "        {freeze}");
+            }
             self.phase_part(&mut b, phase, Part { ty: target, ptr: "o", indent: "        " });
             if phase == Phase::Free {
                 let _ = writeln!(b, "        {}\n        *p = NULL;", self.free_call(target, "o"));
@@ -379,6 +431,11 @@ impl<'a> Cx<'a> {
                         let sfx = self.atomic_suffix(elem);
                         let storage = self.storage_root(elem, "p->data");
                         let _ = writeln!(b, "    oofrt_check_unlinked{sfx}({storage}, site);");
+                    }
+                    if phase == Phase::Hooks
+                        && let Some(freeze) = self.freeze(elem, "p->data")
+                    {
+                        let _ = writeln!(b, "    {freeze}");
                     }
                     self.visit_parts(ty, &mut b, &mut |cx, b, part| cx.phase_part(b, phase, part));
                     if phase == Phase::Free {

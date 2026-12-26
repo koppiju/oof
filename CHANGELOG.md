@@ -379,6 +379,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   repair. The errors still show first. A program with errors is still never built or run.
 - `bounds`, the category of `@strict`, `@static` and their flags, includes the bounds of slices: `xs[lo..hi]` is an error
   if the compiler cannot prove `lo <= hi && hi <= xs.len`. Before, no category included them, not even `all`.
+- A destructor that changes storage which a destruction is walking is stopped (preview). An implicit destructor that
+  popped, pushed, cleared, overwrote or swapped the elements of a growable array being destroyed, reached through a
+  link, made the walk destroy a value twice or read freed memory. Such a change now stops the program with the
+  frozen check `F`, which names the walk. The check is static wherever its function cannot run during a destruction.
+  It does not cover every such change yet; the book lists what is missing (`hbc/destruction.md`, "Frozen storage").
 - Errors of conditions show a counterexample in more cases, on a line of its own directly below the code:
   "Counterexample: for `price = 401`, `count = 10` the result is 4010, and `4010 <= 4000` is false". The compiler runs
   the function with the inputs that the solver proposes and with other likely ones, so there are counterexamples now

@@ -1,0 +1,20 @@
+//@ panic: F0003 in Thief::drop
+// The same with a file: the group would close the file that the destructor moved out, and the caller would hold a
+// closed file.
+use std.io
+use std.fs
+struct Thief(&mut ?fs::File from, &mut ?fs::File to)
+impl Thief { @implicit pub u0 drop(Self self) { *self.to = replace(self.from, none) } }
+u0 go(&mut ?fs::File out, fs::Path p) !fs::FsErr {
+    mut ?Thief _thief = none
+    mut ?fs::File r = some(fs::File::open(p)!)
+    _thief = some(Thief(&mut r, out))
+}
+u8 main() {
+    fs::Path p = "frozen_destructor_moves_file_out_of_its_group.txt"
+    discard fs::File::create(p)!!
+    mut ?fs::File out = none
+    go(&mut out, p) catch { io::println("open failed") }
+    if out == none { io::println("nothing") } else { io::println("a closed file is still in use") }
+    0
+}

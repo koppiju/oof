@@ -1,0 +1,45 @@
+//@ panic: F0001 in shrink failed
+// Frozen storage (`hbc/destruction.md`): a destructor passes a callback to a C function (`qsort`), and the callback
+// shrinks the array that is being destroyed. A function without a body may call any function whose address is
+// taken, so the change in the callback is checked.
+use std.io
+struct Node(i64 id)
+impl Node { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+extern "C" {
+    u0 qsort(#mut u8 base, usize n, usize size, usize compare)
+}
+@tls mut ?&mut [*mut Node] SLOT = none
+@tls mut usize CMP = 0
+struct Compare(fn i32 (#u8, #u8) f)
+i32 shrink(#u8 a, #u8 b) {
+    if some(v) = SLOT { discard v.pop() }
+    0
+}
+u0 setup() {
+    c := Compare(shrink)
+    CMP = unsafe *((&c as #Compare) as #usize)
+}
+struct Watcher(?&mut [*mut Node] home)
+impl Watcher {
+    @implicit pub u0 drop(Self self) {
+        if some(h) = self.home {
+            SLOT = some(h)
+            mut pair := [2, 1]
+            unsafe qsort(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, CMP)
+            SLOT = none
+        }
+    }
+}
+u8 main() {
+    setup()
+    {
+        mut w := Watcher(none)
+        mut v := new [*mut Node]
+        v.push(new Node(1))
+        v.push(new Node(2))
+        w.home = some(&mut v)
+        io::println("end")
+    }
+    io::println("after")
+    0
+}
