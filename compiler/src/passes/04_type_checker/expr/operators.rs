@@ -9,6 +9,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::numeric::NumClass;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::type_checker::{Checker, path_str};
+use crate::passes::type_checker::conditions::is_constant;
 use crate::passes::type_checker::infer::InferTable;
 use crate::passes::type_checker::place::{Change, PlaceMut};
 use crate::utils::diag::{Diag, Fix};
@@ -590,13 +591,20 @@ impl<'p> Checker<'p> {
         let target = self.lower_ty(ty);
         let v = self.check_expr(expr, Expect::None);
         let from = self.resolve(self.ety(v));
+        let untyped = InferTable::var_of(&self.types, from).is_some();
+        // a variable of an untyped type (`for i in 0..n { i as f64 }`) keeps it: its other uses or the default type
+        // decide it, not the cast; every numeric conversion is allowed, whatever type it takes
+        if untyped && !is_constant(expr) && self.is_numeric_target(target) {
+            return self.add_expr(ExprKind::Cast(v), target, span, origin);
+        }
         // untyped literals take the target type (or `u8` for a conversion to `char`)
-        if InferTable::var_of(&self.types, from).is_some() {
-            let bind_to = match self.kind_of(target) {
-                TyKind::Int(_) | TyKind::Float(_) => Some(target),
-                TyKind::Param { .. } if self.param_num_class(target).is_some() => Some(target),
-                TyKind::Char => Some(self.common.u8),
-                _ => None,
+        if untyped {
+            let bind_to = if self.is_numeric_target(target) {
+                Some(target)
+            } else if matches!(self.kind_of(target), TyKind::Char) {
+                Some(self.common.u8)
+            } else {
+                None
             };
             if let Some(b) = bind_to
                 && self.eq_infer(from, b, false).is_some()
@@ -651,6 +659,15 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
         self.add_expr(ExprKind::Cast(v), target, span, origin)
+    }
+
+    /// Whether `as` converts any number to `target`: a number type or a type parameter of a number class.
+    fn is_numeric_target(&mut self, target: TyId) -> bool {
+        match self.kind_of(target) {
+            TyKind::Int(_) | TyKind::Float(_) => true,
+            TyKind::Param { .. } => self.param_num_class(target).is_some(),
+            _ => false,
+        }
     }
 
     /// Completes `d`, the error for `as` from an integer to the enum `def` (shown as `ts`): there is no such
