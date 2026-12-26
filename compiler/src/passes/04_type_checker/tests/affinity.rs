@@ -25,13 +25,16 @@ fn provided_destructors_need_affine_fields() {
         "@linear struct Inner(i32 v)\n@linear struct Outer(Inner a, i32 b)\nu8 main() { 0 }",
         "the provided destructor of `Outer` cannot destroy field `a` [`Outer` is linear: the compiler provides the \
          explicit destructor `Outer::drop`, which destroys every member implicitly; hint: write `u0 drop(Self self) \
-         { .. }` in an `impl Outer` that consumes field `a`]",
+         { .. }` in an `impl Outer` that consumes field `a`, unpacking it: `a, .. := self`]",
         &["field `a` has type `Inner`, which is linear"],
     );
     err("@linear struct P(Future[i32] p)\nu8 main() { 0 }", "the provided destructor of `P` cannot destroy field `p`");
     err("@linear enum E(A(Future[i32]))\nu8 main() { 0 }", "the provided destructor of `E` cannot destroy payload 1 of variant `A`");
     // fields affine in the module (a private `@implicit` destructor) are fine
     ok("@linear struct Inner(i32 v)\nimpl Inner { @implicit u0 drop(Self self) {} }\n@linear struct Outer(Inner a)\nu8 main() { 0 }");
+    // a written destructor consumes the linear fields itself, also a single optional one by unpacking
+    ok("@linear struct C(i32 v)\n@linear struct P(?C idle)\nimpl P { u0 drop(Self self) { idle, .. := self\n\
+        if some(c) = idle { C::drop(c) } } }\nimpl C { u0 drop(Self self) {} }\nu8 main() { P::drop(P(none)); 0 }");
     // a written destructor consumes the linear fields itself
     ok("@linear struct Inner(i32 v)\n@linear struct Outer(Inner a)\nimpl Outer { u0 drop(Self self) { Inner::drop(self.a) } }\n\
         u8 main() { Outer::drop(Outer(Inner(1))); 0 }");

@@ -163,7 +163,20 @@ struct Shift(Lease lease, i32 hours)
 impl Shift {
     u0 drop(Self self) { Lease::drop(self.lease) }   // explicit: consumes `self`, may move its fields out
 }
+
+@linear
+struct Pool(?Lease idle)
+impl Pool {
+    u0 drop(Self self) {
+        idle, .. := self                             // unpacking consumes `self` and moves the field out
+        if some(l) = idle { Lease::drop(l) }
+    }
+}
 ```
+
+Unpacking `f, .. := self` is the general way to take the linear fields out: it consumes `self` whatever the fields
+are. `self.f` moves a field out too, but for an optional field it only takes the payload and leaves `none` behind,
+so `self` itself is still to be consumed.
 
 A written destructor without `@implicit` is explicit as well: it replaces the provided one, and the struct stays
 linear. A private `@implicit u0 drop(..)` makes a linear struct affine inside its module (and linear outside of it);
