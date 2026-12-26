@@ -1,0 +1,34 @@
+//@ compile-fail: strict mode forbids the runtime lifetime check
+// Like `object_invariants_indexed_entry_moved_beside_optional_write_panics`: strict mode rejects the check in `clear`.
+use std.io
+struct E(i64 k, i64 v)
+struct C(?*mut E head, [&mut E] ix)
+struct H(?*mut E e)
+u0 spin(i64 n) { if n > 0 { spin(n - 1) } }
+u0 put(&mut C c, i64 k) {
+    for i in 0..2 { spin(i) }
+    n := new E(k, k * 10)
+    c.ix.push(&mut *n)
+    c.head = some(n)
+}
+u0 steal(&mut C c, &mut H h, &mut ?i64 p) {
+    for i in 0..2 { spin(i) }
+    *p = some(3)
+    h.e = c.head
+}
+@strict
+u0 clear(&mut H h) {
+    for i in 0..2 { spin(i) }
+    h.e = none
+}
+u8 main() {
+    c := new C(none, new [&mut E])
+    h := new H(none)
+    put(&mut *c, 1)
+    mut ?i64 pv = none
+    steal(&mut *c, &mut *h, &mut pv)
+    clear(&mut *h)
+    _x := new E(9, 77)
+    io::println(f"{c.ix[0].v}")
+    0
+}

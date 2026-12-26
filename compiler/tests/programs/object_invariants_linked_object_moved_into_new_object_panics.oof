@@ -1,0 +1,36 @@
+//@ panic: runtime check L
+// `wrap` puts the node that `s.last` still links to into a new object. `clear` destroys the node and has to check for links
+// into it.
+use std.io
+struct T(i64 v)
+struct S(?*mut T head, ?&mut T last)
+struct H(*mut T t)
+u0 spin(i64 n) { if n > 0 { spin(n - 1) } }
+*mut H wrap(*mut T t) {
+    for i in 0..2 { spin(i) }
+    new H(t)
+}
+u0 clear(&mut H h) {
+    for i in 0..2 { spin(i) }
+    h.t = new T(5)
+}
+u0 fill(&mut S s) {
+    for i in 0..2 { spin(i) }
+    s.last = none
+    s.head = some(new T(1))
+    if some(n) = &mut s.head { s.last = some(&mut *n) }
+}
+*mut H go(&mut S s) {
+    for i in 0..2 { spin(i) }
+    t := s.head?!
+    wrap(t)
+}
+u8 main() {
+    s := new S(none, none)
+    fill(&mut *s)
+    h := go(&mut *s)
+    clear(&mut *h)
+    _x := new T(77)
+    if some(l) = s.last { io::println(f"{l.v}") }
+    0
+}

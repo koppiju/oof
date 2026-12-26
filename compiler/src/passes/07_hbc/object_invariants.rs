@@ -425,6 +425,8 @@ const _: fn() = || {
 pub(crate) struct Candidates {
     set: BTreeSet<Candidate>,
     by_field: FxHashMap<FieldRef, Vec<Candidate>>,
+    /// the structs of which a new object may break a candidate: those it quantifies over, and those that may come to
+    /// hold an object it speaks about
     holders: BTreeSet<TyId>,
     /// the owner fields a write of which may change what the objects of a struct with an `Owned` candidate own
     paths: BTreeSet<FieldRef>,
@@ -1363,28 +1365,36 @@ impl Candidates {
     fn new(rel: &TypeRel, set: BTreeSet<Candidate>, holder_fields: &std::sync::Arc<Holders>) -> Candidates {
         let mut by_field: FxHashMap<FieldRef, Vec<Candidate>> = FxHashMap::default();
         let mut paths = BTreeSet::new();
+        let mut holders: BTreeSet<TyId> = set.iter().map(Candidate::holder).collect();
         for c in &set {
             let mut fields = c.fields();
-            if let Candidate::Owned(f) = c {
+            if let Candidate::Owned(f) | Candidate::ElemOwned(f) = c {
                 // the owner fields below the holder, and the fields that store a struct inline: a write to one of
                 // them moves what the holder owns
                 let structs = owned_structs(rel, f.strukt).into_iter().chain([f.strukt]);
                 let fields_of = |s: TyId| [owner_fields(rel, s), inline_fields(rel, s)].concat();
                 let below: Vec<FieldRef> = structs.flat_map(fields_of).collect();
-                paths.extend(below.iter().copied());
+                if matches!(c, Candidate::Owned(_)) {
+                    paths.extend(below.iter().copied());
+                }
                 fields.extend(below);
             }
             if let Candidate::Up(f) | Candidate::Detached(f) = c {
-                // what holds the objects: a write there changes which object the link may point to
-                fields.extend(holder_fields.get(&f.strukt).into_iter().flatten().copied());
+                // what holds the objects: a write there changes which object the link may point to, and so does a
+                // new object that is built around one of them
+                let holding = holder_fields.get(&f.strukt).into_iter().flatten().copied();
+                holders.extend(holding.clone().map(|g| g.strukt));
+                fields.extend(holding);
             }
             if let Candidate::OwnedOrFree(f) = c
                 && let Some(target) = field_ty(rel, f.strukt, f.field).and_then(|t| pointee(rel, t))
             {
-                // what holds the target and the objects above it: a write there changes what owns the target
+                // what holds the target and the objects above it: a write there changes what owns the target, and so
+                // does a new object that is built around one of them
                 let above = held_by(holder_fields, target);
                 let holding = above.iter().chain([&target]).flat_map(|s| holder_fields.get(s).into_iter().flatten());
                 fields.extend(holding.copied());
+                holders.extend(&above);
             }
             fields.sort();
             fields.dedup();
@@ -1392,7 +1402,6 @@ impl Candidates {
                 by_field.entry(f).or_default().push(*c);
             }
         }
-        let holders = set.iter().map(Candidate::holder).collect();
         let mut slot_types: BTreeSet<TyId> = by_field.keys().filter_map(|f| field_ty(rel, f.strukt, f.field)).collect();
         // (an element of an array of owners is storage of the owner's type)
         let elements: Vec<TyId> = slot_types.iter().filter_map(|t| owner_array(rel, *t).map(|(elem, _)| elem)).collect();

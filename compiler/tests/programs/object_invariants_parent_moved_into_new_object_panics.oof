@@ -1,0 +1,36 @@
+//@ panic: runtime check L
+// `wrap` puts a node into a new object although the node still links to its parent. `kill` destroys the parent and has to
+// check for links into it.
+use std.io
+struct N(i64 v, ?&mut N parent, [*mut N] kids)
+struct H(*mut N t)
+struct R([*mut N] tops)
+u0 spin(i64 n) { if n > 0 { spin(n - 1) } }
+*mut H wrap(*mut N t) {
+  for i in 0..2 { spin(i) }
+  new H(t) }
+u0 kill(&mut R r) {
+  for i in 0..2 { spin(i) }
+  discard r.tops.pop() }
+*mut N mk(i64 v) { new N(v, none, new [*mut N]) }
+u0 add(&mut N p) {
+    for i in 0..2 { spin(i) }
+    n := mk(2)
+    n.parent = some(&mut *p)
+    p.kids.push(n)
+}
+*mut H go(&mut N p) {
+    for i in 0..2 { spin(i) }
+    t := p.kids.pop()?!
+    wrap(t)
+}
+u8 main() {
+    r := new R(new [*mut N])
+    r.tops.push(mk(1))
+    add(&mut *r.tops[0])
+    h := go(&mut *r.tops[0])
+    kill(&mut *r)
+    _x := mk(77)
+    if some(l) = h.t.parent { io::println(f"{l.v}") }
+    0
+}

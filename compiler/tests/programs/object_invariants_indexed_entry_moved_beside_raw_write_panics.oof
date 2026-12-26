@@ -1,0 +1,37 @@
+//@ panic: runtime check L
+// `steal` moves the entry out of the cache, but the index of the cache still links to it. `clear` destroys the entry and
+// has to check for links into it.
+// `steal` also writes through a raw pointer.
+use std.io
+struct E(i64 k, i64 v)
+struct C(?*mut E head, [&mut E] ix)
+struct H(?*mut E e)
+u0 spin(i64 n) { if n > 0 { spin(n - 1) } }
+u0 put(&mut C c, i64 k) {
+    for i in 0..2 { spin(i) }
+    n := new E(k, k * 10)
+    c.ix.push(&mut *n)
+    c.head = some(n)
+}
+u0 steal(&mut C c, &mut H h) {
+    for i in 0..2 { spin(i) }
+    mut i64 x = 1
+    p := &mut x as #mut i64
+    unsafe { *p = 2 }
+    spin(x)
+    h.e = c.head
+}
+u0 clear(&mut H h) {
+    for i in 0..2 { spin(i) }
+    h.e = none
+}
+u8 main() {
+    c := new C(none, new [&mut E])
+    h := new H(none)
+    put(&mut *c, 1)
+    steal(&mut *c, &mut *h)
+    clear(&mut *h)
+    _x := new E(9, 77)
+    io::println(f"{c.ix[0].v}")
+    0
+}

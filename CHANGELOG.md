@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A use after free in safe code is fixed: an object could be destroyed without a lifetime check although a data structure still
+  linked to it. It happened where a function moved an entry out of a structure with an index of links (`[&mut Entry]`) and
+  did something else that the compiler does not follow (a `lock` block, a write through a link to an optional value),
+  and where a function put an object that is still linked to into a new one (`new Holder(node)`). The program panics now.
 - A use after free in safe code is fixed: the check whether an object still has links was removed although a calling function
   held one, if the call in between was one through a function pointer that the compiler cannot resolve (more than eight
   functions), or a C function that calls back into the program. It happened with links into lists and trees in a global
