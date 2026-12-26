@@ -13,6 +13,8 @@
 //!   root. The roots of a view are judged at the check, not at the registration.
 //! - **Shared roots** (reached through a parameter or a stored link, or escaped): by root types. The check conflicts
 //!   with the function's own views on shared roots and with the views of the callers if the root types intersect.
+//!   The callers of a task function are the code that starts it ([`views::under_views`]: no other thread holds a
+//!   lexical view on storage the task reaches without the starter's checks finding the task's view).
 //!
 //! - **Locks of shared-mutable storage** are not checked: every access to `sync` storage holds its lock (or one that
 //!   was erased because no other thread can be inside a conflicting block, `concurrency::locks`). Such storage is
@@ -37,7 +39,7 @@
 //! over-approximated by the forward analysis, and their roots by the link-flow targets of their places. For shared
 //! roots the set of views is over-approximated by root types as before, restricted to the views that can be held
 //! while the function runs: its own, by the same forward analysis, and those of every chain of callers, by the
-//! fixpoint over the call graph (context functions and functions called through pointers: all views).
+//! fixpoint over the call graph with the task starts as edges (functions called through pointers: all views).
 //!
 //! **Context views.** The view of a context start is erased like a registration if no remaining operation that runs
 //! while it is held reads it ([`erasable_context_views`], D149).
@@ -224,9 +226,9 @@ impl Access<'_> {
             let (on, how) = (type_names(rel, &conflicts), held_by(&holders, self.callers));
             let mut detail = match self.callers {
                 CallerKind::Known => format!("a caller may hold a view of {on} during the access ({how})"),
-                CallerKind::Task => {
-                    format!("the function runs as a task, and other code may hold a view of {on} meanwhile ({how})")
-                }
+                CallerKind::Task => format!(
+                    "the function runs as a task, and the code that starts it may hold a view of {on} meanwhile ({how})"
+                ),
                 CallerKind::Pointer => format!(
                     "the function is called through a function pointer, so its callers are not known and may hold a \
                      view of {on} during the access ({how})"
@@ -292,8 +294,8 @@ fn held_by(holders: &BTreeSet<ViewHolder>, callers: CallerKind) -> String {
         .map(|h| match h {
             ViewHolder::Lock => "in a `lock` block",
             ViewHolder::Arm => "in a match arm that binds it in place",
-            ViewHolder::Context if callers == CallerKind::Known => "for a task it started and has not joined yet",
-            ViewHolder::Context => "for a task that is still running",
+            ViewHolder::Context if callers == CallerKind::Pointer => "for a task that is still running",
+            ViewHolder::Context => "for a task it started and has not joined yet",
         })
         .collect();
     match ways.as_slice() {

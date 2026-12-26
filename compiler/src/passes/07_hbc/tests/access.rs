@@ -53,6 +53,41 @@ fn functions_run_under_the_views_of_their_callers() {
     assert!(o.reasons("add", RtKind::AccessCheck).contains(&ReasonKind::Parameter));
 }
 
+/// A task runs under the views held where it is started (and those the starting code runs under), not under every
+/// view of the program: the `lock` block on another `A` ends before the start, so `work` and `get` (reading through
+/// a copy of the link, which the foreign-free parameter argument does not follow) need no check. Started inside the
+/// block, the task runs under its view, and the checks stay.
+#[test]
+fn tasks_run_under_the_views_held_at_their_start() {
+    let src = "@copy struct A(i64 t)\ni64 get(&A a) { b := a\n b.t }\n\
+               u0 work(&A a) { b := a\n discard b.t + get(a) }\n";
+    let o = run(&format!(
+        "{src}u8 main() {{ mut a := new A(0)\n lock *a as mut v {{ v.t += 1 }}\n c := A(2)\n \
+         t := thread::spawn work(&c)\n t->join()\n 0 }}"
+    ));
+    assert!(o.all_proven("get", RtKind::AccessCheck) && o.all_proven("work", RtKind::AccessCheck));
+    let o = run(&format!(
+        "{src}u8 main() {{ mut a := new A(0)\n c := A(2)\n \
+         lock *a as mut v {{ v.t += 1\n t := thread::spawn work(&c)\n t->join() }}\n 0 }}"
+    ));
+    for f in ["work", "get"] {
+        let details = residual_details(&o, f);
+        let lock = "a view of a value of type `A` during the access (in a `lock` block)";
+        assert!(details.iter().any(|d| d.contains(lock)), "{f}: {details:?}");
+    }
+}
+
+/// The details of the residual reasons of the access checks of `f`.
+fn residual_details(o: &Out, f: &str) -> Vec<String> {
+    o.verdicts(f, RtKind::AccessCheck)
+        .iter()
+        .flat_map(|v| match v {
+            Verdict::Residual(r) => r.iter().map(|r| r.detail.clone()).collect(),
+            _ => vec![],
+        })
+        .collect()
+}
+
 #[test]
 fn a_local_lent_to_a_running_context_stays_checked() {
     let o = run("u8 main() { mut i64 n = 1\n mut i64 m = 2\n p := thread::spawn { n + 1 }\n \
@@ -193,15 +228,8 @@ fn accesses_under_a_callers_lock_on_ordinary_storage_stay_checked() {
     let o = run("@copy struct A(i64 t)\nimpl A { i64 .get() { this.t } }\nsync A G = A(1)\n\
          u8 main() { mut a := new A(0)\n b := new A(2)\n mut i64 n = 0\n \
          lock G as g { n += g.get() }\n lock *a as mut v { v.t += 1\n n += b.get() }\n 0 }");
-    let verdicts = o.verdicts("get", RtKind::AccessCheck);
-    let details: Vec<String> = verdicts
-        .iter()
-        .flat_map(|v| match v {
-            Verdict::Residual(r) => r.iter().map(|r| r.detail.clone()).collect(),
-            _ => vec![],
-        })
-        .collect();
-    assert!(!details.is_empty(), "{verdicts:?}");
+    let details = residual_details(&o, "get");
+    assert!(!details.is_empty());
     assert!(details.iter().all(|d| d.contains("in a `lock` block") && !d.contains("sync")), "{details:?}");
 }
 

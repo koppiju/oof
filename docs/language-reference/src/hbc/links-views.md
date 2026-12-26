@@ -99,7 +99,15 @@ and has not joined) and those its callers hold at the call.
   checked because some other integer is locked.
 - An access to any other root (through a link parameter, a stored link) is checked if the function itself or one of
   its (transitive) callers may hold a conflicting view on a root of a matching type at that point. Functions that
-  are called through function pointers or run as tasks are assumed to run under every view of the program.
+  are called through function pointers are assumed to run under every view of the program.
+- *Preview.* A function run as a task runs under the views held where the task is started (and those the starting
+  code runs under), like a called function, not under every view of the program. Another thread's `lock` block or
+  match arm can only hold a view on storage that thread reaches: a task reaches its own storage, `sync` storage
+  (always under its lock) and the variables it uses by link, on which only the starting code and the tasks it
+  starts hold views — those held at the start count, and every later access of the starting code to such a
+  variable is checked against the task's view, so it fails before it could register or use a conflicting view.
+  Helpers that the workers of a server call therefore need no checks because a request handler somewhere else
+  matches a value of the same type in place.
 - *Preview (D243).* An access through a link parameter whose every call passes a link no view of other code covers
   is checked only against the function's own views: the parameter's target is under no *foreign* view while the
   function runs. A call passes such a link if it is a link to a variable of the caller on which the caller holds no
