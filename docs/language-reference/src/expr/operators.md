@@ -564,7 +564,9 @@ u8 main() {
 
 ## Assignment
 
-`p = e` stores the value of `e` in the [mutable place](index.md#mutable-places) `p` and destroys the old value.
+`p = e` stores the value of `e` in the [mutable place](index.md#mutable-places) `p` and destroys the old value, in
+this order: first `e` is evaluated, then the new value is stored, then the old value is destroyed. Its destructor
+sees the new value in `p` (see [Overwriting](../ownership/lifecycle.md#destruction)).
 `p op= e` calculates with the old value: `x += 1` is `x = x + 1`, but evaluates `x` only once. An assignment has no
 value.
 

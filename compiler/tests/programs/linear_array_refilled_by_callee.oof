@@ -1,0 +1,16 @@
+//@ compile-fail: `fs` holds linear elements and
+// The callee gets a link to the array that is about to be overwritten, and fills it.
+@linear
+struct File(i64 id)
+
+[File] refill(&mut [File] fs) {
+    fs.push(File(1))
+    new [File]
+}
+
+u8 main() {
+    mut fs := new [File]
+    fs = refill(&mut fs)
+    while some(f) = fs.pop() { File::drop(f) }
+    0
+}

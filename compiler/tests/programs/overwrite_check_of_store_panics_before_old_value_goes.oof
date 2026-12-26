@@ -1,0 +1,16 @@
+//@ panic: runtime check O
+// Overwriting (`ownership/lifecycle.md`): the checks of a store run after the old value is moved out of the place
+// and before the new value is stored. When one of them fails, the old value is in a temporary and the place is
+// not written: the destructor of the old value never runs, and nothing is destroyed twice.
+use std.io
+struct Node(i32 v, ?*mut Node a, ?*mut Node b)
+impl Node { @implicit pub u0 drop(Self self) { io::println(f"node {self.v} goes") } }
+u0 hang(&mut Node at, ?*mut Node n) { at.b = n }
+u8 main() {
+    h := new Node(0, some(new Node(1, none, some(new Node(5, none, none)))), none)
+    &mut Node b = &mut *h.a?!
+    x := h.a
+    hang(b, x)
+    io::println("not reached")
+    0
+}

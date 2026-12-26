@@ -1,0 +1,24 @@
+//@ run
+// The destructor of the old value takes the owner out of the slot that is overwritten: it finds the new value, `none`.
+use std.io
+
+struct P(i64 v, ?*mut C c)
+struct C(i64 v, ?&mut P up)
+
+impl C {
+    @implicit pub u0 drop(Self self) {
+        if some(p) = self.up {
+            o := p.c
+            p.c = none
+            if some(x) = o { io::println(f"took {x.v}") }
+        }
+    }
+}
+
+u8 main() {
+    a := new P(2, none)
+    a.c = some(new C(1, some(&mut *a)))
+    a.c = none
+    io::println("end")
+    0
+}

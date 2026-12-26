@@ -1,0 +1,33 @@
+//@ run
+// Two objects that take each other out of their slots.
+use std.io
+
+struct P(?*mut C x, ?*mut C y)
+struct C(i64 v, u1 first, ?&mut P up)
+
+impl C {
+    @implicit pub u0 drop(Self self) {
+        if some(p) = self.up {
+            mut ?*mut C o = none
+            if self.first { swap(&mut o, &mut p.y) } else { swap(&mut o, &mut p.x) }
+            if some(z) = o { io::println(f"{self.v} took {z.v}") }
+        }
+        io::println(f"~{self.v}")
+    }
+}
+
+u0 fill(&mut P p) {
+    p.x = some(new C(1, true, some(p)))
+    p.y = some(new C(2, false, some(p)))
+}
+
+u8 main() {
+    p := new P(none, none)
+    fill(p)
+    p.x = none
+    io::println("x cleared")
+    fill(p)
+    p.y = none
+    io::println("y cleared")
+    0
+}

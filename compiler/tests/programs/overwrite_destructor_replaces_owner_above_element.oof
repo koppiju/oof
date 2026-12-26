@@ -1,0 +1,26 @@
+//@ run
+// Overwriting (`ownership/lifecycle.md`): like `overwrite_destructor_replaces_owner_above_field`, for an element of
+// a growable array whose holder the destructor of the old element replaces.
+use std.io
+struct Node(i64 id, ?&mut Top up)
+struct Holder([*mut Node] items)
+struct Top(i64 n, *mut Holder h)
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"drop node {self.id}")
+        if some(t) = self.up {
+            if t.n == 0 {
+                t.n = 1
+                t.h = new Holder(new [*mut Node])
+            }
+        }
+    }
+}
+u8 main() {
+    top := new Top(0, new Holder(new [*mut Node]))
+    top.h.items.push(new Node(1, none))
+    top.h.items[0].up = some(&mut *top)
+    top.h.items[0] = new Node(2, none)
+    io::println("end")
+    0
+}

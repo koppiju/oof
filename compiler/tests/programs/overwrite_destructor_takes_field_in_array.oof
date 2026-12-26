@@ -1,0 +1,31 @@
+//@ run
+// The slot is a field of a struct in an array: overwritten alone, and with the struct.
+use std.io
+
+struct Slot(i64 id, ?*mut C c)
+struct P(i64 v, [Slot] slots)
+struct C(i64 v, ?&mut P up)
+
+impl C {
+    @implicit pub u0 drop(Self self) {
+        if some(p) = self.up {
+            o := replace(&mut p.slots[1].c, none)
+            if some(x) = o { io::println(f"{self.v} took {x.v}") }
+        }
+        io::println(f"~{self.v}")
+    }
+}
+
+u8 main() {
+    a := new P(2, new [Slot])
+    a.slots.push(Slot(0, none))
+    a.slots.push(Slot(1, none))
+    a.slots[1].c = some(new C(1, some(&mut *a)))
+    a.slots[1].c = some(new C(5, none))
+    a.slots[1].c = some(new C(6, some(&mut *a)))
+    a.slots[1].c = none
+    a.slots[1].c = some(new C(7, some(&mut *a)))
+    a.slots[1] = Slot(3, some(new C(8, none)))
+    io::println("end")
+    0
+}

@@ -107,6 +107,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that the caller already holds and the stack check of a recursion through C; the destructor of a global could use another
   global that was destroyed before, which is an error now. If the C function was called through a function pointer, the stack
   of a task could be too small for the callback.
+- Fixed (memory safety): a destructor could take the value that is being destroyed out of its place, and it was destroyed
+  twice. It happened when the place was overwritten, or its array replaced: with `a.c = none`, where the destructor of
+  the old value moves the owner out of `a.c` through its link back to `a` (`o := p.c`, `p.c = none`, `replace`, `pop`,
+  `swap_remove`, `clear`). The old value leaves its place before its destructor runs now, so the destructor finds the
+  new value there.
 - A use after free in safe code is fixed: the check whether an object still has links was removed although a calling function
   held one, if the call in between was one through a function pointer that the compiler cannot resolve (more than eight
   functions), or a C function that calls back into the program. It happened with links into lists and trees in a global
@@ -384,6 +389,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   link, made the walk destroy a value twice or read freed memory. Such a change now stops the program with the
   frozen check `F`, which names the walk. The check is static wherever its function cannot run during a destruction.
   It does not cover every such change yet; the book lists what is missing (`hbc/destruction.md`, "Frozen storage").
+- Overwriting runs the destructor of the old value after the store (preview, *since 0.0.10*): `p = e` evaluates `e`,
+  stores the new value and then destroys the old one, so its destructor sees the new value in `p` and never a half
+  destroyed place. Before, the old value was destroyed first; a destructor that replaced an owner above the place
+  could destroy it a second time. Old values without a destructor (and without futures) are destroyed as before, at
+  no cost (book: `ownership/lifecycle.md`, "Overwriting").
 - Errors of conditions show a counterexample in more cases, on a line of its own directly below the code:
   "Counterexample: for `price = 401`, `count = 10` the result is 4010, and `4010 <= 4000` is false". The compiler runs
   the function with the inputs that the solver proposes and with other likely ones, so there are counterexamples now

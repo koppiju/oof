@@ -1,0 +1,22 @@
+//@ run
+// Overwriting (`ownership/lifecycle.md`): a destructor of the old element pushes to the array while the element is
+// replaced: the array holds the new element, so the push is no change of storage being destroyed.
+use std.io
+struct Job(i64 id, ?&mut [*mut Job] queue)
+impl Job {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"done {self.id}")
+        if some(q) = self.queue { if self.id < 3 { q.push(new Job(self.id + 10, none)) } }
+    }
+}
+u8 main() {
+    mut q := new [*mut Job]
+    q.push(new Job(1, none))
+    q.push(new Job(2, none))
+    q[0].queue = some(&mut q)
+    io::println("replace")
+    q[0] = new Job(5, none)
+    io::println(f"len {q.len} first {q[0].id} last {q[q.len - 1].id}")
+    while some(j) = q.pop() { discard j }
+    0
+}

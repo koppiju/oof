@@ -478,8 +478,6 @@ impl Ll<'_, '_> {
         });
         let site_arg = site.clone().unwrap_or_else(Value::null);
         let mut members: Vec<(PlaceLl, TyId, Member)> = Vec::new();
-        // the places the old values of an overwrite were moved out of, by member (`Body::overwritten`)
-        let mut sources: Vec<Option<Value>> = Vec::new();
         for (i, place) in places.iter().enumerate() {
             let p = self.place(f, place)?;
             let member = match partial.iter().find(|(k, _)| *k == i).map(|(_, m)| m) {
@@ -490,12 +488,7 @@ impl Ll<'_, '_> {
                 None => Member::Value,
             };
             if let Some(ty) = p.sized() {
-                let source = match place.whole_local().and_then(|l| f.body.overwritten.get(&l)) {
-                    Some(src) if self.cx.freezes => Some(self.place(f, src)?.addr),
-                    _ => None,
-                };
                 members.push((p, ty, member));
-                sources.push(source);
             }
         }
         let tys: Vec<TyId> = members.iter().map(|(_, t, _)| *t).collect();
@@ -508,15 +501,12 @@ impl Ll<'_, '_> {
             if phase == Phase::Hooks && tally {
                 self.rt(&mut f.b, "oofrt_tally_end", &[]);
             }
-            for ((p, ty, member), source) in members.iter().zip(&sources) {
+            for (p, ty, member) in &members {
                 // each member is frozen as the walk enters it (a destructor of a member destroyed before may still
-                // change it), and so is the place an overwrite moved it out of, which still holds its bits
+                // change it)
                 let walked = matches!(member, Member::Value | Member::UncountedHolder | Member::Destructor(_));
                 if phase == Phase::Hooks && walked {
                     frozen.extend(self.freeze_span(f, &p.addr, *ty));
-                    if let Some(src) = source {
-                        frozen.extend(self.freeze_span(f, src, *ty));
-                    }
                 }
                 // a destructor member destroys no storage: the storage of its remaining parts is checked by their
                 // own members; the root is checked before its parts (see `Phase::Check`)

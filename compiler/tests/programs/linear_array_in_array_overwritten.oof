@@ -1,0 +1,14 @@
+//@ compile-fail: `lists[..]` holds linear elements and may not be empty when it is destroyed
+// The element of an array is overwritten by an empty array: the file in the old one would be lost.
+@linear
+struct File(i64 id)
+
+u8 main() {
+    mut lists := new [new [File(1)]]
+    lists[0] = new [File]
+    while some(l) = lists.pop() {
+        mut files := l
+        while some(f) = files.pop() { File::drop(f) }
+    }
+    0
+}

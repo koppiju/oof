@@ -1,0 +1,14 @@
+//@ compile-fail: `fs` holds linear elements and
+// The right-hand side fills the array that is about to be overwritten: its element would be lost.
+@linear
+struct File(i64 id)
+
+u8 main() {
+    mut fs := new [File]
+    fs = {
+        fs.push(File(1))
+        new [File]
+    }
+    while some(f) = fs.pop() { File::drop(f) }
+    0
+}

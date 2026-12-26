@@ -1,0 +1,25 @@
+//@ run
+// The destructor of the old value puts another object into the slot. The value that was just stored there ends, and
+// each object is destroyed once.
+use std.io
+
+struct P(i64 v, ?*mut C c, [*mut C] cs)
+struct C(i64 v, ?&mut P up)
+
+impl C {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"~{self.v}")
+        if some(p) = self.up { p.c = some(new C(self.v + 10, none)) }
+    }
+}
+
+u8 main() {
+    a := new P(2, none, new [*mut C])
+    a.c = some(new C(1, some(&mut *a)))
+    a.c = none
+    io::println(f"none: {a.c?!.v}")
+    a.c?!.up = some(&mut *a)
+    a.c = some(new C(5, none))
+    io::println(f"some: {a.c?!.v}")
+    0
+}

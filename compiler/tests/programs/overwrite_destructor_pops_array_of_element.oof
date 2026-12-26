@@ -1,0 +1,23 @@
+//@ run
+// The destructor of an overwritten element pops from the array. The last element is the other one, which pops, too: the
+// new element.
+use std.io
+
+struct P(i64 v, [*mut C] cs)
+struct C(i64 v, ?&mut P up)
+
+impl C {
+    @implicit pub u0 drop(Self self) {
+        if some(p) = self.up { _o := p.cs.pop() }
+        io::println(f"c {self.v}")
+    }
+}
+
+u8 main() {
+    a := new P(2, new [*mut C])
+    a.cs.push(new C(1, some(&mut *a)))
+    a.cs.push(new C(7, some(&mut *a)))
+    a.cs[0] = new C(8, none)
+    io::println("end")
+    0
+}

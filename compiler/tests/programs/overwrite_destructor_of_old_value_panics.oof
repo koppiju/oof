@@ -1,0 +1,19 @@
+//@ panic: the old lamp breaks
+// Overwriting (`ownership/lifecycle.md`): the new value is stored before the old one is destroyed. When the
+// destructor of the old value panics, the place already holds the new value and the old one is in a temporary:
+// nothing is destroyed twice. The program stops, so neither value is destroyed afterwards.
+use std.io
+struct Lamp(i32 id)
+impl Lamp {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"lamp {self.id} goes")
+        if self.id == 1 { oof "the old lamp breaks"!! }
+    }
+}
+struct Room(Lamp lamp)
+u8 main() {
+    room := new Room(Lamp(1))
+    room.lamp = Lamp(2)
+    io::println("not reached")
+    0
+}

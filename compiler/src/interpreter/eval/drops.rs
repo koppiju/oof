@@ -49,8 +49,6 @@ pub(crate) struct GroupMember {
     pub(crate) ty: TyId,
     pub(crate) member: Member,
     pub(crate) root: Option<Addr>,
-    /// the place an overwrite moved the value out of, which still holds its bits (`Body::overwritten`)
-    pub(crate) source: Option<Addr>,
 }
 
 impl<'a> Machine<'a> {
@@ -137,11 +135,7 @@ impl<'a> Machine<'a> {
                 None => Member::Value,
             };
             let root = self.roots.root_at(p.addr);
-            let source = match place.whole_local().and_then(|l| self.frame().body.overwritten.get(&l)) {
-                Some(src) if self.layouts.cx.freezes => Some(self.place(&src.clone())?.addr),
-                _ => None,
-            };
-            members.push(GroupMember { addr: p.addr, ty, member, root, source });
+            members.push(GroupMember { addr: p.addr, ty, member, root });
         }
         self.run_protocol(&members, check)
     }
@@ -175,12 +169,9 @@ impl<'a> Machine<'a> {
         }
         let mut frozen = Vec::new();
         for m in members {
-            // frozen as the walk enters it, with the place it was moved out of (`destroy_group` of the native backend)
+            // frozen as the walk enters it (`destroy_group` of the native backend)
             if !matches!(m.member, Member::Shell | Member::Storage) {
                 frozen.push(self.freeze_span(m.addr, m.ty));
-                if let Some(src) = m.source {
-                    frozen.push(self.freeze_span(src, m.ty));
-                }
             }
             match m.member {
                 Member::Value | Member::UncountedHolder => self.hooks(m.addr, m.ty)?,

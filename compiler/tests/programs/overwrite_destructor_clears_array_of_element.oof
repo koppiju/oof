@@ -1,0 +1,20 @@
+//@ run
+// Overwriting (`ownership/lifecycle.md`): the new element is stored before the old one is destroyed. The destructor
+// of the old element clears the growable array through its link: the array holds the new element, which `clear`
+// destroys, and the old element is not destroyed a second time.
+use std.io
+struct Node(i32 id, [*mut Node] kids, ?&mut [*mut Node] up)
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"drop {self.id}")
+        if some(u) = self.up { u.clear() }
+    }
+}
+u8 main() {
+    mut root := Node(0, new [*mut Node], none)
+    root.kids.push(new Node(1, new [*mut Node], none))
+    root.kids[0].up = some(&mut root.kids)
+    root.kids[0] = new Node(2, new [*mut Node], none)
+    io::println(f"{root.kids.len}")
+    0
+}

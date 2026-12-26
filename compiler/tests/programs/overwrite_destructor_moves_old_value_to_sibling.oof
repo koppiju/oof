@@ -1,0 +1,35 @@
+//@ run
+// The destructor of the old value moves what it finds in the slot into an array beside it. That is the new value, not
+// the one that is being destroyed.
+use std.io
+
+struct Tree(i64 v, [*mut Tree] kids, ?*mut Leaf leaf)
+struct Leaf(i64 v, ?&mut Tree tree)
+
+?*mut Leaf take(&mut ?*mut Leaf from) {
+    taken := *from
+    *from = none
+    taken
+}
+
+impl Leaf {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"~{self.v}")
+        if some(tree) = self.tree {
+            if some(leaf) = take(&mut tree.leaf) {
+                tree.kids.push(new Tree(leaf.v, new [*mut Tree], some(leaf)))
+            }
+        }
+    }
+}
+
+u8 main() {
+    root := new Tree(0, new [*mut Tree], none)
+    root.leaf = some(new Leaf(1, some(&mut *root)))
+    root.leaf = none
+    io::println(f"kids: {root.kids.len}")
+    root.leaf = some(new Leaf(2, some(&mut *root)))
+    root.leaf = some(new Leaf(3, none))
+    io::println(f"kids: {root.kids.len}, {root.kids[0].v}")
+    0
+}

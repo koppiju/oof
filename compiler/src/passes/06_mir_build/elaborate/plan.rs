@@ -17,6 +17,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 
 /// One destruction to perform at a drop site.
+#[derive(Clone)]
 pub(super) struct Action {
     pub place: Place,
     /// the path whose drop flag the destruction is conditional on
@@ -28,6 +29,7 @@ pub(super) struct Action {
 }
 
 /// What an action destroys of the value at its place.
+#[derive(Clone)]
 pub(super) enum Role {
     /// the whole value
     Value,
@@ -55,6 +57,7 @@ pub(super) enum Role {
 }
 
 /// Whether a field of a partially moved struct is available when its destructor runs.
+#[derive(Clone)]
 pub(super) enum Availability {
     Available,
     MovedOut,

@@ -206,8 +206,10 @@ the elements), clear the array, or overwrite or swap its elements. The walk woul
 one that was destroyed, or read freed memory.
 
 A destruction that runs destructors marks what it enters as *frozen*. An object or the elements of a growable array
-stay frozen until they are freed. A value destroyed in place (a variable, a global, the old value of an assignment and
-the place it is overwritten in) is frozen while it is destroyed; afterwards the place can be used again. An
+stay frozen until they are freed. A value destroyed in place (a variable or a global) is frozen while it is destroyed;
+afterwards the place can be used again. The old value of an assignment is not destroyed in its place: it is moved out
+before the new value is stored, and destroyed afterwards (see
+[Overwriting](../ownership/lifecycle.md#destruction)), so the place holds the new value and is not frozen. An
 operation that changes ownership in storage reached through a link, a raw pointer, a slice or a global is preceded by
 a check if a walk could skip or repeat a destruction there: the storage holds values with a destructor, futures or
 owning raw pointers. The operations are a move out of the place, a store into it, its destruction, and `push`, `pop`, `replace`,

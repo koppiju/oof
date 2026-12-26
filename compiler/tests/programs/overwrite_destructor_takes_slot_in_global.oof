@@ -1,0 +1,26 @@
+//@ run
+// The slot is in a thread-local variable, which the destructor reaches through a link.
+use std.io
+
+struct P(i64 v, ?*mut C c)
+struct C(i64 v, ?&mut P up)
+@tls mut P root = P(0, none)
+
+impl C {
+    @implicit pub u0 drop(Self self) {
+        if some(p) = self.up {
+            o := replace(&mut p.c, none)
+            if some(x) = o { io::println(f"{self.v} took {x.v}") }
+        }
+        io::println(f"~{self.v}")
+    }
+}
+
+u8 main() {
+    root.c = some(new C(1, some(&mut root)))
+    root.c = none
+    root.c = some(new C(2, some(&mut root)))
+    root.c = some(new C(5, none))
+    io::println("end")
+    0
+}

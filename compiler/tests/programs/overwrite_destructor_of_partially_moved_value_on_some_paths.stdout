@@ -1,0 +1,18 @@
+drop S2 1
+leaf 10 goes
+leaf 11 goes
+eat 20
+leaf 20 goes
+drop S2 2
+leaf 30 goes
+gulp 3
+drop S2 3
+leaf 21 goes
+leaf 31 goes
+drop S2 4
+leaf 22 goes
+leaf 32 goes
+end
+drop S2 5
+leaf 23 goes
+leaf 33 goes

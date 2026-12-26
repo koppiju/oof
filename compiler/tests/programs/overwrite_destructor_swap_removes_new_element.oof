@@ -1,0 +1,26 @@
+//@ panic: F0001 in prelude::buffer_swap_remove[*mut C] failed: the ownership of storage changes while the destruction
+// The destructor of an overwritten element removes the first element by `swap_remove`: that is the new one. The others
+// run the same destructor when the array ends. That changes an array whose elements are being destroyed.
+use std.io
+
+struct P(i64 v, ?*mut C c, [*mut C] cs)
+struct C(i64 v, ?&mut P up)
+
+impl C {
+    @implicit pub u0 drop(Self self) {
+        if some(p) = self.up {
+            if some(x) = p.cs.swap_remove(0) { io::println(f"{self.v} took {x.v}") }
+        }
+        io::println(f"~{self.v}")
+    }
+}
+
+u8 main() {
+    a := new P(2, none, new [*mut C])
+    a.cs.push(new C(1, some(&mut *a)))
+    a.cs.push(new C(7, some(&mut *a)))
+    a.cs.push(new C(9, some(&mut *a)))
+    a.cs[0] = new C(8, none)
+    io::println(f"end {a.cs.len}")
+    0
+}

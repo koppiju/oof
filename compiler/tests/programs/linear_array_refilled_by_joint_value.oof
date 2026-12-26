@@ -1,0 +1,16 @@
+//@ compile-fail: `fs` holds linear elements and
+// The value for the second place fills the array that the first one overwrites.
+@linear
+struct File(i64 id)
+
+u8 main() {
+    mut fs := new [File]
+    mut gs := new [File]
+    fs, gs = new [File], {
+        fs.push(File(1))
+        new [File]
+    }
+    while some(f) = fs.pop() { File::drop(f) }
+    while some(g) = gs.pop() { File::drop(g) }
+    0
+}

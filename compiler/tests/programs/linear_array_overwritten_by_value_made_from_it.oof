@@ -1,0 +1,44 @@
+//@ run
+// Whether an array of linear elements is empty when it is overwritten is decided after the right-hand side has run and
+// before the old value leaves its place: the right-hand side may move the array away or take its elements out.
+use std.io
+
+@linear
+struct File(i64 id)
+
+@linear
+struct Dir([File] files)
+
+impl Dir { u0 drop(Self self) { close_all(self.files) } }
+
+u0 close_all([File] old) {
+    mut files := old
+    while some(f) = files.pop() {
+        io::println(f"closing {f.id}")
+        File::drop(f)
+    }
+}
+
+[File] next_of([File] old, i64 id) {
+    close_all(old)
+    new [File(id)]
+}
+
+u8 main() {
+    mut fs := new [File(1)]
+    fs = next_of(fs, 2)                 // moved away
+    fs = {                              // emptied in place
+        while some(f) = fs.pop() { File::drop(f) }
+        new [File(3)]
+    }
+    mut gs := new [File]
+    fs, gs = next_of(fs, 4), new [File(5)]
+    close_all(fs)
+    close_all(gs)
+
+    mut dir := Dir(new [File])
+    ensure dir.files.len == 0
+    dir.files = new [File(6)]
+    Dir::drop(dir)
+    0
+}

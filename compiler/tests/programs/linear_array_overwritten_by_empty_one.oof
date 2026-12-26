@@ -1,0 +1,12 @@
+//@ compile-fail: `fs` holds linear elements and
+// That the new array is empty says nothing about the old one, which is destroyed with its element.
+@linear
+struct File(i64 id)
+
+u8 main() {
+    mut fs := new [File]
+    fs.push(File(1))
+    fs = new [File]
+    assume fs.len == 0
+    0
+}

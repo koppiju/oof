@@ -61,6 +61,40 @@ and elements from first to last. If several objects are destroyed together, firs
 before those of the objects it owns. Only then is their memory freed. So a destructor can still follow links between
 these objects. The details are described in [Destruction](../hbc/destruction.md).
 
+**Overwriting.** `p = e` happens in three steps (since 0.0.10):
+
+1. `e` is evaluated,
+2. the new value is stored in `p`,
+3. the old value is destroyed.
+
+So the destructor of the old value already sees the new value in `p`, never a half-destroyed one:
+
+```oof
+use std.io
+
+struct Lamp(i32 id, ?&Room room)
+struct Room(Lamp lamp)
+
+impl Lamp {
+    @implicit pub u0 drop(Self self) {
+        if some(r) = self.room { io::println(f"lamp {self.id} goes, room has lamp {r.lamp.id}") }
+    }
+}
+
+u8 main() {
+    room := new Room(Lamp(1, none))
+    room.lamp.room = some(&*room)
+    room.lamp = Lamp(2, none)                            // prints when lamp 1 goes
+    io::println("done")
+    0
+}
+```
+
+```text
+lamp 1 goes, room has lamp 2
+done
+```
+
 ## Destructors
 
 A destructor is a function `u0 drop(Self self)` in an `impl` block of the type. If a type has none, its fields are

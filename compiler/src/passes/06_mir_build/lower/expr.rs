@@ -201,9 +201,11 @@ impl Builder<'_, '_> {
     }
 
     /// Prepares moving the value at `src` (of type `ty`) to the place `p` (of the place expression `place`): the old
-    /// value is destroyed (`Drop` marker), then the ownership check of the install runs. The check comes after the
-    /// destruction because a destructor of the old value may move owners (through stored links) so that the install
-    /// would close an ownership cycle. A place behind a raw pointer is written without destroying its old value (D139).
+    /// value is released (`Drop` marker), then the ownership check of the install runs. Drop elaboration moves an old
+    /// value whose destruction can be observed out of the place here and destroys it after the store (book:
+    /// `ownership/lifecycle.md`, "Overwriting"), so its destructor runs after the install and the check; owners the
+    /// destructor moves are checked where it moves them. Any other old value is destroyed here, before the check. A
+    /// place behind a raw pointer is written without destroying its old value (D139).
     fn release(&mut self, place: ExprId, p: &Place, src: &Place, ty: TyId) {
         if !self.behind_raw_pointer(place) {
             self.push(StatementKind::Drop(p.clone()));

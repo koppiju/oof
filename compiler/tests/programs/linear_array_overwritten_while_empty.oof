@@ -1,0 +1,32 @@
+//@ run
+// An array of linear elements may be overwritten while it is empty. What counts is the old value, also where the new
+// one has elements: the old value is destroyed after the write, but its length is known before.
+use std.io
+use std.thread
+
+@linear
+struct File(i64 id)
+
+u8 main() {
+    mut fs := new [File]
+    fs = new [File(1), File(2)]
+    while some(f) = fs.pop() {
+        io::println(f"closing {f.id}")
+        File::drop(f)
+    }
+    // `fs` is empty again
+    mut gs := new [File]
+    fs, gs = new [File(3)], new [File(4)]
+    while some(f) = fs.pop() {
+        io::println(f"closing {f.id}")
+        File::drop(f)
+    }
+    while some(f) = gs.pop() {
+        io::println(f"closing {f.id}")
+        File::drop(f)
+    }
+    mut jobs := new [Future[i32]]
+    jobs = new [thread::spawn { 5 }]
+    while some(j) = jobs.pop() { io::println(f"joined {Future::join(j)}") }
+    0
+}

@@ -121,10 +121,6 @@ pub struct Body {
     /// function itself in the final body is one of them (a call through a function pointer that hybrid borrow
     /// checking resolves to the function itself checks nothing).
     pub measured_calls: Vec<Span>,
-    /// The temporaries into which an overwrite moves the old value before destroying it, with the place it was
-    /// moved out of (`mir_build::elaborate`): the bits of the old value stay there while it is destroyed, so the
-    /// walk freezes that place too (book: `hbc/destruction.md`, "Frozen storage").
-    pub overwritten: std::collections::BTreeMap<Local, Place>,
 }
 
 /// The evaluation of a measure (`decreases e`; book: `items/capabilities.md`, "Measures"): the temporaries computing
@@ -278,7 +274,6 @@ impl Body {
             measures: Vec::new(),
             measured_loops: Vec::new(),
             measured_calls: Vec::new(),
-            overwritten: Default::default(),
         }
     }
 

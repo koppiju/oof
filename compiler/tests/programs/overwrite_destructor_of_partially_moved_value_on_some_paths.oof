@@ -1,0 +1,22 @@
+//@ run
+// Overwriting (`ownership/lifecycle.md`): the old value is moved out before the new one is stored, also when it is
+// whole on one path, partially moved on another (its destructor runs on the remaining fields) and moved away on a
+// third. The drop flags still describe the old value until the new one is stored, so each part is destroyed once.
+use std.io
+struct Leaf(i32 id)
+impl Leaf { @implicit pub u0 drop(Self self) { io::println(f"leaf {self.id} goes") } }
+struct S2(i32 v, Leaf l, Leaf k)
+impl S2 {
+    @implicit pub u0 drop(Self self) { io::println(f"drop S2 {self.v}") }
+}
+u0 eat(Leaf l) { io::println(f"eat {l.id}") }
+u0 gulp(S2 s) { io::println(f"gulp {s.v}") }
+u8 main() {
+    mut S2 x = S2(1, Leaf(10), Leaf(11))
+    for i in 0..4 {
+        if i == 1 { eat(x.l) } else if i == 2 { gulp(x) }
+        x = S2(i + 2, Leaf(i + 20), Leaf(i + 30))
+    }
+    io::println("end")
+    0
+}

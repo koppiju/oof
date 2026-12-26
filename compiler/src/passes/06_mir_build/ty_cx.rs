@@ -193,6 +193,22 @@ impl<'a> TyCx<'a> {
         })
     }
 
+    /// Whether destroying a value of the type can be observed by the program: it runs a written destructor or joins
+    /// a future (inline, in any variant, or in the objects and elements it owns). The answer errs on the safe side:
+    /// a type parameter, an `ext` type (both replaced by monomorphization) and an owning raw pointer (whose target
+    /// is destroyed by code of the program) count as observable. A function value owns nothing (closures are
+    /// lifted, D169), and links, slices and non-owning raw pointers destroy nothing they point to.
+    ///
+    /// The single place that decides whether an overwrite detaches the old value before storing the new one
+    /// (book: `hbc/destruction.md`): a wrong `false` lets a destructor see its place half destroyed.
+    pub fn destruction_observable(&self, ty: TyId) -> bool {
+        self.reaches(ty, true, &|k| match k {
+            TyKind::Future(_) | TyKind::Param { .. } | TyKind::Ext { .. } | TyKind::Raw { own: true, .. } => true,
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.typed.destructor(*def).is_some(),
+            _ => false,
+        })
+    }
+
     /// Whether destroying a value of the type does anything at all (destructors, links to release, heap storage
     /// to check and free), or is subject to the rules for linear types (futures and owning raw pointers; drop
     /// elaboration reports their implicit destruction).

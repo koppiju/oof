@@ -1,0 +1,26 @@
+//@ run
+// Overwriting (`ownership/lifecycle.md`): the destructor of the old leaf replaces the holder above the overwritten
+// field. The new leaf is stored before the old one is destroyed, so the holder it replaces holds the new leaf, which
+// is destroyed once, and the old leaf is not destroyed again.
+use std.io
+struct Leaf(i64 id, ?&mut Top up)
+struct Holder(*mut Leaf leaf)
+struct Top(i64 n, *mut Holder h)
+impl Leaf {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"drop leaf {self.id}")
+        if some(t) = self.up {
+            if t.n == 0 {
+                t.n = 1
+                t.h = new Holder(new Leaf(3, none))
+            }
+        }
+    }
+}
+u8 main() {
+    top := new Top(0, new Holder(new Leaf(1, none)))
+    top.h.leaf.up = some(&mut *top)
+    top.h.leaf = new Leaf(2, none)
+    io::println("end")
+    0
+}

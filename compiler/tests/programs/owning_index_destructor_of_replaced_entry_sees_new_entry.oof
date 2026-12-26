@@ -1,11 +1,13 @@
-//@ panic: failed: the object is destroyed or relocated while links to it still exist
-// NEGATIVE (owning index): the destructor of an entry replaced in place stores a link to it into its table.
+//@ run
+// Owning index: the destructor of an entry replaced in place runs after the new entry is stored
+// (`ownership/lifecycle.md`, "Overwriting"), so it finds the new entry in the table and may link to it. (When the
+// destructor ran before the store, it found the dying entry itself, and the link to it failed the lifetime check.)
 use std.io
 struct Entry(i64 key, ?&mut Table home)
 struct Table([[*mut Entry]] buckets, ?&mut Entry first)
 impl Entry {
     @implicit pub u0 drop(Self self) {
-        if some(h) = self.home { h.first = h.find(self.key) }
+        if some(h) = self.home { h.first = h.find(self.key + 8) }
     }
 }
 impl Table {
