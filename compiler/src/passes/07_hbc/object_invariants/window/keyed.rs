@@ -17,7 +17,7 @@ impl Window<'_> {
     pub(super) fn buf_absent(st: &State, buf: &Buf, key: u32, n: u32) -> bool {
         let same = |m: u32| st.nums.equal(m, n) == Some(true);
         let scanned = buf.len.is_some_and(|len| buf.scanned.iter().any(|(c, g, m)| *g == key && same(*m) && st.nums.below(*c, len) == Some(false)));
-        let known = buf.all_known && !buf.tainted && buf.now.iter().all(|e| Window::key_differs(st, *e, key, n));
+        let known = buf.complete() && buf.now.iter().all(|e| Window::key_differs(st, *e, key, n));
         scanned || known
     }
 
@@ -99,7 +99,7 @@ impl Window<'_> {
                 continue;
             };
             let buf = &st.bufs[k];
-            if buf.tainted || (buf.start_of.is_none() && !buf.all_known) {
+            if !buf.stored_are_named() || (buf.start_of.is_none() && !buf.complete()) {
                 return Some("an array of unknown elements is stored");
             }
             // (an array of another object of the struct had distinct keys too)
@@ -156,7 +156,7 @@ impl Window<'_> {
             // what becomes an element brings no link of its own along
             if let Some(ka) = Self::buf_in(st, h, array.field) {
                 let buf = &st.bufs[ka];
-                if buf.tainted {
+                if !buf.stored_are_named() {
                     return Some("an array of unknown elements is stored");
                 }
                 // (an element that is no element of the array at the start was stored in this window: an array of
@@ -267,7 +267,7 @@ impl<'r> Exec<'_, 'r> {
             return n;
         }
         let buf = &self.st.bufs[k];
-        let n = if buf.all_known && !buf.tainted { self.st.nums.constant(buf.now.len() as u128) } else { self.st.nums.fresh() };
+        let n = if buf.complete() { self.st.nums.constant(buf.now.len() as u128) } else { self.st.nums.fresh() };
         self.st.bufs[k].len = Some(n);
         n
     }
@@ -420,7 +420,7 @@ impl<'r> Exec<'_, 'r> {
                 let n = self.local_scalar(len);
                 let buf = &self.st.bufs[k];
                 let known = buf.len.is_some_and(|m| self.st.nums.equal(m, n) == Some(true));
-                let counted = buf.all_known && !buf.tainted && self.st.nums.is(n, buf.now.len() as u128);
+                let counted = buf.complete() && self.st.nums.is(n, buf.now.len() as u128);
                 known || counted
             }
             IxFact::ArrScanned { array, counter, key, value, .. } => {

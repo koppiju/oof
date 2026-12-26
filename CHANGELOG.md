@@ -151,6 +151,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   after a swap of two elements, and after a fixed array was overwritten as a whole.
   It also happened with a node stored in a field and read through a link to that field, if the link lay in an array or a
   slice, or if another type of the program contained the type of the field (`?*mut Tree` and `[?*mut Tree; 4]`).
+- A use after free in safe code is fixed: the proofs about linked structures took the contents of an array of owners for
+  completely known although an element had been stored that they could not name: one from a variable to which a link had
+  been stored, or one stored through another name of the array. A read could then not find that element, and a destruction
+  lost its lifetime check. In rare cases, a program that reads another element of such an array and uses the link after a
+  destruction is rejected now, like every use of a local link that may dangle.
 - A use after free in safe code is fixed: a link stored in a `sync` variable inside of a `lock` block (`lock links as mut v
   { v.push(&*job) }`) was treated as gone when the block ended. The object it points to could then be destroyed without
   a lifetime check. The destruction is checked now, and panics if the link still exists.

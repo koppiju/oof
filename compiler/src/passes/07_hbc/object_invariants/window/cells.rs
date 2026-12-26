@@ -84,6 +84,27 @@ impl Window<'_> {
         news
     }
 
+    /// An element of an array of owners of `target` objects is stored or taken out under a name the state does not
+    /// follow. It may be an element of each such array that something may link to: one in a field, in a cell, or in a
+    /// variable a link was taken of. The state follows these arrays no longer, and their elements escape.
+    pub(super) fn lose_arrays(&self, st: &mut State, target: TyId) {
+        let locals = self.body.locals.len();
+        let linked = |l: &Local| l.0 as usize >= locals || st.rare.linked.contains(l);
+        let mut slots: Vec<Slot> = (0..locals + st.rare.cells.len()).map(|l| Local(l as u32)).filter(linked).map(Slot::Local).collect();
+        for (o, obj) in st.objs.iter().enumerate() {
+            slots.extend((0..field_count(self.rel, obj.ty)).map(|i| Slot::Field(o, i)));
+        }
+        for slot in slots {
+            if let Some(V::Buf(k)) = st.get(slot)
+                && st.bufs[k].ty == target
+            {
+                st.escape(V::Buf(k));
+                st.bufs[k].lose();
+                st.set(slot, V::Unknown);
+            }
+        }
+    }
+
     /// Whether the write may have changed what the state knows of a cell of type `cell`.
     pub(super) fn may_write_cell(&self, write: CellWrite, cell: TyId) -> bool {
         match write {

@@ -335,14 +335,14 @@ pub(super) struct Buf {
     pub ty: TyId,
     /// the field whose value the array was at the start of the window, if it was one
     pub start_of: Option<(Sym, u32)>,
-    /// every element is in `now` (a new array, or one that was seen to be empty)
-    pub all_known: bool,
+    /// the array was new, or was seen to be empty, in this window ([`Buf::complete`])
+    from_empty: bool,
     /// the named objects that are elements now
     pub now: Vec<Sym>,
     /// the named objects that were elements at the start of the window
     pub start: Vec<Sym>,
     /// an owner the state does not know was stored as an element in this window
-    pub tainted: bool,
+    tainted: bool,
     /// `(position, object)`: the elements read at known positions, as long as the array keeps its order
     pub reads: Vec<(u32, Sym)>,
     /// the number of elements, while the path knows it
@@ -356,12 +356,12 @@ pub(super) struct Buf {
 }
 
 impl Buf {
-    /// An array of owners of `ty` objects of which nothing is known yet (or, `all_known`, which is empty).
-    pub(super) fn new(ty: TyId, start_of: Option<(Sym, u32)>, all_known: bool) -> Buf {
+    /// An array of owners of `ty` objects of which nothing is known yet (or, `empty`, which has no elements).
+    pub(super) fn new(ty: TyId, start_of: Option<(Sym, u32)>, empty: bool) -> Buf {
         Buf {
             ty,
             start_of,
-            all_known,
+            from_empty: empty,
             now: Vec::new(),
             start: Vec::new(),
             tainted: false,
@@ -370,6 +370,27 @@ impl Buf {
             scanned: Vec::new(),
             fresh: Vec::new(),
         }
+    }
+
+    /// Whether every element is in `now`.
+    pub(super) fn complete(&self) -> bool {
+        self.from_empty && !self.tainted
+    }
+
+    /// Whether every element that was stored in this window is in `now`.
+    pub(super) fn stored_are_named(&self) -> bool {
+        !self.tainted
+    }
+
+    /// The array was seen to be empty.
+    pub(super) fn seen_empty(&mut self) {
+        self.from_empty = true;
+    }
+
+    /// The elements were changed under a name the state does not follow: nothing is known of them any more.
+    pub(super) fn lose(&mut self) {
+        self.reordered();
+        self.tainted = true;
     }
 
     /// The order of the elements changed (or an element was stored at a position the path does not know): what
@@ -828,6 +849,14 @@ pub(super) struct State {
     pub owner_stored: bool,
 }
 
+/// An array whose contents the state follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Contents {
+    Array(usize),
+    Bag(usize),
+    Index(usize),
+}
+
 /// A write to storage that a cell ([`Rare::cells`]) may stand for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum CellWrite {
@@ -1082,6 +1111,18 @@ impl State {
             // (what a value the state does not know may hold escaped when the state let go of it)
             V::Unknown | V::Some | V::None | V::Bool(_) | V::Num(_) | V::SomeNum(_) => false,
         }
+    }
+
+    /// `v`, a value the state cannot name, is stored as an element: what is in the array is not known completely from
+    /// here on, and the element may be any object that escaped. The one way to store such a value.
+    pub(super) fn store_unnamed(&mut self, into: Contents, v: V) {
+        match into {
+            // (what was read at a position stays there, but the length is not followed)
+            Contents::Array(k) => (self.bufs[k].tainted, self.bufs[k].len) = (true, None),
+            Contents::Bag(k) => self.bags[k].tainted = true,
+            Contents::Index(x) => self.ixs[x].tainted = true,
+        }
+        self.escape(v);
     }
 
     fn escape_all(&mut self, objects: Vec<Sym>) -> bool {

@@ -302,7 +302,7 @@ impl Window<'_> {
             if in_field(k) {
                 continue;
             }
-            if !buf.all_known || buf.tainted {
+            if !buf.complete() {
                 return None;
             }
             out.extend(buf.start.iter().chain(&buf.now).copied());
@@ -328,7 +328,7 @@ impl Window<'_> {
                     // its own array, or one whose elements are all known
                     Some(V::Buf(k)) => {
                         let buf = &st.bufs[k];
-                        !buf.tainted && (buf.all_known || (!written && buf.start_of == Some((q, f.field))))
+                        buf.stored_are_named() && (buf.complete() || (!written && buf.start_of == Some((q, f.field))))
                     }
                     Some(V::None | V::Ptr(_) | V::Agg(_)) if !array => true,
                     _ => !written,

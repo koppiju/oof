@@ -1,0 +1,27 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// As object_invariants_unnamed_element_read, but the element read is the one the check knows. The check does not know the
+// positions of the two, so `w` may link into the node of `t`; a local link that is used later must not.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+struct X([*mut N] n)
+u0 f(&mut X x) {
+    x.n = []
+    mut t := new N(9, some(new M(90, none)))
+    tl := &mut *t
+    if true {
+        a := [&mut t]
+        io::println(f"{a.len}")
+    }
+    x.n.push(new N(1, some(new M(2, none))))
+    x.n.push(t)
+    w := &*x.n[0].kid?!
+    tl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    x := new X([])
+    f(&mut *x)
+    0
+}

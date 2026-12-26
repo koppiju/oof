@@ -222,8 +222,11 @@ impl Window<'_> {
         Self::key_of(st, o, field).is_some_and(|n| st.nums.equal(n, key) == Some(false))
     }
 
-    /// Every bucket of the index is empty now but for the links stored since it was emptied.
+    /// Every bucket of the index is empty now but for the links stored since it was emptied, all of which are named.
     pub(super) fn all_emptied(st: &State, ix: &Ix) -> bool {
+        if ix.tainted {
+            return false;
+        }
         if !ix.from_start {
             return true;
         }
@@ -276,7 +279,7 @@ impl Window<'_> {
             return true;
         }
         // an emptied bucket holds what was stored since, and those links have other keys
-        let emptied = ix.emptied.iter().any(|x| same(*x)) || Self::all_emptied(st, ix);
+        let emptied = !ix.tainted && (ix.emptied.iter().any(|x| same(*x)) || Self::all_emptied(st, ix));
         let stored_apart = ix.added.iter().all(|a| Self::same_bucket(st, a.bucket, b) == Some(false) || Self::key_differs(st, a.obj, field, key));
         recorded || scanned || (emptied && stored_apart)
     }
@@ -502,7 +505,7 @@ impl<'r> Exec<'_, 'r> {
                 }
             }
         }
-        if f.owning {
+        if f.owning && !self.st.ixs[x].tainted {
             // (an owner is at one place: not where the path read it at another position, nor taken out and not
             // stored again)
             let ix = &self.st.ixs[x];
@@ -609,9 +612,9 @@ impl<'r> Exec<'_, 'r> {
         if let Some(n) = known {
             return n;
         }
-        // (an emptied bucket without stored links is empty)
+        // (an emptied bucket without stored links is empty; one the state could not name is not among them)
         let empty = !self.st.ixs[x].from_start || self.st.ixs[x].emptied.iter().any(|y| Window::same_bucket(&self.st, *y, b) == Some(true));
-        let n = if empty && !self.st.ixs[x].added.iter().any(|a| Window::same_bucket(&self.st, a.bucket, b) != Some(false)) {
+        let n = if empty && !self.st.ixs[x].tainted && !self.st.ixs[x].added.iter().any(|a| Window::same_bucket(&self.st, a.bucket, b) != Some(false)) {
             self.st.nums.constant(0)
         } else {
             self.st.nums.fresh()
@@ -659,15 +662,14 @@ impl<'r> Exec<'_, 'r> {
     fn ix_store(&mut self, x: usize, b: Bkt, v: V) -> Option<Sym> {
         let V::Ptr(o) = v else {
             self.note_ix_write(x, IxWrite::Stores(b, None));
-            self.st.ixs[x].tainted = true;
-            self.st.escape(v);
+            self.st.store_unnamed(Contents::Index(x), v);
             return None;
         };
         let (holder, k) = (self.st.ixs[x].holder, self.st.ixs[x].field);
         let f = self.w.inv.indexes.fields[k].clone();
         if self.st.objs[o].ty != f.target {
             self.note_ix_write(x, IxWrite::Stores(b, None));
-            self.st.ixs[x].tainted = true;
+            self.st.store_unnamed(Contents::Index(x), v);
             return None;
         }
         let mut placed = Vec::new();

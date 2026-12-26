@@ -1,0 +1,22 @@
+//@ panic: runtime check L
+// As object_invariants_element_stored_through_link_in_array_panics, with `replace`.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+struct X([*mut N] n)
+u0 f(&mut X x, [&mut [*mut N]; 1] ls) {
+    x.n = []
+    t := new N(9, some(new M(90, none)))
+    tl := &mut *t
+    x.n.push(new N(1, some(new M(2, none))))
+    _o := replace(&mut ls[0][0], t)
+    w := &*x.n[0].kid?!
+    tl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    x := new X([])
+    f(&mut *x, [&mut x.n])
+    0
+}

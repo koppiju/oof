@@ -167,7 +167,7 @@ impl<'r> Exec<'_, 'r> {
                     Some(V::Buf(k)) => {
                         let buf = &st.bufs[k];
                         members.extend(buf.now.iter().copied().filter(|e| !members.contains(e)).collect::<Vec<_>>());
-                        open |= !buf.all_known || buf.tainted;
+                        open |= !buf.complete();
                     }
                     Some(_) if owner && st.objs[q].cur.contains_key(&i) => return Err(Gap::default()),
                     // a field that is not followed (an array, an enum, an owner whose value is not known)
@@ -716,7 +716,7 @@ impl<'r> Exec<'_, 'r> {
                         apart(*y)?;
                     }
                 }
-                Some(V::Buf(k)) if st.bufs[*k].all_known && !st.bufs[*k].tainted => {
+                Some(V::Buf(k)) if st.bufs[*k].complete() => {
                     for y in &st.bufs[*k].now {
                         apart(*y)?;
                     }

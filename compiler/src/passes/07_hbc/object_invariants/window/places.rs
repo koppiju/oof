@@ -663,17 +663,18 @@ impl<'w, 'r> Exec<'w, 'r> {
         let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
         let mut named = buf.now.clone();
         let mut fresh = None;
-        if !buf.all_known {
+        // (an owner the state could not name was stored: any escaped object may be that element)
+        if !buf.complete() {
             let st = &self.st;
             let unseen = |e: &Sym| {
                 !buf.now.contains(e)
                     && !buf.start.contains(e)
-                    && !(st.objs[*e].rooted && !st.objs[*e].moved)
+                    && !(st.objs[*e].rooted && !st.objs[*e].moved && !st.objs[*e].escaped)
                     && st.parent(&owner, *e, When::Now).is_none()
             };
             named.extend(st.may_be(buf.ty, false).into_iter().filter(unseen));
             // (an owner that was stored blindly in this window may be an element the path has not seen)
-            let old = buf.start_of.is_some() && self.st.rare.blind.is_empty();
+            let old = buf.start_of.is_some() && self.st.rare.blind.is_empty() && buf.stored_are_named();
             fresh = Some((buf.ty, if old { Kind::Old } else { Kind::Any }));
         }
         let none = none && buf.now.is_empty();
@@ -681,14 +682,14 @@ impl<'w, 'r> Exec<'w, 'r> {
             return Err(Stop::Infeasible);
         }
         let Some(e) = self.pick(named, fresh, none)? else {
-            self.st.bufs[k].all_known = true;
+            self.st.bufs[k].seen_empty();
             return Ok(None);
         };
         if !self.st.bufs[k].now.contains(&e) {
-            // an element the window did not put there: it was one at the start, unless it was stored blindly
+            // an element the window did not put there: it was one at the start, unless it was stored without a name
             self.st.bufs[k].now.push(e);
             let obj = &self.st.objs[e];
-            let since_start = self.st.rare.blind.is_empty() && !obj.moved && obj.kind != Kind::New;
+            let since_start = self.st.rare.blind.is_empty() && buf.stored_are_named() && !obj.moved && obj.kind != Kind::New;
             if since_start && !self.st.bufs[k].start.contains(&e) {
                 self.st.bufs[k].start.push(e);
             }
@@ -708,7 +709,7 @@ impl<'w, 'r> Exec<'w, 'r> {
     /// (its bounds check said so).
     fn pop_last(&mut self, k: usize) -> Res<V> {
         let buf = &self.st.bufs[k];
-        let Some(len) = buf.len.filter(|_| !buf.reads.is_empty() && !buf.tainted) else {
+        let Some(len) = buf.len.filter(|_| !buf.reads.is_empty() && buf.stored_are_named()) else {
             return Ok(self.elem(k, None, true, true)?.map_or(V::None, V::Ptr));
         };
         if self.st.nums.is(len, 0) {
@@ -773,13 +774,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                     self.st.bufs[k].reordered();
                 }
             }
-            // (an element the path cannot name: neither its identity nor the length are known from here on)
-            _ => {
-                let buf = &mut self.st.bufs[k];
-                buf.tainted = true;
-                buf.len = None;
-                self.st.escape(v);
-            }
+            _ => self.st.store_unnamed(Contents::Array(k), v),
         }
         Ok(())
     }
@@ -823,6 +818,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                         self.st.rare.blind.push((elem, v));
                     }
                     self.st.escape(v);
+                    self.w.lose_arrays(&mut self.st, elem);
                 }
             }
             return self.store(destination, V::Unknown);
@@ -844,9 +840,11 @@ impl<'w, 'r> Exec<'w, 'r> {
                 V::Unknown
             }
         };
+        if buf.is_none() {
+            self.w.lose_arrays(&mut self.st, elem);
+        }
         self.store(destination, v)
     }
-
 
     /// Records the statement as a write to the field ([`State::writes`]).
     pub(super) fn note_write(&mut self, strukt: TyId, field: u32) {

@@ -223,15 +223,14 @@ impl<'r> Exec<'_, 'r> {
     /// Stores `v` at position `pos` of bag `k` (below the length, as the bounds check before it says).
     pub(super) fn bag_store(&mut self, k: usize, pos: u32, v: V) -> Res<()> {
         let V::Ptr(o) = v else {
-            self.st.bags[k].tainted = true;
-            self.st.escape(v);
+            self.st.store_unnamed(Contents::Bag(k), v);
             return Ok(());
         };
         match self.bag_slot(k, pos) {
             Ok(Some(i)) => self.st.bags[k].stored[i].1 = Some(o),
             // (the element of the start there is overwritten: it is gone from the bag)
             Ok(None) => self.st.bags[k].stored.push((pos, Some(o))),
-            Err(()) => self.st.bags[k].tainted = true,
+            Err(()) => self.st.store_unnamed(Contents::Bag(k), v),
         }
         Ok(())
     }
@@ -243,20 +242,16 @@ impl<'r> Exec<'_, 'r> {
         if kind == Intrinsic::Push {
             let v = self.operand(&args[1])?;
             self.w.lose_cells_of_elements(&mut self.st, place);
-            match (k, v) {
-                (Some(k), V::Ptr(o)) => {
-                    let len = self.st.bags[k].len;
-                    let next = self.st.nums.term(Op::Succ, vec![len]);
-                    let bag = &mut self.st.bags[k];
-                    bag.stored.push((len, Some(o)));
-                    bag.len = next;
-                }
-                (k, v) => {
-                    if let Some(k) = k {
-                        self.st.bags[k].tainted = true;
-                    }
-                    self.st.escape(v);
-                }
+            let Some(k) = k else {
+                self.st.escape(v);
+                return self.store(destination, V::Unknown);
+            };
+            let len = self.st.bags[k].len;
+            self.st.bags[k].len = self.st.nums.term(Op::Succ, vec![len]);
+            if let V::Ptr(o) = v {
+                self.st.bags[k].stored.push((len, Some(o)));
+            } else {
+                self.st.store_unnamed(Contents::Bag(k), v);
             }
             return self.store(destination, V::Unknown);
         }

@@ -36,7 +36,7 @@ mod swap;
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use super::state::{Buf, Kind, Obj, Slot, StartPart, State, Sym, V, When, Within};
+use super::state::{Buf, Contents, Kind, Obj, Slot, StartPart, State, Sym, V, When, Within};
 use super::through::Through;
 use super::{
     Candidate, Candidates, Fact, FieldIs, FieldRef, IxFact, Rel, Slots, View, field_count, field_ty, inline_fields,
@@ -1281,6 +1281,9 @@ impl<'w, 'r> Exec<'w, 'r> {
         {
             self.st.moved(o);
         }
+        if moved {
+            self.lose_arrays_at(loc, ty);
+        }
         if moved && matches!(loc, Loc::Unmodeled) {
             self.unfollowed(place)?;
         }
@@ -1508,10 +1511,27 @@ impl<'w, 'r> Exec<'w, 'r> {
         self.w.bucket_link(t)
     }
 
+    /// The value at `loc` is stored or moved out. If the storage may be an element of an array of owners, and is not
+    /// followed as one, the arrays it may lie in are lost ([`Window::lose_arrays`]).
+    fn lose_arrays_at(&mut self, loc: Loc, ty: PTy) {
+        let unfollowed = match loc {
+            Loc::Unmodeled => true,
+            Loc::Slot(Slot::Local(l)) => self.is_cell(l),
+            _ => false,
+        };
+        if let PTy::Ty(t) = ty
+            && unfollowed
+            && let TyKind::Owner { target, .. } = self.w.rel.kind(t)
+        {
+            self.w.lose_arrays(&mut self.st, *target);
+        }
+    }
+
     /// Writes `v` to the place.
     fn store(&mut self, dest: &Place, v: V) -> Res<()> {
         let (loc, ty) = self.resolve(dest)?;
         self.w.lose_cells_at(&mut self.st, loc, ty);
+        self.lose_arrays_at(loc, ty);
         match loc {
             Loc::Slot(s) => {
                 // the struct in the slot: a value that is overwritten, or the storage a value left
@@ -1569,10 +1589,7 @@ impl<'w, 'r> Exec<'w, 'r> {
             // a bucket (a flat index) is replaced only by an empty array ([`super::index`])
             Loc::Ix(x, Part::Bucket(b)) => self.ix_empty(x, b),
             Loc::Ix(x, Part::Elem(b, pos)) if self.owning_ix(x) => self.ix_put_in_place(x, b, pos, v)?,
-            Loc::Ix(x, _) => {
-                self.st.ixs[x].tainted = true;
-                self.st.escape(v);
-            }
+            Loc::Ix(x, _) => self.st.store_unnamed(Contents::Index(x), v),
             Loc::Obj(o) => self.fill(o, v)?,
             Loc::Unmodeled => {
                 self.unfollowed(dest)?;

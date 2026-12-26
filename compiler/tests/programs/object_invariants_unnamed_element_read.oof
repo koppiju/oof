@@ -1,0 +1,27 @@
+//@ compile-fail: but `w` may still link into it and is used afterwards
+// The owner pushed second comes from a variable the check lost track of. The element read is that owner, although the
+// check knows a name only for the other one.
+use std.io
+struct M(i64 v, ?*mut M next)
+struct N(i64 v, ?*mut M kid)
+struct X([*mut N] n)
+u0 f(&mut X x) {
+    x.n = []
+    mut t := new N(9, some(new M(90, none)))
+    tl := &mut *t
+    if true {
+        a := [&mut t]
+        io::println(f"{a.len}")
+    }
+    x.n.push(new N(1, some(new M(2, none))))
+    x.n.push(t)
+    w := &*x.n[1].kid?!
+    tl.kid = none
+    _x := new M(77, none)
+    io::println(f"{w.v}")
+}
+u8 main() {
+    x := new X([])
+    f(&mut *x)
+    0
+}
