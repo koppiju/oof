@@ -663,3 +663,27 @@ fn an_escape_counts_only_at_the_checks_it_may_precede() {
     let looped = "x := Cell(1)\n mut i := 0u32\n while i < 2 {\n if early && i == 1 { return 0 }\n keep(h, &x)\n i += 1\n }\n x.v";
     assert_eq!(stays(looped), 2);
 }
+
+/// The destructor of `Outer` leaves a link to its slot in the object it owns, whose destructor moves the linked item of
+/// the pool into the slot: the check of the destruction stays. If the outer destructor leaves no link, nothing reaches
+/// the slot, and the check is proven.
+#[test]
+fn a_destruction_is_judged_with_what_its_destructors_leave_to_each_other() {
+    let proven = |outer: &str, inner: &str| {
+        let o = run(&format!(
+            "struct Item(i64 id)\nstruct Slot(?*mut Item at)\nstruct Pool(?*mut Item spare, ?&Item shown)\n\
+             struct Inner(?&mut Slot to, &mut Pool pool)\n\
+             impl Inner {{ @implicit pub u0 drop(Self self) {{ if some(s) = self.to {{ {inner} }} }} }}\n\
+             struct Outer(*mut Slot slot, *mut Inner inner)\n\
+             impl Outer {{ @implicit pub u0 drop(Self self) {{ {outer} }} }}\n\
+             u0 consume(*mut Outer outer) {{ discard outer }}\n\
+             u8 main() {{\n pool := new Pool(some(new Item(7)), none)\n\
+             if some(item) = &pool.spare {{ pool.shown = some(item) }}\n\
+             consume(new Outer(new Slot(none), new Inner(none, &mut *pool)))\n pool.shown = none\n 0\n}}"
+        ));
+        o.all_proven("consume", RtKind::LifetimeCheck)
+    };
+    let (lodge, refill) = ("self.inner.to = some(&mut *self.slot)", "s.at = replace(&mut self.pool.spare, none)");
+    assert!(!proven(lodge, refill));
+    assert!(proven("self.inner.to = none", refill));
+}

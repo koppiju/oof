@@ -1,6 +1,11 @@
 //! The events of the region analysis (`regions`), generated from the states of the link-flow analysis: where values
 //! that own heap storage move between regions, where regions are opened, which regions the checks that read link
 //! counts of heap storage inspect, and the arguments of calls.
+//!
+//! The events of a statement are derived from the state before it, those of a destruction from the state while its
+//! destructors run ([`LinkFlow::during_destruction`]): a destructor acts on what the ones before it left. It may move
+//! an object through a link that an outer destructor stored in its value just before, into storage that nothing in
+//! the value led to when the destruction began.
 
 use std::collections::BTreeSet;
 
@@ -172,8 +177,8 @@ impl LinkFlow<'_> {
         }
     }
 
-    /// The region events of a statement, in the state before it: moves of owning values, and the user destructors
-    /// run by destructions (implicit calls that are given the destroyed value, [`Self::destructor_sites`]).
+    /// The region events of a statement, in the state `s` before it: moves of owning values, and the user destructors
+    /// run by destructions ([`Self::region_destruction`]).
     pub(super) fn region_statement(&self, s: &Pts, st: &StatementKind, ev: Sink) {
         if let StatementKind::Assign(dest, rv) = st
             && self.owns(dest)
@@ -199,25 +204,32 @@ impl LinkFlow<'_> {
         {
             ev(Event::ViewPlace { op: op.id, targets: self.link_root(s, place) });
         }
-        if let Some((places, _)) = destroyed_places(st) {
-            let destructors: Vec<Option<BTreeSet<DefId>>> =
-                places.iter().map(|p| self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.destructors(t))).collect();
-            let across = destructors.iter().any(|ds| ds.as_ref().is_none_or(|ds| reaches_across(self.rel, ds)));
-            for (p, destructors) in places.iter().zip(destructors) {
-                self.destructor_sites(s, p, destructors.as_ref(), across, ev);
-                let opens = destructors.as_ref().is_none_or(|ds| ds.iter().any(|d| self.opens_parameter(*d, 0)));
-                let reach = self.place_reach(s, p);
-                if opens && !reach.roots.is_empty() {
-                    ev(Event::Opens(reach.roots.clone()));
-                }
-                if opens && !reach.found.is_empty() {
-                    ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: reach.found.clone() });
-                }
-                // a destructor that moves owning values through the links stored in the value
-                let moves = |d: &DefId| self.summaries.region(*d).is_none_or(|r| !r.keeps_found_storage());
-                if destructors.is_none_or(|ds| ds.iter().any(moves)) {
-                    self.opens_found(s, &Operand::Move(p.clone()), ev);
-                }
+        if destroyed_places(st).is_some() {
+            self.region_destruction(&self.during_destruction(s, st), st, ev);
+        }
+    }
+
+    /// The region events of the destruction `st`: its destructors are implicit calls that are given the destroyed
+    /// value ([`Self::destructor_sites`]). `s` is the state while they run ([`Self::during_destruction`]).
+    fn region_destruction(&self, s: &Pts, st: &StatementKind, ev: Sink) {
+        let places = destroyed_places(st).map_or(&[][..], |(places, _)| places);
+        let destructors: Vec<Option<BTreeSet<DefId>>> =
+            places.iter().map(|p| self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.destructors(t))).collect();
+        let across = destructors.iter().any(|ds| ds.as_ref().is_none_or(|ds| reaches_across(self.rel, ds)));
+        for (p, destructors) in places.iter().zip(destructors) {
+            self.destructor_sites(s, p, destructors.as_ref(), across, ev);
+            let opens = destructors.as_ref().is_none_or(|ds| ds.iter().any(|d| self.opens_parameter(*d, 0)));
+            let reach = self.place_reach(s, p);
+            if opens && !reach.roots.is_empty() {
+                ev(Event::Opens(reach.roots.clone()));
+            }
+            if opens && !reach.found.is_empty() {
+                ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: reach.found.clone() });
+            }
+            // a destructor that moves owning values through the links stored in the value
+            let moves = |d: &DefId| self.summaries.region(*d).is_none_or(|r| !r.keeps_found_storage());
+            if destructors.is_none_or(|ds| ds.iter().any(moves)) {
+                self.opens_found(s, &Operand::Move(p.clone()), ev);
             }
         }
     }
@@ -225,7 +237,7 @@ impl LinkFlow<'_> {
     /// The destruction of the value at `p` is a call site of every `@implicit` destructor it may run
     /// (`destructors`; `None`: the type is not known, so any of them, given foreign storage). Each is given the
     /// destroyed value or a part of it, which lies in the regions of the value: the argument is the value moved out
-    /// of `p`. The holders are those before the statement, so the links stored in the destroyed value count too.
+    /// of `p`. The holders are those while the destructors run, so the links stored in the destroyed value count too.
     ///
     /// The destructors of one destruction run one after the other, each on what the ones before left: the receiver
     /// of a destructor is a copy of the value, whose parts are destroyed after it returns. A destructor that ran

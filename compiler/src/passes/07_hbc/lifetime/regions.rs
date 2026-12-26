@@ -1373,8 +1373,7 @@ pub(super) fn disturbed_before(rel: &TypeRel, summaries: &Summaries, d: DefId, d
 /// A destruction is judged in the state *after* the statement's own steps: it may run several destructors (those
 /// of the value and of the objects it owns, parents before children), and what an earlier one does to the
 /// destroyed storage (the regions the destruction opens because a destructor may open its parameter) is there
-/// when a later one runs. Its holders are those before the statement (`Event::DestructorSite`), and none is
-/// harmless.
+/// when a later one runs. Its holders are those while they run (`Event::DestructorSite`), and none is harmless.
 fn param_facts(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, summaries: &Summaries, analyses: &Judged) -> ParamFacts {
     let unknown = unknown_callers(rel, bodies, summaries);
     let mut facts: ParamFacts = bodies.iter().map(|(d, b)| (*d, vec![!unknown.contains(d); b.arg_count])).collect();

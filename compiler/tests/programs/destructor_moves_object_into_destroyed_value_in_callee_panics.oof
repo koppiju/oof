@@ -1,0 +1,29 @@
+//@ panic: L0001 in consume failed: the object is destroyed or relocated while links to it still exist
+// Like `destructor_moves_object_into_destroyed_value_panics`, where a callee destroys the value it is given: the pool
+// is storage of its caller, found through a link in the value.
+use std.io
+
+struct Item(i64 id)
+struct Slot(?*mut Item at)
+struct Pool(?*mut Item spare, ?&Item shown)
+
+// The inner destructor moves the spare item into the slot it finds.
+struct Inner(?&mut Slot to, &mut Pool pool)
+impl Inner {
+    @implicit pub u0 drop(Self self) { if some(slot) = self.to { slot.at = replace(&mut self.pool.spare, none) } }
+}
+
+struct Outer(*mut Slot slot, *mut Inner inner)
+impl Outer { @implicit pub u0 drop(Self self) { self.inner.to = some(&mut *self.slot) } }
+
+u0 consume(*mut Outer outer) { discard outer }
+
+u8 main() {
+    pool := new Pool(some(new Item(7)), none)
+    if some(item) = &pool.spare { pool.shown = some(item) }
+    consume(new Outer(new Slot(none), new Inner(none, &mut *pool)))
+    fresh := new Item(99)
+    if some(item) = pool.shown { io::println(f"{item.id} {fresh.id}") }
+    pool.shown = none
+    0
+}

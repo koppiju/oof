@@ -1,0 +1,29 @@
+//@ panic: L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// The destructor of `Outer` leaves a link to its slot in the object it owns. The destructor of that object runs next
+// and moves an item into the slot, which `pool.shown` links to: the destruction frees the item, so it must be checked
+// (the check was proven from what the value held before any destructor ran: a use after free).
+use std.io
+
+struct Item(i64 id)
+struct Slot(?*mut Item at)
+struct Pool(?*mut Item spare, ?&Item shown)
+
+// The inner destructor moves the spare item into the slot it finds.
+struct Inner(?&mut Slot to, &mut Pool pool)
+impl Inner {
+    @implicit pub u0 drop(Self self) { if some(slot) = self.to { slot.at = replace(&mut self.pool.spare, none) } }
+}
+
+struct Outer(*mut Slot slot, *mut Inner inner)
+impl Outer { @implicit pub u0 drop(Self self) { self.inner.to = some(&mut *self.slot) } }
+
+u8 main() {
+    pool := new Pool(some(new Item(7)), none)
+    if some(item) = &pool.spare { pool.shown = some(item) }
+    outer := new Outer(new Slot(none), new Inner(none, &mut *pool))
+    discard outer
+    fresh := new Item(99)
+    if some(item) = pool.shown { io::println(f"{item.id} {fresh.id}") }
+    pool.shown = none
+    0
+}

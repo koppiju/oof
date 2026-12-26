@@ -1662,32 +1662,56 @@ impl<'r> LinkFlow<'r> {
     /// carries. A link a destructor lodges points into heap storage of that value, which the destruction destroys
     /// once the destructor returns: it is labelled with the region of the destroyed place, so that the check of the
     /// destruction sees it.
+    ///
+    /// The destructors run one after the other, each on what the ones before it left: a link one of them stores into
+    /// a value is found there by the next (an outer destructor stores it, an inner one moves it on). The state
+    /// afterwards is a fixpoint over the destructors of all destroyed values, so it covers every order they can run
+    /// in, and every moment in between (the module documentation of `region_flow` relies on both).
     fn destructor_effects(&self, s: &mut Pts, st: &StatementKind, ev: &mut dyn FnMut(Event)) {
-        for p in destroyed_values(st) {
-            let Some(ty) = self.rel.place_ty(&self.body.locals, p) else {
-                self.called(s, None, &[], ev);
-                let given = [self.arg(s, &Operand::Copy(p.clone()))];
-                self.callee_effects(s, None, 0, &given, ev);
-                continue;
-            };
-            // The destructors run one after the other, each on what the ones before it left: a link one of them
-            // stores into the value is found there by the next (an outer destructor stores it, an inner one moves
-            // it on). Whatever their order, a fixpoint covers every sequence.
-            let destructors = self.rel.destructors(ty);
-            loop {
-                let before = s.clone();
-                for d in &destructors {
-                    let carried = [self.arg(s, &Operand::Copy(p.clone()))];
-                    self.arrives_behind_args(s, *d, &carried, ev);
-                    self.lodged_by(s, *d, &carried, p, ev);
-                    self.called(s, Some(*d), &carried, ev);
-                    self.callee_effects(s, Some(*d), 0, &carried, ev);
-                }
-                if *s == before {
-                    break;
+        let destroyed: Vec<(&Place, Option<BTreeSet<DefId>>)> = destroyed_values(st)
+            .into_iter()
+            .map(|p| (p, self.rel.place_ty(&self.body.locals, p).map(|t| self.rel.destructors(t))))
+            .filter(|(_, destructors)| destructors.as_ref().is_none_or(|ds| !ds.is_empty()))
+            .collect();
+        if destroyed.is_empty() {
+            return;
+        }
+        loop {
+            let before = s.clone();
+            for (p, destructors) in &destroyed {
+                match destructors {
+                    Some(ds) => ds.iter().for_each(|d| self.destructor(s, *d, p, ev)),
+                    None => self.unknown_destructors(s, p, ev),
                 }
             }
+            if *s == before {
+                break;
+            }
         }
+    }
+
+    /// The effects of the destructor `d`, run by the destruction of the value at `p`.
+    fn destructor(&self, s: &mut Pts, d: DefId, p: &Place, ev: &mut dyn FnMut(Event)) {
+        let carried = [self.arg(s, &Operand::Copy(p.clone()))];
+        self.arrives_behind_args(s, d, &carried, ev);
+        self.lodged_by(s, d, &carried, p, ev);
+        self.called(s, Some(d), &carried, ev);
+        self.callee_effects(s, Some(d), 0, &carried, ev);
+    }
+
+    /// The effects of destroying the value at `p`, whose type is not known.
+    fn unknown_destructors(&self, s: &mut Pts, p: &Place, ev: &mut dyn FnMut(Event)) {
+        self.called(s, None, &[], ev);
+        let given = [self.arg(s, &Operand::Copy(p.clone()))];
+        self.callee_effects(s, None, 0, &given, ev);
+    }
+
+    /// The state while the destructors of the destruction `st` run: what holds before it, and everything one of them
+    /// may leave to another.
+    pub(super) fn during_destruction(&self, s: &Pts, st: &StatementKind) -> Pts {
+        let mut during = s.clone();
+        self.destructor_effects(&mut during, st, &mut |_| {});
+        during
     }
 
     /// Transfer function of a statement; reports its events to `ev`.

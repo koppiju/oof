@@ -168,6 +168,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   store a link into what `x` owns, or move a linked object into it; the link then read freed memory. The check stays
   now unless every destructor of `x` leaves its value without such links. The same holds for an optional that is `none`
   before a destruction whose destructors may fill it.
+- Fixed a use after free with two destructors in one destruction: the destructor of a value stores a link to a part of
+  the value in an object it owns, and the destructor of that object then moves a linked object through this link into
+  the value that is being destroyed. The compiler looked at the links from before the destruction and removed its
+  lifetime check; now it takes what every destructor leaves for the next ones into account.
 - Fixed a memory-safety hole of constant indexes: an index written as a typed literal (`tab[200u8]` into a
   `[u8; 100]`) was neither rejected nor checked at run time, and neither was a plain literal into an array whose
   length is a const parameter (`xs[5]` in `u8 sixth[usize N](&[u8; N] xs)`, called with two elements); both read

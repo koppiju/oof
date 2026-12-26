@@ -1,0 +1,35 @@
+//@ panic: L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// Two variables of one scope are destroyed together. The destructor of `last` leaves a link to its slot in the
+// mailbox, and the destructor of `first`, which runs after it, moves a linked item into that slot. Both destructors
+// run before the slot is freed.
+use std.io
+
+struct Item(i64 id)
+struct Slot(?*mut Item at)
+struct Mail(?&mut Slot to)
+struct Pool(?*mut Item spare, ?&Item shown)
+
+struct First(&mut Mail mail, &mut Pool pool)
+impl First {
+    @implicit pub u0 drop(Self self) {
+        if some(slot) = self.mail.to { slot.at = replace(&mut self.pool.spare, none) }
+        self.mail.to = none
+    }
+}
+
+struct Last(&mut Mail mail, *mut Slot slot)
+impl Last { @implicit pub u0 drop(Self self) { self.mail.to = some(&mut *self.slot) } }
+
+u8 main() {
+    pool := new Pool(some(new Item(7)), none)
+    if some(item) = &pool.spare { pool.shown = some(item) }
+    mail := new Mail(none)
+    if true {
+        _first := First(&mut *mail, &mut *pool)
+        _last := Last(&mut *mail, new Slot(none))
+    }
+    fresh := new Item(99)
+    if some(item) = pool.shown { io::println(f"{item.id} {fresh.id}") }
+    pool.shown = none
+    0
+}

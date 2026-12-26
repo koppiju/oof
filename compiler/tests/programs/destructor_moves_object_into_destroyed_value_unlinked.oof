@@ -1,0 +1,26 @@
+//@ run
+//@ report: 1 check (1 lifetime), 1 bookkeeping operation
+// The destructor of the inner object moves an item into the slot of the value that is destroyed, and nothing links
+// to the item: the check passes.
+use std.io
+
+struct Item(i64 id)
+struct Slot(?*mut Item at)
+struct Pool(?*mut Item spare, ?&Item shown)
+
+// The inner destructor moves the spare item into the slot it finds.
+struct Inner(?&mut Slot to, &mut Pool pool)
+impl Inner {
+    @implicit pub u0 drop(Self self) { if some(slot) = self.to { slot.at = replace(&mut self.pool.spare, none) } }
+}
+
+struct Outer(*mut Slot slot, *mut Inner inner)
+impl Outer { @implicit pub u0 drop(Self self) { self.inner.to = some(&mut *self.slot) } }
+
+u8 main() {
+    pool := new Pool(some(new Item(7)), none)
+    outer := new Outer(new Slot(none), new Inner(none, &mut *pool))
+    discard outer
+    if some(_) = &pool.spare { io::println("still there") } else { io::println("moved and destroyed") }
+    0
+}
