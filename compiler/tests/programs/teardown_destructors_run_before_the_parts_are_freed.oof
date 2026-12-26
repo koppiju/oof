@@ -1,0 +1,53 @@
+//@ run
+// All destructors of a global's value run before any part of it is freed, like those of a local: `Watch::drop` follows
+// a link to the room, which is declared, and was freed, before the watch.
+use std.io
+
+struct Room(i64 id)
+
+struct Watch(?&Room room)
+impl Watch {
+    @implicit pub u0 drop(Self self) { if some(room) = self.room { io::println(f"watched room {room.id}") } }
+}
+
+struct House(*Room room, *mut Watch watch)
+impl House { @implicit pub u0 drop(Self self) { io::println(f"house with room {self.room.id}") } }
+
+// a struct with owners, and a list of them, which is destroyed with a work list
+struct Street(*House first, House second)
+struct Node(House house, ?*Node next)
+
+enum Plot(Built(House house), Empty)
+
+struct Town(
+    House plain,
+    Street nested,
+    ?*House optional,
+    [House] growable,
+    [House; 2] fixed,
+    (i64, House) tuple,
+    Plot payload,
+    Node list,
+)
+
+@tls Town _town = Town(
+    build(1),
+    Street(new build(2), build(3)),
+    some(new build(4)),
+    [build(5), build(6)],
+    [build(7), build(8)],
+    (0, build(9)),
+    Plot::Built(build(10)),
+    Node(build(11), some(new Node(build(12), none))),
+)
+
+House build(i64 id) {
+    house := House(new Room(id), new Watch(none))
+    house.watch.room = some(&*house.room)
+    house
+}
+
+u8 main() {
+    io::println("main ends")
+    0
+}

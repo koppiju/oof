@@ -342,6 +342,10 @@ stopping storage
 stopping network
 ```
 
+Each variable is destroyed like any other value: all destructors of its value and of the objects it owns run before
+anything of it is freed ([Destruction](../hbc/destruction.md)). So a destructor may follow a link to another part of the
+same variable.
+
 A destructor that runs here must not use a variable that is already destroyed. The compiler checks this. The destructor
 of a variable `g` may not
 

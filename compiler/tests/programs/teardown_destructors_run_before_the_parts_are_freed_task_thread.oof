@@ -1,0 +1,31 @@
+//@ run
+// Like `teardown_destructors_run_before_the_parts_are_freed`, at the end of the thread of a task.
+use std.io
+use std.thread
+
+struct Room(i64 id)
+
+struct Watch(?&Room room)
+impl Watch {
+    @implicit pub u0 drop(Self self) { if some(room) = self.room { io::println(f"watched room {room.id}") } }
+}
+
+struct House(*Room room, *mut Watch watch)
+impl House { @implicit pub u0 drop(Self self) { io::println(f"house with room {self.room.id}") } }
+
+@tls mut ?*House kept = none
+
+House build(i64 id) {
+    house := House(new Room(id), new Watch(none))
+    house.watch.room = some(&*house.room)
+    house
+}
+
+u8 main() {
+    task := thread::spawn {
+        kept = some(new build(1))
+        io::println("task ends")
+    }
+    Future::join(task)
+    0
+}

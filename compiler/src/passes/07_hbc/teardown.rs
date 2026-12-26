@@ -2,11 +2,13 @@
 //! are destroyed must not reach the storage of a global that is destroyed already.
 //!
 //! The globals are destroyed in the reverse order of their initialization: the `@tls` globals of a thread when it
-//! ends (those of the main thread after `main` returns), then the globals shared by all threads. Destroying a global
-//! frees what it owns and runs the `@implicit` destructors of its value; no lifetime check guards it, since nothing
-//! but the destruction itself runs any more. The only code that runs after a global `H` is destroyed is therefore
-//! the code run by the destruction of the globals destroyed after it: the destructors of their values and what
-//! these call (*teardown code*). For the global `G` whose destruction runs it, teardown code must not
+//! ends (those of the main thread after `main` returns), then the globals shared by all threads. Destroying a
+//! global runs the `@implicit` destructors of its value and of everything it owns, and frees what it owns after the
+//! last of them, like every destruction (`c_parts::destruction`): a link from one part of the value into another is
+//! valid while they run. No lifetime check guards it, since nothing but the destruction itself runs any more. The
+//! only code that runs after a global `H` is destroyed is therefore the code run by the destruction of the globals
+//! destroyed after it: the destructors of their values and what these call (*teardown code*). For the global `G`
+//! whose destruction runs it, teardown code must not
 //!
 //! 1. use a global that is destroyed before `G` and *frees* something (it owns heap storage or its value has a
 //!    destructor), or `G` itself: its storage is freed or being taken apart (**E1**, like an initializer that reads
