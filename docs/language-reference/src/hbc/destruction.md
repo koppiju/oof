@@ -242,6 +242,70 @@ destroyed in place with it: a task cannot use a copy of a link, and a value that
 The same change of an array that no destruction walks (an array of a parent that lives on, a pool in a global) passes
 the check and runs as written.
 
+**Which programs keep a frozen check.** A frozen check stays in every destructor, and in every function a destructor
+may run, that changes ownership through a link or a global: it moves an owner, a growable array or a value with a
+destructor into or out of storage it does not own itself, destroys one there, or calls `push`, `pop`, `replace`,
+`swap` or `reserve` on such storage. Typical cases are an element whose destructor changes the growable array it lives
+in (through a link `up` to that array), and an object whose destructor changes a field of another object that may be
+destroyed in the same scope. The compiler does not prove such a check: whether the other storage is being destroyed
+at that moment depends on the order in which values are let go.
+
+The check passes when the storage the destructor changes is not being destroyed at that moment. For the example
+above, it is enough to take the children out of the array before they go: each is then destroyed on its own, and the
+array that a destructor changes is not walked.
+
+```oof
+use std.io
+
+struct Node(i32 id, [*mut Node] kids, ?&mut [*mut Node] up)
+impl Node {
+    @implicit pub u0 drop(Self self) {
+        io::println(f"node {self.id} goes")
+        if some(u) = self.up { discard u.pop() }    // F: the check stays, and passes
+    }
+}
+
+u8 main() {
+    root := new Node(0, new [*mut Node], none)
+    root.kids.push(new Node(1, new [*mut Node], none))
+    root.kids.push(new Node(2, new [*mut Node], none))
+    root.kids[1].up = some(&mut root.kids)
+    while some(kid) = root.kids.pop() { discard kid }   // the children leave the array before they go
+    0
+}   // node 2 goes, node 1 goes, node 0 goes
+```
+
+Between the variables of a scope, the check depends on their order. A change to a variable whose turn is still to
+come passes: that variable is not being destroyed yet, and its destructor runs once, later. A change to one whose
+turn has passed panics. Below, the destructor of `a` empties the field `next` of `b`, which is destroyed after `a`
+(variables go in the reverse order of their declarations); with the declarations swapped, the check would panic. A
+program should not rely on this order: emptying the field before the scope ends says the same without depending on
+it.
+
+```oof
+use std.io
+
+struct A([char] n, ?*mut A next, ?&mut A peer)
+impl A {
+    @implicit pub u0 drop(Self self) {
+        io::println(self.n)
+        if some(p) = self.peer { p.next = none }       // F: the check stays, and passes
+    }
+}
+
+u8 main() {
+    b := new A("b", some(new A("c", none, none)), none)
+    a := new A("a", none, none)                         // declared after `b`, so destroyed before it
+    a.peer = some(&mut *b)
+    0
+}   // a, c, b
+```
+
+To remove the check itself, no destructor changes ownership through a link: a destructor that only reads, or that
+changes plain data (a counter, a flag), needs no check. The code that lets the value go makes the change instead, for
+example by taking the element out of its array first (as `main` does above) or by emptying the field before it drops
+the object.
+
 **When the check is static.** The compiler proves the check unnecessary when the function that contains it cannot
 run during a destruction. Such a function is not reachable from an implicit destructor or an `on_error` destructor:
 not through calls, not through calls through function pointers or of functions without a body (`extern`, which may

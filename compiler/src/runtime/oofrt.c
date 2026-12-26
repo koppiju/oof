@@ -224,10 +224,13 @@ void oofrt_fail_measure(uint64_t now, uint64_t before, const oofrt_site *site) {
 OOFPORT_TLS oofrt_frozen_span *oofrt_frozen_spans;
 
 void oofrt_frozen_failed(const oofrt_site *site, const char *what) {
-    char msg[512];
+    char msg[768];
     snprintf(msg, sizeof msg,
              "the ownership of storage changes while %s walks it, which would then destroy a value twice, keep a "
-             "destroyed one or miss one", what);
+             "destroyed one or miss one. Take the value out of this storage before the destruction starts, let the "
+             "destructor record the change and make it after the destruction, or, if the storage is destroyed beside "
+             "the value whose destructor changes it, let it be destroyed after that value (fields: declare it later; "
+             "variables: earlier)", what);
     oofrt_fail(site, msg);
 }
 #endif

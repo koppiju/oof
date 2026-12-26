@@ -136,7 +136,8 @@ Neither function checks the stack. The rules for the functions that call each ot
 With the precondition `s.toks.len <= n`, the functions are nested at most `n + 1` *rounds* deep. In one round, each
 function of the group is active at most once.
 
-A recursion through function pointers, trait objects or closures that the compiler cannot resolve keeps its check.
+A recursion through function pointers or closures that the compiler cannot resolve keeps its check (there are no
+trait objects: a call of a trait function in generic code is resolved for each type it is used with).
 
 ### Recursion bounded by the input
 
