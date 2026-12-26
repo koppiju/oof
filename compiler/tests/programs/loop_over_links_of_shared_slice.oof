@@ -1,0 +1,15 @@
+//@ compile-fail: it is reached through the immutable link `&[usize]`
+// What a shared slice stores is read-only: the loop variable is a `&[usize]`.
+use std.io
+usize any(usize n) { n }
+u0 clear([]&mut [usize] all) { for r in all { *r = new [usize] } }
+u8 main() {
+    mut l := new [any(4), 5, 6]
+    hs := [&mut l]
+    i := any(2)
+    if i < l.len {
+        clear(&hs)
+        io::println(f"{l[i]}")
+    }
+    0
+}

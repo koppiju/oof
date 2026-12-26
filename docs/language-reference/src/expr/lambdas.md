@@ -107,6 +107,7 @@ What a closure does with a variable decides how it captures it:
 |---|---|
 | reading | through a link `&x` |
 | changing | through a link `&mut x`; `x` must be `mut` |
+| changing something behind a link that is stored in `x`, or copying a `&mut` link out of `x` | through a link `&mut x`; `x` need not be `mut` |
 | moving a value of a move type | by moving it, when the closure is called |
 
 The links are made at each call and end with it. So a call of the closure `double()` is checked like a call

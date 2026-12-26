@@ -1,0 +1,15 @@
+//@ compile-fail: it is reached through the immutable link `&[usize]`
+// A loop over a shared slice gives the lambda links that only read, as in a function.
+use std.io
+usize any(usize n) { n }
+u8 main() {
+    mut l := new [any(4), 5, 6]
+    hs := [&mut l]
+    f := () => { for r in hs[..] { *r = new [usize] } }
+    i := any(2)
+    if i < l.len {
+        f()
+        io::println(f"{l[i]}")
+    }
+    0
+}

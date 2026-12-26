@@ -1,0 +1,20 @@
+//@ panic: index 2 out of range for length 0
+// Like lambda_pops_through_link_field_panics, with an assignment: reads unmapped memory (139) without the check.
+use std.io
+use std.env
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+[usize] tri() { mut o := new [usize]
+ o.push(op(4))
+ o.push(5)
+ o.push(6)
+ o }
+struct H(&mut [usize] r)
+u8 main() {
+ mut l := tri()
+ h := H(&mut l)
+ i := op(2)
+ if i < l.len { f := () => { *h.r = new [usize] }
+  f()
+  io::println(l[i]) }
+ 0 }

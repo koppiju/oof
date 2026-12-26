@@ -1,0 +1,17 @@
+//@ compile-fail: this lambda is converted to a `@pure` function type, but it has side effects
+// The loop hands the `&mut` links of `hs` on, so the lambda captures `hs` by mutable link. `for &p in hs` is accepted.
+use std.io
+usize any(usize n) { n }
+usize read(&usize n) { *n }
+usize get(@pure fn usize () f) { f() }
+u8 main() {
+    mut d := any(4)
+    hs := [&mut d]
+    n := get(() => {
+        mut s := 0usize
+        for p in hs { s += read(p) }
+        s
+    })
+    io::println(f"{n}")
+    0
+}

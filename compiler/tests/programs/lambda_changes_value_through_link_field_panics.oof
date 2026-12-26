@@ -1,0 +1,15 @@
+//@ panic: division by zero
+// The lambda changes the value that `h.r` leads to: the test `d != 0` no longer holds.
+use std.io
+struct H(&mut usize r)
+usize any(usize n) { n }
+u8 main() {
+    mut d := any(4)
+    h := H(&mut d)
+    f := () => { *h.r = 0 }
+    if d != 0 {
+        f()
+        io::println(f"{100 / d}")
+    }
+    0
+}

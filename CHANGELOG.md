@@ -14,6 +14,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   the program also built such a struct, for example `Overflowing[usize](2, true)`, checks for bounds, overflow, division by
   zero and shifts could be missing for the values of `add_overflow`. The field of a global variable was also believed to
   hold only the values stored in it, although a destructor can read it as 0 before the global is initialized.
+- A read outside of an array in safe code is fixed, also in strict mode: a lambda that writes only through a link stored in a
+  captured variable (`h := H(&mut list)`, `f := () => { discard h.r.pop() }`) counted as a function without side effects.
+  What was tested before the call was believed after it, so bounds checks, divisions by zero, overflows and
+  preconditions were not checked. Such a lambda now captures the variable by mutable link. It may also copy the link out of
+  the variable or pass it to a function (`change(h.r)`), which was an error before.
 - A data race in safe code is fixed: a `lock` block in the initializer or in the destructor of a `@tls` variable could lose
   its lock although two tasks started or ended at the same time. The compiler only saw that a task runs them, not that
   the other one does so beside it. If such a destructor waits for a task on a serial executor (`thread::serial()`), that

@@ -1,0 +1,15 @@
+//@ compile-fail: it is reached through the immutable link `&usize`
+// What is reached through `&H` is read-only: the loop variable is a `&usize`.
+use std.io
+struct H([&mut usize; 1] a)
+usize any(usize n) { n }
+u0 clear(&H h) { for x in h.a { *x = 0 } }
+u8 main() {
+    mut d := any(4)
+    h := H([&mut d])
+    if d != 0 {
+        clear(&h)
+        io::println(f"{100 / d}")
+    }
+    0
+}

@@ -1,0 +1,17 @@
+//@ compile-fail: expected `[&mut usize]`, found `&[&mut usize; 1]`
+// The conversion of a linked array into a growable one would copy the `&mut` links out of it.
+use std.io
+usize any(usize n) { n }
+u0 clear(&[&mut usize; 1] a) {
+    [&mut usize] v = a
+    *v[0] = 0
+}
+u8 main() {
+    mut d := any(4)
+    hs := [&mut d]
+    if d != 0 {
+        clear(&hs)
+        io::println(f"{100 / d}")
+    }
+    0
+}

@@ -1,0 +1,19 @@
+//@ panic: the precondition `d == 3` of `three` does not hold
+// The link is found behind another link, and the lambda is called by another lambda.
+use std.io
+struct H(&mut usize r)
+struct G(&mut H h)
+usize three(usize n: n == 3) { n }
+usize any(usize n) { n }
+u8 main() {
+    mut d := any(3)
+    mut h := H(&mut d)
+    g := G(&mut h)
+    f := () => { *g.h.r += 1 }
+    again := () => { f() }
+    if d == 3 {
+        again()
+        io::println(f"{three(d)}")
+    }
+    0
+}

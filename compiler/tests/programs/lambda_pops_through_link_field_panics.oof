@@ -1,0 +1,22 @@
+//@ panic: index 2 out of range for length 2
+// The lambda captures `h` by shared link and pops the array that `h.r` leads to: the test `i < l.len` no longer holds.
+use std.io
+use std.env
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+[usize] tri() { mut o := new [usize]
+ o.push(op(4))
+ o.push(5)
+ o.push(6)
+ o }
+struct H(&mut [usize] r)
+u8 main() {
+ mut l := tri()
+ h := H(&mut l)
+ i := op(2)
+ if i < l.len {
+  f := () => { discard h.r.pop() }
+  f()
+  io::println(l[i])
+ }
+ 0 }

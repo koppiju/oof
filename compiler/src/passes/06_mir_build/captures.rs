@@ -36,6 +36,12 @@
 //! that cannot change is copied — an immutable variable holding a number, a `bool`, a `char`, a link or a function
 //! pointer — and a moved value is moved. `sync` variables cannot be captured (they are accessed through `lock`
 //! blocks of their own).
+//!
+//! *Links stored in a variable.* What a shared link reaches is frozen, also behind the mutable links stored there
+//! (book: `types/indirection.md`, "Frozen values"), and every analysis of the lifted function relies on it: a function
+//! that takes only shared links writes nothing of its caller. So a variable is captured by `&mut` link too if the
+//! closure writes through a link stored in it (`h.r.pop()` with `H(&mut [u32] r)`) or copies a mutable link out of it,
+//! which writes later ([`Use::ReadToWrite`]). The variable itself does not change, so it need not be `mut`.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -63,8 +69,12 @@ pub(crate) enum Capturer {
 enum Use {
     /// evaluated into an operand (copied or moved)
     Value,
+    /// a link or slice that is copied to reach its target; `write`: which is written, linked mutably or moved out of
+    Follow { write: bool },
     /// a place that is read in place (or linked immutably by the type checker)
     Read,
+    /// a place that is read in place for a mutable link stored in it, through which the code writes or may write
+    ReadToWrite,
     /// a place that is written in place (or linked mutably by the type checker)
     Write,
     /// a place the code links to explicitly (`&x`, `lock`, `for v in &x`)
@@ -98,7 +108,7 @@ pub(crate) fn classify(tcx: &TyCx, body: &Body, root: ExprId, capturer: Capturer
     c.declared_inside(root);
     c.walk(root, Use::Value);
     if capturer == Capturer::Closure {
-        return closure_captures(tcx, body, c.uses, &c.copy_writes);
+        return closure_captures(tcx, body, c.uses, &c.copy_writes, &c.link_writes);
     }
     let mut out = Vec::new();
     for (local, (mut mode, span)) in c.uses {
@@ -146,15 +156,17 @@ pub(crate) fn targets_only_read(tcx: &TyCx, body: &Body) -> HashSet<LocalId> {
 }
 
 /// The captures of a lambda from the strongest use of each local (`uses`) and the writes in place to copy values
-/// (`copy_writes`): a written copy value is captured by `&mut` link, so that the write changes the variable itself.
+/// (`copy_writes`): a written copy value is captured by `&mut` link, so that the write changes the variable itself. So
+/// is a local with a stored link that the lambda writes through (`link_writes`), unless the local is copied.
 fn closure_captures(
     tcx: &TyCx,
     body: &Body,
     uses: BTreeMap<LocalId, (CaptureMode, Span)>,
     copy_writes: &BTreeMap<LocalId, Span>,
+    link_writes: &BTreeMap<LocalId, Span>,
 ) -> Result<Vec<Captured>, BadCapture> {
     let mut out = Vec::new();
-    for (local, (mut mode, span)) in uses {
+    for (local, (mut mode, mut span)) in uses {
         if mode == CaptureMode::Sync {
             return Err(sync_in_closure(body, local, span));
         }
@@ -162,6 +174,11 @@ fn closure_captures(
             mode = CaptureMode::Write;
         } else if mode == CaptureMode::Copy && !copied_by_closures(tcx, body.local(local)) {
             mode = CaptureMode::Read;
+        }
+        if mode == CaptureMode::Read
+            && let Some(write) = link_writes.get(&local)
+        {
+            (mode, span) = (CaptureMode::Write, *write);
         }
         out.push(Captured { local, mode, span });
     }
@@ -225,6 +242,8 @@ struct Classifier<'a, 'b> {
     uses: BTreeMap<LocalId, (CaptureMode, Span)>,
     /// the first write in place to each captured copy value (an error unless it is captured by link)
     copy_writes: BTreeMap<LocalId, Span>,
+    /// the first use of each captured local that writes, or may write, through a mutable link stored in it
+    link_writes: BTreeMap<LocalId, Span>,
     /// the locals that are dereferenced links, and whether every dereference only reads the target
     targets: BTreeMap<LocalId, bool>,
     /// the locals that are used other than by dereferencing them
@@ -241,6 +260,7 @@ impl<'a, 'b> Classifier<'a, 'b> {
             inner: HashSet::new(),
             uses: BTreeMap::new(),
             copy_writes: BTreeMap::new(),
+            link_writes: BTreeMap::new(),
             targets: BTreeMap::new(),
             copied: HashSet::new(),
             in_context: false,
@@ -288,12 +308,15 @@ impl<'a, 'b> Classifier<'a, 'b> {
         if u == Use::Write && copy_value && !decl.sync {
             self.copy_writes.entry(l).or_insert(span);
         }
+        if self.writes_through_links(u, decl.ty) {
+            self.link_writes.entry(l).or_insert(span);
+        }
         let mode = match u {
             _ if decl.sync => CaptureMode::Sync,
-            Use::Value if self.tcx.is_copy(decl.ty) => CaptureMode::Copy,
-            Use::Value => CaptureMode::Move,
+            Use::Value | Use::Follow { .. } if self.tcx.is_copy(decl.ty) => CaptureMode::Copy,
+            Use::Value | Use::Follow { .. } => CaptureMode::Move,
             Use::Read | Use::Write if copy_value => CaptureMode::Copy,
-            Use::Read | Use::Link { mutable: false } => CaptureMode::Read,
+            Use::Read | Use::ReadToWrite | Use::Link { mutable: false } => CaptureMode::Read,
             Use::Write | Use::Link { mutable: true } => CaptureMode::Write,
         };
         let e = self.uses.entry(l).or_insert((mode, span));
@@ -304,12 +327,38 @@ impl<'a, 'b> Classifier<'a, 'b> {
 
     /// Records a use `u` of the target (of type `ty`) of the link in the local `l`.
     fn record_target(&mut self, l: LocalId, u: Use, ty: TyId) {
-        let reads = match u {
-            Use::Value => self.tcx.is_copy(ty),
-            Use::Read | Use::Link { mutable: false } => true,
-            Use::Write | Use::Link { mutable: true } => false,
-        };
+        let reads = !self.writes(u, ty) && !self.writes_through_links(u, ty);
         *self.targets.entry(l).or_insert(true) &= reads && !self.in_context;
+    }
+
+    /// Whether the use `u` of a place of type `ty` writes it: also by moving out of it, or by a mutable link to it.
+    fn writes(&self, u: Use, ty: TyId) -> bool {
+        match u {
+            Use::Value => !self.tcx.is_copy(ty),
+            Use::Read | Use::ReadToWrite | Use::Follow { .. } | Use::Link { mutable: false } => false,
+            Use::Write | Use::Link { mutable: true } => true,
+        }
+    }
+
+    /// Whether the use `u` of a place of type `ty` writes through a mutable link stored there, or gives a copy of such
+    /// a link to code that may.
+    fn writes_through_links(&self, u: Use, ty: TyId) -> bool {
+        match u {
+            Use::Value => self.tcx.is_copy(ty) && self.tcx.stores_mutable_handles(ty),
+            Use::ReadToWrite | Use::Follow { write: true } => true,
+            _ => false,
+        }
+    }
+
+    /// The use of the link (of type `link`) whose target, of type `ty`, is used as `u`. A shared value ends at links to
+    /// `sync` storage and at raw pointers: writes behind them are no writes through the place that stores the link.
+    fn link_use(&self, link: TyId, u: Use, ty: TyId) -> Use {
+        let ends = match self.kind(link) {
+            TyKind::Raw { .. } => true,
+            TyKind::Link { target, .. } => matches!(self.kind(*target), TyKind::Sync { .. }),
+            _ => false,
+        };
+        Use::Follow { write: !ends && (self.writes(u, ty) || self.writes_through_links(u, ty)) }
     }
 
     /// Whether the link `link` to `place` was inserted by the type checker (a method receiver, an operand of a
@@ -319,23 +368,31 @@ impl<'a, 'b> Classifier<'a, 'b> {
     }
 
     /// The use of the base of a field, index, owner dereference or unwrap whose result is used as `u`: a value of
-    /// a copy type is copied out of the base (a read), a value of a move type moved out of it.
+    /// a copy type is copied out of the base (a read), a value of a move type moved out of it, and a link is read there.
     fn base_use(&self, u: Use, result_ty: TyId) -> Use {
         match u {
+            _ if self.writes_through_links(u, result_ty) => Use::ReadToWrite,
             Use::Value if self.tcx.is_copy(result_ty) => Use::Read,
+            Use::Follow { .. } => Use::Read,
             other => other,
         }
     }
 
     /// The use of the place of a pattern test (`match`, `if x = e`): a binding by value of a move type moves out of
-    /// it, a binding by `&mut` link may write it, otherwise the place is only read.
+    /// it, a binding by `&mut` link may write it, one that copies a mutable link may write through it, otherwise the
+    /// place is only read.
     fn scrutinee_use(&self, pats: &[PatId]) -> Use {
         let moves = |p: PatId, mode| mode == BindingMode::Value && !self.tcx.is_copy(self.body.pat(p).ty);
         let writes = |_, mode| matches!(mode, BindingMode::Link { mutable: true, .. });
+        let copies_link = |p: PatId, mode| {
+            mode == BindingMode::Value && self.writes_through_links(Use::Value, self.body.pat(p).ty)
+        };
         if pats.iter().any(|p| self.pattern_binds(*p, &moves)) {
             Use::Value
         } else if pats.iter().any(|p| self.pattern_binds(*p, &writes)) {
             Use::Write
+        } else if pats.iter().any(|p| self.pattern_binds(*p, &copies_link)) {
+            Use::ReadToWrite
         } else {
             Use::Read
         }
@@ -397,20 +454,23 @@ impl<'a, 'b> Classifier<'a, 'b> {
             ExprKind::Deref(inner) => match self.kind(self.ty(*inner)) {
                 TyKind::Owner { .. } => self.walk(*inner, self.base_use(u, ty)),
                 // the link (or raw pointer) itself is copied
-                _ => match self.body.expr(*inner).kind {
-                    ExprKind::Local(l) => {
-                        self.record_target(l, u, ty);
-                        self.record(l, Use::Value, self.body.expr(*inner).span)
+                _ => {
+                    let followed = self.link_use(self.ty(*inner), u, ty);
+                    match self.body.expr(*inner).kind {
+                        ExprKind::Local(l) => {
+                            self.record_target(l, u, ty);
+                            self.record(l, followed, self.body.expr(*inner).span)
+                        }
+                        _ => self.walk(*inner, followed),
                     }
-                    _ => self.walk(*inner, Use::Value),
-                },
+                }
             },
             ExprKind::Field { base, .. } | ExprKind::Unwrap(base) => self.walk(*base, self.base_use(u, ty)),
             // the same place, seen with an `ext` type or its representation
             ExprKind::Coerce { kind: Coercion::Reinterpret, expr } => self.walk(*expr, u),
             ExprKind::Index { base, index } => {
                 let bu = match self.kind(self.ty(*base)) {
-                    TyKind::Slice { .. } => Use::Value,
+                    TyKind::Slice { .. } => self.link_use(self.ty(*base), u, ty),
                     _ => self.base_use(u, ty),
                 };
                 self.walk(*base, bu);
@@ -431,12 +491,12 @@ impl<'a, 'b> Classifier<'a, 'b> {
             // a comparison reads its operands and moves none
             ExprKind::Binary { op: BinOp::Eq | BinOp::Ne, lhs, rhs } => {
                 for operand in [*lhs, *rhs] {
-                    self.walk(operand, if self.tcx.is_copy(self.ty(operand)) { Use::Value } else { Use::Read });
+                    self.walk(operand, if self.tcx.is_copy(self.ty(operand)) { Use::Follow { write: false } } else { Use::Read });
                 }
             }
             ExprKind::Slice { base, lo, hi, .. } => {
                 let bu = match (self.kind(self.ty(*base)), self.kind(ty)) {
-                    (TyKind::Slice { .. }, _) => Use::Value,
+                    (TyKind::Slice { .. }, k) => Use::Follow { write: matches!(k, TyKind::Slice { mutable: true, .. }) },
                     (_, TyKind::Slice { mutable: true, .. }) => Use::Write,
                     _ => Use::Read,
                 };
@@ -454,6 +514,7 @@ impl<'a, 'b> Classifier<'a, 'b> {
                         ) || matches!(k, TyKind::Optional(t) if matches!(self.kind(*t), TyKind::Link { mutable: true, .. }));
                         if mutable { Use::Write } else { Use::Read }
                     }
+                    (Coercion::LinkWeaken, _) => Use::Follow { write: false },
                     _ => Use::Value,
                 };
                 self.walk(*expr, inner)
@@ -503,13 +564,18 @@ impl<'a, 'b> Classifier<'a, 'b> {
                 self.walk_measure(measure.as_deref());
                 self.walk(*body, Use::Value)
             }
-            ExprKind::For { iter, body, invariant, .. } => {
+            ExprKind::For { binding, iter, body, invariant, .. } => {
                 match iter {
                     ForIter::Range { lo, hi, .. } => self.walk_all(&[*lo, *hi], Use::Value),
                     ForIter::Elements { seq, access } => {
                         let mutable = *access == ElemAccess::Link { mutable: true };
-                        let su = match self.kind(self.ty(*seq)) {
-                            TyKind::Slice { .. } => Use::Value,
+                        // (the elements of a frozen sequence have a type that only reads)
+                        let element = self.body.local(*binding).ty;
+                        let copies_links =
+                            *access == ElemAccess::Copy && self.writes_through_links(Use::Value, element);
+                        let su = match *self.kind(self.ty(*seq)) {
+                            TyKind::Slice { .. } => Use::Follow { write: mutable || copies_links },
+                            _ if copies_links => Use::ReadToWrite,
                             _ => Use::Link { mutable },
                         };
                         self.walk(*seq, su)

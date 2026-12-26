@@ -10,13 +10,20 @@
 //! binding of a value that stores mutable links: an exclusive view also keeps others from reading such a link and writing
 //! its target meanwhile.
 //!
+//! The variable of a loop in a lambda that copies mutable links (`for p in hs`) becomes a shared link in the same way: the
+//! lambda then only reads what the links reach, and captures `hs` by `&` link ([`captures`]).
+//!
 //! The binding of an inner pattern on a part of `x` decides how `x` is used, so inner patterns are decided first: the
 //! pass repeats until no binding changes.
+
+use std::collections::HashSet;
 
 use super::TyCx;
 use super::captures;
 use super::lambdas::{body, body_mut};
-use crate::datastructures::ir::hir::{BindingMode, Body, Cond, ExprId, ExprKind, LocalId, PatId, PatKind};
+use crate::datastructures::ir::hir::{
+    BindingMode, Body, Cond, ElemAccess, ExprId, ExprKind, ForIter, LocalId, PatId, PatKind,
+};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -27,6 +34,7 @@ pub(super) fn infer(program: &Program, typed: &mut Typed) {
     let mut defs: Vec<DefId> = typed.bodies.keys().chain(typed.statics.keys()).copied().collect();
     defs.sort();
     for def in defs {
+        share_loop_variables(program, typed, def);
         let tests = pattern_tests(body(typed, def));
         while !tests.is_empty() {
             let read = only_read(program, typed, body(typed, def), &tests);
@@ -42,6 +50,46 @@ pub(super) fn infer(program: &Program, typed: &mut Typed) {
             share_scrutinee(typed, def, &test);
         }
     }
+}
+
+/// Makes the variables of the loops in the lambdas of `def` that copy mutable links shared links where they only read.
+fn share_loop_variables(program: &Program, typed: &mut Typed, def: DefId) {
+    let copied = copied_links(typed, body(typed, def));
+    if copied.is_empty() {
+        return;
+    }
+    let tcx = TyCx::new(program, typed);
+    let read = captures::targets_only_read(&tcx, body(typed, def));
+    let shared: Vec<(LocalId, TyId)> =
+        copied.into_iter().filter(|(l, target)| read.contains(l) && !tcx.stores_mut_links(*target)).collect();
+    for (variable, target) in shared {
+        let link = typed.types.link(false, target);
+        share_variable(body_mut(typed, def), variable, link);
+    }
+}
+
+/// The variables of the loops in the lambdas of `body` that hold a copy of a mutable link, with the target of the link.
+fn copied_links(typed: &Typed, body: &Body) -> Vec<(LocalId, TyId)> {
+    let mut out = Vec::new();
+    let mut seen = HashSet::new();
+    let lambdas = body.exprs.iter().filter_map(|e| match e.kind {
+        ExprKind::Lambda { body, .. } => Some(body),
+        _ => None,
+    });
+    let mut rest: Vec<ExprId> = lambdas.collect();
+    while let Some(e) = rest.pop() {
+        if !seen.insert(e) {
+            continue;
+        }
+        let kind = &body.expr(e).kind;
+        if let ExprKind::For { binding, iter: ForIter::Elements { access: ElemAccess::Copy, .. }, .. } = kind
+            && let TyKind::Link { mutable: true, target } = typed.types.kind(body.local(*binding).ty)
+        {
+            out.push((*binding, *target));
+        }
+        rest.extend(kind.children().0);
+    }
+    out
 }
 
 /// The patterns of a `match` or a pattern condition whose scrutinee is not written with `&mut`.
@@ -116,8 +164,13 @@ fn only_read(program: &Program, typed: &Typed, body: &Body, tests: &[PatternTest
 fn share_binding(body: &mut Body, binding: Binding, link: TyId) {
     let mode = BindingMode::Link { mutable: false, in_place: true };
     body.pats[binding.pat.0 as usize].kind = PatKind::Binding { local: binding.local, mode };
-    body.locals[binding.local.0 as usize].ty = link;
-    let uses = body.exprs.iter_mut().filter(|e| matches!(e.kind, ExprKind::Local(l) if l == binding.local));
+    share_variable(body, binding.local, link);
+}
+
+/// Gives the variable `local` the type `link`.
+fn share_variable(body: &mut Body, local: LocalId, link: TyId) {
+    body.locals[local.0 as usize].ty = link;
+    let uses = body.exprs.iter_mut().filter(|e| matches!(e.kind, ExprKind::Local(l) if l == local));
     uses.for_each(|e| e.ty = link);
 }
 

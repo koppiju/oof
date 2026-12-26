@@ -79,6 +79,50 @@ fn captures_follow_the_uses() {
     assert_eq!(param_types(&program, &typed, "main::lambda#1"), vec!["u32", "u32", "&mut u32", "&[u32; 1]", "*mut Item"]);
 }
 
+/// What a shared link reaches is frozen, also behind the mutable links stored there. So a variable is captured by
+/// mutable link if the lambda writes through a link stored in it, or copies a mutable link out of it; one that the
+/// lambda only reads, also behind its links, is captured by shared link.
+#[test]
+fn writes_through_stored_links_capture_mutably() {
+    let types = "enum K(A(&mut [u32] xs), B)\nstruct H(&mut [u32] r)\nstruct G(&mut H h)\nstruct O(?&mut [u32] o)\n\
+                 struct P([]mut u32 part)\n                 u0 change(&mut [u32] xs) { xs.push(1) }\nu32 first([]u32 xs) { xs[0] }\n";
+    let captured = |decls: &str, uses: &str| {
+        let src = format!(
+            "{types}u8 main() {{\n mut l := [1u32, 2]\n mut [u32] v = [3]\n {decls}\n f := () => {{ {uses} }}\n f()\n 0\n}}"
+        );
+        let (program, typed) = lift_ok(&src);
+        param_types(&program, &typed, "main::lambda#1").join(", ")
+    };
+    let h = "h := H(&mut v)";
+    let g = "mut h0 := H(&mut v)\n g := G(&mut h0)";
+    for (decls, uses, param) in [
+        (h, "h.r.push(1)", "&mut H"),
+        (h, "discard h.r.pop()", "&mut H"),
+        (h, "h.r[0] = 1", "&mut H"),
+        (h, "*h.r = new [u32]", "&mut H"),
+        (h, "r := h.r\n r.push(1)", "&mut H"),
+        (h, "change(h.r)", "&mut H"),
+        (h, "discard h.r.len", "&H"),
+        (h, "discard h.r[0]", "&H"),
+        (h, "discard first(&*h.r)", "&H"),
+        (g, "g.h.r.push(1)", "&mut G"),
+        (g, "discard g.h.r.len", "&G"),
+        ("o := O(some(&mut v))", "if some(r) = o.o { r.push(1) }", "&mut O"),
+        ("k := K::A(&mut v)", "match k { K::A(r) => { r.push(1) }\n K::B => {} }", "&mut K"),
+        ("ls := [&mut v]", "ls[0].push(1)", "&mut [&mut [u32]; 1]"),
+        ("ls := [&mut v]", "for l in ls { l.push(1) }", "&mut [&mut [u32]; 1]"),
+        ("p := P(&mut l)", "for &mut x in p.part { *x = 0 }", "&mut P"),
+        ("p := P(&mut l)", "for x in p.part { discard x }", "&P"),
+        ("mut r := &mut v", "r.push(1)", "&mut &mut [u32]"),
+        ("mut r := &mut v", "discard r.len", "&&mut [u32]"),
+        ("r := &mut v", "r.push(1)", "&mut [u32]"),
+        ("[]mut u32 s = &mut l", "s[0] = 1", "&mut []mut u32"),
+        ("[]mut u32 s = &mut l", "discard s[0]", "&[]mut u32"),
+    ] {
+        assert_eq!(captured(decls, uses), param, "{decls} / {uses}");
+    }
+}
+
 /// Calls of closures become direct calls of the lifted functions; a function a closure is passed to is specialized
 /// for it, and recursive calls passing the parameter on use the same instance.
 #[test]

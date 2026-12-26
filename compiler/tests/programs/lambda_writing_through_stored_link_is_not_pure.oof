@@ -1,0 +1,11 @@
+//@ compile-fail: this lambda is converted to a `@pure` function type, but it has side effects
+struct H(&mut usize r)
+usize twice(@pure fn usize () f) { f() + f() }
+u8 main() {
+    mut d := 1usize
+    h := H(&mut d)
+    twice(() => {
+        *h.r += 1
+        *h.r
+    }) as u8
+}

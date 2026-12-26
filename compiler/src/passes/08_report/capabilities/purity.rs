@@ -18,6 +18,9 @@
 //! - take a raw address or turn a value into a raw pointer: the result could depend on where a value is stored,
 //!   not only on the value (the conditions analysis treats links to places with equal values as equal arguments),
 //!   and a raw pointer made of a shared link is the start of every write through one (`hbc::shared_writes`);
+//! - write a place reached through a shared link or slice, or make a mutable link to one. What a shared link reaches is
+//!   frozen, so no program does (the type checker and MIR construction see to it); but everything else here relies on
+//!   it, since a function that takes only shared links counts as one that writes nothing of its caller;
 //! - dereference a raw pointer, to read or to write: unsafe code could reach any memory through it. An `unsafe`
 //!   block is allowed otherwise, so that unsafe pure operations keep a function pure;
 //! - call a function without a body (a foreign function) that does not declare `@pure`, or call through a function
@@ -59,7 +62,7 @@ use crate::passes::hbc::call_summaries::{self, Cause, Summary, Wording, known_ca
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::types::TypeRel;
-use crate::passes::mir_build::TyCx;
+use crate::passes::mir_build::{Freezer, TyCx};
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
@@ -197,6 +200,9 @@ impl Check<'_> {
         let (program, typed) = (self.program, self.typed);
         let body = &self.bodies[&f];
         let mut own = mutable_link_params(self.rel, body);
+        if !own.is_empty() {
+            own.extend(copied_link(self.rel, body));
+        }
         own.extend(impurities(self.rel, self.bodies, body));
         let callees = self.impure_callees(body);
         if own.is_empty() && callees.is_empty() {
@@ -307,6 +313,11 @@ fn impurities(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, body: &Body) -> Ve
             _ => None,
         };
         out.extend(changing_globals(rel, places.into_iter().chain(callee_place), span));
+        let resized = match callee {
+            Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. } => args.first().and_then(Operand::place),
+            _ => None,
+        };
+        out.extend(frozen_writes(rel, body, std::iter::once(destination).chain(resized), span));
         out.extend(call_impurity(rel, bodies, body, callee).map(|what| Impurity { span, what }));
     }
     out
@@ -334,6 +345,7 @@ fn statement_impurities(
         out.push(raw_deref(span));
     }
     out.extend(changing_globals(rel, places.into_iter(), span));
+    out.extend(frozen_writes(rel, body, written_places(st).into_iter(), span));
     let what = match st {
         StatementKind::Assign(_, Rvalue::RawAddr { .. }) => {
             Some("takes a raw address, so its result could depend on where a value is stored")
@@ -368,6 +380,32 @@ fn changing_globals<'p>(rel: &TypeRel, places: impl Iterator<Item = &'p Place>, 
             Impurity { span, what }
         })
         .collect()
+}
+
+/// The places a statement writes, links mutably or destroys.
+fn written_places(st: &StatementKind) -> Vec<&Place> {
+    match st {
+        StatementKind::Assign(dest, rv) => std::iter::once(dest).chain(rv.mutably_linked_place()).collect(),
+        StatementKind::SetNone(p) | StatementKind::Drop(p) => vec![p],
+        StatementKind::DestroyGroup { places, .. } => places.iter().collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The sites of the writes at `span` to the `places` that are reached through a shared link or slice.
+fn frozen_writes<'p>(
+    rel: &TypeRel,
+    body: &Body,
+    mut places: impl Iterator<Item = &'p Place>,
+    span: Span,
+) -> Option<Impurity> {
+    let shared = |p: &Place| match rel.tcx.freezer(&body.locals, p)? {
+        Freezer::Handle(t) if matches!(rel.kind(t), TyKind::Link { .. } | TyKind::Slice { .. }) => Some(t),
+        _ => None,
+    };
+    let link = places.find_map(shared)?;
+    let what = format!("writes a value that is reached through the shared link `{}`", rel.name(link));
+    Some(Impurity { span, what })
 }
 
 /// Whether the value of the global `g` never changes: it is neither `mut`, `@tls` nor `sync`, and it holds no owner,
@@ -465,6 +503,29 @@ fn mutable_link_params(rel: &TypeRel, body: &Body) -> Vec<Impurity> {
             Some(Impurity { span: d.span, what })
         })
         .collect()
+}
+
+/// The first copy of a mutable link out of a parameter, such as the variable of a loop over links: why a lambda captures a
+/// variable by mutable link that it does not write. (A copy that only reads, to a `&T`, is none.)
+fn copied_link(rel: &TypeRel, body: &Body) -> Option<Impurity> {
+    let stores_links = |p: &Place| {
+        rel.place_ty(&body.locals, p).is_some_and(|ty| rel.tcx.stores_mutable_handles(ty))
+    };
+    let of_param = |p: &Place| {
+        p.global.is_none() && (1..=body.arg_count).contains(&(p.local.0 as usize)) && !p.projection.is_empty()
+    };
+    body.blocks.iter().flat_map(|bb| &bb.statements).find_map(|st| {
+        let StatementKind::Assign(dest, Rvalue::Use(Operand::Copy(p))) = &st.kind else { return None };
+        if !of_param(p) || !stores_links(p) || !stores_links(dest) {
+            return None;
+        }
+        let name = body.locals[p.local.0 as usize].name.as_ref()?;
+        let what = format!(
+            "copies a mutable link out of `{name}`, which allows writes (a loop `for &x in ..` links to the elements \
+             instead)"
+        );
+        Some(Impurity { span: st.origin.span, what })
+    })
 }
 
 #[cfg(test)]

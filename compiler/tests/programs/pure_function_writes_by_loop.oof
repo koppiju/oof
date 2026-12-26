@@ -1,0 +1,18 @@
+//@ compile-fail: it is reached through the immutable link `&usize`
+// A `@pure` function cannot write through the links stored in a shared slice.
+use std.io
+usize any(usize n) { n }
+@pure
+usize clear([]&mut usize all) {
+    for x in all { *x = 0 }
+    1
+}
+u8 main() {
+    mut d := any(4)
+    hs := [&mut d]
+    if d != 0 {
+        assume clear(&hs) == 1
+        io::println(f"{100 / d}")
+    }
+    0
+}

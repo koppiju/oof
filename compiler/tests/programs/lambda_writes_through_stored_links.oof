@@ -1,0 +1,32 @@
+//@ run
+// Lambdas that write through a link stored in a captured variable, copy it out, or pass it to a function; the variable
+// itself does not change and is not `mut`.
+use std.io
+struct H(&mut [usize] r)
+struct Part([]mut usize part)
+u0 add(&mut [usize] xs, usize x) { xs.push(x) }
+u0 twice(fn u0 () f) {
+    f()
+    f()
+}
+u8 main() {
+    mut l := new [usize]
+    h := H(&mut l)
+    twice(() => { h.r.push(1) })
+    twice(() => { add(h.r, 2) })
+    twice(() => {
+        xs := h.r
+        xs.push(3)
+        xs[0] += 1
+    })
+    maybe := some(&mut l)
+    twice(() => { if some(xs) = maybe { xs.push(4) } })
+    links := [&mut l]
+    twice(() => { for xs in links { xs.push(5) } })
+    mut a := [1usize, 2, 3]
+    p := Part(a[1..])
+    twice(() => { for &mut x in p.part { *x += 1 } })
+    count := () => h.r.len
+    io::println(f"{l} {a} {count()}")
+    0
+}

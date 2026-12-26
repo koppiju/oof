@@ -1,0 +1,15 @@
+//@ run
+// The loop over a shared slice of `&mut` links gives `p` the type `&usize`, so the function only reads.
+use std.io
+@pure usize sum([]&mut usize a) {
+    mut s := 0usize
+    for p in a { s = s +% *p }
+    s
+}
+u8 main() {
+    mut x := 1usize
+    mut y := 2usize
+    links := [&mut x, &mut y]
+    io::println(f"{sum(&links)}")
+    0
+}

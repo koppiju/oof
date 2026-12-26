@@ -1,0 +1,20 @@
+//@ panic: the precondition `l.len == 3` of `three` does not hold
+// As lambda_pops_through_link_field_panics.oof, for a precondition on the length.
+use std.io
+use std.env
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+[usize] tri() { mut o := new [usize]
+ o.push(op(4))
+ o.push(5)
+ o.push(6)
+ o }
+struct H(&mut [usize] r)
+u8 main() {
+ mut l := tri()
+ h := H(&mut l)
+ if l.len == 3 { f := () => { discard h.r.pop() }
+  f()
+  io::println(three(l.len)) }
+ 0 }
+usize three(usize n: n == 3) { n }

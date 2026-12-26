@@ -1,0 +1,15 @@
+//@ run
+// The loop writes through the `&mut` links it copies out of `hs`: the lambda captures `hs` by mutable link and is not
+// pure, so what was tested before the call is tested again.
+use std.io
+usize any(usize n) { n }
+u8 main() {
+    mut d := any(4)
+    hs := [&mut d]
+    f := () => { for p in hs { *p = 0 } }
+    if d != 0 {
+        f()
+        if d != 0 { io::println(f"{100 / d}") } else { io::println("cleared") }
+    }
+    0
+}

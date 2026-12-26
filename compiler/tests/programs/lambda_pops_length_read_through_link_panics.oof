@@ -1,0 +1,21 @@
+//@ panic: index 2 out of range for length 2
+// The tested length is read through a parameter, the array is no local of the function.
+use std.io
+use std.env
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+[usize] tri() { mut o := new [usize]
+ o.push(op(4))
+ o.push(5)
+ o.push(6)
+ o }
+struct H(&mut [usize] r)
+u0 go(&[usize] p, H h) {
+ i := op(2)
+ if i < p.len { f := () => { discard h.r.pop() }
+  f()
+  io::println(p[i]) } }
+u8 main() {
+ mut l := tri()
+ go(&l, H(&mut l))
+ 0 }

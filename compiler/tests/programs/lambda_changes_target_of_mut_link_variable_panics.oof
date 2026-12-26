@@ -1,0 +1,16 @@
+//@ panic: index 9 out of range for length 3
+//@ warning: `r` is declared `mut` but never changed
+// A `mut` variable that holds a link is captured by link, like the variables that store one.
+use std.io
+usize any(usize n) { n }
+u8 main() {
+    k := [1u8, 2, 3]
+    mut d := any(1)
+    mut r := &mut d
+    f := () => { *r = 9 }
+    if d < k.len {
+        f()
+        io::println(f"{k[d]}")
+    }
+    0
+}

@@ -1,0 +1,16 @@
+//@ run
+// The loop copies `&mut` links out of `hs`, but only reads through them: the lambda captures `hs` by shared link.
+use std.io
+usize any(usize n) { n }
+usize get(@pure fn usize () f) { f() }
+u8 main() {
+    mut d := any(4)
+    hs := [&mut d]
+    n := get(() => {
+        mut s := 0usize
+        for p in hs { s += *p }
+        s
+    })
+    io::println(f"{n}")
+    0
+}
