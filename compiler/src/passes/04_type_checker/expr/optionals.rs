@@ -350,7 +350,9 @@ impl Checker<'_> {
             }
             let receiver_mut = |c: &Self, f| c.fns.get(f).is_some_and(|s| s.receiver == Some(true));
             match self.lookup_method(ty, name) {
-                MethodLookup::Inherent(methods) => return methods.iter().any(|f| receiver_mut(self, f)),
+                MethodLookup::Inherent(methods) => {
+                    return methods.iter().any(|f| receiver_mut(self, f) && self.impl_args_for(*f, ty).is_some());
+                }
                 MethodLookup::Trait(member) => return receiver_mut(self, &member),
                 MethodLookup::Ambiguous(_) | MethodLookup::AssocOnly => return false,
                 MethodLookup::None => {}

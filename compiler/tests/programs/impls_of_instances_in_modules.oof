@@ -1,0 +1,14 @@
+// Names that another module gives the instances of its generic type choose the impl of their instance.
+use std.io
+use src.modules.labels::{ Label, OwnLabel, Wide, Wider }
+use src.modules.labels
+use Wider as Mine
+
+u8 main() {
+    io::println(f"{Label[u8]::ID} {Label[u16]::ID} {Wide::ID} {Wider::ID} {Mine::ID} {OwnLabel::ID} {labels::Wide::ID}")
+    io::println(f"{Wide::name()} {Wider::name()} {Mine::name()} {OwnLabel::name()} {labels::Wider::name()}")
+    fn u32 () f = labels::Wide::name
+    fn u32 () g = Mine::name
+    io::println(f"{f()} {g()} {Label[u8]().id} {Label[u16]().id} {OwnLabel().id}")
+    0
+}

@@ -74,7 +74,13 @@ impl Checker<'_> {
             return None;
         }
         let span = on_error_attr(&item.attrs)?.span;
-        self.check_on_error_sig(def, span).then_some((ty, Mark { method: def, module, span }))
+        if !self.check_on_error_sig(def, span) {
+            return None;
+        }
+        if let Some(self_ty) = self.fns[&def].self_ty {
+            self.check_destructor_covers(ty, def, self_ty);
+        }
+        Some((ty, Mark { method: def, module, span }))
     }
 
     /// Reports an error-path destructor `def` (marked at `attr`) that is not declared as `u0 name(Self self)`. Returns

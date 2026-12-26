@@ -1,0 +1,18 @@
+// A generic type with impls for two of its instances and names for them, for `impls_of_instances_in_modules.oof`.
+pub struct Label[T](pub T x, pub u32 id)
+
+impl Label[u8] {
+    pub u32 ID = 1
+    pub Self init() { Self(0, Self::ID) }
+    pub u32 name() { 10 }
+}
+
+impl Label[u16] {
+    pub u32 ID = 2
+    pub Self init() { Self(0, Self::ID) }
+    pub u32 name() { 20 }
+}
+
+pub use Label[u16] as Wide
+pub use Wide as Wider
+pub ext Label[u16] as OwnLabel

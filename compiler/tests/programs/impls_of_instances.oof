@@ -1,0 +1,44 @@
+// Functions, constructors and conversions of impls for two instances of a type: each use takes the one of its instance.
+use std.io
+
+struct L[T](T x, u32 id)
+
+impl L[u8] {
+    pub Self init() { Self(0, 1) }
+    @implicit pub Self init(u32 v) { Self(v as u8, 10) }
+    pub u32 name() { 1 }
+    pub u32 take(Self self) { self.id + 100 }
+    @pure pub u1 ok(usize i, usize len) { i < 1000000 }
+}
+
+impl L[u16] {
+    pub Self init() { Self(0, 2) }
+    @implicit pub Self init(u32 v) { Self(v as u16, 20) }
+    pub u32 name() { 2 }
+    pub u32 take(Self self) { self.id + 200 }
+    @pure pub u1 ok(usize i, usize len) { i < len }
+}
+
+use L[u16] as Wide
+use Wide as Same
+ext L[u16] as Own
+
+fn u32 () NAME = L[u16]::name
+
+u32 id(L[u16] l) { l.id }
+u32 run(fn u32 () f) { f() }
+
+u8 at([]u8 xs, usize i: L[u16]::ok(i, xs.len)) { xs[i] }
+
+u8 main() {
+    io::println(f"{L[u8]().id} {L[u16]().id} {Own().id}")
+    io::println(f"{id(7u32)} {L[u8]()->take()} {L[u16]()->take()}")
+    io::println(f"{L[u16]::name()} {Wide::name()} {Same::name()} {Own::name()}")
+    io::println(f"{NAME()} {run(L[u8]::name)} {run(L[u16]::name)} {run(Same::name)} {run(Own::name)}")
+    xs := new [4u8, 5, 6]
+    mut usize i = 0
+    while i < 400000 { i += 100000 }
+    if L[u16]::ok(i, xs.len) { io::println(at(xs, i)) } else { io::println("outside") }
+    io::println(at(xs, 2))
+    0
+}

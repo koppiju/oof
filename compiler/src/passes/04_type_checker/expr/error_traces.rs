@@ -64,10 +64,7 @@ impl Checker<'_> {
 
     /// Whether the struct or enum type `ty` declares a function `trace` of its own.
     fn declares_trace(&mut self, ty: TyId) -> bool {
-        match self.kind_of(ty) {
-            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => !self.program.assoc_fns(def, "trace").is_empty(),
-            _ => false,
-        }
+        !self.inherent_fns_of(ty, "trace").is_empty()
     }
 
     /// The call of `std.fmt::error_trace` with the key of the error `error` (see the module documentation).

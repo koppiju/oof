@@ -417,7 +417,10 @@ impl<'p> Checker<'p> {
             Some(Binding::Fns(fs)) if fs.iter().all(|f| self.is_assoc_constant(*f)) => {
                 self.assoc_constant_value(path, &explicit, &fs, None, ex, span, origin)
             }
-            Some(Binding::Fns(fs)) => self.fn_ref(&name, &fs, &explicit, ex, span, origin),
+            Some(Binding::Fns(fs)) => {
+                let known = self.args_of_path(path, &fs, &explicit);
+                self.fn_ref(&name, &fs, &known, ex, span, origin)
+            }
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Static => {
                     if self.is_sync_static(d) && !self.may_be_sync(origin) {
@@ -442,7 +445,8 @@ impl<'p> Checker<'p> {
                     }
                     let ext = self.ext_prefix(path);
                     let ex = if ext.is_some() { Expect::None } else { ex };
-                    let args = self.payload_free_variant_args(parent, explicit, ex, span);
+                    let known = self.args_of_variant_path(path, d, &explicit);
+                    let args = self.payload_free_variant_args(parent, known, ex, span);
                     let ty = self.types.intern(TyKind::Enum { def: parent, args });
                     let v = self.add_expr(ExprKind::Const(d), ty, span, origin);
                     // a variant named through an `ext` type is a value of it (D150)
@@ -489,6 +493,14 @@ impl<'p> Checker<'p> {
         self.finish_inference(def, vec![None; g.len()], None, span)
     }
 
+    /// The type arguments that `path` with the arguments `explicit` gives the enum of the `variant` it names.
+    pub(super) fn args_of_variant_path(&mut self, path: &ast::Path, variant: DefId, explicit: &[TyId]) -> Vec<TyId> {
+        match self.program.def(variant).parent {
+            Some(def) => self.args_of_member_path(path, def, explicit),
+            None => explicit.to_vec(),
+        }
+    }
+
     /// Whether the enum variant `variant` has a payload.
     pub(super) fn variant_has_payload(&self, variant: DefId) -> bool {
         self.variant_sig(variant).is_some_and(|(_, v)| !v.fields.is_empty())
@@ -502,13 +514,13 @@ impl<'p> Checker<'p> {
     }
 
     /// A function used as a value (`docs/language-reference/src/types/functions.md`). Among overloads, the expected function
-    /// pointer type selects one. A generic function is instantiated with the `explicit` type arguments or those that
-    /// make its type the expected one.
+    /// pointer type selects one. A generic function is instantiated with the type arguments `known` from the path (those
+    /// of the type first, which select the impl) or those that make its type the expected one.
     fn fn_ref(
         &mut self,
         name: &str,
         fs: &[DefId],
-        explicit: &[TyId],
+        known: &[TyId],
         ex: Expect,
         span: Span,
         origin: ast::NodeId,
@@ -527,17 +539,21 @@ impl<'p> Checker<'p> {
         }
         let expected = ex.ty().map(|t| self.resolve(t));
         let mut fn_tys = Vec::new();
-        for f in fs {
-            let Some(sig) = self.fns.get(f) else { continue };
+        let of_instance = self.fns_of_instance(name, fs, known, span);
+        if of_instance.is_empty() {
+            return self.error_expr(span, origin);
+        }
+        for (f, known) in of_instance {
+            let Some(sig) = self.fns.get(&f) else { continue };
             if sig.receiver.is_some() {
                 continue;
             }
             let generic = self.types.intern(TyKind::Fn(sig.fn_ty()));
-            let n = self.generics_of(*f).len();
+            let n = self.generics_of(f).len();
             let ty_args = if n == 0 {
                 vec![]
-            } else if explicit.len() == n {
-                explicit.to_vec()
+            } else if known.len() == n {
+                known
             } else {
                 let mut subst = vec![None; n];
                 if let Some(t) = expected {
@@ -549,10 +565,13 @@ impl<'p> Checker<'p> {
                 }
             };
             let ty = self.types.subst(generic, &ty_args);
-            fn_tys.push((*f, ty, ty_args));
+            fn_tys.push((f, ty, ty_args));
         }
         let chosen = match expected {
-            Some(t) if fn_tys.len() > 1 => fn_tys.iter().position(|(_, ft, _)| *ft == t),
+            // (functions of two instances may have the same type: the path has to say which one)
+            Some(t) if fn_tys.iter().filter(|(_, ft, _)| *ft == t).count() == 1 => {
+                fn_tys.iter().position(|(_, ft, _)| *ft == t)
+            }
             _ if fn_tys.len() == 1 => Some(0),
             _ => None,
         };

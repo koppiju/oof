@@ -1,0 +1,13 @@
+//@ compile-fail: expected `[Big]`, found `[u8]`
+// A variant named through an `ext` type is one of the instance it extends: its value was read as that instance.
+use std.io
+
+struct Big(u64 a, u64 b, u64 c, u64 d)
+enum E[T](A([T] xs), B)
+ext E[Big] as Items
+
+u8 main() {
+    items := Items::A(new [1u8, 2, 3])
+    match items { A(xs) => io::println(xs[2].d), B => io::println(0) }
+    0
+}

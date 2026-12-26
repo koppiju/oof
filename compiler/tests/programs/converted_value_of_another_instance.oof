@@ -1,0 +1,17 @@
+//@ compile-fail: expected `L[Big]`
+// An implicit constructor of `impl L[u8]` does not convert to an `L[Big]`: its value was read as one.
+use std.io
+
+struct Big(u64 a, u64 b, u64 c, u64 d)
+struct L[T]([T] xs)
+
+impl L[u8] {
+    @implicit pub Self init(u32 v) { Self(new [1u8, 2, 3]) }
+}
+
+u64 show(L[Big] l) { l.xs[2].d }
+
+u8 main() {
+    io::println(show(7u32))
+    0
+}

@@ -449,7 +449,8 @@ impl Program {
         None
     }
 
-    /// Associated functions and methods named `name` in inherent impls whose self type names `ty`.
+    /// Associated functions and methods named `name` in inherent impls whose self type names `ty`, of all instances of a
+    /// generic type: which of them a certain instance has is known to the type checker (`impl_instances.rs`).
     pub fn assoc_fns(&self, ty: DefId, name: &str) -> Vec<DefId> {
         self.inherent_fns(ty).into_iter().filter(|f| self.def(*f).name == name).collect()
     }

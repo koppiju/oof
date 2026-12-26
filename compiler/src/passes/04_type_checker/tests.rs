@@ -28,6 +28,7 @@ mod helper_attrs;
 mod generics;
 mod growable;
 mod inferred_errors;
+mod instances;
 mod implicit_inits;
 mod exports;
 mod intrinsics;

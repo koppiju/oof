@@ -65,7 +65,11 @@ impl Checker<'_> {
         let name = path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::");
         match self.lookup_path(path) {
             Some(Binding::Fns(fs)) => {
-                let cands = fs.into_iter().map(|f| (f, explicit.clone())).collect();
+                let known = self.args_of_path(path, &fs, &explicit);
+                let cands = self.fns_of_instance(&name, &fs, &known, callee.span);
+                if cands.is_empty() {
+                    return Err(Reported);
+                }
                 Ok(CondCallee { cands, name, method: false })
             }
             _ => {
@@ -166,7 +170,9 @@ impl Checker<'_> {
                 false => CondArg::Term(self.arg_term(&a.value, scope)?, a.value.span),
             });
         }
-        let Some((f, mut type_args)) = self.pick_candidate(&callee, &leading, span) else {
+        let matching = self.matching_candidates(&callee, &leading, span);
+        self.check_one_instance(&callee.name, &matching, span)?;
+        let Some((f, mut type_args)) = matching.into_iter().next() else {
             let d = self
                 .err(span, format!("the arguments do not match the parameters of `{}`", callee.name))
                 .note("a call in a condition passes its arguments as they are: their types must be the parameter \
@@ -209,9 +215,26 @@ impl Checker<'_> {
         }
     }
 
-    /// The first candidate whose parameters take the arguments, with its type arguments (inferred from the
-    /// arguments that are terms).
-    fn pick_candidate(&mut self, callee: &CondCallee, args: &[CondArg], span: Span) -> Option<(DefId, Vec<TyId>)> {
+    /// Reports a call whose path does not say which instance of a type is meant, although the functions `matching` of
+    /// several instances take its arguments.
+    fn check_one_instance(&mut self, name: &str, matching: &[(DefId, Vec<TyId>)], span: Span) -> Lowered<()> {
+        let Some((first, _)) = matching.first() else { return Ok(()) };
+        let Some((other, _)) = matching.iter().find(|(f, _)| self.of_other_instance(*first, *f)) else { return Ok(()) };
+        let label = |f: DefId| self.def_label(f, format!("a function `{name}` of one instance is declared here"));
+        let d = self
+            .err(span, format!("ambiguous call to `{name}`"))
+            .with_label(label(*first))
+            .with_label(label(*other))
+            .note("the impls of several instances of the type declare this function, and the call does not name one")
+            .hint("give the type arguments, as in `T[u8]::f(..)`");
+        self.emit(d);
+        Err(Reported)
+    }
+
+    /// The candidates whose parameters take the arguments, with their type arguments (inferred from the arguments that
+    /// are terms).
+    fn matching_candidates(&mut self, callee: &CondCallee, args: &[CondArg], span: Span) -> Vec<(DefId, Vec<TyId>)> {
+        let mut matching = Vec::new();
         'cands: for (f, known) in &callee.cands {
             let params = self.param_tys(*f);
             if params.len() != args.len() {
@@ -228,7 +251,7 @@ impl Checker<'_> {
             }
             if subst.iter().any(Option::is_none) {
                 if callee.cands.len() == 1 {
-                    return Some((*f, self.finish_inference(*f, subst, None, span)));
+                    matching.push((*f, self.finish_inference(*f, subst, None, span)));
                 }
                 continue;
             }
@@ -240,9 +263,9 @@ impl Checker<'_> {
                     continue 'cands;
                 }
             }
-            return Some((*f, type_args));
+            matching.push((*f, type_args));
         }
-        None
+        matching
     }
 
     /// The types of the parameters of `f`, a method's receiver (a link to `Self`) first.

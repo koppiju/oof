@@ -87,13 +87,12 @@ impl<'p> Checker<'p> {
         decl.is_pub || self.sees_privates_of(decl.module)
     }
 
-    /// The `@implicit` constructor `func` instantiated for the type arguments of its struct or enum type `to`.
+    /// The `@implicit` constructor `func` instantiated for the type arguments of its struct or enum type `to`; `None` if its
+    /// impl does not cover `to`.
     pub(super) fn instantiate_implicit_init(&mut self, func: DefId, to: TyId) -> Option<ImplicitInit> {
-        let sig = self.fns.get(&func)?.clone();
-        let mut subst = vec![None; self.generics_of(func).len()];
-        self.match_ty(sig.self_ty?, to, &mut subst);
-        let param = self.subst_known(sig.params.first()?.ty, &subst)?;
-        let ty_args = subst.into_iter().collect::<Option<Vec<TyId>>>()?;
+        let param = self.fns.get(&func)?.params.first()?.ty;
+        let ty_args = self.impl_args_for(func, to)?;
+        let param = self.types.subst(param, &ty_args);
         Some(ImplicitInit { func, ty_args, param })
     }
 
@@ -240,8 +239,12 @@ impl<'p> Checker<'p> {
         let span = self.ex(arg).span;
         let mut ty_args = init.ty_args.clone();
         self.require_bounds(init.func, &g, &mut ty_args, span);
+        let built = self.types.subst(self.fns[&init.func].result, &ty_args);
+        // (an instance with a type argument that is still open, `L(5)`, is the one that the constructor builds from here on)
+        let fits = self.eq_infer(to, built, true);
+        debug_assert!(fits.is_some(), "an implicit constructor builds another instance");
         let call = ExprKind::Call { callee: init.func, ty_args, args: vec![arg] };
-        let call = self.add_derived_expr(call, to, arg);
+        let call = self.add_derived_expr(call, built, arg);
         self.add_derived_expr(ExprKind::Coerce { kind: Coercion::ImplicitInit, expr: call }, to, arg)
     }
 

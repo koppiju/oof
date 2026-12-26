@@ -5,7 +5,7 @@
 // (owner report: the receiver of `v.push(1)` made the unpacking of a vector's destructor an error).
 use std.io
 
-struct Vector[T]([T] items, usize len, usize cap)
+struct Vector[T: Fmt]([T] items, usize len, usize cap)
 
 impl Vector[T: Fmt] {
     pub Self empty() {

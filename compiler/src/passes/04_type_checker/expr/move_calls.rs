@@ -71,25 +71,25 @@ impl<'p> Checker<'p> {
     }
 
     /// The associated functions named `name` that take a value of type `ty` as their first parameter: those of the
-    /// inherent impls of its struct or enum, or else those of the traits in scope implemented for it.
+    /// inherent impls of its struct or enum that cover `ty`, or else those of the traits in scope implemented for it.
     pub(super) fn self_taking_fns(&mut self, ty: TyId, name: &str) -> Vec<DefId> {
         let takes_self = |c: &Checker, f: &DefId| c.fns.get(f).is_some_and(|s| s.takes_self());
-        if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } = self.kind_of(ty) {
-            let fs: Vec<DefId> =
-                self.program.assoc_fns(def, name).into_iter().filter(|f| takes_self(self, f)).collect();
-            if !fs.is_empty() {
-                return fs;
-            }
+        let fs: Vec<DefId> = self.inherent_fns_of(ty, name).into_iter().filter(|f| takes_self(self, f)).collect();
+        if !fs.is_empty() {
+            return fs;
         }
         let members = self.trait_members_named(ty, name, false);
         members.into_iter().filter(|f| takes_self(self, f)).collect()
     }
 
     /// The candidate for calling `f` (of [`Self::self_taking_fns`]) with a first argument of type `ty`: the type
-    /// arguments of `ty` (or `ty` itself, the `Self` of a trait member) and the explicit ones are known.
+    /// arguments of its impl for `ty` (or `ty` itself, the `Self` of a trait member) and the explicit ones are known.
     fn self_cand(&mut self, f: DefId, ty: TyId, explicit: &[TyId], ex: Expect) -> Cand {
         let in_trait = self.program.def(f).parent.is_some_and(|p| self.traits.contains_key(&p));
-        let mut known = if in_trait { self.trait_member_args(f, ty) } else { self.type_args_of(ty) };
+        let mut known = match in_trait {
+            true => self.trait_member_args(f, ty),
+            false => self.impl_args_for(f, ty).unwrap_or_default(),
+        };
         known.extend(explicit.iter().copied());
         self.cand_of(f, false, &known, ex)
     }

@@ -4,11 +4,16 @@
 //! type) as its leading type arguments. A name may not be defined in two impls whose types overlap: there is no
 //! specialization.
 
+use std::collections::HashSet;
+
 use super::Checker;
+use super::ctors::CTOR_NAME;
+use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::utils::diag::Diag;
+use crate::passes::resolver::Binding;
+use crate::utils::diag::{Diag, Label};
 
 impl<'p> Checker<'p> {
     /// The type arguments of the impl of the function `f` for the instance `ty` of the impl's type (`Pair[i32, u8]`
@@ -48,6 +53,126 @@ impl<'p> Checker<'p> {
         Some(out)
     }
 
+    /// The associated functions and methods named `name` of the struct or enum type `ty`: those of the inherent impls that
+    /// cover its instance.
+    pub(super) fn inherent_fns_of(&mut self, ty: TyId, name: &str) -> Vec<DefId> {
+        let (TyKind::Struct { def, .. } | TyKind::Enum { def, .. }) = self.kind_of(ty) else { return Vec::new() };
+        let fns = self.program.assoc_fns(def, name);
+        fns.into_iter().filter(|f| self.impl_args_for(*f, ty).is_some()).collect()
+    }
+
+    /// The type arguments that `path`, which names the functions `fs`, gives the type that declares them, followed by those
+    /// of the functions: `explicit`, after the arguments that `Self`, a type alias or an `ext` type stands for.
+    pub(super) fn args_of_path(&mut self, path: &ast::Path, fs: &[DefId], explicit: &[TyId]) -> Vec<TyId> {
+        if let Some(self_ty) = self.self_ty.filter(|_| path.segments[0].name == "Self") {
+            return [self.type_args_of(self_ty), explicit.to_vec()].concat();
+        }
+        let declaring = fs.first().and_then(|f| self.fn_items.get(f)?.self_def);
+        declaring.map_or_else(|| explicit.to_vec(), |d| self.args_of_member_path(path, d, explicit))
+    }
+
+    /// The type arguments that `path` with the arguments `explicit` gives the type `declaring`, which declares the member
+    /// that it names: those of the instance an alias or an `ext` type stands for.
+    pub(super) fn args_of_member_path(&mut self, path: &ast::Path, declaring: DefId, explicit: &[TyId]) -> Vec<TyId> {
+        let prefix = &path.segments[..path.segments.len() - 1];
+        if prefix.is_empty() {
+            return explicit.to_vec();
+        }
+        let prefix = ast::Path { segments: prefix.to_vec(), span: path.span };
+        let known = match self.lookup_path(&prefix) {
+            Some(Binding::Def(named)) => self.args_behind_name(named, declaring, explicit),
+            _ => None,
+        };
+        known.unwrap_or_else(|| explicit.to_vec())
+    }
+
+    /// The type arguments of the type `declaring` in the instance that the alias or `ext` type `named` with the arguments
+    /// `explicit` stands for, and the rest of `explicit`. `None` if `named` is another type or misses arguments.
+    pub(super) fn args_behind_name(&mut self, named: DefId, declaring: DefId, explicit: &[TyId]) -> Option<Vec<TyId>> {
+        let own = self.generics_of(named).len();
+        let (args, rest) = explicit.split_at_checked(own)?;
+        let ty = match self.program.def(named).kind {
+            DefKind::TypeAlias => self.alias_ty(named),
+            DefKind::Extension if named != declaring => self.exts.get(&named)?.repr,
+            _ => return None,
+        };
+        let mut ty = self.types.subst(ty, args);
+        loop {
+            match self.kind_of(ty) {
+                TyKind::Struct { def, args } | TyKind::Enum { def, args } | TyKind::Ext { def, args } if def == declaring => {
+                    return Some([args.as_slice(), rest].concat());
+                }
+                TyKind::Ext { .. } => ty = self.ext_repr(ty)?,
+                _ => return None,
+            }
+        }
+    }
+
+    /// The functions among `fs` (of one name) that the path `T[known]::name` names: those whose impl covers the instance
+    /// (D131), each with its type arguments ([`Self::path_type_args`]). Reports it if there are functions of the name, but
+    /// none for the instance.
+    pub(super) fn fns_of_instance(&mut self, name: &str, fs: &[DefId], known: &[TyId], span: Span) -> Vec<(DefId, Vec<TyId>)> {
+        let found: Vec<_> = fs.iter().filter_map(|f| Some((*f, self.path_type_args(*f, known)?))).collect();
+        if let (true, Some(first)) = (found.is_empty(), fs.first()) {
+            let instance = self.instance_of_path(*first, known);
+            self.report_uncovered_instance(name.rsplit("::").next().unwrap_or(name), instance, fs, span);
+        }
+        found
+    }
+
+    /// Whether the functions `f` and `g` are declared in inherent impls of different instances of a type.
+    pub(super) fn of_other_instance(&self, f: DefId, g: DefId) -> bool {
+        let instance = |f: &DefId| self.fn_items.get(f).filter(|i| i.trait_impl.is_none()).and_then(|i| i.self_ty);
+        matches!((instance(&f), instance(&g)), (Some(a), Some(b)) if a != b)
+    }
+
+    /// Reports the destructor `dtor` of the type `def`, declared in an impl of `self_ty`, if there are instances of the type
+    /// that the impl does not cover: every value of a type is destroyed in the same way.
+    pub(super) fn check_destructor_covers(&mut self, def: DefId, dtor: DefId, self_ty: TyId) {
+        let (declared, own) = (self.generics_of(def), self.generics_of(dtor));
+        let mut seen = HashSet::new();
+        let covers = self.type_args_of(self_ty).into_iter().zip(&declared.params).all(|(arg, param)| {
+            let index = match self.kind_of(arg) {
+                TyKind::Param { index, .. } => index,
+                _ => return false,
+            };
+            let bounds = own.params.get(index as usize).map(|p| p.bounds.as_slice()).unwrap_or_default();
+            seen.insert(index) && bounds.iter().all(|b| param.bounds.contains(b))
+        });
+        if covers {
+            return;
+        }
+        let (name, instance) = (self.program.def(def).name.clone(), self.ty_str(self_ty));
+        let label = self.def_label(def, format!("`{name}` is declared here"));
+        let bounded = own.params.iter().any(|p| !p.bounds.is_empty());
+        let d = self
+            .err(self.program.def(dtor).span, format!("the destructor of `{name}` is declared for some of its instances only"))
+            .with_label(label)
+            .note(format!(
+                "a type has one destructor, which ends the values of all its instances, but the impl of this one covers \
+                 only `{instance}`{}",
+                if bounded { " with these bounds" } else { "" }
+            ))
+            .hint(match bounded {
+                true => format!(
+                    "declare it in an impl of `{name}` without these bounds, or put the bounds on the declaration of \
+                     `{name}` too"
+                ),
+                false => format!(
+                    "declare it in an impl for every type argument of `{name}`; what it needs from the type arguments \
+                     can be a trait bound on the declaration of `{name}`"
+                ),
+            });
+        self.emit(d);
+    }
+
+    /// The label that `what` (declared as `f`) is defined only for the instances that its impl covers.
+    pub(super) fn instance_label(&mut self, f: DefId, what: &str) -> Label {
+        let covered = self.fns.get(&f).and_then(|s| s.self_ty).unwrap_or(self.common.error);
+        let covered = self.ty_str(covered);
+        self.def_label(f, format!("{what} is defined only for `{covered}`, in `impl {covered}`"))
+    }
+
     /// The instance of the type of the function `f` that the leading arguments `known` of a path name.
     pub(super) fn instance_of_path(&mut self, f: DefId, known: &[TyId]) -> TyId {
         let pattern = self.fns.get(&f).and_then(|s| s.self_ty).unwrap_or(self.common.error);
@@ -68,16 +193,19 @@ impl<'p> Checker<'p> {
     /// covers (they are defined in impls of other instances).
     pub(super) fn report_uncovered_instance(&mut self, name: &str, ty: TyId, defined: &[DefId], span: Span) {
         let ts = self.ty_str(ty);
-        let mut d = self.err(span, format!("`{name}` is not defined for `{ts}`"));
+        let is_ctor = name == CTOR_NAME;
+        let what = if is_ctor { "a constructor".to_string() } else { format!("`{name}`") };
+        let msg = if is_ctor { format!("`{ts}` has no constructor") } else { format!("`{name}` is not defined for `{ts}`") };
+        let mut d = self.err(span, msg);
         for f in defined {
-            if let Some(pattern) = self.fns.get(f).and_then(|s| s.self_ty) {
-                let ps = self.ty_str(pattern);
-                d = d.with_label(self.def_label(*f, format!("`{name}` is defined only for `{ps}`, in `impl {ps}`")));
-            }
+            d = d.with_label(self.instance_label(*f, &what));
         }
         let d = d
             .note("the functions of an impl of some instances of a generic type exist only for those instances")
-            .hint(format!("call `{name}` on an instance its impl covers, or define it for `{ts}`"));
+            .hint(match is_ctor {
+                true => format!("build an instance that has one, or declare a constructor `Self init(..)` in `impl {ts}`"),
+                false => format!("use `{name}` of an instance its impl covers, or define it for `{ts}`"),
+            });
         self.emit(d);
     }
 

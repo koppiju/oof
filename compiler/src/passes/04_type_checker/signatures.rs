@@ -296,6 +296,9 @@ impl<'p> Checker<'p> {
                 }
                 // the error-path destructor is attached once all signatures are known (`on_error.rs`)
                 self.set_destructor(sd, Some(Destructor { def, implicit, on_error: None, provided }));
+                if !provided {
+                    self.check_destructor_covers(sd, def, st);
+                }
             }
         }
         let module_static = self.module_static.get(&module).copied().unwrap_or_default();

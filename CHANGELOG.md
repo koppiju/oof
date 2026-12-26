@@ -49,9 +49,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Reads of memory as a value of another type in safe code are fixed. With an `@implicit` constructor in `impl List[u8]`, a
   value converted to a `List[Item]` was a `List[u8]`; the same happened with constructors and variants called through an
   `ext` type (`ext List[Item] as Items`). Only the constructors of the instance itself convert now.
-- Constants of generic types are fixed: `Code[u16]::ID` could be the value that `impl Code[u8]` declares, and a constant that
-  uses another one (`pub usize BYTES = Self::SIZE * sizeof(T)`) was rejected with "cannot infer the type argument". Constants
-  that need each other's values are an error now; the program called them without end.
+- Functions and constants that several `impl` blocks declare for different instances of a generic type are fixed: with
+  `impl Code[u8]` and `impl Code[u16]`, the constant `Code[u16]::ID`, the function value `Code[u16]::make`, a call in a
+  condition and the constructor `Code[u16]()` could be those of `Code[u8]`. Names for an instance (`use Code[u16] as Wide`)
+  name its functions too. A destructor that does not cover all instances of its type is an error: before, the program did
+  not compile, or ran it for the wrong values. A constant of a generic type may use
+  another one now (`pub usize BYTES = Self::SIZE * sizeof(T)`), and constants that need each other's values are an error;
+  the program called them without end.
 - A read outside of an array in safe code is fixed, also in strict mode: the condition of a variable or field was
   believed although something that it reads had changed. It read an object behind an owner, which an older link can
   write (`mut W w: w.q.at <= w.kind`, `struct S(*mut Item o: value(&o) < 4)`), or a `@tls` global, which has another

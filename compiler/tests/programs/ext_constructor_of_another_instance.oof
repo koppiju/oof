@@ -1,0 +1,18 @@
+//@ compile-fail: mismatched types
+// A constructor of `impl L[u8]` does not build an `ext` type of `L[Big]`: its value was read as one.
+use std.io
+
+struct Big(u64 a, u64 b, u64 c, u64 d)
+struct L[T]([T] xs)
+
+impl L[u8] {
+    pub Self init(usize n) { Self(new [1u8, 2, 3]) }
+}
+
+ext L[Big] as Items
+
+u8 main() {
+    items := Items(3)
+    io::println(items.xs[2].d)
+    0
+}

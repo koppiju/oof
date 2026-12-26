@@ -22,6 +22,7 @@ use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
 use crate::passes::parser::looks_like_type;
 use crate::passes::resolver::{Binding, Layer, Library, print_stream};
 use crate::utils::diag::{Diag, Fix};
+use crate::passes::type_checker::ctors::CTOR_NAME;
 use crate::passes::type_checker::types::primitive;
 use crate::passes::type_checker::{Checker, path_str, plural};
 
@@ -150,12 +151,7 @@ impl<'p> Checker<'p> {
                 self.reject_call(args, span, origin)
             }
             Some(Binding::Fns(fs)) => {
-                // `Self::f` in a generic impl: the impl's type arguments are those of `Self`
-                let known = match (explicit, path.segments[0].name.as_str(), self.self_ty) {
-                    (Some(e), _, _) => e,
-                    (None, "Self", Some(st)) => self.type_args_of(st),
-                    _ => vec![],
-                };
+                let known = self.args_of_path(path, &fs, &explicit.unwrap_or_default());
                 let before = self.diags.list.len();
                 let call = self.call_fns(&name, &fs, &known, args, ex, span, origin);
                 self.note_changed_signature(&fs, before);
@@ -170,14 +166,17 @@ impl<'p> Checker<'p> {
                 {
                     self.call_ext_ctor(d, s, explicit, args, span, origin)
                 }
-                DefKind::Variant => match self.ext_prefix(path) {
-                    // a variant named through an `ext` type is a value of it (D150)
-                    Some(ext) => {
-                        let v = self.call_variant(d, &name, explicit.unwrap_or_default(), args, Expect::None, span, origin);
-                        self.as_ext_value(ext, v)
+                DefKind::Variant => {
+                    let known = self.args_of_variant_path(path, d, &explicit.unwrap_or_default());
+                    match self.ext_prefix(path) {
+                        // a variant named through an `ext` type is a value of it (D150)
+                        Some(ext) => {
+                            let v = self.call_variant(d, &name, known, args, Expect::None, span, origin);
+                            self.as_ext_value(ext, v)
+                        }
+                        None => self.call_variant(d, &name, known, args, ex, span, origin),
                     }
-                    None => self.call_variant(d, &name, explicit.unwrap_or_default(), args, ex, span, origin),
-                },
+                }
                 DefKind::Static => return None,
                 DefKind::AssocFn if self.member_trait(d).is_some() => {
                     let known_self = if path.segments[0].name == "Self" { self.self_ty } else { None };
@@ -230,14 +229,9 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        let known = match explicit {
-            Some(e) => e,
-            None if self.generics_of(ext).is_empty() => {
-                let repr = self.exts.get(&ext).map(|e| e.repr);
-                repr.map(|r| self.type_args_of(r)).unwrap_or_default()
-            }
-            None => vec![],
-        };
+        let explicit = explicit.unwrap_or_default();
+        self.check_explicit_count(ext, explicit.len(), span);
+        let known = self.args_behind_name(ext, target, &explicit).unwrap_or_default();
         let v = match self.program.def(target).kind {
             DefKind::Enum => self.call_enum_ctor(target, known, args, Expect::None, span, origin),
             _ => self.call_ctor(target, known, args, Expect::None, span, origin),
@@ -322,10 +316,9 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        let known = match (ty, path.segments[0].name.as_str(), self.self_ty) {
-            (Some(t), _, _) => fs.first().and_then(|f| self.impl_args_for(*f, t)).unwrap_or_default(),
-            (None, "Self", Some(st)) => self.type_args_of(st),
-            _ => explicit.to_vec(),
+        let known = match ty {
+            Some(t) => fs.first().and_then(|f| self.impl_args_for(*f, t)).unwrap_or_default(),
+            None => self.args_of_path(path, fs, explicit),
         };
         let covering = match ty {
             Some(_) => fs.first().map(|f| (*f, known.clone())),
@@ -622,18 +615,14 @@ impl<'p> Checker<'p> {
         let first = args.first().filter(|a| a.name.is_none()).map(|a| a.value.span);
         let fs = self.check_visible_fns(name, fs, span, first);
         let fs: Vec<DefId> = fs.into_iter().filter(|f| self.fns.contains_key(f)).collect();
-        // the type's arguments select the impls covering the instance (D131)
         let mut cands: Vec<Cand> = Vec::new();
-        for f in &fs {
-            let Some(known) = self.path_type_args(*f, known) else { continue };
+        for (f, known) in self.fns_of_instance(name, &fs, known, span) {
             if !known.is_empty() {
-                self.check_explicit_count(*f, known.len(), span);
+                self.check_explicit_count(f, known.len(), span);
             }
-            cands.push(self.cand_of(*f, true, &known, ex));
+            cands.push(self.cand_of(f, true, &known, ex));
         }
         if cands.is_empty() && !fs.is_empty() {
-            let instance = self.instance_of_path(fs[0], known);
-            self.report_uncovered_instance(name.rsplit("::").next().unwrap_or(name), instance, &fs, span);
             return self.reject_call(args, span, origin);
         }
         let Some(resolved) = self.resolve_overload(name, &cands, args, span) else {
@@ -896,7 +885,13 @@ impl<'p> Checker<'p> {
     ) -> ExprId {
         self.check_explicit_count(def, known.len(), span);
         let cands = self.ctor_cands(def, &known, ex, args, span);
-        self.resolve_ctor_call(def, &cands, args, span, origin)
+        if cands.is_empty() {
+            return self.reject_call(args, span, origin);
+        }
+        let before = self.diags.list.len();
+        let call = self.resolve_ctor_call(def, &cands, args, span, origin);
+        self.note_ctors_of_other_instances(def, &known, args, before);
+        call
     }
 
     /// Resolves a constructor call of `def` among `cands` and builds the call of the chosen `init`, or the value of
@@ -951,27 +946,35 @@ impl<'p> Checker<'p> {
         self.reject_call(args, span, origin)
     }
 
-    /// The candidates of a constructor call of `def` with `args`: the user-defined constructors visible here, and the
-    /// field-wise constructor of a struct if it is accessible here (in the type's module, or if the type and all its fields are
+    /// The candidates of a constructor call of `def` with `args` for the instance with the type arguments `known` (if they
+    /// are given): the user-defined constructors visible here whose impl covers the instance, and the field-wise constructor of a struct if it is accessible here (in the type's module, or if the type and all its fields are
     /// `pub`; D71, `docs/language-reference/src/items/visibility.md#construction`). If no accessible constructor takes the arguments
     /// (by number and names) but an inaccessible one does, or no constructor is accessible at all, that is reported
-    /// and the inaccessible ones are candidates too (to continue checking the call).
+    /// and the inaccessible ones are candidates too (to continue checking the call). Empty after reporting that no
+    /// constructor is declared for the instance.
     fn ctor_cands(&mut self, def: DefId, known: &[TyId], ex: Expect, args: &[ast::Arg], span: Span) -> Vec<Cand> {
         let mut accessible = Vec::new();
         let mut hidden = Vec::new();
-        for f in self.ctors_of(def) {
-            let d = self.program.def(f);
+        let ctors = self.ctors_of(def);
+        for f in &ctors {
+            let Some(known) = self.path_type_args(*f, known) else { continue };
+            let d = self.program.def(*f);
             let cands = if d.is_pub || self.sees_privates_of(d.module) { &mut accessible } else { &mut hidden };
-            cands.push(self.cand_of(f, false, known, ex));
+            cands.push(self.cand_of(*f, false, &known, ex));
         }
         // an `init` with the field types replaces the field-wise constructor (D140); an enum has none
-        if self.structs.contains_key(&def) && self.replacing_ctor(def).is_none() {
+        let replaced = self.replacing_ctor(def).is_some_and(|f| self.path_type_args(f, known).is_some());
+        if self.structs.contains_key(&def) && !replaced {
             let field_wise = self.field_wise_cand(def, known, ex);
             if self.sees_privates_of(self.program.def(def).module) || self.ctor_is_public(def) {
                 accessible.push(field_wise);
             } else {
                 hidden.push(field_wise);
             }
+        }
+        if accessible.is_empty() && hidden.is_empty() {
+            self.fns_of_instance(CTOR_NAME, &ctors, known, span);
+            return Vec::new();
         }
         if accessible.iter().any(|c| accepts_args(c, args)) {
             return accessible;
@@ -985,6 +988,20 @@ impl<'p> Checker<'p> {
             accessible = hidden;
         }
         accessible
+    }
+
+    /// Adds to the error about a constructor call of `T[known]` that was reported since `before`, if there is one, where
+    /// the type `def` declares constructors taking `args` for other instances only: the call may be meant for one of those.
+    fn note_ctors_of_other_instances(&mut self, def: DefId, known: &[TyId], args: &[ast::Arg], before: usize) {
+        if self.diags.list.len() == before {
+            return;
+        }
+        for f in self.ctors_of(def) {
+            if self.path_type_args(f, known).is_none() && accepts_args(&self.cand_of(f, false, &[], Expect::None), args) {
+                let label = self.instance_label(f, "a constructor");
+                self.diags.list[before].labels.push(label);
+            }
+        }
     }
 
     /// Reports that the constructors of `def` that take the arguments of a call (`taking`; `None`: all) are not

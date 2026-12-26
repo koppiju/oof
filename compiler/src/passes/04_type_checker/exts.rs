@@ -293,15 +293,32 @@ impl<'p> Checker<'p> {
     }
 
     /// `e`, a value of the type that the `ext` type `def` extends, as a value of `def` (with the type arguments of
-    /// `e`'s type).
+    /// `e`'s type). A value of another instance than `def` extends is reported.
     pub(super) fn as_ext_value(&mut self, def: DefId, e: ExprId) -> ExprId {
         let Some(repr) = self.exts.get(&def).map(|s| s.repr) else { return e };
         let ty = self.resolve(self.ety(e));
-        let args = self.types.instance_args(repr, ty).unwrap_or_default();
-        let n = self.generics_of(def).len();
-        let args = (0..n).map(|i| args.get(i).copied().flatten().unwrap_or(self.common.error)).collect();
+        let Some(args) = self.ext_args(def, repr, ty) else {
+            let (name, extended, found) = (self.program.def(def).name.clone(), self.ty_str(repr), self.ty_str(ty));
+            let (span, origin) = (self.ex(e).span, self.ex(e).origin);
+            let d = self
+                .err(span, format!("`{name}` is made from `{extended}`, but this is a value of the type `{found}`"))
+                .with_label(self.def_label(def, format!("`{name}` is declared here")))
+                .note("a value of an `ext` type is a value of exactly the type it is made from")
+                .hint(format!("build a `{extended}`, or give the type arguments of `{name}` explicitly"));
+            return self.reject(d, origin);
+        };
         let ext = self.types.intern(TyKind::Ext { def, args });
         self.reinterpret(e, ext)
+    }
+
+    /// The type arguments of the `ext` type `def`, made from `repr`, for which it is made from `ty`; `None` if there are
+    /// none. Literals in `ty` whose type is still open get the types that `repr` has there.
+    fn ext_args(&mut self, def: DefId, repr: TyId, ty: TyId) -> Option<Vec<TyId>> {
+        let args = self.types.instance_args(repr, ty)?;
+        let n = self.generics_of(def).len();
+        let args: Vec<TyId> = (0..n).map(|i| args.get(i).copied().flatten().unwrap_or(self.common.error)).collect();
+        let instance = self.types.subst(repr, &args);
+        self.eq_infer(instance, ty, true).map(|_| args)
     }
 
     /// `e` as a value or place of type `ty`, an `ext` type of its type or the representation of its `ext` type.

@@ -60,10 +60,7 @@ impl Checker<'_> {
                 _ => return None,
             },
         };
-        let known = match (path.segments[0].name.as_str(), self.self_ty) {
-            ("Self", Some(st)) => self.type_args_of(st),
-            _ => explicit.to_vec(),
-        };
+        let known = self.args_of_path(path, &fs, explicit);
         self.covering_constant(&fs, &known)
     }
 

@@ -205,7 +205,9 @@ The compiler knows the meaning of three functions:
 | destructor | `u0 drop(Self self)` | [Destructors](../ownership/lifecycle.md#destructors) |
 | clone | `Self .clone()` in `impl Clone for T` | [`Clone`](#clone) |
 
-`init` and `drop` belong into an inherent impl. A type has at most one `drop`.
+`init` and `drop` belong into an inherent impl. A type has at most one `drop`, and it is for all instances of a generic
+type: its impl must cover every type argument that the declaration of the type allows. If the destructor needs a trait,
+put the bound on the type: `struct Pool[T: Name](..)`. A constructor may exist for some instances only.
 
 ### Rules for inherent impls
 

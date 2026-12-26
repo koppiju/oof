@@ -1,0 +1,15 @@
+//@ compile-fail: the destructor of `L` is declared for some of its instances only
+// A type has one destructor for all its instances.
+use std.io
+
+struct L[T](T x)
+
+impl L[u8] {
+    @implicit pub u0 drop(Self self) { io::println(1) }
+}
+
+u8 main() {
+    a := L(1u16)
+    io::println(a.x)
+    0
+}
