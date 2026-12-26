@@ -27,8 +27,8 @@ use crate::utils::diag::Diag;
 pub(super) struct Obligation {
     module: ModuleId,
     span: Span,
-    ty: TyId,
-    trait_: DefId,
+    pub ty: TyId,
+    pub trait_: DefId,
     /// the type parameters in scope where the type was written
     env: Generics,
     /// the item whose parameter carries the bound, for the diagnostic
@@ -308,25 +308,27 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// Requires that the type arguments `args` of `def` (with generics `g`) satisfy the bounds of its parameters.
-    /// While signatures are lowered, the check is deferred until all impls and types are known. An argument of the
+    /// While signatures are lowered, the check is deferred until all impls and types are known, and that of a type with an
+    /// open literal is repeated once the literal has its type ([`Self::check_open_types`]). An argument of the
     /// wrong kind (a value for a type parameter or the reverse, D164) is reported and replaced by the error type.
     pub(super) fn require_bounds(&mut self, def: DefId, g: &Generics, args: &mut [TyId], span: Span) {
         self.check_const_args(def, g, args, span);
         for (p, ty) in g.params.iter().zip(args) {
             for tr in p.bounds.clone() {
-                let ob = Obligation {
-                    module: self.module,
-                    span,
-                    ty: *ty,
-                    trait_: tr,
-                    env: self.generics.clone(),
-                    required_by: def,
-                };
-                if self.defer_obligations {
-                    self.obligations.push(ob);
-                } else {
-                    self.check_obligation(&ob);
-                }
+                self.require_bound(*ty, tr, def, span);
+            }
+        }
+    }
+
+    /// Requires that `ty` implements `trait_`, a bound of a type parameter of `required_by` ([`Self::require_bounds`]).
+    pub(super) fn require_bound(&mut self, ty: TyId, trait_: DefId, required_by: DefId, span: Span) {
+        let ob = Obligation { module: self.module, span, ty, trait_, env: self.generics.clone(), required_by };
+        if self.defer_obligations {
+            self.obligations.push(ob);
+        } else {
+            match self.unmet_bound(&ob) {
+                Some(d) => self.emit(d),
+                None => self.recheck_bound(ob),
             }
         }
     }
@@ -337,15 +339,18 @@ impl<'p> Checker<'p> {
         for ob in std::mem::take(&mut self.obligations) {
             let (module, env) = (self.module, std::mem::replace(&mut self.generics, ob.env.clone()));
             self.module = ob.module;
-            self.check_obligation(&ob);
+            if let Some(d) = self.unmet_bound(&ob) {
+                self.emit(d);
+            }
             self.module = module;
             self.generics = env;
         }
     }
 
-    fn check_obligation(&mut self, ob: &Obligation) {
+    /// The error that the bound `ob` does not hold, `None` if it does.
+    pub(super) fn unmet_bound(&mut self, ob: &Obligation) -> Option<Diag> {
         if self.implements(ob.ty, ob.trait_) {
-            return;
+            return None;
         }
         let ts = self.ty_str(ob.ty);
         let tr = self.program.def(ob.trait_).name.clone();
@@ -382,8 +387,7 @@ impl<'p> Checker<'p> {
         };
         let msg = format!("the trait bound `{}: {}` is not satisfied", ts, tr);
         let d = Diag::error(ob.module, ob.span, msg).note(required);
-        let d = self.explain_unmet_derived(d, ob.ty, ob.trait_).unwrap_or_else(|d| d.note(note));
-        self.diags.push(d);
+        Some(self.explain_unmet_derived(d, ob.ty, ob.trait_).unwrap_or_else(|d| d.note(note)))
     }
 
     /// Whether `ty` implements the trait `tr`: through a bound (type parameters), intrinsically

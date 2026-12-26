@@ -171,7 +171,7 @@ u32 classify(u32 a, u32 b, u1 c) {
 ```
 
 ```text
-error: mismatched types: expected `u32`, found `?{integer}`
+error: mismatched types: expected `u32`, found `?i32`
 ```
 
 ## Loops

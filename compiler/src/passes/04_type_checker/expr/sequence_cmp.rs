@@ -67,6 +67,9 @@ impl<'p> Checker<'p> {
             }
             return Some(self.add_expr(ExprKind::Error, bool_ty, span, origin));
         };
+        if let Some(tr) = if ordering { self.lang.ord } else { self.lang.eq } {
+            self.require_bound(elem, tr, callee, span);
+        }
         let args = vec![self.coerce(l, slice), self.coerce(r, slice)];
         let call = ExprKind::Call { callee, ty_args: vec![elem], args };
         Some(match op {

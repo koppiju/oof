@@ -389,7 +389,19 @@ impl Types {
                 let error_ty = fty.error_ty.map(|e| m(self, e));
                 TyKind::Fn(super::ty::FnTy { params, ret, error_ty, ..fty })
             }
-            _ => return ty,
+            // the types without parts: a new kind of type has to be entered here or above
+            TyKind::EnumSet(_)
+            | TyKind::Unit
+            | TyKind::Bool
+            | TyKind::Char
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Param { .. }
+            | TyKind::ConstValue(_)
+            | TyKind::Never
+            | TyKind::IntVar(_)
+            | TyKind::FloatVar(_)
+            | TyKind::Error => return ty,
         };
         self.intern(new)
     }

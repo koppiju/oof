@@ -23,6 +23,7 @@ use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::generics::{GenericParam, Generics};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
+use crate::utils::diag::Diag;
 
 impl<'p> Checker<'p> {
     /// The type parameters of the members of the trait `def` (declared as `t` in `module`): `Self` bounded by the
@@ -280,7 +281,8 @@ impl<'p> Checker<'p> {
 
     /// For a call (at `span`) of a member `def` of a generic trait with the type arguments `ty_args`: checks that the
     /// trait's arguments are the ones of the impl for the `Self` type (a call through a type parameter other than the
-    /// trait's own `Self` is not supported yet).
+    /// trait's own `Self` is not supported yet). A call whose arguments have an open literal is checked again for the
+    /// type that the literal takes.
     pub(super) fn check_trait_call_args(&mut self, def: DefId, ty_args: &[TyId], span: Span) {
         let Some(tr) = self.member_trait(def).filter(|tr| self.is_generic_trait(*tr)) else { return };
         let Some(&self_ty) = ty_args.first() else { return };
@@ -295,41 +297,52 @@ impl<'p> Checker<'p> {
             TyKind::Param { .. } => {
                 self.unsupported(span, &format!("calls of the generic trait `{tn}` through a type parameter are"))
             }
-            _ => {
-                let all = self.covering_impls(self_ty, tr);
-                if all.len() > 1 {
-                    return self.check_args_of_one_impl(tr, self_ty, &all, &ty_args[1..], span);
-                }
-                let Some((_, args)) = all.into_iter().next() else { return };
-                if !self.same_args(&args, &ty_args[1..]) {
-                    let ts = self.ty_str(self_ty);
-                    let d = self
-                        .err(span, format!("cannot tell the arguments of `{}` for `{}` here", tn, ts))
-                        .note(format!("the arguments of the generic trait `{tn}` are given by the impl for `{ts}`"))
-                        .hint("call the function as a method of a value: `x.f(..)`");
-                    self.emit(d);
-                }
-            }
+            _ => match self.mismatched_trait_args(def, ty_args, span) {
+                Some(d) => self.emit(d),
+                None => self.recheck_trait_call(def, ty_args, span),
+            },
         }
     }
 
+    /// The error that no impl gives the arguments of the trait in `ty_args`, those of a call at `span` of the member `def`
+    /// of a generic trait whose `Self` type is concrete; `None` if one does.
+    pub(super) fn mismatched_trait_args(&mut self, def: DefId, ty_args: &[TyId], span: Span) -> Option<Diag> {
+        let tr = self.member_trait(def)?;
+        let self_ty = self.resolve(*ty_args.first()?);
+        let all = self.covering_impls(self_ty, tr);
+        if all.len() > 1 {
+            return self.args_of_no_impl(tr, self_ty, &all, &ty_args[1..], span);
+        }
+        let (_, args) = all.into_iter().next()?;
+        if self.same_args(&args, &ty_args[1..]) {
+            return None;
+        }
+        let (tn, ts) = (self.program.def(tr).name.clone(), self.ty_str(self_ty));
+        let d = self
+            .err(span, format!("cannot tell the arguments of `{tn}` for `{ts}` here"))
+            .note(format!("the arguments of the generic trait `{tn}` are given by the impl for `{ts}`"))
+            .hint("call the function as a method of a value: `x.f(..)`");
+        Some(d)
+    }
+
     /// For a call (at `span`) of a member of the trait `tr`, which `self_ty` implements several times (`all`: the
-    /// arguments of each impl): the arguments `args` inferred from the call must be those of one of the impls.
-    fn check_args_of_one_impl(
+    /// arguments of each impl): the error that the arguments `args` inferred from the call are not those of one of the
+    /// impls.
+    fn args_of_no_impl(
         &mut self,
         tr: DefId,
         self_ty: TyId,
         all: &[(DefId, Vec<TyId>)],
         args: &[TyId],
         span: Span,
-    ) {
+    ) -> Option<Diag> {
         let declared = self.traits.get(&tr).map_or(0, |t| t.params);
         let matches = |c: &mut Self, impl_args: &Vec<TyId>| {
             let n = declared.min(args.len()).min(impl_args.len());
             c.same_args(&impl_args[..n], &args[..n])
         };
         if all.iter().any(|(_, a)| matches(self, a)) {
-            return;
+            return None;
         }
         let ts = self.ty_str(self_ty);
         let wanted = self.trait_str(tr, args);
@@ -345,6 +358,6 @@ impl<'p> Checker<'p> {
             let label = self.def_label(*def, format!("`{ts}` implements `{implemented}` here"));
             d = d.with_label(label);
         }
-        self.emit(d);
+        Some(d)
     }
 }

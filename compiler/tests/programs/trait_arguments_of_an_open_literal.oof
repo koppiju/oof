@@ -1,0 +1,12 @@
+//@ compile-fail: cannot tell the arguments of `Tag` for `L[i32]` here
+// The call was accepted because `5` could be a `u8`; it became an `i32`, whose `L` has no function for a `u64`.
+use std.io
+trait Tag[R] { u32 key(Self s, R r) }
+struct L[T](T x)
+impl Tag[u64] for L[u8] { u32 key(Self s, u64 r) { 2 } }
+impl Tag[char] for L[i32] { u32 key(Self s, char r) { 4 } }
+
+u8 main() {
+    io::println(f"{Tag::key(L(5), 7u64)}")
+    0
+}

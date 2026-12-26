@@ -304,7 +304,7 @@ fn mismatches_name_the_source_of_the_expected_type() {
 fn mismatches_offer_a_conversion_function_of_the_expected_type() {
     let src = "@copy struct Mode(u32 bits)\nimpl Mode {\n pub Mode from_bits(u32 b) { Mode(b) }\n \
                pub Mode from_name([]char n) { Mode(0) }\n}\nu0 set(Mode m) {}\nu8 main() {\n set(0o644)\n 0\n}\n";
-    let d = error_with(src, "mismatched types: expected `Mode`, found `{integer}`");
+    let d = error_with(src, "mismatched types: expected `Mode`, found `integer literal`");
     assert!(d.notes.iter().any(|n| n.contains("`Mode::from_bits` converts a value into one")), "{:#?}", d.notes);
     assert!(fixed(src, "mismatched types").contains(" set(Mode::from_bits(0o644))"));
     // text converts to the other function's parameter

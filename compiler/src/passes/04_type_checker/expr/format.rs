@@ -382,7 +382,9 @@ impl<'p> Checker<'p> {
     fn write_hole(&mut self, w: &mut Writer, e: &ast::Expr, spec: FormatSpec, span: Span, origin: ast::NodeId) {
         let v = self.check_expr(e, Expect::None);
         let mut v = self.autoderef(v, |k| !matches!(k, TyKind::Link { .. } | TyKind::Owner { .. }));
-        // an `ext` type without a `Fmt` impl of its own is written as its representation (D150)
+        // an `ext` type without a `Fmt` impl of its own is written as its representation (D150); literals have their final
+        // types here, since an impl may be for some instances only
+        self.ety_default(v);
         while let Some(repr) = self.ext_repr(self.ety(v))
             && !self.lang.fmt.is_some_and(|f| self.find_impl(self.ety(v), f).is_some())
         {

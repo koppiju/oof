@@ -1,12 +1,14 @@
 //! State of the body being checked (locals, scopes, loops) and its finalization into a `hir::Body`.
 
 use super::Checker;
+use super::infer::InferTable;
+use super::open_literals::OpenChecks;
 use crate::datastructures::capabilities::Caps;
 use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::hir::{self, ExprId, LocalId, PatId};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::utils::diag::{Diag, Fix, Label};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
@@ -127,6 +129,8 @@ pub(super) struct BodyCx {
     /// the calls of `Index::index` that stand for `x[k]` on a user type: a change of the element turns them into
     /// calls of `IndexMut::index_mut` (`expr/user_index.rs`)
     pub index_calls: FxHashSet<ExprId>,
+    /// the checks of types with an open literal, which are repeated for the type it takes (`open_literals.rs`)
+    pub open_checks: OpenChecks,
 }
 
 /// What the outermost expression being checked does with the outcome of a fallible call (D228).
@@ -389,44 +393,15 @@ impl<'p> Checker<'p> {
         self.resolve_inner(ty, true)
     }
 
+    /// Resolves every part of `ty`, whatever kind of type it is a part of: a variable that is missed here never gets its type.
     fn resolve_inner(&mut self, ty: TyId, default: bool) -> TyId {
-        let ty = self.infer.shallow(&mut self.types, ty);
-        let kind = self.types.kind(ty).clone();
-        let new = match kind {
-            TyKind::IntVar(v) | TyKind::FloatVar(v) => {
-                if !default {
-                    return ty;
-                }
-                let d = self.infer.default_of(&mut self.types, v.0);
-                self.infer.bind(v.0, d);
-                return d;
-            }
-            TyKind::Optional(t) => TyKind::Optional(self.resolve_inner(t, default)),
-            TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: self.resolve_inner(target, default) },
-            TyKind::Buffer(t) => TyKind::Buffer(self.resolve_inner(t, default)),
-            TyKind::Future(t) => TyKind::Future(self.resolve_inner(t, default)),
-            TyKind::Array { elem, len } => TyKind::Array { elem: self.resolve_inner(elem, default), len },
-            TyKind::Tuple(elems) => TyKind::Tuple(elems.iter().map(|e| self.resolve_inner(*e, default)).collect()),
-            TyKind::Link { mutable, target } => TyKind::Link { mutable, target: self.resolve_inner(target, default) },
-            TyKind::Slice { mutable, elem } => TyKind::Slice { mutable, elem: self.resolve_inner(elem, default) },
-            TyKind::Raw { mutable, own, target } => TyKind::Raw { mutable, own, target: self.resolve_inner(target, default) },
-            TyKind::Fn(f) => {
-                let params = f.params.iter().map(|p| self.resolve_inner(*p, default)).collect();
-                let ret = self.resolve_inner(f.ret, default);
-                TyKind::Fn(FnTy { params, ret, ..f })
-            }
-            TyKind::Result { ok, err } => {
-                TyKind::Result { ok: self.resolve_inner(ok, default), err }
-            }
-            TyKind::Struct { def, args } => {
-                TyKind::Struct { def, args: args.iter().map(|a| self.resolve_inner(*a, default)).collect() }
-            }
-            TyKind::Enum { def, args } => {
-                TyKind::Enum { def, args: args.iter().map(|a| self.resolve_inner(*a, default)).collect() }
-            }
-            _ => return ty,
-        };
-        self.types.intern(new)
+        let infer = &mut self.infer;
+        self.types.map_ty(ty, &mut |types, t| {
+            let v = InferTable::var_of(types, t)?;
+            let found = infer.shallow(types, t);
+            let open = InferTable::var_of(types, found).is_some();
+            Some(if open && default { infer.bind_default(types, v) } else { found })
+        })
     }
 
     /// Finalizes the current body: resolves all inference variables (defaulting the remaining ones) and types the
@@ -459,6 +434,7 @@ impl<'p> Checker<'p> {
             let ty = self.resolve_default(self.b.pats[i].ty);
             self.b.pats[i].ty = ty;
         }
+        self.check_open_types();
         let b = std::mem::take(&mut self.b);
         if let Some(owner) = b.owner
             && !b.moved_out_bindings.is_empty()

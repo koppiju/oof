@@ -20,6 +20,8 @@ struct VarData {
     parent: u32,
     kind: VarKind,
     bound: Option<TyId>,
+    /// `bound` is the default type: nothing else determined it
+    defaulted: bool,
     /// values and spans of the integer literals unified into this variable
     lits: Vec<(i128, Span)>,
     /// values and spans of the float literals unified into this variable
@@ -84,6 +86,7 @@ impl InferTable {
             parent: v,
             kind: VarKind::Int,
             bound: None,
+            defaulted: false,
             lits: vec![(value, span)],
             float_lits: vec![],
             needs_signed: false,
@@ -95,7 +98,15 @@ impl InferTable {
     pub fn new_float(&mut self, types: &mut Types, value: f64, span: Span) -> TyId {
         let v = self.vars.len() as u32;
         let float_lits = vec![(value, span)];
-        self.vars.push(VarData { parent: v, kind: VarKind::Float, bound: None, lits: vec![], float_lits, needs_signed: false });
+        self.vars.push(VarData {
+            parent: v,
+            kind: VarKind::Float,
+            bound: None,
+            defaulted: false,
+            lits: vec![],
+            float_lits,
+            needs_signed: false,
+        });
         types.intern(TyKind::FloatVar(InferVar(v)))
     }
 
@@ -195,6 +206,11 @@ impl InferTable {
         da.needs_signed |= signed_b;
     }
 
+    /// Whether the variable can take type `ty`, or could have taken it.
+    pub fn fits(&mut self, types: &Types, v: u32, ty: TyId) -> bool {
+        self.can_bind(types, v, ty) == BindCheck::Ok
+    }
+
     /// Whether the (unbound) variable can take type `ty`.
     pub fn can_bind(&mut self, types: &Types, v: u32, ty: TyId) -> BindCheck {
         let r = self.find(v);
@@ -229,6 +245,23 @@ impl InferTable {
     pub fn bind(&mut self, v: u32, ty: TyId) {
         let r = self.find(v);
         self.change(r).bound = Some(ty);
+    }
+
+    /// Binds the (unbound) variable to its default type.
+    pub fn bind_default(&mut self, types: &mut Types, v: u32) -> TyId {
+        let ty = self.default_of(types, v);
+        let r = self.find(v);
+        let data = self.change(r);
+        (data.bound, data.defaulted) = (Some(ty), true);
+        ty
+    }
+
+    /// If the variable took its default type: this type, and the literals.
+    pub fn defaulted(&mut self, v: u32) -> Option<(TyId, Vec<Span>)> {
+        let r = self.find(v);
+        let data = &self.vars[r as usize];
+        let spans = data.lits.iter().map(|l| l.1).chain(data.float_lits.iter().map(|l| l.1));
+        data.bound.filter(|_| data.defaulted).map(|ty| (ty, spans.collect()))
     }
 
     /// The default type of an unbound variable: `i32`, `i64` or `u64` depending on the literal values; `f64`.

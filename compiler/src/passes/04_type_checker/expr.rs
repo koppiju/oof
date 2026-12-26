@@ -58,6 +58,7 @@ use crate::datastructures::types::sigs::VariantSig;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::lexer::FloatSuffix;
 use crate::passes::resolver::Binding;
+use crate::utils::diag::Diag;
 
 pub(super) use memory::is_builtin_receiver;
 
@@ -704,15 +705,31 @@ impl<'p> Checker<'p> {
             return self.error_expr(span, origin);
         };
         let et = self.ety(v);
-        if !self.is_copy(et) && !self.lang.clone.is_some_and(|c| self.implements(et, c)) {
-            self.report_unrepeatable(elem.span, et);
-        }
+        self.check_repeatable(elem.span, et);
         let ty = self.types.intern(TyKind::Array { elem: et, len: n });
         self.add_expr(ExprKind::Repeat { elem: v, count: n }, ty, span, origin)
     }
 
-    /// Reports the element of the repetition at `span`, of the move type `ty`, which does not implement `Clone`.
-    fn report_unrepeatable(&mut self, span: Span, ty: TyId) {
+    /// Checks that a value of type `ty`, the element at `span` of a repetition `[x; n]`, can be copied or cloned. A type with
+    /// an open literal is checked again for the type that the literal takes.
+    pub(super) fn check_repeatable(&mut self, span: Span, ty: TyId) {
+        match self.unrepeatable(span, ty) {
+            Some(d) => self.emit(d),
+            None => self.recheck_repetition(span, ty),
+        }
+    }
+
+    /// Whether `[x; n]` can be built from an `x` of type `ty`.
+    pub(super) fn is_repeatable(&mut self, ty: TyId) -> bool {
+        self.is_copy(ty) || self.lang.clone.is_some_and(|c| self.implements(ty, c))
+    }
+
+    /// The error that the element at `span` of a repetition has the move type `ty` without `Clone`, `None` if it can be
+    /// repeated.
+    pub(super) fn unrepeatable(&mut self, span: Span, ty: TyId) -> Option<Diag> {
+        if self.is_repeatable(ty) {
+            return None;
+        }
         let ts = self.ty_str(ty);
         let hint = match self.kind_of(ty) {
             TyKind::Param { name, .. } => format!("add the bound `Clone` to the type parameter: `{name}: Clone`"),
@@ -726,7 +743,7 @@ impl<'p> Checker<'p> {
             .note("`[x; n]` fills the array with copies of `x`; a move type is cloned `n - 1` times and moved into the \
                    last element, which needs `Clone`")
             .hint(hint);
-        self.emit(d);
+        Some(d)
     }
 
     /// Reports the elements `ids` of the list literal at `span`, which have no common type.

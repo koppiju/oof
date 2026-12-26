@@ -290,10 +290,21 @@ impl<'p> Checker<'p> {
         self.ty_string(ty, true)
     }
 
-    /// `ty` in source syntax, under the names of the aliases visible in the current module (unless `qualified`).
+    /// `ty` in source syntax, under the names of the aliases visible in the current module (unless `qualified`). An open
+    /// literal is shown with the type that it takes if nothing else determines it, `L[i32]` for `L(5)`; by itself it is
+    /// called what it is.
     fn ty_string(&mut self, ty: TyId, qualified: bool) -> String {
+        match self.types.kind(ty) {
+            TyKind::IntVar(_) => return "integer literal".into(),
+            TyKind::FloatVar(_) => return "float literal".into(),
+            _ => {}
+        }
         let infer = &mut self.infer;
-        let resolve = &mut |types: &mut Types, t: TyId| InferTable::var_of(types, t).map(|_| infer.shallow(types, t));
+        let resolve = &mut |types: &mut Types, t: TyId| {
+            let v = InferTable::var_of(types, t)?;
+            let found = infer.shallow(types, t);
+            Some(if InferTable::var_of(types, found).is_some() { infer.default_of(types, v) } else { found })
+        };
         let ty = self.types.map_ty(ty, resolve);
         let (types, program, aliases, module) = (&self.types, self.program, &self.aliases, self.module);
         let alias_of = |t: TyId| if qualified { None } else { aliases.name_of(types, module, t) };

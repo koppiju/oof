@@ -179,7 +179,7 @@ fn open_literals_take_the_type_of_the_instance() {
     let t = ok(&two("u8", "1"));
     assert_eq!(local_args(&t, "t"), ["u8"]);
     // the constructor of an instance that the literal cannot become
-    err(&two("Big", "Big(1, 2)"), "mismatched types: expected `L[{integer}]`, found `u32`");
+    err(&two("Big", "Big(1, 2)"), "mismatched types: expected `L[i32]`, found `u32`");
     let t = ok("struct P[A, B](A a, A c, B b)\next P[u8, T] as X[T: Affine]\nu8 main() { x := X(5, 9, 2u16)\n a := x.c\n 0 }");
     assert_eq!((local_args(&t, "x"), local_ty(&t, "a").as_str()), (vec!["u16".to_string()], "u8"));
 }
@@ -239,4 +239,59 @@ fn ext_types_have_no_destructor_of_their_own() {
         &format!("struct Q[T](T x)\next Q[T] as X[T]\nimpl X[u8] {drop}\nu8 main() {{ 0 }}"),
         "the `ext` type `X` cannot have a destructor of its own",
     );
+}
+
+/// A bound that holds for one of the types that an open literal can take has to hold for the one that it takes.
+#[test]
+fn bounds_hold_for_the_type_that_a_literal_takes() {
+    let decl = "trait Tr { u32 .t()\n u32 d() { 1 } }\nstruct L[T](T x)\nimpl Tr for L[u8] { u32 .t() { 1 } }\n\
+                impl Clone for L[u8] { Self .clone() { Self(1) } }\nimpl Eq for L[u8] { u1 .eq(&Self other) { true } }\n\
+                T same[T: Tr + Affine](T a) { a }\nu32 number[T: Tr + Affine](T a) { T::d() }\nu0 copied[T: Clone + Affine](T a) { b := a.clone()\n discard b }\n";
+    let program = |body: &str| format!("{decl}u8 main() {{ {body}\n 0 }}");
+    for body in ["n := number(L(5))", "copied(L(5))", "e := L(5) == L(6)", "e := [L(5)] == [L(6)]", "e := (L(5), 1) == (L(6), 1)"] {
+        err(&program(body), "is not satisfied");
+        ok(&program(&body.replace("L(5)", "L(5u8)")));
+    }
+    err(&program("a := [L(5); 2]"), "cannot repeat a value of the move type `L[i32]`");
+    ok(&program("a := [L(5u8); 2]\n [L[u8]; 2] b = [L(5); 2]"));
+    // the context decides the literal after the bound was checked
+    let t = ok(&program("L[u8] l = same(L(5))"));
+    assert_eq!(local_args(&t, "l"), ["u8"]);
+    ok(&program("for i in 0..3 { e := (i, L(1u8)) == (1, L(5))\n usize n = i }"));
+}
+
+/// The error that a bound does not hold for the type of a literal says why the literal has that type and what to write.
+#[test]
+fn unmet_bounds_of_a_literal_name_the_literal() {
+    let decl = "trait Tag[R] { u32 key(Self s, R r) }\nstruct L[T](T x)\nimpl Clone for L[u8] { Self .clone() { Self(1) } }\n\
+                impl Tag[u64] for L[u8] { u32 key(Self s, u64 r) { 2 } }\nimpl Tag[char] for L[i32] { u32 key(Self s, char r) { 4 } }\n\
+                u0 copied[T: Clone + Affine](T a) { b := a.clone()\n discard b }\nT same[T: Clone + Affine](T a) { a }\n";
+    let program = |body: &str| format!("{decl}u8 main() {{\n {body}\n 0 }}");
+    let cases = [
+        ("copied(L(5))", "the trait bound `L[i32]: Clone` is not satisfied"),
+        ("a := [L(5); 2]", "cannot repeat a value of the move type `L[i32]`: it does not implement `Clone`"),
+        ("n := Tag::key(L(5), 7u64)", "cannot tell the arguments of `Tag` for `L[i32]` here"),
+    ];
+    for (body, msg) in cases {
+        let src = program(body);
+        let d = error_with(&src, msg);
+        let labels = d.labels_by_line(&src).join("\n");
+        assert!(labels.contains("this literal is of type `i32`: nothing else determines its type"), "{labels}");
+        assert_eq!(d.hints(), ["give the literal the type that is needed: `5u8`"]);
+    }
+    // a type that no literal can take
+    let d = error_with(&program("copied(L(5.5))"), "the trait bound `L[f64]: Clone` is not satisfied");
+    assert!(d.hints()[0].starts_with("implement it"), "{:?}", d.hints());
+    // the rejected call would have given the literal its type
+    let (_, diags) = check(&program("[L[u8]; 1] a = [L(5u8)]\n a.push(same(L(6)))"));
+    assert_eq!(diags.errors().count(), 1, "{:#?}", diags.list);
+}
+
+/// A literal in an `ext` type takes its type as it does in a struct.
+#[test]
+fn literals_in_ext_types_take_a_type() {
+    let decl = "struct Q[T](T q)\next Q[T] as X[T: Affine]\ntrait Tr { u32 .t() }\nimpl Tr for X[i32] { u32 .t() { 1 } }\n\
+                impl Tr for X[u8] { u32 .t() { 2 } }\nu32 number[T: Tr + Affine](T a) { a.t() }\n";
+    let t = ok(&format!("{decl}u8 main() {{ x := X(3)\n n := number(X(4))\n 0 }}"));
+    assert_eq!(local_args(&t, "x"), ["i32"]);
 }

@@ -94,7 +94,7 @@ fn several_fitting_constructors_are_ambiguous() {
     let src = format!("{two}u8 main() {{ Big b = 1.5\n0 }}\n");
     err_labeled(
         &src,
-        "ambiguous implicit conversion from `{float}` to `Big` [oof chooses among implicit conversions only by",
+        "ambiguous implicit conversion from `float literal` to `Big` [oof chooses among implicit conversions only by",
         &["the `@implicit` constructor taking a `f64`", "the `@implicit` constructor taking a `f32`"],
     );
     assert!(fixed(&src, "ambiguous implicit conversion").contains("Big b = Big(1.5)"));

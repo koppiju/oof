@@ -58,6 +58,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that gives the name of the type itself too few arguments (`Pair[u8]::id()`). A constant of a generic type may use another one now
   (`pub usize BYTES = Self::SIZE * sizeof(T)`), and constants that need each other's values are an error; the program
   called them without end.
+- The bound of a generic function holds for the type that a literal in its argument takes. With `impl Clone for Box[u8]`
+  only, the call `twice(Box(5))` was accepted because `5` could be a `u8`; it became an `i32`, and the function copied a
+  value that cannot be cloned, so its destructor ran twice. Such a call is an error now, which points at the literal and
+  proposes `5u8`. The same holds for `==`, `<` and the arguments of a generic trait.
 - Conditions can compare with the constants of types: `u32 at(usize i: i < Ring[u8]::SIZE)`, `u8 n: n < u8::MAX`.
 - A read outside of an array in safe code is fixed, also in strict mode: the condition of a variable or field was
   believed although something that it reads had changed. It read an object behind an owner, which an older link can

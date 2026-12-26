@@ -760,7 +760,7 @@ impl<'p> Checker<'p> {
         let source = self.expectation_source(span);
         let hinted = notes.iter().any(|n| n.starts_with("hint: "));
         d = notes.into_iter().fold(d, Diag::note);
-        // a literal's type (`{integer}`) cannot be declared
+        // a literal has no type yet that could be declared
         let declarable = !matches!(fk, TyKind::IntVar(_) | TyKind::FloatVar(_));
         if let Some(l) = &source {
             d = d.label(l.module, l.span, l.msg.clone());

@@ -179,7 +179,7 @@ fn loops_without_a_value_cannot_initialize_variables() {
     // a body with a value was reported as the loop's error already
     let (_, diags) = check("u8 main() {\nx := while false => 1\n0\n}");
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
-    assert_eq!(errors, ["the body of a `while` or `loop` must have type `u0`, found `{integer}`"]);
+    assert_eq!(errors, ["the body of a `while` or `loop` must have type `u0`, found `integer literal`"]);
     // with a declared type the mismatch is reported as usual
     err_main("[u32] x = for i in 0..3 => discard i", "mismatched types");
 }

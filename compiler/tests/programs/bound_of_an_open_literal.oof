@@ -1,0 +1,13 @@
+//@ compile-fail: the trait bound `L[i32]: Clone` is not satisfied
+// The literal `5` could become a `u8`, whose `L` can be cloned, but it becomes an `i32`: the bound is checked for that type.
+use std.io
+struct Handle(*u64 id)
+impl Handle { @implicit pub u0 drop(Self self) { io::println(f"close {self.id}") } }
+struct L[T](T x, Handle h)
+impl Clone for L[u8] { Self .clone() { Self(this.x, Handle(new 77u64)) } }
+u0 g[T: Clone + Affine](T a) { b := a.clone()
+    discard b }
+u8 main() {
+    g(L(5, Handle(new 1u64)))
+    0
+}

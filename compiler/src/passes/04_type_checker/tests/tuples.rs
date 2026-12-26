@@ -9,7 +9,7 @@ fn tuple_values_take_the_expected_element_types() {
     assert_eq!(local_ty(&t, "q"), "(u16, char)");
     assert_eq!(local_ty(&t, "r"), "((i32, i32), (u8, u1))");
     err_main("(u8, u1) p = (1, 2)", "mismatched types: expected `u1`");
-    err_main("(u8, u1) p = (1, true, 3)", "mismatched types: expected `(u8, u1)`, found `({integer}, u1, {integer})`");
+    err_main("(u8, u1) p = (1, true, 3)", "mismatched types: expected `(u8, u1)`, found `(i32, u1, i32)`");
     err("u0 f() { }\nu8 main() { t := (f(), 1); 0 }", "a tuple element cannot have type `u0`");
 }
 

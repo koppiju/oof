@@ -52,7 +52,7 @@ fn literal_out_of_range() {
     err_main("u8 b = 300", "integer literal `300` does not fit in `u8`");
     err_main("x := 300u8", "does not fit in `u8`");
     err_main("u8 x = -1", "unsigned");
-    err_main("i32 x = 1.5", "mismatched types: expected `i32`, found `{float}`");
+    err_main("i32 x = 1.5", "mismatched types: expected `i32`, found `float literal`");
     err_main("u1 b = 1", "mismatched types");
 }
 

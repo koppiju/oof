@@ -1,0 +1,12 @@
+//@ compile-fail: cannot repeat a value of the move type `L[i32]`
+// The literal `5` could become a `u8`, whose `L` can be cloned: the repetition copied an `L[i32]` with its handle.
+use std.io
+struct Handle(u64 id)
+impl Handle { @implicit pub u0 drop(Self self) { io::println(f"close {self.id}") } }
+struct L[T](T x, Handle h)
+impl Clone for L[u8] { Self .clone() { Self(this.x, Handle(77)) } }
+u8 main() {
+    a := [L(5, Handle(1)); 2]
+    io::println(f"{a[0].h.id} {a[1].h.id}")
+    0
+}

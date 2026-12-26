@@ -212,11 +212,11 @@ fn match_through_link_transfers_or_links() {
 fn branch_mismatches_name_the_branches() {
     let src = "u8 main() {\n c := true\n x := if c { 1 } else { false }\n 0 }";
     let d = error_with(src, "`if` and `else` have incompatible types");
-    assert_eq!(d.labels_by_line(src), vec!["3: this branch has type `{integer}`", "3: this branch has type `u1`"]);
+    assert_eq!(d.labels_by_line(src), vec!["3: this branch has type `integer literal`", "3: this branch has type `u1`"]);
     assert!(!d.hints().is_empty());
     let src = "u8 main() {\n mut i := 0\n x := loop {\n if i > 2 { break 1 }\n i += 1\n break true }\n 0 }";
     let d = error_with(src, "an earlier `break` of this loop");
-    assert_eq!(d.labels_by_line(src), vec!["4: this `break` gives the loop the type `{integer}`"]);
+    assert_eq!(d.labels_by_line(src), vec!["4: this `break` gives the loop the type `integer literal`"]);
     let src = "u8 main() {\n o := some(1)\n match o {\n some(x) => 1,\n some(x) | none => 2 }\n 0 }";
     let d = error_with(src, "the alternatives of `|` cannot bind variables");
     assert!(d.hints()[0].starts_with("match the alternatives in separate arms"), "{:?}", d.hints());

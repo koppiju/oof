@@ -167,7 +167,7 @@ fn open_types_of_lambda_arguments_are_one_error() {
     assert_eq!(errors_of(&src).len(), 1);
     // no function at all
     let src = generic_main("m := smallest(ls, 3)");
-    err(&src, "mismatched types: expected a function `fn K (&T)`, found `{integer}`");
+    err(&src, "mismatched types: expected a function `fn K (&T)`, found `integer literal`");
     assert_eq!(errors_of(&src).len(), 1);
     // another number of parameters
     let src = generic_main("m := smallest(ls, (a, b) => 1)");

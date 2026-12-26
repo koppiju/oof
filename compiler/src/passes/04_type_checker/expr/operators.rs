@@ -240,6 +240,7 @@ impl<'p> Checker<'p> {
             return None;
         }
         let member = self.trait_member(tr, member)?;
+        self.require_bound(t, tr, member, span);
         let args = vec![self.link_to(l, t, false), self.link_to(r, t, false)];
         let bool_ty = self.common.bool;
         Some(self.add_expr(ExprKind::Call { callee: member, ty_args: vec![t], args }, bool_ty, span, origin))
@@ -256,6 +257,7 @@ impl<'p> Checker<'p> {
         if !self.is_copy(t) || !self.implements(inner, eq) {
             return None;
         }
+        self.require_bound(inner, eq, callee, span);
         let args = vec![l, r];
         let bool_ty = self.common.bool;
         let call = self.add_expr(ExprKind::Call { callee, ty_args: vec![inner], args }, bool_ty, span, origin);
