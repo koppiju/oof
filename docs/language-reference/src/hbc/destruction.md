@@ -95,6 +95,12 @@ If the field moves away on one path only (`if early { x := p.a }`), the destruct
 destroyed after it, possibly after other variables of the scope. The links in `p.b` count until then: if a value
 destroyed in between is still linked from there, its lifetime check fails.
 
+A destructor that takes `self` apart (`a, b := self`) runs only on a whole value. Where a variable holds a whole value on one
+path and only some of its fields on another (`mut Pair p`, then `p.a = ..`), the whole value or its fields are destroyed
+together with the other variables of the scope, so links among them do no harm. If a function has many such variables
+(more than about three in one scope), they end one after another: a link that leads past the next one of them then fails
+the lifetime check, although it would not dangle.
+
 Three rules make this safe:
 
 - **A field that the destructor reads cannot be moved out.** This is a compile error. Using `self` as a whole, for

@@ -1,0 +1,42 @@
+away: false
+log of 10 and 11
+close 11
+close 10
+log of 20 and 21
+close 21
+close 20
+log of 30 and 31
+close 31
+close 30
+log of 40 and 41
+close 41
+close 40
+log of 50 and 51
+close 51
+close 50
+log of 60 and 61
+close 61
+close 60
+away: true
+sent 10
+log of 10 and 11
+close 11
+close 10
+sent 20
+log of 20 and 21
+close 21
+close 20
+sent 30
+log of 30 and 31
+close 31
+close 30
+sent 40
+log of 40 and 41
+close 41
+close 40
+log of 50 and 51
+close 51
+close 50
+close 61
+took 60
+close 60

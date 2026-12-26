@@ -200,11 +200,12 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     // phase 2: over all bodies
     out.diags.extend(lower::moved_fields_read_by_destructors(&tcx, lowered.iter().map(|l| (l.module, &l.body))));
     out.diags.extend(lower::unpacked_linked_receivers(&tcx, lowered.iter().map(|l| (l.module, &l.body))));
+    let unpacked = lower::structs_unpacked_by_destructor(&tcx, lowered.iter().map(|l| &l.body));
     // phase 3 per body
     let mut elaborated_bodies = Vec::new();
     for Lowered { module, mut body, mut sites } in lowered {
         cancel::checkpoint();
-        let elaborated = elaborate::elaborate(&tcx, &mut body, &mut sites, module);
+        let elaborated = elaborate::elaborate(&tcx, &unpacked, &mut body, &mut sites, module);
         out.diags.extend(elaborated.diags);
         out.diags.extend(elaborated.linearity);
         for r in elaborated.releases {

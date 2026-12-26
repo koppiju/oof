@@ -1,0 +1,41 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// Destruction (`hbc/destruction.md`, "Partially moved objects"): every variable `u..` may be in parts. All combinations would
+// be too much code, so not all of them die in one group, and the link from `p` into `u8` counts as a link from outside.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct U(*mut F f, i64 n)
+impl U { @implicit pub u0 drop(Self self) {
+    f, n := self
+    io::println(f"U{n} {f.id}")
+} }
+struct P(?&F l)
+impl P { @implicit pub u0 drop(Self self) { if some(x) = self.l { io::println(f"P sees {x.id}") } } }
+u0 run(u1 whole) {
+    mut p := P(none)
+    mut U u0
+    mut U u1
+    mut U u2
+    mut U u3
+    mut U u4
+    mut U u5
+    mut U u6
+    mut U u7
+    mut U u8
+    if whole { u0 = U(new F(10), 0) } else { u0.f = new F(20) }
+    if whole { u1 = U(new F(11), 1) } else { u1.f = new F(21) }
+    if whole { u2 = U(new F(12), 2) } else { u2.f = new F(22) }
+    if whole { u3 = U(new F(13), 3) } else { u3.f = new F(23) }
+    if whole { u4 = U(new F(14), 4) } else { u4.f = new F(24) }
+    if whole { u5 = U(new F(15), 5) } else { u5.f = new F(25) }
+    if whole { u6 = U(new F(16), 6) } else { u6.f = new F(26) }
+    if whole { u7 = U(new F(17), 7) } else { u7.f = new F(27) }
+    if whole { u8 = U(new F(18), 8) } else { u8.f = new F(28) }
+    if !whole { p.l = some(&*u8.f) }
+    io::println("last")
+}
+u8 main() {
+    run(true)
+    run(false)
+    0
+}

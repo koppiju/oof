@@ -1,0 +1,18 @@
+//@ run
+// Like `destructor_unpacks_overwritten_value.oof`, but the value lies in another one that is overwritten.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct T(F a, *mut F b)
+impl T { @implicit pub u0 drop(Self self) { a, b := self
+    io::println(f"T {a.id} {b.id}") } }
+struct O(T t, F f, i64 n)
+impl O { @implicit pub u0 drop(Self self) { io::println(f"O {self.n}") } }
+u0 run(i64 k) {
+    mut O v
+    if k == 0 { v = O(T(F(1), new F(2)), F(3), 4) } else { if k == 1 { v.t = T(F(5), new F(6)) } else { v.t.a = F(7) } }
+    v = O(T(F(8), new F(9)), F(10), 11)
+}
+u8 main() { for k in 0i64..3 { io::println(f"run {k}")
+  run(k) }
+ 0 }

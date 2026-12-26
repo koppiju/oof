@@ -79,6 +79,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `Clone` of an `ext` type that is a part of another type (`[Meters]`, a field) were ignored: the value was copied field by
   field, and its destructor ran twice. The same holds for the other traits and for the functions that a destructor calls.
 - Conditions can compare with the constants of types: `u32 at(usize i: i < Ring[u8]::SIZE)`, `u8 n: n < u8::MAX`.
+- Parts of a value that were destroyed twice in safe code are fixed, also in strict mode. If the destructor takes `self`
+  apart (`out, lines := self`), and the value was moved away on one path only while one of its fields was read, the
+  destructors of its parts ran again on the emptied value and could read through a null pointer.
 - A read outside of an array in safe code is fixed, also in strict mode: the condition of a variable or field was
   believed although something that it reads had changed. It read an object behind an owner, which an older link can
   write (`mut W w: w.q.at <= w.kind`, `struct S(*mut Item o: value(&o) < 4)`), or a `@tls` global, which has another

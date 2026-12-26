@@ -1,0 +1,24 @@
+//@ run
+// Like `destructor_unpacks_value_in_parts_with_link.oof`, but the incomplete value is overwritten.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct K(*mut F f, ?&F to, i64 n)
+impl K { @implicit pub u0 drop(Self self) {
+    f, to, n := self
+    if some(x) = to { io::println(f"K{n} {f.id} {x.id}") }
+} }
+u0 run(i64 k) {
+    mut K j
+    if k == 1 {
+        j = K(new F(1), none, 2)
+        j.to = some(&*j.f)
+    } else {
+        j.f = new F(3)
+        j.to = some(&*j.f)
+    }
+    if k == 2 { j = K(new F(4), none, 5) }
+}
+u8 main() { for k in 0i64..3 { io::println(f"run {k}")
+  run(k) }
+ 0 }

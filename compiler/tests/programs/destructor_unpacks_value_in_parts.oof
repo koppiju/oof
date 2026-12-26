@@ -1,0 +1,31 @@
+//@ run
+// The destructor of `Log` takes its value apart. On one path only some fields of `l` have a value at the end: no destructor
+// of `Log` runs there, and these fields are destroyed. On the other path the value is destroyed as a whole.
+use std.io
+struct File(i64 fd)
+impl File { @implicit pub u0 drop(Self self) { io::println(f"close {self.fd}") } }
+struct Log(File out, *mut File copy, i64 lines)
+impl Log {
+    @implicit pub u0 drop(Self self) {
+        out, copy, lines := self
+        io::println(f"{lines} lines in {out.fd} and {copy.fd}")
+    }
+}
+u0 first_field(u1 whole) {
+    mut Log l
+    if whole { l = Log(File(1), new File(2), 3) } else { l.out = File(4) }
+    io::println("assigned")
+}
+u0 linked(u1 whole) {
+    mut Log l
+    if whole { l = Log(File(5), new File(6), 7) } else { l.copy = new File(8) }
+    at := &mut l.copy
+    at.fd += 100
+}
+u8 main() {
+    first_field(true)
+    first_field(false)
+    linked(true)
+    linked(false)
+    0
+}

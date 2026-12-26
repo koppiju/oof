@@ -88,7 +88,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
 
 pub(crate) use self::receiver_moves::moved_fields_read_by_destructors;
-pub(crate) use self::receiver_unpacking::unpacked_linked_receivers;
+pub(crate) use self::receiver_unpacking::{structs_unpacked_by_destructor, unpacked_linked_receivers};
 
 /// Types of places on which views may be held ("held-type sets").
 ///

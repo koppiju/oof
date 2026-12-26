@@ -181,6 +181,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                 let mut parts = Vec::new();
                 if self.error_parts(action.place.clone(), ty, action.flag, &mut parts) {
                     self.record_releases(body, &parts, origin);
+                    parts.iter_mut().for_each(|part| part.unless.clone_from(&action.unless));
                     actions.extend(parts);
                     continue;
                 }

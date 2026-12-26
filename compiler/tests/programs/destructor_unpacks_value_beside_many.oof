@@ -1,0 +1,49 @@
+//@ run
+// Destruction (`hbc/destruction.md`, "Partially moved objects"): `u` may be in parts. It dies in one group with all the
+// variables around it, however many they are, so links between them are no links from outside.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct U(*mut F f, ?&mut F other)
+impl U { @implicit pub u0 drop(Self self) {
+    f, other := self
+    if some(o) = other { io::println(f"U sees {o.id}") }
+    io::println(f"U {f.id}")
+} }
+struct P(?&F l)
+impl P { @implicit pub u0 drop(Self self) { if some(x) = self.l { io::println(f"P sees {x.id}") } } }
+u0 run(u1 whole) {
+    mut p := P(none)
+    mut n := F(40)
+    _f0 := new F(0)
+    _f1 := new F(1)
+    _f2 := new F(2)
+    _f3 := new F(3)
+    _f4 := new F(4)
+    _f5 := new F(5)
+    _f6 := new F(6)
+    _f7 := new F(7)
+    _f8 := new F(8)
+    _f9 := new F(9)
+    _f10 := new F(10)
+    _f11 := new F(11)
+    _f12 := new F(12)
+    _f13 := new F(13)
+    _f14 := new F(14)
+    _f15 := new F(15)
+    _f16 := new F(16)
+    _f17 := new F(17)
+    _f18 := new F(18)
+    _f19 := new F(19)
+    mut U u
+    if whole { u = U(new F(30), some(&mut n)) } else {
+        u.f = new F(31)
+        p.l = some(&*u.f)
+    }
+    io::println("last")
+}
+u8 main() {
+    run(false)
+    run(true)
+    0
+}

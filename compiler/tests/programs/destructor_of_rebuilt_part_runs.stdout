@@ -1,0 +1,14 @@
+run 0
+last
+O2
+R1
+-1
+run 1
+eat
+-3
+last
+O5
+R3
+-4
+run 2
+last

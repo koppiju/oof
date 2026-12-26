@@ -58,10 +58,11 @@ struct Found {
 fn check(tcx: &TyCx) -> Found {
     let (lowered, mut transfers) = lower_all(tcx);
     transfers.extend(lower::moved_fields_read_by_destructors(tcx, lowered.iter().map(|l| (l.module, &l.body))));
+    let unpacked = lower::structs_unpacked_by_destructor(tcx, lowered.iter().map(|l| &l.body));
     let mut linearity = Vec::new();
     for Lowered { module, mut body, mut sites } in lowered {
         cancel::checkpoint();
-        let elaborated = elaborate::elaborate(tcx, &mut body, &mut sites, module);
+        let elaborated = elaborate::elaborate(tcx, &unpacked, &mut body, &mut sites, module);
         transfers.extend(elaborated.diags);
         linearity.extend(elaborated.linearity);
     }

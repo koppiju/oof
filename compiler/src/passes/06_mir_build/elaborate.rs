@@ -12,10 +12,10 @@
 //!    assignments to immutable variables ([`diagnostics`]), a drop plan for every drop site ([`plan`]), and errors
 //!    for the implicit destruction of values of linear types at drop sites, or emptiness obligations for growable
 //!    arrays of linear elements ([`linearity`]); drop plans:
-//!    members that are definitely initialized are destroyed together, partially moved values field by field
-//!    (after their user destructor, told which fields are available), owners whose target has been (partially)
-//!    moved out as shells (only the target's storage is freed),
-//!    maybe-initialized members under a drop flag (a `u1` local that mirrors the path's state at run time);
+//!    members that are definitely initialized are destroyed together, partially moved values field by field (after
+//!    their user destructor, told which fields are available; as a whole if that destructor may unpack them), owners
+//!    whose target has been (partially) moved out as shells (only the target's storage is freed), maybe-initialized
+//!    members under a drop flag (a `u1` local that mirrors the path's state at run time);
 //! 4. rewriting ([`rewrite`]): plans become statements and conditional blocks, flags are kept up to date and
 //!    initialized on entry (set for the paths of parameters), scope-exit groups and overwrites get their lifetime
 //!    check `L` (book: `hbc/destruction.md`, "The protocol"); the frame storage of every local with a header is
@@ -30,12 +30,14 @@ mod move_paths;
 mod plan;
 mod rewrite;
 
+use std::collections::BTreeSet;
+
 use self::dataflow::Analysis;
 use self::leak::Flow;
 use self::diagnostics::UseChecker;
 use self::linearity::LinearityChecker;
 use self::move_paths::Paths;
-use self::plan::Plan;
+use self::plan::{Copies, Plan};
 use self::rewrite::Rewriter;
 use super::{Sites, TyCx, reachable};
 use crate::datastructures::ir::ast::NodeId;
@@ -43,7 +45,7 @@ use crate::datastructures::ir::mir::{
     BasicBlock, Body, Const, ErrorRelease, Local, LocalDecl, Operand, Origin, Place, RETURN_PLACE, Rvalue, Statement, StatementKind,
     TerminatorKind,
 };
-use crate::datastructures::types::def::ModuleId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::FxHashMap;
 
@@ -63,11 +65,18 @@ pub(crate) struct Elaborated {
     pub releases: Vec<ErrorRelease>,
 }
 
-/// Elaborates the drops of a lowered body.
-pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: ModuleId) -> Elaborated {
+/// Elaborates the drops of a lowered body. `unpacked`: the structs whose implicit destructor may take its receiver
+/// apart.
+pub(crate) fn elaborate(
+    tcx: &TyCx,
+    unpacked: &BTreeSet<DefId>,
+    body: &mut Body,
+    sites: &mut Sites,
+    module: ModuleId,
+) -> Elaborated {
     let (paths, frame_links) = Paths::of_body(tcx, body);
     let explicit_destructor_of = linearity::explicit_destructor_of(tcx, body.owner);
-    let cx = Analysis { tcx, paths, frame_links, arg_count: body.arg_count, explicit_destructor_of };
+    let cx = Analysis { tcx, paths, frame_links, arg_count: body.arg_count, explicit_destructor_of, unpacked };
     let ins = cx.fixpoint(body);
     let live = reachable(body);
 
@@ -133,6 +142,7 @@ pub(crate) fn elaborate(tcx: &TyCx, body: &mut Body, sites: &mut Sites, module: 
         out: (0..blocks.len()).map(|_| None).collect(),
         prefix: FxHashMap::default(),
         snapshot: FxHashMap::default(),
+        copies: Copies::of_function(),
     };
     for (b, bb) in blocks.into_iter().enumerate() {
         rw.block(b, bb, &plans);

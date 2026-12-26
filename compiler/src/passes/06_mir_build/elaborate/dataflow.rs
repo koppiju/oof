@@ -27,11 +27,14 @@
 //! any use of the path (or of a part of it) is an error (`super::diagnostics`), so a value is never used, destroyed
 //! or returned with only some of its fields refilled.
 //!
+//! A seventh bit per path, maybe-in-parts, records that a field of the path may hold a value while the path itself
+//! holds none: a variable declared without a value whose fields are assigned one by one, before the last one is.
+//!
 //! Destroying an optional that is definitely `none` does nothing, so drop planning skips it; in particular an optional
 //! of a linear type whose payload has been taken out by a pattern is not destroyed implicitly (book:
 //! `ownership/lifecycle.md`, "Destructors"), unless a mutable link may reach it (see above).
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 
 use super::move_paths::Paths;
 use crate::datastructures::ir::mir::{
@@ -87,6 +90,8 @@ pub(super) struct State {
     /// maybe-refilling: the path may be moved out with some of its fields assigned again (see the module
     /// documentation)
     refilling: BitSet,
+    /// maybe-in-parts: the path may hold no value although some of its fields do (see the module documentation)
+    in_parts: BitSet,
 }
 
 impl State {
@@ -97,7 +102,8 @@ impl State {
         let d = self.some.union(&o.some);
         let e = self.whole.union(&o.whole);
         let f = self.refilling.union(&o.refilling);
-        a || b || c || d || e || f
+        let g = self.in_parts.union(&o.in_parts);
+        a || b || c || d || e || f || g
     }
 
     /// Whether path `p` (itself, not its descendants) may be uninitialized.
@@ -130,6 +136,18 @@ impl State {
     pub fn maybe_refilling(&self, p: usize) -> bool {
         self.refilling.get(p)
     }
+
+    /// Whether path `p` may hold no value although some of its fields do.
+    pub fn maybe_in_parts(&self, p: usize) -> bool {
+        self.in_parts.get(p)
+    }
+
+    /// What this state says of the runs in which path `p` itself holds no value, although parts of it may.
+    pub fn without_whole(&self, p: usize) -> State {
+        let mut s = self.clone();
+        s.init.set(p, false);
+        s
+    }
 }
 
 /// How an operation changes the own state of a move path (and of its whole subtree).
@@ -150,6 +168,8 @@ pub(super) struct Analysis<'t, 'a> {
     pub arg_count: usize,
     /// the struct or enum whose explicit destructor the body is (see [`super::linearity::explicit_destructor_of`])
     pub explicit_destructor_of: Option<DefId>,
+    /// the structs whose implicit destructor may take its receiver apart
+    pub unpacked: &'t BTreeSet<DefId>,
 }
 
 impl Analysis<'_, '_> {
@@ -173,8 +193,15 @@ impl Analysis<'_, '_> {
     fn entry_state(&self) -> State {
         let n = self.n();
         let bits = || BitSet::new(n);
-        let mut s =
-            State { init: bits(), uninit: bits(), moved: bits(), some: bits(), whole: bits(), refilling: bits() };
+        let mut s = State {
+            init: bits(),
+            uninit: bits(),
+            moved: bits(),
+            some: bits(),
+            whole: bits(),
+            refilling: bits(),
+            in_parts: bits(),
+        };
         for (i, p) in self.paths.paths.iter().enumerate() {
             if self.is_arg(p.local) {
                 s.init.set(i, true);
@@ -283,6 +310,7 @@ impl Analysis<'_, '_> {
                 s.some.set(q, init);
                 s.whole.set(q, init);
                 s.refilling.set(q, false);
+                s.in_parts.set(q, false);
             }
             match e {
                 Effect::Init => {
@@ -317,13 +345,17 @@ impl Analysis<'_, '_> {
         }
     }
 
-    /// Marks every ancestor of the just initialized path `p` that may have been moved out as a whole as being
-    /// refilled: one of its fields has a value again (see the module documentation).
+    /// Marks every ancestor of the just initialized path `p` that may hold no value as being in parts, and one that may
+    /// have been moved out as a whole as being refilled: one of its fields has a value (again), see the module
+    /// documentation.
     fn refill(&self, p: usize, s: &mut State) {
         let mut ancestor = self.paths.paths[p].parent;
         while let Some(a) = ancestor {
             if s.moved.get(a) {
                 s.refilling.set(a, true);
+            }
+            if s.uninit.get(a) {
+                s.in_parts.set(a, true);
             }
             ancestor = self.paths.paths[a].parent;
         }
@@ -337,15 +369,19 @@ impl Analysis<'_, '_> {
     fn complete(&self, p: usize, s: &mut State, out: &mut Vec<usize>) {
         let mut ancestor = self.paths.paths[p].parent;
         while let Some(q) = ancestor {
-            if !s.uninit.get(q) || !self.fully(q, s) {
+            if !self.fully(q, s) {
                 return;
             }
-            s.init.set(q, true);
-            s.uninit.set(q, false);
-            s.moved.set(q, false);
-            s.some.set(q, true);
-            s.refilling.set(q, false);
-            out.push(q);
+            // one that only had a part moved out has a value itself, but its own ancestors may be waiting for that part
+            if s.uninit.get(q) {
+                s.init.set(q, true);
+                s.uninit.set(q, false);
+                s.moved.set(q, false);
+                s.some.set(q, true);
+                s.refilling.set(q, false);
+                s.in_parts.set(q, false);
+                out.push(q);
+            }
             ancestor = self.paths.paths[q].parent;
         }
     }

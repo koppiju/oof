@@ -1,0 +1,23 @@
+//@ panic: runtime check F0002 in U::drop failed
+// Destruction (`hbc/destruction.md`, "Partially moved objects"): `u` may be in parts and is destroyed in one group with `n`,
+// which is gone when the destructor of `u` replaces it. The new value would never be destroyed, the old one twice.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct U(*mut F f, ?&mut F other)
+impl U { @implicit pub u0 drop(Self self) {
+    if some(o) = self.other { *o = F(90) }
+    f, _ := self
+    io::println(f"U {f.id}")
+} }
+u0 run(u1 whole) {
+    mut U u
+    mut n := F(20)
+    if whole { u = U(new F(30), some(&mut n)) } else { u.f = new F(31) }
+    io::println("last")
+}
+u8 main() {
+    run(false)
+    run(true)
+    0
+}

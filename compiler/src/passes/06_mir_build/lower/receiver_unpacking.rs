@@ -46,7 +46,7 @@
 //! directly through a global's owners in destruction code, without a link, is not covered either: it was not before
 //! the refinement, and ordinary methods reach such a value through a receiver link, which counts.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 
 use crate::datastructures::ir::mir::{
     Body, Callee, Const, Local, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
@@ -71,6 +71,16 @@ struct Unpacking {
     ty: TyId,
     /// the unpacking statement
     at: Span,
+}
+
+/// The types whose implicit destructor may take its receiver apart, so that nothing is left of a value after it.
+/// `bodies` are the lowered bodies.
+pub(crate) fn structs_unpacked_by_destructor<'b>(
+    tcx: &TyCx,
+    bodies: impl IntoIterator<Item = &'b Body>,
+) -> BTreeSet<DefId> {
+    let owner = |body: &&Body| tcx.destructor_owners().implicit_destructor_owner(body.owner);
+    bodies.into_iter().filter(|body| receiver_unpacking(body).is_some()).filter_map(|body| owner(&body)).collect()
 }
 
 /// One error per destructor that unpacks its receiver although values of its type may be linked by a stored link (see

@@ -1,0 +1,27 @@
+//@ run
+// Destruction (`hbc/destruction.md`, "Partially moved objects"): `v` gets its last field while a part of an earlier one is
+// moved out. Once that part has a value again, `v` is complete, and its destructor runs.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct R(*mut F x, i64 n)
+impl R { @implicit pub u0 drop(Self self) { io::println(f"R{self.n}") } }
+struct O(R r, i64 m)
+impl O { @implicit pub u0 drop(Self self) { io::println(f"O{self.m}") } }
+u0 eat(*mut F f) { io::println("eat") }
+u0 run(i64 k) {
+    mut O v
+    if k == 0 { v = O(R(new F(1), 1), 2) }
+    if k == 1 {
+        v.r = R(new F(3), 3)
+        eat(v.r.x)
+        v.m = 5
+        v.r.x = new F(4)
+    }
+    io::println("last")
+}
+u8 main() {
+    for k in 0i64..3 { io::println(f"run {k}")
+        run(k) }
+    0
+}

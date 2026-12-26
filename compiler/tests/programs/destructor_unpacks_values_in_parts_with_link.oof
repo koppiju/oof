@@ -1,0 +1,29 @@
+//@ run
+// Destruction (`hbc/destruction.md`, "Partially moved objects"): several variables that may be in parts die in one group with
+// `p`, whether they are whole or not, so the link from `p` into one of them is no link from outside.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct U(*mut F f, i64 n)
+impl U { @implicit pub u0 drop(Self self) {
+    f, n := self
+    io::println(f"U{n} {f.id}")
+} }
+struct P(?&F l)
+impl P { @implicit pub u0 drop(Self self) { if some(x) = self.l { io::println(f"P sees {x.id}") } } }
+u0 run(u1 whole) {
+    mut p := P(none)
+    mut U u0
+    mut U u1
+    mut U u2
+    if whole { u0 = U(new F(10), 0) } else { u0.f = new F(20) }
+    if whole { u1 = U(new F(11), 1) } else { u1.f = new F(21) }
+    if whole { u2 = U(new F(12), 2) } else { u2.f = new F(22) }
+    if !whole { p.l = some(&*u2.f) }
+    io::println("last")
+}
+u8 main() {
+    run(true)
+    run(false)
+    0
+}

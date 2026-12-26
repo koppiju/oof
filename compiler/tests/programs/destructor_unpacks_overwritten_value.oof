@@ -1,0 +1,17 @@
+//@ run
+// Destruction (`hbc/destruction.md`, "Partially moved objects"): the overwritten value is complete on one path and has one
+// field on the other. Each part is destroyed once.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct T(F a, *mut F b)
+impl T { @implicit pub u0 drop(Self self) { a, b := self
+    io::println(f"T {a.id} {b.id}") } }
+u0 run(u1 whole) {
+    mut T v
+    if whole { v = T(F(1), new F(2)) } else { v.a = F(3) }
+    v = T(F(4), new F(5))
+}
+u8 main() { run(false)
+ run(true)
+ 0 }

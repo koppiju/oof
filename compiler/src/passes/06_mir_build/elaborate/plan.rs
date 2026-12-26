@@ -1,15 +1,21 @@
 //! Drop planning: what a scope-exit group or an overwrite destroys, given the initialization state before it
 //! (book: `hbc/destruction.md`, "Partially moved objects").
 //!
-//! A struct with a user destructor that has been partially moved out (and was assigned as a whole before) still
-//! runs its destructor: the plan gets a *destructor action* for it, which tells the destructor which fields are
-//! available (statically, or by the drop flags of the moved parts), followed by the destruction of the remaining
-//! initialized parts. An owner whose target has been (partially) moved out is destroyed as a *shell*: the remaining
-//! initialized parts of the target are destroyed on their own, and the owner contributes only the target's
-//! storage, which is checked (`L`: links may still point into it) and freed (book: `ownership/copy-move.md`,
-//! "Transfers"). Likewise, a local with a header whose value is not destroyed as a whole at the end of its scope
-//! (it has been moved out completely or in part, or was never fully initialized) contributes its *frame storage*,
-//! which is checked: a link into it would dangle once the frame storage ends, whatever parts remain.
+//! A struct with a user destructor that has been partially moved out (and was assigned as a whole before) still runs
+//! its destructor: the plan gets a *destructor action* for it, which tells the destructor which fields are available
+//! (statically, or by the drop flags of the moved parts), followed by the destruction of the remaining initialized
+//! parts. Not so if the destructor may take its receiver apart (`a, b := self`): then nothing is left after it, and
+//! only the destruction of a whole value finds out whether it did. No part of such a value can be moved out alone,
+//! since its destructor uses all of `self`, so it is destroyed as a whole wherever it holds a value. An owner whose
+//! target has been (partially) moved out is destroyed as a *shell*: the remaining initialized parts of the target are
+//! destroyed on their own, and the owner contributes only the target's storage, which is checked (`L`: links may still
+//! point into it) and freed (book: `ownership/copy-move.md`, "Transfers"). Likewise, a local with a header whose value
+//! is not destroyed as a whole at the end of its scope (it has been moved out completely or in part, or was never fully
+//! initialized) contributes its *frame storage*, which is checked: a link into it would dangle once the frame storage
+//! ends, whatever parts remain.
+
+use std::cell::Cell;
+use std::rc::Rc;
 
 use super::dataflow::{Analysis, State};
 use crate::datastructures::ir::mir::{Local, LocalDecl, Place, Projection, StatementKind};
@@ -22,6 +28,9 @@ pub(super) struct Action {
     pub place: Place,
     /// the path whose drop flag the destruction is conditional on
     pub flag: Option<usize>,
+    /// the paths around it whose values must not be complete, from the outermost to the innermost: where the drop flag
+    /// of one is set, an action before this one destroys that value as a whole
+    pub unless: Vec<usize>,
     pub role: Role,
     /// the value is a growable array of linear elements: it must be empty when it is destroyed (a static obligation,
     /// D100, set by the [linearity](super::linearity) check)
@@ -67,7 +76,7 @@ pub(super) enum Availability {
 
 impl Action {
     pub fn new(place: Place, flag: Option<usize>, role: Role) -> Action {
-        Action { place, flag, role, must_be_empty: false }
+        Action { place, flag, unless: Vec::new(), role, must_be_empty: false }
     }
 
     pub fn value(place: Place, flag: Option<usize>) -> Action {
@@ -84,7 +93,112 @@ impl Action {
             Availability::Flags(fs) => fs.as_slice(),
             _ => &[],
         });
-        self.flag.iter().chain(field_flags).copied()
+        self.flag.iter().chain(&self.unless).chain(field_flags).copied()
+    }
+}
+
+/// What a drop site does next.
+pub(super) enum Step<'p> {
+    /// these destructions, as one group
+    Group(Vec<&'p Action>),
+    /// the call of an error-path destructor
+    ErrorDrop(&'p Action),
+    /// this destruction where the drop flag of the path is set
+    If(usize, &'p Action),
+    /// the first actions where the drop flag of the path is set, so that its value is destroyed as a whole; the others,
+    /// which destroy the parts of that value, where it is not
+    Either(usize, Pending<'p>, Pending<'p>),
+}
+
+/// How many destructions that still depend on a flag the drop sites of a function may write a second time, so that several
+/// values that may be in parts die in one group. Without a limit, every further such value would double the code. Where
+/// the limit is reached, a link that leads past the next such value counts as a link from outside: the lifetime check then
+/// stops the program although nothing dangles.
+#[derive(Clone)]
+pub(super) struct Copies(Rc<Cell<usize>>);
+
+impl Copies {
+    const MAX: usize = 16;
+
+    /// The copies that a function may make.
+    pub fn of_function() -> Copies {
+        Copies(Rc::new(Cell::new(Self::MAX)))
+    }
+
+    /// Whether `n` more copies may be made; if so, they are counted.
+    fn take(&self, n: usize) -> bool {
+        let left = self.0.get().checked_sub(n);
+        self.0.set(left.unwrap_or(self.0.get()));
+        left.is_some()
+    }
+}
+
+/// The actions still to be performed on one way through a drop site.
+pub(super) struct Pending<'p> {
+    actions: Vec<&'p Action>,
+    /// the paths whose drop flags have been tested on this way
+    tested: Vec<usize>,
+    copies: Copies,
+}
+
+impl<'p> Pending<'p> {
+    pub fn all(actions: impl IntoIterator<Item = &'p Action>, copies: &Copies) -> Pending<'p> {
+        Pending { actions: actions.into_iter().collect(), tested: Vec::new(), copies: copies.clone() }
+    }
+
+    /// The path whose drop flag decides next whether `action` is performed, and whether it has to be set.
+    fn condition(&self, action: &Action) -> Option<(usize, bool)> {
+        let unless = action.unless.iter().map(|p| (*p, false));
+        unless.chain(action.flag.map(|p| (p, true))).find(|(p, _)| !self.tested.contains(p))
+    }
+
+    /// `actions` where the drop flag of path `p` is known to be `set`.
+    fn where_flag(&self, actions: &[&'p Action], p: usize, set: bool) -> Pending<'p> {
+        let excluded = |a: &Action| if set { a.unless.contains(&p) } else { a.flag == Some(p) };
+        Pending {
+            actions: actions.iter().filter(|a| !excluded(a)).copied().collect(),
+            tested: self.tested.iter().copied().chain([p]).collect(),
+            copies: self.copies.clone(),
+        }
+    }
+
+    /// The steps that perform the actions, in order. Runs of unconditional ones form a group, and a value that is
+    /// destroyed as a whole or in parts takes the run around it along, whichever it is: a link between two members of a
+    /// group is none from outside. The run is copied into both ways for that; if the [`Copies`] of the function do not
+    /// allow it, only up to the next value of this kind.
+    pub fn steps(&self) -> Vec<Step<'p>> {
+        let in_parts: Vec<usize> = self
+            .actions
+            .iter()
+            .filter_map(|a| self.condition(a).and_then(|(p, set)| (!set).then_some(p)))
+            .collect();
+        let decision = |a: &Action| self.condition(a).map(|(p, _)| p).filter(|p| in_parts.contains(p));
+        let is_error_drop = |a: &Action| matches!(a.role, Role::ErrorDrop { .. });
+        let in_run = |a: &Action| decision(a).is_some() || (self.condition(a).is_none() && !is_error_drop(a));
+        let mut out = Vec::new();
+        let mut rest = &self.actions[..];
+        while let Some(&action) = rest.first() {
+            let run = &rest[..rest.iter().take_while(|a| in_run(a)).count()];
+            let shared = run.iter().find_map(|a| decision(a));
+            let (n, step) = match (shared, self.condition(action)) {
+                (Some(p), _) => {
+                    // unconditional members may always come along: only further decisions multiply the code
+                    let of_other_value = |a: &&&Action| decision(a).is_some_and(|d| d != p);
+                    let n = if self.copies.take(run.iter().filter(of_other_value).count()) {
+                        run.len()
+                    } else {
+                        run.iter().take_while(|a| !of_other_value(a)).count()
+                    };
+                    (n, Step::Either(p, self.where_flag(&run[..n], p, true), self.where_flag(&run[..n], p, false)))
+                }
+                _ if is_error_drop(action) => (1, Step::ErrorDrop(action)),
+                (None, Some((p, _))) => (1, Step::If(p, action)),
+                (None, None) => (run.len(), Step::Group(run.to_vec())),
+            };
+            out.push(step);
+            rest = &rest[n..];
+        }
+        out
     }
 }
 
@@ -156,9 +270,9 @@ impl Analysis<'_, '_> {
     }
 
     /// The destructions of path `p` (at `place`): the whole value if it is fully initialized, nothing if it is
-    /// definitely uninitialized or an optional that is definitely `none`, the destructor and the initialized parts
-    /// of a partially moved struct, the remaining parts and the shell of an owner whose target has been (partially)
-    /// moved out, or a flagged destruction.
+    /// definitely uninitialized or an optional that is definitely `none`, the destructor and the initialized parts of a
+    /// partially moved struct (or the whole struct if its destructor may unpack it), the remaining parts and the shell
+    /// of an owner whose target has been (partially) moved out, or a flagged destruction.
     fn plan(&self, p: usize, place: Place, s: &State, out: &mut Vec<Action>) {
         if !self.relevant(p) || self.definitely_none(p, s) {
             return;
@@ -176,6 +290,15 @@ impl Analysis<'_, '_> {
             return;
         }
         match self.tcx.kind(path.ty) {
+            TyKind::Struct { def, .. } if s.maybe_init(p) && self.unpacked_by_destructor(*def, &place) => {
+                out.push(Action::value(place.clone(), s.maybe_uninit(p).then_some(p)));
+                if s.maybe_in_parts(p) {
+                    // where the value is not complete, only the fields assigned so far are destroyed
+                    let first = out.len();
+                    self.plan_fields(p, &place, &s.without_whole(p), out);
+                    out[first..].iter_mut().for_each(|a| a.unless.insert(0, p));
+                }
+            }
             TyKind::Struct { def, .. } => {
                 if s.maybe_whole(p) && self.has_destructor(*def, &place) {
                     out.push(Action::new(place.clone(), Some(p), Role::Intact));
@@ -185,17 +308,7 @@ impl Analysis<'_, '_> {
                     let flag = s.maybe_uninit(p).then_some(p);
                     out.push(Action::new(place.clone(), flag, Role::Destructor(fields)));
                 }
-                for (i, fty) in self.tcx.struct_fields(path.ty).into_iter().enumerate() {
-                    let proj = Projection::Field(i as u32);
-                    let fp = place.project(proj.clone());
-                    match self.paths.child(p, &proj) {
-                        Some(c) => self.plan(c, fp, s, out),
-                        None if !self.tcx.needs_destroy(fty) => {}
-                        None if !s.maybe_uninit(p) => out.push(Action::value(fp, None)),
-                        None if s.maybe_init(p) => out.push(Action::value(fp, Some(p))),
-                        None => {}
-                    }
-                }
+                self.plan_fields(p, &place, s, out);
             }
             TyKind::Owner { .. } => {
                 // the only child of an owner is its target: destroy what remains of it, then free its storage if
@@ -210,6 +323,26 @@ impl Analysis<'_, '_> {
             }
             _ => out.push(Action::value(place, Some(p))),
         }
+    }
+
+    /// The destructions of the fields of the struct at path `p` (at `place`).
+    fn plan_fields(&self, p: usize, place: &Place, s: &State, out: &mut Vec<Action>) {
+        for (i, fty) in self.tcx.struct_fields(self.paths.paths[p].ty).into_iter().enumerate() {
+            let proj = Projection::Field(i as u32);
+            let fp = place.project(proj.clone());
+            match self.paths.child(p, &proj) {
+                Some(c) => self.plan(c, fp, s, out),
+                None if !self.tcx.needs_destroy(fty) => {}
+                None if !s.maybe_uninit(p) => out.push(Action::value(fp, None)),
+                None if s.maybe_init(p) => out.push(Action::value(fp, Some(p))),
+                None => {}
+            }
+        }
+    }
+
+    /// Whether destroying the struct `def` at `place` runs a destructor that may take the value apart.
+    fn unpacked_by_destructor(&self, def: DefId, place: &Place) -> bool {
+        self.unpacked.contains(&def) && self.runs_destructor(def, place)
     }
 
     /// Whether destroying the partially moved struct `def` at `place` runs its destructor: it has one that is not

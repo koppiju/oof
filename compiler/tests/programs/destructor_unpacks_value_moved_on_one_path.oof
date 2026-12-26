@@ -1,0 +1,51 @@
+//@ run
+// The destructor of `Log` takes its value apart. Each value is moved away on one path only, and a field of it is read, so
+// its fields are tracked: every file is still closed exactly once.
+use std.io
+struct File(i64 fd)
+impl File { @implicit pub u0 drop(Self self) { io::println(f"close {self.fd}") } }
+struct Log(File out, *mut File copy, i64 lines)
+impl Log {
+    @implicit pub u0 drop(Self self) {
+        out, copy, .. := self
+        io::println(f"log of {out.fd} and {copy.fd}")
+    }
+}
+struct Entry(Log log, i64 id)
+Log log(i64 fd) { Log(File(fd), new File(fd + 1), 3) }
+u0 send(Log l) { io::println(f"sent {l.out.fd}") }
+u0 variable(u1 away) {
+    l := log(10)
+    if l.lines > 2 && away { send(l) }
+}
+u0 object(u1 away) {
+    l := new log(20)
+    if l.lines > 2 && away { send(*l) }
+}
+u0 field(u1 away) {
+    e := Entry(log(30), 1)
+    if e.log.lines > 2 && away { send(e.log) }
+}
+u0 overwritten(u1 away) {
+    mut l := log(40)
+    if l.lines > 2 && away { send(l) }
+    l = log(50)
+}
+u0 unpacked(u1 away) {
+    l := log(60)
+    if l.lines > 2 && away {
+        out, .. := l
+        io::println(f"took {out.fd}")
+    }
+}
+u8 main() {
+    for away in [false, true] {
+        io::println(f"away: {away}")
+        variable(away)
+        object(away)
+        field(away)
+        overwritten(away)
+        unpacked(away)
+    }
+    0
+}

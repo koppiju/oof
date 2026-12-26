@@ -1,0 +1,23 @@
+//@ run
+// Destruction (`hbc/destruction.md`, "Partially moved objects"): fields of an incomplete value that have a value on every
+// path are destroyed together, so one of them may link into another.
+use std.io
+struct F(i64 id)
+impl F { @implicit pub u0 drop(Self self) { io::println(f"-{self.id}") } }
+struct K(*mut F f, ?&F l, i64 n)
+impl K { @implicit pub u0 drop(Self self) {
+    f, l, _ := self
+    if some(x) = l { io::println(f"K {x.id}") }
+    io::println(f"K {f.id}")
+} }
+u0 run(u1 whole) {
+    mut K j
+    if whole { j = K(new F(1), none, 2) } else {
+        j.f = new F(3)
+        j.l = some(&*j.f)
+        io::println("built")
+    }
+}
+u8 main() { run(false)
+ run(true)
+ 0 }

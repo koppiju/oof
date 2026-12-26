@@ -242,6 +242,49 @@ fn#5(_1: *struct#2) -> i64 {
     );
 }
 
+/// A value in parts and the whole variables around it are destroyed in one group, however many there are.
+#[test]
+fn value_in_parts_shares_its_group_with_all_whole_neighbours() {
+    let neighbours: String = (0..100).map(|i| format!(" _n{i} := new F({i})\n")).collect();
+    let b = build(&format!(
+        "struct F(i64 id)\nimpl F {{ @implicit pub u0 drop(Self self) {{ }} }}\n\
+         struct U(*mut F f, i64 n)\nimpl U {{ @implicit pub u0 drop(Self self) {{ f, n := self }} }}\n\
+         u0 run(u1 whole) {{\n mut a := F(200)\n{neighbours} mut U u\n\
+         if whole {{ u = U(new F(1), 3) }} else {{ u.f = new F(2) }}\n}}\nu8 main() {{ 0 }}"
+    ));
+    assert!(b.errors().is_empty(), "unexpected MIR diagnostics: {:#?}", b.errors());
+    let pretty = b.pretty("run");
+    let groups: Vec<&str> = pretty.lines().filter(|l| l.contains("DestroyGroup")).collect();
+    assert_eq!(groups.len(), 2, "one group where `u` is whole, one where it is in parts: {groups:#?}");
+}
+
+/// A value and each of its parts, down to the innermost, is assigned as a whole on one path and in parts on the others.
+/// A value that shares its decision with its neighbours copies them, which must not multiply over the levels: every
+/// function has one budget for it.
+#[test]
+fn nested_values_in_parts_do_not_multiply_the_code() {
+    let mut items = "struct F(i64 id)\nimpl F { @implicit pub u0 drop(Self self) { } }\n".to_string();
+    let mut values = vec![("F".to_string(), "F(k)".to_string())];
+    for level in 0..4 {
+        let (part, value) = &values[level];
+        items += &format!("struct T{level}({part} a, {part} b)\n");
+        items += &format!("impl T{level} {{ @implicit pub u0 drop(Self self) {{ a, b := self }} }}\n");
+        values.push((format!("T{level}"), format!("T{level}({value}, {value})")));
+    }
+    let mut body = " mut T3 v\n".to_string();
+    let mut places = vec!["v".to_string()];
+    for (level, (_, value)) in values.iter().enumerate().rev() {
+        for place in &places {
+            body += &format!(" if k == {level} {{ {place} = {value} }}\n");
+        }
+        places = places.iter().flat_map(|p| [format!("{p}.a"), format!("{p}.b")]).collect();
+    }
+    let b = build(&format!("{items}u0 run(i64 k) {{\n{body}}}\nu8 main() {{ 0 }}"));
+    assert!(b.errors().is_empty(), "unexpected MIR diagnostics: {:#?}", b.errors());
+    let blocks = b.pretty("run").lines().filter(|l| l.starts_with("    bb")).count();
+    assert!(blocks < 4000, "{blocks} blocks");
+}
+
 #[test]
 fn conditional_move_uses_a_drop_flag() {
     snapshot(
@@ -270,7 +313,7 @@ fn#4(_1: u1) -> u0 {
     }
     bb1: {
         StorageDead(_5);
-        if copy _6 -> [true: bb5, false: bb6];
+        if copy _6 -> [true: bb6, false: bb5];
     }
     bb2: {
         _6 = const false;
@@ -283,15 +326,15 @@ fn#4(_1: u1) -> u0 {
         goto bb1;
     }
     bb5: {
-        DestroyGroup([_3], check L0001);
-        goto bb6;
-    }
-    bb6: {
         _6 = const false;
         StorageDead(_3);
         _6 = const false;
         StorageDead(_1);
         return;
+    }
+    bb6: {
+        DestroyGroup([_3], check L0001);
+        goto bb5;
     }
 }
 "#,

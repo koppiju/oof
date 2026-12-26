@@ -6,7 +6,7 @@
 //! array of linear elements is preceded by its emptiness obligation (D100).
 
 use super::dataflow::{Analysis, Effect};
-use super::plan::{Action, Availability, Plan, Role, SiteKind};
+use super::plan::{Action, Availability, Copies, Pending, Plan, Role, SiteKind, Step};
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Callee, Const, FieldAvailability, Local, LocalDecl, Operand, Origin, PartialMember, Place,
     Projection, RtKind, Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
@@ -24,14 +24,26 @@ type Member = (Place, Option<PartialMember>);
 /// the temporaries.
 type Detach = (Vec<Statement>, Vec<Statement>);
 
-/// Statements destroying detached old values, each with the drop flag it is conditional on.
-type Destroys = Vec<(Option<Local>, Vec<Statement>)>;
+/// The destruction of a detached old value.
+enum Destroy {
+    Do(Vec<Statement>),
+    /// the first ones where the drop flag is set, the others where it is not
+    If(Local, Vec<Destroy>, Vec<Destroy>),
+}
 
 /// The old value of an overwritten place, detached before the store of the new value and destroyed at the end of
 /// the assignment.
 struct Detached {
     /// the statements destroying the detached values
-    destroys: Destroys,
+    destroys: Vec<Destroy>,
+    origin: Origin,
+}
+
+/// The drop site that a destruction belongs to.
+struct DropSite<'p> {
+    kind: &'p SiteKind,
+    /// the place whose old value is destroyed, before an overwrite
+    whole: Option<&'p Place>,
     origin: Origin,
 }
 
@@ -52,6 +64,8 @@ pub(super) struct Rewriter<'r, 't, 'a> {
     /// while the destruction of a detached old value is built: copies of the drop flags it tests, taken when it was
     /// detached (the writes of the assignment update the flags of the place before the old value is destroyed)
     pub snapshot: FxHashMap<usize, Local>,
+    /// the destructions that the drop sites of the function may still write twice
+    pub copies: Copies,
 }
 
 impl Rewriter<'_, '_, '_> {
@@ -241,34 +255,44 @@ impl Rewriter<'_, '_, '_> {
         self.overwrite_parts(members, whole, origin)
     }
 
-    /// Ends block `cur` with `stmts` and a branch on the drop flag `flag` to a block running `body`; returns the block
-    /// where both continue.
-    fn guarded(
+    /// The emptiness obligations of the old values that `actions` destroy, each under the drop flags of its action.
+    /// They come before the values are moved out: what is known about the length of an array is known about its place,
+    /// which holds the new value when the old one is destroyed.
+    fn oblige_empty(
         &mut self,
-        cur: usize,
+        mut cur: usize,
         stmts: &mut Vec<Statement>,
-        flag: Local,
-        body: Vec<Statement>,
+        actions: &Pending,
         origin: Origin,
     ) -> usize {
-        let then = self.new_block();
-        let cont = self.new_block();
-        let cond = Operand::Copy(Place::local(flag));
-        let branch = TerminatorKind::If { cond, then: BlockId(then as u32), else_: BlockId(cont as u32) };
-        let terminator = Terminator { kind: branch, origin };
-        self.out[cur] = Some(BasicBlock { statements: std::mem::take(stmts), terminator });
-        self.out[then] = Some(BasicBlock {
-            statements: body,
-            terminator: Terminator { kind: TerminatorKind::Goto(BlockId(cont as u32)), origin },
-        });
-        cont
+        for step in actions.steps() {
+            match step {
+                Step::Group(group) => stmts.extend(Self::empty_obligations(group, origin)),
+                Step::ErrorDrop(_) => unreachable!("an overwrite destroys values or shells"),
+                Step::If(p, action) => {
+                    let obligation = Self::empty_obligations([action], origin);
+                    cur = self.guarded(cur, stmts, self.flag(&p), obligation, origin);
+                }
+                Step::Either(p, complete, parts) => {
+                    let (then, else_, cont) = self.fork(cur, stmts, self.flag(&p), origin);
+                    for (block, actions) in [(then, complete), (else_, parts)] {
+                        let mut stmts = Vec::new();
+                        let end = self.oblige_empty(block, &mut stmts, &actions, origin);
+                        self.join(end, stmts, cont, origin);
+                    }
+                    cur = cont;
+                }
+            }
+        }
+        cur
     }
 
     /// Detaches the old value of the overwritten place `whole` (drop plan `plan`) in block `cur`: appends the
     /// statements moving it into temporaries to `stmts` and returns the block where they continue, with the
-    /// statements that destroy the temporaries at the end of the assignment (each with the drop flag it is
-    /// conditional on). The destructions test copies of the drop flags taken here: the writes of the assignment
-    /// update the flags of the place before its old value is destroyed.
+    /// destructions of the temporaries at the end of the assignment. They test copies of the drop flags taken here: the
+    /// writes of the assignment update the flags of the place before its old value is destroyed. A plan that runs the
+    /// destructor of a partially moved value (`Role::Destructor`) moves the whole place into one temporary, so that the
+    /// destructor and the destruction of the remaining fields run on it.
     fn detach(
         &mut self,
         cur: usize,
@@ -276,18 +300,8 @@ impl Rewriter<'_, '_, '_> {
         plan: &Plan,
         whole: &Place,
         origin: Origin,
-    ) -> (usize, Destroys) {
-        let mut tested: Vec<usize> = Vec::new();
-        for a in &plan.actions {
-            tested.extend(a.flag);
-            if let Role::Destructor(fields) = &a.role {
-                for f in fields {
-                    if let Availability::Flags(paths) = f {
-                        tested.extend(paths.iter().copied());
-                    }
-                }
-            }
-        }
+    ) -> (usize, Vec<Destroy>) {
+        let mut tested: Vec<usize> = plan.actions.iter().flat_map(Action::flags).collect();
         tested.sort_unstable();
         tested.dedup();
         let bool_ty = self.cx.tcx.typed.common.bool;
@@ -297,87 +311,64 @@ impl Rewriter<'_, '_, '_> {
             stmts.push(Statement { kind: StatementKind::Assign(Place::local(copy), read), origin });
             self.snapshot.insert(p, copy);
         }
-        let cur = self.oblige_empty(cur, stmts, &plan.actions, origin);
-        let detached = self.detach_parts(cur, stmts, plan, whole, origin);
+        let obliged = Pending::all(plan.actions.iter().filter(|a| a.must_be_empty), &self.copies);
+        let cur = self.oblige_empty(cur, stmts, &obliged, origin);
+        let detached = if plan.actions.iter().any(|a| matches!(a.role, Role::Destructor(_))) {
+            let (detach, destroys) = self.detach_whole(&plan.actions, whole, origin);
+            stmts.extend(detach);
+            (cur, destroys)
+        } else {
+            self.detach_parts(cur, stmts, &Pending::all(&plan.actions, &self.copies), whole, origin)
+        };
         self.snapshot.clear();
         detached
     }
 
-    /// The emptiness obligations of the old values of `actions`, each under its drop flag. They come before the values
-    /// are moved out: what is known about the length of an array is known about its place, which holds the new value
-    /// when the old one is destroyed.
-    fn oblige_empty(
-        &mut self,
-        mut cur: usize,
-        stmts: &mut Vec<Statement>,
-        actions: &[Action],
-        origin: Origin,
-    ) -> usize {
-        for a in actions.iter().filter(|a| a.must_be_empty) {
-            let obligation = Self::empty_obligations([a], origin);
-            match &a.flag {
-                Some(f) => {
-                    let flag = self.flag(f);
-                    cur = self.guarded(cur, stmts, flag, obligation, origin);
-                }
-                None => stmts.extend(obligation),
-            }
-        }
-        cur
-    }
-
-    /// [`Self::detach`] after the drop flags are copied and the emptiness obligations are stated. A plan that runs the destructor of a partially moved value
-    /// (`Role::Destructor`) moves the whole place into one temporary, so that the destructor and the destruction of
-    /// the remaining fields run on it.
+    /// Detaches the values that `actions` destroy, each into temporaries of its own.
     fn detach_parts(
         &mut self,
         mut cur: usize,
         stmts: &mut Vec<Statement>,
-        plan: &Plan,
+        actions: &Pending,
         whole: &Place,
         origin: Origin,
-    ) -> (usize, Destroys) {
+    ) -> (usize, Vec<Destroy>) {
         let mut destroys = Vec::new();
-        if plan.actions.iter().any(|a| matches!(a.role, Role::Destructor(_))) {
-            assert!(
-                plan.actions.iter().all(|a| matches!(a.role, Role::Value | Role::Shell | Role::Destructor(_))),
-                "the destructor of a partially moved value runs on the remaining fields only"
-            );
-            let (detach, destroys) = self.detach_whole(&plan.actions, whole, origin);
-            stmts.extend(detach);
-            return (cur, destroys);
-        }
-        let mut run: Vec<&Action> = Vec::new();
-        for action in &plan.actions {
-            assert!(matches!(action.role, Role::Value | Role::Shell), "an overwrite destroys values or shells");
-            let Some(f) = &action.flag else {
-                run.push(action);
-                continue;
-            };
-            if !run.is_empty() {
-                let (detach, after) = self.detach_and_destroy(&std::mem::take(&mut run), whole, origin);
-                stmts.extend(detach);
-                destroys.push((None, after));
+        for step in actions.steps() {
+            match step {
+                Step::Group(group) => {
+                    let (detach, after) = self.detach_and_destroy(&group, whole, origin);
+                    stmts.extend(detach);
+                    destroys.push(Destroy::Do(after));
+                }
+                Step::ErrorDrop(_) => unreachable!("an overwrite destroys values or shells"),
+                Step::If(p, action) => {
+                    let flag = self.flag(&p);
+                    let (detach, after) = self.detach_and_destroy(&[action], whole, origin);
+                    cur = self.guarded(cur, stmts, flag, detach, origin);
+                    destroys.push(Destroy::If(flag, vec![Destroy::Do(after)], Vec::new()));
+                }
+                Step::Either(p, complete, parts) => {
+                    let flag = self.flag(&p);
+                    let (then, else_, cont) = self.fork(cur, stmts, flag, origin);
+                    let [complete, parts] = [(then, complete), (else_, parts)].map(|(block, actions)| {
+                        let mut stmts = Vec::new();
+                        let (end, destroys) = self.detach_parts(block, &mut stmts, &actions, whole, origin);
+                        self.join(end, stmts, cont, origin);
+                        destroys
+                    });
+                    cur = cont;
+                    destroys.push(Destroy::If(flag, complete, parts));
+                }
             }
-            let flag = self.flag(f);
-            let (detach, after) = self.detach_and_destroy(&[action], whole, origin);
-            cur = self.guarded(cur, stmts, flag, detach, origin);
-            destroys.push((Some(flag), after));
-        }
-        if !run.is_empty() {
-            let (detach, after) = self.detach_and_destroy(&run, whole, origin);
-            stmts.extend(detach);
-            destroys.push((None, after));
         }
         (cur, destroys)
     }
 
     /// Moves the whole place `whole` into a temporary and returns these statements with the destructions of the
     /// temporary that `actions` (their places inside `whole`) describe. The move copies the place as it is, also when
-    /// parts of it hold no value: the drop flags, which keep the state of `whole` until the flag updates of the store,
-    /// decide what is destroyed. As in place, runs of unconditional actions form one group and conditional ones are
-    /// destroyed alone.
-    fn detach_whole(&mut self, actions: &[Action], whole: &Place, origin: Origin) -> (Vec<Statement>, Destroys) {
+    /// parts of it hold no value: the copies of the drop flags decide what is destroyed.
+    fn detach_whole(&mut self, actions: &[Action], whole: &Place, origin: Origin) -> (Vec<Statement>, Vec<Destroy>) {
         let ty = self.cx.tcx.place_ty_id(&self.locals, whole).expect("an overwritten place has a type");
         let t = self.temp(ty, origin.span);
         let moved = StatementKind::Assign(Place::local(t), Rvalue::Use(Operand::Move(whole.clone())));
@@ -388,38 +379,61 @@ impl Rewriter<'_, '_, '_> {
         // the places of the actions, inside the temporary
         let inside = |p: &Place| Place::local(t).project_all(&p.projection[whole.projection.len()..]);
         let rebased: Vec<Action> = actions.iter().map(|a| Action { place: inside(&a.place), ..a.clone() }).collect();
-        let mut destroys = Vec::new();
-        let mut run: Vec<&Action> = Vec::new();
-        for action in &rebased {
-            let Some(f) = &action.flag else {
-                run.push(action);
-                continue;
-            };
-            if !run.is_empty() {
-                destroys.push((None, self.destroy_group(&std::mem::take(&mut run), whole, origin)));
-            }
-            destroys.push((Some(self.flag(f)), self.destroy_group(&[action], whole, origin)));
-        }
-        if !run.is_empty() {
-            destroys.push((None, self.destroy_group(&run, whole, origin)));
-        }
-        destroys.push((None, vec![Statement { kind: StatementKind::StorageDead(t), origin }]));
+        let mut destroys = self.destroy_inside(&Pending::all(&rebased, &self.copies), whole, origin);
+        destroys.push(Destroy::Do(vec![Statement { kind: StatementKind::StorageDead(t), origin }]));
         (detach, destroys)
     }
 
-    /// The statements destroying `actions` as one group, for the overwrite of `whole`.
-    fn destroy_group(&mut self, actions: &[&Action], whole: &Place, origin: Origin) -> Vec<Statement> {
-        let members = actions.iter().map(|a| self.member(a)).collect();
-        vec![self.group_stmt(members, origin, Some(whole))]
+    /// The destructions that `actions` describe on a detached value of the place `whole`.
+    fn destroy_inside(&mut self, actions: &Pending, whole: &Place, origin: Origin) -> Vec<Destroy> {
+        let mut out = Vec::new();
+        for step in actions.steps() {
+            out.push(match step {
+                Step::Group(group) => Destroy::Do(vec![self.destroy_group(&group, whole, origin)]),
+                Step::ErrorDrop(_) => unreachable!("an overwrite destroys values or shells"),
+                Step::If(p, action) => {
+                    let body = vec![self.destroy_group(&[action], whole, origin)];
+                    Destroy::If(self.flag(&p), vec![Destroy::Do(body)], Vec::new())
+                }
+                Step::Either(p, complete, parts) => {
+                    let [complete, parts] = [complete, parts].map(|a| self.destroy_inside(&a, whole, origin));
+                    Destroy::If(self.flag(&p), complete, parts)
+                }
+            });
+        }
+        out
     }
 
-    /// Appends the destruction of the detached old values `d` to `stmts` (in block `cur`); returns the block where the
+    /// The statement destroying `actions` as one group, for the overwrite of `whole`.
+    fn destroy_group(&mut self, actions: &[&Action], whole: &Place, origin: Origin) -> Statement {
+        let members = actions.iter().map(|a| self.member(a)).collect();
+        self.group_stmt(members, origin, Some(whole))
+    }
+
+    /// Appends the `destroys` of a detached old value to `stmts` (in block `cur`); returns the block where the
     /// statements continue.
-    fn destroy_detached(&mut self, mut cur: usize, stmts: &mut Vec<Statement>, d: Detached) -> usize {
-        for (flag, body) in d.destroys {
-            match flag {
-                Some(flag) => cur = self.guarded(cur, stmts, flag, body, d.origin),
-                None => stmts.extend(body),
+    fn destroy_detached(
+        &mut self,
+        mut cur: usize,
+        stmts: &mut Vec<Statement>,
+        destroys: Vec<Destroy>,
+        origin: Origin,
+    ) -> usize {
+        for destroy in destroys {
+            match destroy {
+                Destroy::Do(body) => stmts.extend(body),
+                Destroy::If(flag, set, unset) => {
+                    let cont = self.new_block();
+                    let other = if unset.is_empty() { cont } else { self.new_block() };
+                    let test = Operand::Copy(Place::local(flag));
+                    let then = self.branch(cur, std::mem::take(stmts), test, other, origin);
+                    for (block, destroys) in [(then, set), (other, unset)].into_iter().filter(|(b, _)| *b != cont) {
+                        let mut stmts = Vec::new();
+                        let end = self.destroy_detached(block, &mut stmts, destroys, origin);
+                        self.join(end, stmts, cont, origin);
+                    }
+                    cur = cont;
+                }
             }
         }
         cur
@@ -450,18 +464,12 @@ impl Rewriter<'_, '_, '_> {
         }
     }
 
-    /// The statements performing `actions` together at a drop site: their emptiness obligations, then their
+    /// The statements performing `actions` together at the drop site: their emptiness obligations, then their
     /// destruction.
-    fn destroy(
-        &mut self,
-        actions: &[&Action],
-        kind: &SiteKind,
-        whole: Option<&Place>,
-        origin: Origin,
-    ) -> Vec<Statement> {
-        let mut out = Self::empty_obligations(actions.iter().copied(), origin);
+    fn destroy(&mut self, actions: &[&Action], site: &DropSite) -> Vec<Statement> {
+        let mut out = Self::empty_obligations(actions.iter().copied(), site.origin);
         let members = actions.iter().map(|a| self.member(a)).collect();
-        out.extend(self.emit(members, kind, whole, origin));
+        out.extend(self.emit(members, site.kind, site.whole, site.origin));
         out
     }
 
@@ -483,9 +491,9 @@ impl Rewriter<'_, '_, '_> {
         cur: usize,
         stmts: &mut Vec<Statement>,
         action: &Action,
-        (dtor, payload): (DefId, bool),
         origin: Origin,
     ) -> usize {
+        let Role::ErrorDrop { dtor, payload } = action.role else { unreachable!("not an error-drop action") };
         let cont = self.new_block();
         let mut at = cur;
         if let Some(f) = action.flag {
@@ -520,6 +528,66 @@ impl Rewriter<'_, '_, '_> {
         cont
     }
 
+    /// Ends block `cur` with `stmts` and a branch on the drop flag `flag`. Returns the block for where it is set, the
+    /// one for where it is not, and the block where both continue ([`Self::join`]).
+    fn fork(&mut self, cur: usize, stmts: &mut Vec<Statement>, flag: Local, origin: Origin) -> (usize, usize, usize) {
+        let (cont, else_) = (self.new_block(), self.new_block());
+        let then = self.branch(cur, std::mem::take(stmts), Operand::Copy(Place::local(flag)), else_, origin);
+        (then, else_, cont)
+    }
+
+    /// Ends block `cur` with `statements` and continues in block `cont`.
+    fn join(&mut self, cur: usize, statements: Vec<Statement>, cont: usize, origin: Origin) {
+        let kind = TerminatorKind::Goto(BlockId(cont as u32));
+        self.out[cur] = Some(BasicBlock { statements, terminator: Terminator { kind, origin } });
+    }
+
+    /// Ends block `cur` with `stmts` and a branch on the drop flag `flag` to a block running `body`; returns the block
+    /// where both continue.
+    fn guarded(
+        &mut self,
+        cur: usize,
+        stmts: &mut Vec<Statement>,
+        flag: Local,
+        body: Vec<Statement>,
+        origin: Origin,
+    ) -> usize {
+        let cont = self.new_block();
+        let then = self.branch(cur, std::mem::take(stmts), Operand::Copy(Place::local(flag)), cont, origin);
+        self.join(then, body, cont, origin);
+        cont
+    }
+
+    /// Performs `actions` at the end of block `cur` after `stmts`; returns the block in which the rewriting continues.
+    fn perform(
+        &mut self,
+        mut cur: usize,
+        stmts: &mut Vec<Statement>,
+        actions: &Pending,
+        site: &DropSite,
+    ) -> usize {
+        for step in actions.steps() {
+            match step {
+                Step::Group(group) => stmts.extend(self.destroy(&group, site)),
+                Step::ErrorDrop(action) => cur = self.error_drop(cur, stmts, action, site.origin),
+                Step::If(p, action) => {
+                    let body = self.destroy(&[action], site);
+                    cur = self.guarded(cur, stmts, self.flag_of[&p], body, site.origin);
+                }
+                Step::Either(p, whole, parts) => {
+                    let (then, else_, cont) = self.fork(cur, stmts, self.flag_of[&p], site.origin);
+                    for (block, actions) in [(then, whole), (else_, parts)] {
+                        let mut stmts = Vec::new();
+                        let end = self.perform(block, &mut stmts, &actions, site);
+                        self.join(end, stmts, cont, site.origin);
+                    }
+                    cur = cont;
+                }
+            }
+        }
+        cur
+    }
+
     /// Rewrites block `b`. A flagged destruction splits the block: `if flag { destroy } ` continues in a new block.
     ///
     /// An assignment (single or joint) ends with a [`StatementKind::OverwriteEnd`] that names the places whose old
@@ -548,7 +616,7 @@ impl Rewriter<'_, '_, '_> {
             let origin = st.origin;
             if let StatementKind::OverwriteEnd(_) = &st.kind {
                 for d in std::mem::take(&mut pending) {
-                    cur = self.destroy_detached(cur, &mut stmts, d);
+                    cur = self.destroy_detached(cur, &mut stmts, d.destroys, d.origin);
                 }
                 continue;
             }
@@ -585,32 +653,8 @@ impl Rewriter<'_, '_, '_> {
                         && whole.as_ref().is_some_and(|p| statements[k + 1..].iter().any(|s| writes_into(s, p)))),
                     "the old value of an assignment is released without the end of the assignment"
                 );
-                // runs of unconditional members form one group; conditional members are destroyed alone
-                let mut run: Vec<&Action> = Vec::new();
-                for action in &plan.actions {
-                    if let Role::ErrorDrop { dtor, payload } = action.role {
-                        if !run.is_empty() {
-                            let r = std::mem::take(&mut run);
-                            stmts.extend(self.destroy(&r, &plan.kind, whole.as_ref(), origin));
-                        }
-                        cur = self.error_drop(cur, &mut stmts, action, (dtor, payload), origin);
-                        continue;
-                    }
-                    let Some(f) = &action.flag else {
-                        run.push(action);
-                        continue;
-                    };
-                    if !run.is_empty() {
-                        let r = std::mem::take(&mut run);
-                        stmts.extend(self.destroy(&r, &plan.kind, whole.as_ref(), origin));
-                    }
-                    let body = self.destroy(&[action], &plan.kind, whole.as_ref(), origin);
-                    let flag = self.flag_of[f];
-                    cur = self.guarded(cur, &mut stmts, flag, body, origin);
-                }
-                if !run.is_empty() {
-                    stmts.extend(self.destroy(&run, &plan.kind, whole.as_ref(), origin));
-                }
+                let site = DropSite { kind: &plan.kind, whole: whole.as_ref(), origin };
+                cur = self.perform(cur, &mut stmts, &Pending::all(&plan.actions, &self.copies), &site);
             }
             stmts.extend(self.flag_updates(b, k, &st.kind, origin));
         }
