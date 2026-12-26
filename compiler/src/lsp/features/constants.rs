@@ -43,8 +43,8 @@ impl FileView<'_> {
     pub(super) fn constant_use_view(&self, id: SymbolId, def: DefId, name: Span) -> Option<ConstantView> {
         let body = self.body_at(name.lo)?;
         let folded = |e: ExprId| body.body.folded_constants.iter().any(|(f, c)| *f == e && *c == def);
-        let uses = body.body.exprs.iter().enumerate().filter(|(i, e)| {
-            let names = matches!(e.kind, ExprKind::Call { callee, .. } if callee == def) || folded(ExprId(*i as u32));
+        let uses = body.body.written_exprs().filter(|(id, e)| {
+            let names = matches!(e.kind, ExprKind::Call { callee, .. } if callee == def) || folded(*id);
             names && e.span.lo <= name.lo && name.hi <= e.span.hi
         });
         let (_, e) = uses.min_by_key(|(_, e)| e.span.hi - e.span.lo)?;

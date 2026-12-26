@@ -243,7 +243,7 @@ impl<'a> BodyAt<'a> {
             span.lo <= offset && offset <= span.hi
         };
         let mut found: Option<(ExprId, Span)> = None;
-        for e in &self.body.exprs {
+        for (_, e) in self.body.written_exprs() {
             let hir::ExprKind::Match { scrutinee, arms } = &e.kind else { continue };
             let in_arm = arms.iter().any(|a| contains(a.body) || a.guard.is_some_and(contains));
             let inside = e.span.lo < offset && offset < e.span.hi && !contains(*scrutinee) && !in_arm;
@@ -257,9 +257,9 @@ impl<'a> BodyAt<'a> {
     /// The outermost expression that ends at `end` (the receiver before a `.`).
     pub fn expr_ending_at(&self, end: usize) -> Option<ExprId> {
         let mut found: Option<(ExprId, Span)> = None;
-        for (i, e) in self.body.exprs.iter().enumerate() {
+        for (id, e) in self.body.written_exprs() {
             if e.span.hi == end && e.span.lo < end && found.is_none_or(|(_, span)| e.span.lo < span.lo) {
-                found = Some((ExprId(i as u32), e.span));
+                found = Some((id, e.span));
             }
         }
         found.map(|(e, _)| e)
@@ -289,9 +289,12 @@ pub(super) fn dereferenced(typed: &Typed, mut ty: TyId) -> TyId {
 }
 
 impl<'a> FileView<'a> {
-    /// The checked body of the function or global that `offset` lies in. Half-written code may cut an item short,
-    /// so an item whose braces are not balanced extends up to the next item.
+    /// The checked body of the function, global or default value that `offset` lies in. Half-written code may cut an
+    /// item short, so an item whose braces are not balanced extends up to the next item.
     pub(super) fn body_at(&self, offset: usize) -> Option<BodyAt<'a>> {
+        if let Some(body) = self.default_value_at(offset) {
+            return Some(body);
+        }
         let module = self.analysis.program.module(self.module);
         let mut items: Vec<&ast::Item> = Vec::new();
         flatten_items(&module.ast.items, &mut items);
@@ -305,6 +308,16 @@ impl<'a> FileView<'a> {
         }
         let owner = *self.analysis.program.node_defs.get(&(self.module, item.id))?;
         Some(BodyAt::new(owner, self.typed_body(owner)?))
+    }
+
+    /// The default value of a parameter or field that `offset` lies in.
+    fn default_value_at(&self, offset: usize) -> Option<BodyAt<'a>> {
+        let mut defaults = self.analysis.typed.as_ref()?.defaults.bodies.iter();
+        let (owner, body) = defaults.find(|(d, _)| {
+            let def = self.analysis.program.def(**d);
+            def.module == self.module && def.span.lo <= offset && offset <= def.span.hi
+        })?;
+        Some(BodyAt::new(*owner, body))
     }
 
     /// The type of the receiver that ends at `end` (before a `.`), in `body`: the type of the expression there, or

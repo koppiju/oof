@@ -92,7 +92,7 @@ impl FileView<'_> {
     fn tuple_element_at(&self, offset: usize) -> Option<(String, Span)> {
         let body = self.body_at(offset)?;
         let source = &self.analysis.program.module(self.module).source;
-        body.body.exprs.iter().find_map(|e| {
+        body.body.written_exprs().find_map(|(_, e)| {
             let ExprKind::Field { base, field: None, index } = e.kind else { return None };
             let digits = source.get(..e.span.hi)?.len() - source[..e.span.hi].trim_end_matches(|c: char| c.is_ascii_digit()).len();
             let span = Span::new(e.span.hi - digits, e.span.hi);

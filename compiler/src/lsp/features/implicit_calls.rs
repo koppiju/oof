@@ -99,7 +99,7 @@ impl FileView<'_> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
         let program = &self.analysis.program;
         let statics = typed.statics.iter().map(|(d, (_, b))| (d, b));
-        let bodies = typed.bodies.iter().chain(typed.generic.bodies.iter()).chain(statics);
+        let bodies = typed.bodies.iter().chain(&typed.generic.bodies).chain(&typed.defaults.bodies).chain(statics);
         let mut calls: Vec<ImplicitCall> = bodies
             .filter(|(owner, _)| program.def(**owner).module == self.module)
             .flat_map(|(_, body)| calls_in(body))
@@ -113,10 +113,10 @@ impl FileView<'_> {
 /// The implicit constructor calls in `body`.
 fn calls_in(body: &Body) -> Vec<ImplicitCall> {
     let declarations = initialized_declarations(body);
-    let calls = body.exprs.iter().enumerate().filter_map(|(i, e)| {
+    let calls = body.written_exprs().filter_map(|(id, e)| {
         let ExprKind::Coerce { kind: Coercion::ImplicitInit, expr } = e.kind else { return None };
         let ExprKind::Call { callee, .. } = body.expr(expr).kind else { return None };
-        let declaration = declarations.get(&ExprId(i as u32)).copied();
+        let declaration = declarations.get(&id).copied();
         Some(ImplicitCall { span: e.span, declaration, ty: e.ty, init: callee })
     });
     calls.collect()

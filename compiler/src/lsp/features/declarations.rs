@@ -4,8 +4,8 @@
 //! `catch e` and `lock .. as v` are left out: they get no type hints.
 
 use crate::datastructures::ir::ast::{
-    Block, CatchHandler, Cond, Expr, ExprKind, FStrPart, ForBinder, ForTarget, Ident, ItemKind, LambdaParam, Module,
-    OofTarget, StmtKind, Type, UnpackTarget,
+    Block, CatchHandler, Cond, Expr, ExprKind, FStrPart, FieldDef, ForBinder, ForTarget, Ident, ItemKind, LambdaParam,
+    Module, OofTarget, StmtKind, Type, UnpackTarget, VariantKind,
 };
 
 /// How a variable is declared, which decides where its type can be written.
@@ -34,7 +34,8 @@ pub(super) struct Declaration<'a> {
     pub init: Option<&'a Expr>,
 }
 
-/// The variables declared in the bodies of the functions and globals of `module`, in source order.
+/// The variables declared in the bodies of the functions and globals of `module` and in default
+/// values, in source order.
 pub(super) fn declarations(module: &Module) -> Vec<Declaration<'_>> {
     let mut walk = Walk { found: Vec::new() };
     walk.items(&module.items);
@@ -50,7 +51,18 @@ impl<'a> Walk<'a> {
     fn items(&mut self, items: &'a [crate::datastructures::ir::ast::Item]) {
         for item in items {
             match &item.kind {
-                ItemKind::Fn(f) => f.body.iter().for_each(|b| self.block(b)),
+                ItemKind::Fn(f) => {
+                    self.exprs(f.sig.params.iter().filter_map(|p| p.default.as_deref()));
+                    f.body.iter().for_each(|b| self.block(b));
+                }
+                ItemKind::Struct(s) => self.field_defaults(&s.fields),
+                ItemKind::Enum(e) => {
+                    for v in &e.variants {
+                        if let VariantKind::Record(fields) = &v.kind {
+                            self.field_defaults(fields);
+                        }
+                    }
+                }
                 ItemKind::Static(s) => self.expr(&s.value),
                 ItemKind::Impl(i) => self.items(&i.items),
                 ItemKind::Trait(t) => self.items(&t.items),
@@ -58,6 +70,10 @@ impl<'a> Walk<'a> {
                 _ => {}
             }
         }
+    }
+
+    fn field_defaults(&mut self, fields: &'a [FieldDef]) {
+        self.exprs(fields.iter().filter_map(|f| f.default.as_deref()));
     }
 
     fn declare(&mut self, name: &'a Ident, kind: DeclarationKind, ty: Option<&'a Type>, init: Option<&'a Expr>) {

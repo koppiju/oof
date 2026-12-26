@@ -35,10 +35,11 @@ impl<'a> Signatures<'a> {
         render_ty(ty, &mut |t| self.typed.types.kind(t).clone(), &|d| self.program.def(d).name.clone())
     }
 
-    /// `@copy struct Point(i32 x, i32 y)`, `@linear struct File(i32 fd)`.
+    /// `@copy struct Point(i32 x, i32 y = 0)`, `@linear struct File(i32 fd)`.
     pub fn struct_(&self, def: DefId, s: &ast::StructItem) -> String {
         let Some(sig) = self.typed.structs.get(&def) else { return format!("struct {}", s.name.name) };
-        let fields: Vec<String> = sig.fields.iter().map(|f| self.field_decl(f)).collect();
+        let fields = sig.fields.iter().enumerate();
+        let fields: Vec<String> = fields.map(|(i, f)| format!("{}{}", self.field_decl(f), self.default(def, i))).collect();
         let (kind, note) = self.affinity(sig.is_copy, sig.destructor);
         format!("{kind}struct {}{}({}){note}", s.name.name, generics(&s.generics), fields.join(", "))
     }
@@ -73,7 +74,10 @@ impl<'a> Signatures<'a> {
         }
         let fields: Vec<String> = match v.field_names.as_slice() {
             [] => v.fields.iter().map(|t| self.ty(*t)).collect(),
-            names => v.fields.iter().zip(names).map(|(t, n)| format!("{} {n}", self.ty(*t))).collect(),
+            names => {
+                let fields = v.fields.iter().zip(names).enumerate();
+                fields.map(|(i, (t, n))| format!("{} {n}{}", self.ty(*t), self.default(v.def, i))).collect()
+            }
         };
         format!("{name}({})", fields.join(", "))
     }
@@ -90,8 +94,11 @@ impl<'a> Signatures<'a> {
         let Some(sig) = self.typed.fns.get(&def).or_else(|| self.typed.generic.fns.get(&def)) else {
             return format!("{}{generics}(..)", f.name.name);
         };
-        let params: Vec<String> =
-            sig.params.iter().map(|p| format!("{}{} {}{}", if p.mutable { "mut " } else { "" }, self.ty(p.ty), p.name, cond(p.cond.as_ref()))).collect();
+        let params = sig.params.iter().enumerate().map(|(i, p)| {
+            let modifier = if p.mutable { "mut " } else { "" };
+            format!("{modifier}{} {}{}{}", self.ty(p.ty), p.name, cond(p.cond.as_ref()), self.default(def, i))
+        });
+        let params: Vec<String> = params.collect();
         let receiver = match sig.receiver {
             Some(true) => "mut.",
             Some(false) => ".",
@@ -105,6 +112,11 @@ impl<'a> Signatures<'a> {
         let ensure = postcondition(sig);
         let (ret, name) = (self.ty(sig.ret), &f.name.name);
         format!("{unsafe_}{ret} {receiver}{name}{generics}({}){error_ty}{ensure}{note}", params.join(", "))
+    }
+
+    /// ` = value` if the parameter or field `index` of `owner` has a default value.
+    fn default(&self, owner: DefId, index: usize) -> String {
+        self.typed.defaults.of(owner, index).map(|d| format!(" = {}", d.text)).unwrap_or_default()
     }
 
     /// `T MAX = max_value[T]()`: the associated constant `def` named `name` with its value `value` (D201).

@@ -143,10 +143,10 @@ fn signature(declaration: &str, name: &str) -> Option<SignatureInformation> {
     let open = after_name + declaration[after_name..].find('(')?;
     let mut parameters = Vec::new();
     let (mut depth, mut start) = (0usize, open + 1);
-    for (i, c) in declaration[open + 1..].char_indices().map(|(i, c)| (open + 1 + i, c)) {
+    for (i, c) in outside_literals(declaration).filter(|(i, _)| *i > open) {
         match c {
-            '(' | '[' => depth += 1,
-            ')' | ']' if depth > 0 => depth -= 1,
+            '(' | '[' | '{' => depth += 1,
+            ')' | ']' | '}' if depth > 0 => depth -= 1,
             ',' | ')' if depth == 0 => {
                 if !declaration[start..i].trim().is_empty() {
                     parameters.push(parameter(declaration, start, i));
@@ -164,6 +164,23 @@ fn signature(declaration: &str, name: &str) -> Option<SignatureInformation> {
         documentation: None,
         parameters: Some(parameters),
         active_parameter: None,
+    })
+}
+
+/// The characters of `text` with their offsets, without those of the string and character literals (a default value
+/// may be one).
+fn outside_literals(text: &str) -> impl Iterator<Item = (usize, char)> {
+    let mut chars = text.char_indices();
+    std::iter::from_fn(move || {
+        let (i, c) = chars.next()?;
+        if matches!(c, '"' | '\'') {
+            while let Some((_, d)) = chars.next().filter(|(_, d)| *d != c) {
+                if d == '\\' {
+                    chars.next();
+                }
+            }
+        }
+        Some((i, c))
     })
 }
 
@@ -205,6 +222,8 @@ mod tests {
         assert_eq!(labels, vec![ParameterLabel::LabelOffsets([11, 14]), ParameterLabel::LabelOffsets([16, 30])]);
         assert_eq!(signature("u8 main()", "main").unwrap().parameters, Some(vec![]));
         assert!(signature("@copy enum Color(Red)", "Red").is_none());
+        let s = signature(r#"u0 f([]char a = ",)", char b = ')', u32 c = { g(1, 2) })"#, "f").unwrap();
+        assert_eq!(s.parameters.unwrap().len(), 3, "literals and blocks in default values are no separators");
         // the name as a whole word: not the `o` of `copy`
         assert_eq!(signature("@copy struct o(i32 v)", "o").unwrap().parameters.unwrap().len(), 1);
     }

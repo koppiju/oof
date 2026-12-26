@@ -2861,6 +2861,34 @@ fn hover_and_signature_help_show_conditions() {
     client.shutdown();
 }
 
+/// Hover, completion and signature help show default values; a call that leaves an argument out gets no inlay hint for
+/// it; the names in a default value have a hover and are found as references.
+#[test]
+fn default_values_are_shown_with_their_parameters() {
+    let main = uri(&workspace("default_values").join("main.oof"));
+    let program = "u32 STEP = 4\nstruct Celsius(f64 v)\nimpl Celsius { @implicit Self init(f64 d) { Self(v: d) } }\n\
+                   u32 add(u32 a, u32 b = STEP, Celsius _c = 1.5) { a | b }\n\
+                   @copy struct Point(u32 x = 0, u32 y: y < 9 = 1)\nu8 main() {\n";
+    let text = format!("{program}    p := Point()\n    n := add(p.x)\n    n as u8\n}}\n");
+    let mut client = Client::start_with(json!({ "inlayHints": { "implicitConversions": true, "types": false } }));
+    client.open(&main, &text);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let add = client.hover(&main, &text, "add", 0).unwrap();
+    assert!(add.contains("u32 add(u32 a, u32 b = STEP, Celsius _c = 1.5)"), "{add}");
+    let point = client.hover(&main, &text, "Point", 0).unwrap();
+    assert!(point.contains("struct Point(u32 x = 0, u32 y: y < 9 = 1)"), "{point}");
+    let step = client.hover(&main, &text, "STEP", 1).unwrap();
+    assert!(step.contains("u32 STEP"), "{step}");
+    let hints = client.inlay_hints(&main, 11);
+    assert!(hints.iter().all(|h| h["position"]["line"] != json!(7)), "nothing is written at the call: {hints:#?}");
+    let items = client.completions_after(&main, &format!("{program}    ad\n    0\n}}\n"), "    ad", 0);
+    assert!(items.contains(&"add: u32 add(u32 a, u32 b = STEP, Celsius _c = 1.5)".to_string()), "{items:#?}");
+    let help = client.signature_at_end(&main, 2, &format!("{program}    n := add(1, "));
+    let expected = ("u32 add(u32 a, u32 b = STEP, Celsius _c = 1.5)".to_string(), "u32 b = STEP".to_string());
+    assert_eq!(help, Some(expected));
+    client.shutdown();
+}
+
 #[test]
 fn tuple_elements_have_hover_completion_and_tokens() {
     let main = uri(&workspace("tuples").join("main.oof"));
