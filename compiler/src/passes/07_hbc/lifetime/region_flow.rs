@@ -35,7 +35,7 @@ use super::link_flow::{
 };
 use crate::datastructures::ir::hir::{CaptureMode, Intrinsic};
 use crate::datastructures::ir::mir::{
-    Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, Spawn, StatementKind,
+    Callee, InstrId, Local, Operand, Place, Projection, RtOpKind, Rvalue, Spawn, Statement, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
@@ -327,9 +327,7 @@ impl LinkFlow<'_> {
         let (b, k) = point.at;
         match &point.block.statements[k].kind {
             StatementKind::DestroyGroup { places, check: Some(id), .. } => {
-                // the holder the value was moved out through by the statement before
-                let previous = k.checked_sub(1).map(|j| (&point.block.statements[j].kind, (b, j)));
-                let through = previous.and_then(|(st, at)| Some((self.moved_out_through(st, places)?, at)));
+                let through = self.moved_out_through(&point.block.statements[..k], places).map(|(h, j)| (h, (b, j)));
                 let (places, holders) = (places.iter().map(member).collect(), self.heap_holders(s));
                 ev(Event::RegionCheck(RegionCheck { check: *id, places, holders, through, after_effects: true }));
             }
@@ -360,20 +358,28 @@ impl LinkFlow<'_> {
         }
     }
 
-    /// The holder `h` if `previous` moved the value of the only member of a destruction group out of a place reached
-    /// through `h` by owners only (the old value of an overwritten place, `t = move (*h).f; destroy t`). The link in
-    /// `h` points into the root containing that place or into one that owns it, so not into storage the moved value
-    /// owns (ownership is acyclic): `h` cannot make the check of the value fail.
-    fn moved_out_through(&self, previous: &StatementKind, places: &[Place]) -> Option<Local> {
+    /// The holder `h` if the value of the only member of a destruction group was moved out of a place reached through
+    /// `h` by owners only (the old value of an overwritten place, `t = move (*h).f; destroy t`), with the index of that
+    /// move in `before`, the statements of the block before the destruction. The link in `h` points into the root
+    /// containing that place or into one that owns it, so not into storage the moved value owns (ownership is acyclic):
+    /// `h` cannot make the check of the value fail. An overwrite whose old value has a destructor stores the new value
+    /// between the move and the destruction (`t = move (*h).f; (*h).f = v; destroy t`, book: `ownership/lifecycle.md`,
+    /// "Overwriting"); the store does not change `h`, and no statement in between may.
+    fn moved_out_through(&self, before: &[Statement], places: &[Place]) -> Option<(Local, usize)> {
         let [member] = places else { return None };
-        match previous {
-            StatementKind::Assign(dest, Rvalue::Use(Operand::Move(source)))
-                if dest == member && member.whole_local().is_some() =>
-            {
-                self.via_holder(source)
+        member.whole_local()?;
+        let j = before.iter().rposition(|st| matches!(&st.kind, StatementKind::Assign(dest, _) if dest == member))?;
+        let StatementKind::Assign(_, Rvalue::Use(Operand::Move(source))) = &before[j].kind else { return None };
+        let h = self.via_holder(source)?;
+        // a write to `h` itself (not through its link) in between may make it point elsewhere
+        let rebinds = |st: &Statement| match &st.kind {
+            StatementKind::Assign(dest, _) => {
+                dest.local == h && dest.global.is_none() && dest.projection.first() != Some(&Projection::Deref)
             }
-            _ => None,
-        }
+            StatementKind::StorageDead(l) | StatementKind::StorageLive(l) => *l == h,
+            _ => false,
+        };
+        (!before[j + 1..].iter().any(rebinds)).then_some((h, j))
     }
 
     /// The check of the element buffer of the growable array at `buffer`. The holder the array is reached through (by
