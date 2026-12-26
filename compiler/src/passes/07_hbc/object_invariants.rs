@@ -1773,10 +1773,11 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants 
     if timing::time("scan", || scan::unsupported(rel, bodies)) {
         return Candidates::default();
     }
-    // Every function keeps its window first. Where a candidate fails only before calls of functions that every
-    // caller executes through, the fixpoint is solved again with such functions without windows of their own; the
-    // result that proves more destruction checks is taken (judged in the copies, a callee's checks may be proven
-    // in fewer states than in its own window).
+    // The fixpoint is solved with functions that every caller executes through losing their windows where that
+    // saves a candidate. If no candidate ever failed before a call of such a function, nothing differs from the
+    // fixpoint in which every function keeps its window. Otherwise that one is solved too, and the result that
+    // proves more destruction checks is taken — unless the first proves every check of the functions without
+    // windows: only those it may prove in fewer states (they are judged in the copies) than their own windows do.
     let solve_timed = |windowless: bool| {
         let _phase = timing::phase(if windowless { "solve with windowless callees" } else { "solve" });
         let mut solved = solve(rel, bodies, true, windowless, trace)?;
@@ -1784,14 +1785,16 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Invariants 
         timing::time("prove destructions", || prove_destructions(rel, bodies, &mut solved, trace));
         Some(solved)
     };
-    let Some(mut solved) = solve_timed(false) else { return Candidates::default() };
+    let Some(mut solved) = solve_timed(true) else { return Candidates::default() };
+    let proven_all = |f: &DefId| check_ids(&bodies[f]).iter().all(|id| solved.proven.destructions.iter().any(|(p, _)| p == id));
     if solved.windowless_wanted
-        && let Some(other) = solve_timed(true)
+        && !solved.proven.windowless.iter().all(proven_all)
+        && let Some(other) = solve_timed(false)
     {
         if trace {
-            eprintln!("with windowless callees: {} destruction checks proven, without: {}", other.proven.destructions.len(), solved.proven.destructions.len());
+            eprintln!("with windowless callees: {} destruction checks proven, without: {}", solved.proven.destructions.len(), other.proven.destructions.len());
         }
-        if other.proven.destructions.len() > solved.proven.destructions.len() {
+        if other.proven.destructions.len() >= solved.proven.destructions.len() {
             solved = other;
         }
     }
