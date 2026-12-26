@@ -1936,6 +1936,38 @@ fn completion_after_the_dot_of_a_module_offers_its_items() {
     client.shutdown();
 }
 
+/// Inside a function an imported module is named by the name its `use` binds (`parser` for `use src.parser`), so
+/// completion offers and inserts that name; a module path (`src.parser`, `std.fs`) is valid only in `use` items.
+#[test]
+fn completion_names_imported_modules_as_their_use_binds_them() {
+    let dir = workspace("completion_module_names");
+    std::fs::write(dir.join("parser.oof"), "/// Parses.\npub u32 parse() { 1 }\n").unwrap();
+    let main = uri(&dir.join("main.oof"));
+    let mut client = Client::start();
+    let text = "use src.parser\nuse std.fs\nuse std.fs::{ File as Handle }\nu8 main() {\n    par\n    0\n}\n";
+    client.open(&main, text);
+    let items = client.completions_after(&main, text, "    par", 0);
+    for expected in ["parser: module src.parser", "fs: module std.fs"] {
+        assert!(items.contains(&expected.to_string()), "{expected}: {items:#?}");
+    }
+    assert!(items.iter().any(|i| i.starts_with("Handle: ")), "a renamed import: {items:#?}");
+    let paths: Vec<&String> = items.iter().filter(|i| i.split(": ").next().unwrap().contains('.')).collect();
+    assert!(paths.is_empty(), "no module paths outside `use` items: {paths:#?}");
+    // accepting the item writes the bound name, which `::` continues with the module's items
+    let item = client.completion_item(&main, text, "    par", "parser");
+    let accepted = text.replace("    par\n", &format!("    {}\n", item["insertText"].as_str().unwrap_or("parser")));
+    assert!(accepted.contains("    parser\n"), "{accepted}");
+    let text = "use src.parser\nu8 main() {\n    n := parser::\n    0\n}\n";
+    client.change(&main, 2, text);
+    assert_eq!(client.completions_after(&main, text, "parser::", 0), ["parse: u32 parse()"]);
+    // at the top level too: a type is named through the bound name
+    let text = "use src.parser\npar\n";
+    client.change(&main, 3, text);
+    let items = client.completions_after(&main, text, "\npar", 0);
+    assert!(items.contains(&"parser: module src.parser".to_string()), "{items:#?}");
+    client.shutdown();
+}
+
 #[test]
 fn move_calls_have_signature_help_and_method_tokens() {
     let main = uri(&workspace("move_calls").join("main.oof"));
