@@ -1,0 +1,35 @@
+//@ panic: L0001
+// A link is held further up while a function that is not known at the call (one of eleven) destroys its target.
+use std.io
+struct N(i64 v, ?*mut N next)
+struct L(?*mut N head)
+impl L {
+    pub u0 mut.push(i64 v) { old := replace(&mut this.head, none)
+        this.head = some(new N(v, old)) }
+    pub i64 .sum(fn i32 (i32) f) { mut s := 0i64
+        mut c := &this.head
+        while some(n) = c { mid(f)
+            s += n.v
+            c = &n.next }
+        s } }
+@tls mut L l = L(none)
+i32 cb(i32 a) { l.head = none
+    a }
+u0 mid(fn i32 (i32) f) { _r := f(1) }
+i32 f0(i32 a) { a + 0 }
+i32 f1(i32 a) { a + 1 }
+i32 f2(i32 a) { a + 2 }
+i32 f3(i32 a) { a + 3 }
+i32 f4(i32 a) { a + 4 }
+i32 f5(i32 a) { a + 5 }
+i32 f6(i32 a) { a + 6 }
+i32 f7(i32 a) { a + 7 }
+i32 f8(i32 a) { a + 8 }
+i32 f9(i32 a) { a + 9 }
+fn i32 (i32) pick(i32 k) { fs := [cb, f0, f1, f2, f3, f4, f5, f6, f7, f8, f9]
+    fs[k as usize] }
+u8 main() {
+    for i in 0..5 { l.push(i) }
+    io::println(l.sum(pick(0)))
+    0
+}

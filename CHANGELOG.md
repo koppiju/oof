@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A use after free in safe code is fixed: the check whether an object still has links was removed although a calling function
+  held one, if the call in between was one through a function pointer that the compiler cannot resolve (more than eight
+  functions), or a C function that calls back into the program. It happened with links into lists and trees in a global
+  variable. The program panics now.
 - A use after free in safe code is fixed: the compiler leaves out link counts that cancel each other out, and could give
   back the count of one link for another. This happened where a link replaced the one it was stored through
   (`a.prev?!.prev = some(n)` with `a.prev` linking to `a`), and where a variable that is a link was changed through a

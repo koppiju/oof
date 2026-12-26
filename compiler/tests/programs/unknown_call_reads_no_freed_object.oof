@@ -1,0 +1,39 @@
+//@ panic: L0001
+// A link is held further up while a function that is not known at the call (one of nine) destroys its target.
+use std.io
+struct N(i64 v, ?*mut N next)
+struct L(?*mut N head)
+@tls mut L l = L(none)
+u0 c0() { io::println("0") }
+u0 c1() { io::println("1") }
+u0 c2() { io::println("2") }
+u0 c3() { io::println("3") }
+u0 c4() { io::println("4") }
+u0 c5() { io::println("5") }
+u0 c6() { io::println("6") }
+u0 c7() { io::println("7") }
+u0 clear() { l.head = none }
+fn u0 () pick(i64 v) {
+    if v == 0 { return c0 }
+    if v == 1 { return c1 }
+    if v == 2 { return c2 }
+    if v == 3 { return c3 }
+    if v == 4 { return c4 }
+    if v == 5 { return c5 }
+    if v == 6 { return c6 }
+    if v == 7 { return c7 }
+    clear
+}
+u0 call(fn u0 () f) { f() }
+u0 walk(i64 v) {
+    if some(n) = &l.head {
+        call(pick(v))
+        x := new N(77, none)
+        io::println(f"{n.v} {x.v}")
+    }
+}
+u8 main() {
+    l.head = some(new N(1, none))
+    walk(99)
+    0
+}

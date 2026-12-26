@@ -240,6 +240,49 @@ fn every_public_library_item_has_a_doc_comment() {
     assert!(missing.is_empty(), "public library items without a doc comment:\n{}", missing.join("\n"));
 }
 
+/// The foreign functions the library declares without `@noescape`, which promises that a function calls nothing of the
+/// program. The compiler takes for granted that these call nothing either, except `exit`, which runs the handlers of
+/// `atexit` (`CALLING_BACK` in `passes/07_hbc/foreign_calls.rs`): before a function is added here, check that.
+const EXTERNS_WITHOUT_NOESCAPE: &[&str] = &[
+    "exit",
+    "getpid",
+    "oofport_abort",
+    "oofport_alloc",
+    "oofport_free",
+    "oofport_realloc",
+    "oofport_thread_yield",
+    "oofport_zalloc",
+    "oofrt_cancelled",
+    "oofrt_check_oom",
+    "oofrt_executor_new",
+    "oofrt_executor_release",
+    "oofrt_term_is_terminal",
+    "oofrt_term_leave_raw",
+    "oofrt_term_take_resized",
+    "oofrt_term_wait_input",
+    "oofrt_test_any",
+    "oofrt_text_data",
+    "oofrt_text_free",
+    "oofrt_text_len",
+    "oofrt_text_new",
+    "oofsal_arg_count",
+    "oofsal_set_args",
+];
+
+/// Every foreign function of the library that does not promise `@noescape` is one of those known not to call back.
+#[test]
+fn library_externs_that_may_call_back() {
+    let file = common::target_tmp().join("liboof-all-externs.oof");
+    let uses: String = Library::embedded().module_names().map(|m| format!("use {m}\n")).collect();
+    std::fs::write(&file, format!("{uses}u8 main() {{ 0 }}\n")).unwrap();
+    let front = front_end(&file, &Default::default(), &DiskSources, LibraryFns::All, PreludeModules::Used);
+    let program = &front.program;
+    let externs = front.typed.as_ref().unwrap().fns.iter().filter(|(_, sig)| sig.is_extern && !sig.noescape);
+    let names = externs.map(|(f, _)| program.def(*f)).filter(|d| program.module(d.module).is_library());
+    let found: BTreeSet<&str> = names.map(|d| d.name.as_str()).collect();
+    assert_eq!(found, EXTERNS_WITHOUT_NOESCAPE.iter().copied().collect());
+}
+
 /// Whether the library symbol `s` is part of the public interface: a `pub` item or member, a member of a public
 /// trait, or a variant of a public enum. Fields and the members of trait implementations
 /// are documented by their struct and their trait.

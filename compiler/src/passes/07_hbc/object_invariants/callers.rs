@@ -12,6 +12,8 @@ use super::link_target;
 use crate::datastructures::ir::mir::{Body, Callee, Local, Operand, Place, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
+use crate::passes::hbc::foreign_calls::may_call_back;
+use crate::passes::hbc::summaries::callees;
 use crate::passes::hbc::types::{TySet, TypeRel};
 use crate::utils::fx_hash::FxHashMap;
 
@@ -19,12 +21,54 @@ use crate::utils::fx_hash::FxHashMap;
 /// that may hold a value meanwhile ([`holders_across_calls`]).
 type CallHolders = Vec<(Option<DefId>, BTreeSet<Local>)>;
 
+/// The call graph backwards.
+struct CallGraph {
+    /// the bodies that call each function directly, run it as a destructor or start a task with it
+    direct: FxHashMap<DefId, Vec<DefId>>,
+    /// the functions that call something that is not known: bodies that call through a pointer or destroy a value of
+    /// unknown type, and foreign functions that may call back
+    unknown: Vec<DefId>,
+    /// the functions that such a call may run
+    behind_unknown: BTreeSet<DefId>,
+}
+
+impl CallGraph {
+    fn of(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> CallGraph {
+        let destructors = rel.tcx.typed.destructors().map(|(_, d)| d.def);
+        let behind_unknown = rel.called_indirectly(bodies).into_iter().chain(destructors).collect();
+        let mut out = CallGraph { direct: FxHashMap::default(), unknown: Vec::new(), behind_unknown };
+        for (d, body) in bodies {
+            for callee in callees(rel, body) {
+                match callee {
+                    Some(f) => out.direct.entry(f).or_default().push(*d),
+                    None => out.unknown.push(*d),
+                }
+            }
+            // (a task runs while the functions that wait for it still hold their links)
+            for bb in &body.blocks {
+                if let TerminatorKind::Call { callee: Callee::Spawn(spawn), .. } = &bb.terminator.kind {
+                    out.direct.entry(spawn.func).or_default().push(*d);
+                }
+            }
+        }
+        let foreign = out.direct.keys().filter(|f| !bodies.contains_key(*f) && may_call_back(rel, **f)).copied();
+        out.unknown.extend(foreign.collect::<Vec<_>>());
+        out
+    }
+
+    /// The functions that may call `f`.
+    fn callers(&self, f: DefId) -> impl Iterator<Item = DefId> + '_ {
+        let unknown = if self.behind_unknown.contains(&f) { &self.unknown[..] } else { &[] };
+        self.direct.get(&f).into_iter().flatten().chain(unknown).copied()
+    }
+}
+
 /// The callers of every function and the holders at the calls of every body, built on first use.
 pub(super) struct Callers<'a> {
     rel: &'a TypeRel<'a>,
     bodies: &'a FxHashMap<DefId, Body>,
-    /// the bodies that call each function directly or run it as a destructor
-    callers: OnceCell<FxHashMap<DefId, Vec<DefId>>>,
+    /// which functions may call each function
+    callers: OnceCell<CallGraph>,
     /// the holders of every body, of any type
     held: OnceCell<FxHashMap<DefId, CallHolders>>,
     /// the holders of every body that are links
@@ -39,24 +83,16 @@ impl<'a> Callers<'a> {
         Callers { rel, bodies, callers: OnceCell::new(), held: OnceCell::new(), linked: OnceCell::new(), bags }
     }
 
-    /// The functions from which `f` is reached by direct calls and by the destructors that destructions run (`f`
-    /// itself: it may be running further up).
+    /// The functions from which `f` is reached by calls, also through pointers and by foreign code, by the destructors
+    /// that destructions run, and by the tasks they start (`f` itself: it may be running further up).
     fn reaching(&self, f: DefId) -> BTreeSet<DefId> {
-        let callers = self.callers.get_or_init(|| {
-            let mut callers: FxHashMap<DefId, Vec<DefId>> = FxHashMap::default();
-            for (d, body) in self.bodies {
-                for callee in crate::passes::hbc::summaries::callees(self.rel, body).into_iter().flatten() {
-                    callers.entry(callee).or_default().push(*d);
-                }
-            }
-            callers
-        });
+        let graph = self.callers.get_or_init(|| CallGraph::of(self.rel, self.bodies));
         let mut reaching: BTreeSet<DefId> = [f].into_iter().collect();
         let mut pending = vec![f];
         while let Some(g) = pending.pop() {
-            for c in callers.get(&g).into_iter().flatten() {
-                if reaching.insert(*c) {
-                    pending.push(*c);
+            for c in graph.callers(g) {
+                if reaching.insert(c) {
+                    pending.push(c);
                 }
             }
         }

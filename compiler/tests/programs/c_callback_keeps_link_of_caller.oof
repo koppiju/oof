@@ -1,0 +1,29 @@
+//@ panic: L0001
+// A link is held further up while a C function calls back into the program and the callback destroys its target.
+use std.io
+extern "C" { u0 qsort(#mut u8 base, usize n, usize size, usize compare) }
+struct Compare(fn i32 (#u8, #u8) f)
+u0 call(fn i32 (#u8, #u8) f) {
+    mut pair := [2, 1]
+    c := Compare(f)
+    compare := unsafe *((&c as #Compare) as #usize)
+    unsafe qsort(&mut pair as #mut [i32; 2] as #mut u8, 2, 4, compare)
+}
+struct N(i64 v, ?*mut N next)
+struct L(?*mut N head)
+impl L { pub u0 mut.push(i64 v) { old := replace(&mut this.head, none)
+        this.head = some(new N(v, old)) }
+    pub i64 .sum() { mut s := 0i64
+        mut c := &this.head
+        while some(n) = c { call(cb)
+            s += n.v
+            c = &n.next }
+        s } }
+@tls mut L l = L(none)
+i32 cb(#u8 a, #u8 b) { l.head = none
+    0 }
+u8 main() {
+    for i in 0..5 { l.push(i) }
+    io::println(l.sum())
+    0
+}

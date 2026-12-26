@@ -108,6 +108,7 @@ pub(crate) mod mirrors;
 pub(crate) mod object_invariants;
 pub(crate) mod ownership;
 pub(crate) mod pins;
+pub(crate) mod foreign_calls;
 pub(crate) mod futures;
 pub(crate) mod writes;
 pub(crate) mod precondition_checks;
