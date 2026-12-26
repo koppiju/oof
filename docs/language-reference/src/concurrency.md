@@ -998,7 +998,9 @@ program, and nobody has to write it down:
 1. **Global `sync` variables** come first. The compiler reads their order off the program: if a block that locks `b`
    runs inside a block that holds `a`, then `a` comes before `b`.
 2. **All other `sync` storage** — local variables and heap objects — comes after every global, in the order of its
-   addresses. A program cannot know this order, so such locks are taken together in one block.
+   addresses. A program cannot know this order, so such locks are taken together in one block. A `@tls sync` variable
+   belongs here as soon as the program takes a link to it: every task has its own, and through the link one task can lock
+   the variable of another.
 
 If the program nests two globals both ways, there is no order, and the compiler rejects it:
 

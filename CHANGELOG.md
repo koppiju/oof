@@ -13,6 +13,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   that then failed, such as the test for a division by zero. The condition must hold for `none` now, otherwise it is an error;
   match a link (`if some(k) = &s.o`) to leave the value in place. Known gap: if the condition of a field passes a value to a
   function (`struct S(P p: top(&p) < 4)`), a change further inside of it (`s.p.a = 9`) is not checked yet.
+- A deadlock in safe code is fixed: two tasks could exchange links to their `@tls sync` variables and each lock its own and
+  the one of the other, also together in one `lock` block. A `@tls sync` variable that the program takes a link to is
+  now ordered by its address like other `sync` storage: nesting such locks is a compile error (or checked at run time),
+  and one block takes them in a fixed order.
 - A write outside of an array in safe code is fixed: a joint assignment in a `lock` block, such as
   `v.at, t[z], v.n = z, 5, n` with `sync Q s: s.at < s.n`, had no bounds check for `t[z]`, because the compiler relied on the
   condition of `s` between the two writes that change it.

@@ -343,7 +343,7 @@ fn calls_of_functions_that_may_wait_inside_locks_are_errors() {
     assert!(d.msg.starts_with("potential deadlock: `outer` may lock `t`"), "{}", d.msg);
     let labels = d.labels_by_line(&text);
     assert_eq!(labels, vec![
-        "6: this `lock` block holds a lock on `sync` storage that is not a global until its end",
+        "6: this `lock` block holds a lock on `sync` storage that is not a shared global until its end",
         "6: `outer` is called here",
         "4: `outer` calls `maybe` here, which may lock `t`",
         "3: `maybe` locks `t` here",

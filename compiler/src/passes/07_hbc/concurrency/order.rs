@@ -15,6 +15,10 @@
 //!   global, ordered by address, which the program does not control. A lock reached through a `&sync` link may be
 //!   one of the globals the program links ([`LockOrder::linked`]) or other storage: its key is looked up at run
 //!   time.
+//! - **Thread-local globals** (`@tls sync`) have a level like other globals as long as no link leads to them: only their
+//!   own thread locks them then. A link lets another thread lock the variable of this one, next to its own of the same
+//!   name. No code can tell from the address whose variable it is, so the variables of all threads are ordered by
+//!   address like other storage ([`LockOrder::linked_tls`]), whether the `lock` block names them or uses a link.
 //!
 //! [`LockKey`] is what the analyses know about the key of a `lock` target, [`compare`] what follows for two keys.
 
@@ -46,7 +50,8 @@ pub(crate) enum LockKey {
     Executor,
     /// a shared-mutable global named directly: its level
     Global(DefId),
-    /// storage that is no global (a `sync` local, an object behind a `*sync` owner): after every global, by address
+    /// storage that is no global (a `sync` local, an object behind a `*sync` owner), or a thread-local one that links
+    /// lead to: after every global, by address
     Unnamed,
     /// the target of a `&sync` link: one of the linked globals, or unnamed storage
     Linked,
@@ -83,7 +88,7 @@ pub(crate) fn compare(order: &LockOrder, held: LockKey, next: LockKey) -> Order 
 pub(crate) fn target_key(rel: &TypeRel, body: &Body, place: &Place, order: &LockOrder) -> LockKey {
     let place = body.as_locked(place);
     let Some(last) = place.projection.iter().rposition(|p| matches!(p, Projection::Deref)) else {
-        return place.global.map_or(LockKey::Unnamed, LockKey::Global);
+        return place.global.filter(|g| !order.linked_tls.contains(g)).map_or(LockKey::Unnamed, LockKey::Global);
     };
     let pointer = Place { projection: place.projection[..last].to_vec(), ..place.clone() };
     let owner = rel.place_ty(&body.locals, &pointer).is_some_and(|t| matches!(rel.kind(t), TyKind::Owner { .. }));
@@ -274,8 +279,9 @@ struct Nesting {
 /// Infers the levels of the shared-mutable globals from the nestings of their `lock` blocks; the errors name the
 /// nestings of every cycle.
 pub(crate) fn infer(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, Body>) -> (Inferred, Vec<Diag>) {
-    let linked = linked_globals(rel, bodies);
-    let mut order = LockOrder { levels: BTreeMap::new(), linked };
+    let thread_local = |g: &DefId| rel.tcx.typed.tls_statics.contains(g);
+    let (linked_tls, linked) = linked_globals(rel, bodies).into_iter().partition(thread_local);
+    let mut order = LockOrder { levels: BTreeMap::new(), linked, linked_tls };
     let locks = waits::locks(rel, bodies, &Default::default(), &order);
     let mut nestings: BTreeMap<(DefId, DefId), Nesting> = BTreeMap::new();
     for d in sorted_defs(bodies) {
@@ -296,7 +302,7 @@ pub(crate) fn infer(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
             }
         }
     }
-    let globals: BTreeSet<DefId> = rel.tcx.typed.sync_statics.iter().copied().collect();
+    let globals = rel.tcx.typed.sync_statics.iter().filter(|g| !order.linked_tls.contains(g)).copied().collect();
     let (levels, cycles) = levels(&globals, &nestings);
     order.levels = levels;
     let explain = Explain { rel, program, bodies, order: &order, locks: &locks };
@@ -392,15 +398,16 @@ pub(super) struct Explain<'e, 'r> {
 pub(super) const ORDER_NOTE: &str = "two threads that each hold one lock and wait for the lock the other one \
      holds would wait forever, so locks are always taken in one order. For `sync` globals, the compiler checks that \
      the whole program nests their `lock` blocks in the same order. For other `sync` storage (locals, objects reached \
-     through links) it cannot know which value a block locks (`from` and `to` may be swapped in another call), so \
-     such locks must be taken together in one `lock` block, which acquires them in a fixed order";
+     through links, `@tls` variables that links lead to) it cannot know which value a block locks (`from` and `to` \
+     may be swapped in another call), so such locks must be taken together in one `lock` block, which acquires them \
+     in a fixed order";
 
 impl Explain<'_, '_> {
     /// How an error names the storage with the key `k`.
     pub(super) fn key_name(&self, k: LockKey) -> String {
         match k {
             LockKey::Global(g) => format!("`{}`", item_path(self.program, g)),
-            LockKey::Unnamed => "`sync` storage that is not a global".to_string(),
+            LockKey::Unnamed => "`sync` storage that is not a shared global".to_string(),
             LockKey::Linked => "`sync` storage reached through a link".to_string(),
             LockKey::Executor => "the serial executor of the task".to_string(),
         }

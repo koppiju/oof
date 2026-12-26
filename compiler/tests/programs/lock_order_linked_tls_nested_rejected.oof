@@ -1,0 +1,19 @@
+//@ compile-fail: potential deadlock: `*other` is locked while another lock is held
+// A task locks its own `@tls sync` variable and, inside, the one of another task. The other task may do the same the other
+// way round, so the two locks must be taken together (see `lock_order_linked_tls_together.oof`).
+use std.thread
+
+@tls sync i64 mine = 0
+
+u0 cross(&mut sync i64 other) {
+    lock mine as mut m {
+        lock *other as mut o { o += m }
+    }
+}
+
+u8 main() {
+    l := &mut mine
+    task := thread::spawn cross(l)
+    task->join()
+    0
+}

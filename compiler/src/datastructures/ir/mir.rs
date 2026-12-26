@@ -160,13 +160,17 @@ pub struct LockLowering {
 /// The lock order of a program (D142 ordered nesting, `passes::hbc::concurrency::order`): a thread acquires locks
 /// only in increasing order of their keys `(level, address)`, which rules out deadlocks between `lock` blocks.
 /// Shared-mutable globals have distinct levels, inferred from how the program nests their `lock` blocks; all other
-/// shared-mutable storage has the level `u32::MAX` and is ordered by address.
+/// shared-mutable storage has the level `u32::MAX` and is ordered by address, including the thread-local globals that
+/// links lead to.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct LockOrder {
     /// the level of every shared-mutable global
     pub levels: std::collections::BTreeMap<DefId, u32>,
     /// the globals of which the program takes a `&sync` link: a `lock` through a link may lock one of them
     pub linked: std::collections::BTreeSet<DefId>,
+    /// the thread-local globals that links lead to (they have no level): a task may lock the variable of another one
+    /// through a link, so its own must be ordered by address as well
+    pub linked_tls: std::collections::BTreeSet<DefId>,
 }
 
 /// The mode in which a `lock` block holds the reader-writer lock of a shared-mutable root.

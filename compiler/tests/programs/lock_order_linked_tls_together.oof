@@ -1,0 +1,69 @@
+// Three tasks in a circle lock their own `@tls sync` variable and that of the next one together. The variables have the same
+// name in every task, so only their addresses give an order that all tasks agree on.
+use std.io
+use std.thread
+
+struct Links(?&mut sync i64 a, ?&mut sync i64 b, ?&mut sync i64 c)
+sync Links links = Links(none, none, none)
+sync i64 step = 0
+@tls sync i64 mine = 0
+
+u0 done() { lock step as mut s { s += 1 } }
+
+u0 wait_for(i64 goal) {
+    mut waiting := true
+    while waiting { lock step as s { waiting = s < goal } }
+}
+
+u0 cross(&mut sync i64 next) {
+    for _ in 0..5000 {
+        lock mine as mut m, *next as mut n {
+            m += 1
+            n += 1
+        }
+    }
+}
+
+i64 first() {
+    lock links as mut l { l.a = some(&mut mine) }
+    done()
+    wait_for(3)
+    mut ?&mut sync i64 next = none
+    lock links as mut l { next = replace(&mut l.b, none) }
+    if some(n) = next { cross(n) }
+    done()
+    wait_for(6)
+    lock mine as m { m }
+}
+
+i64 second() {
+    lock links as mut l { l.b = some(&mut mine) }
+    done()
+    wait_for(3)
+    mut ?&mut sync i64 next = none
+    lock links as mut l { next = replace(&mut l.c, none) }
+    if some(n) = next { cross(n) }
+    done()
+    wait_for(6)
+    lock mine as m { m }
+}
+
+i64 third() {
+    lock links as mut l { l.c = some(&mut mine) }
+    done()
+    wait_for(3)
+    mut ?&mut sync i64 next = none
+    lock links as mut l { next = replace(&mut l.a, none) }
+    if some(n) = next { cross(n) }
+    done()
+    wait_for(6)
+    lock mine as m { m }
+}
+
+u8 main() {
+    a := thread::spawn first()
+    b := thread::spawn second()
+    c := thread::spawn third()
+    io::println(f"{a->join()} {b->join()} {c->join()}")
+    0
+}

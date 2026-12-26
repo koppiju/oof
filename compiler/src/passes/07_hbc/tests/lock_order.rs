@@ -83,6 +83,40 @@ fn locks_through_links_are_checked_at_run_time() {
     assert!(o.all_proven("add", RtKind::DeadlockCheck));
 }
 
+/// A link lets a task lock the `@tls` variable of another one next to its own: both are ordered by address, so they cannot
+/// be nested, by name, in a called function or through the link. Taken together they are in order.
+#[test]
+fn linked_thread_local_variables_are_ordered_by_address() {
+    let program = |body: &str| {
+        run(&format!(
+            "@tls sync i64 mine = 0\nsync i64 g = 1\nu0 inc() {{ lock mine as mut m {{ m += 1 }} }}\n\
+             u0 cross(&mut sync i64 o) {{ {body} }}\nu8 main() {{ l := &mut mine\n p := thread::spawn cross(l)\n \
+             Future::join(p)\n 0 }}"
+        ))
+    };
+    for (body, second) in [
+        ("lock mine as mut m { lock *o as mut n { n += m } }", "`*o`"),
+        ("lock *o as mut n { lock mine as mut m { m += n } }", "`mine`"),
+    ] {
+        assert_eq!(program(body).errors(), [format!("potential deadlock: {second} is locked while another lock is held")]);
+    }
+    assert_eq!(program("lock *o as mut n { inc() }").errors().len(), 1);
+    let o = program("lock mine as mut m, *o as mut n { m += n }\n lock g as x { lock mine as mut m { m += x } }");
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
+    assert!(o.all_proven("cross", RtKind::DeadlockCheck));
+    assert_eq!(by_level(&o), ["g"]);
+}
+
+/// Without a link, only the own thread locks a `@tls` variable: it has a level like the other globals.
+#[test]
+fn unlinked_thread_local_variables_have_a_level() {
+    let o = run("sync i64 g = 1\n@tls sync i64 mine = 0\n\
+                 u8 main() { lock mine as m { lock g as mut x { x += m } }\n 0 }");
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
+    assert!(o.all_proven("main", RtKind::DeadlockCheck));
+    assert_eq!(by_level(&o), ["mine", "g"]);
+}
+
 #[test]
 fn callees_take_the_locks_of_their_callers_into_account() {
     // `add_b` is called while `a` is held, which comes before `b`: proven
