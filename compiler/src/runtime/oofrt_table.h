@@ -11,6 +11,8 @@
  * address space to a leaf, created when the first root in that megabyte is registered. A leaf holds, per granule,
  *
  * - two bits: whether a root starts in the granule, and whether the granule belongs to a root;
+ * - per word of these bitmaps (64 granules), the root its first granule belongs to if that root starts before the
+ *   word, so that the root containing an address is found without scanning the bitmap back to its start;
  * - one byte: the link count of the root that starts there;
  * - in columns mapped when they are first used, one word each for the view state, for the ownership word and for a
  *   link count that outgrew its byte.
@@ -45,11 +47,16 @@ typedef struct oofrt_leaf {
     uint64_t *views;
     uint64_t *owners;
     uint64_t *wide;
-    /* the root that the first granule of the leaf belongs to if it starts in an earlier leaf, else NULL */
-    void *spill;
     /* one bit per granule: a root starts in it / it belongs to a root */
     uint64_t starts[OOFRT_LEAF_GRANULES / 64];
     uint64_t covered[OOFRT_LEAF_GRANULES / 64];
+    /* Per word of the bitmaps, the root that its first granule belongs to if the root starts in an earlier word (of
+     * this or an earlier leaf). Written when such a root is registered and read only while it is live: an entry of
+     * a root that ended is stale but never read, since a granule with no start before it in its word belongs to the
+     * root that wrote the word's entry. Only `heads[0]` is cleared when its root ends: it says whether the root that
+     * ends continues into this leaf (`oofrt_root_leave_far`). Accessed with relaxed atomics: successive roots of
+     * different threads write the same entry, ordered only by the allocator. */
+    void *heads[OOFRT_LEAF_GRANULES / 64];
     /* OOFRT_ROOT_START if a root starts in the granule, plus its link count (see below) */
     uint8_t counts[OOFRT_LEAF_GRANULES];
 } oofrt_leaf;
