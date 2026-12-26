@@ -38,7 +38,8 @@ Consequently a line break does *not* end a statement when the next line starts w
 an expression: `.` (method chains), the binary-only operators (`+`, `/`, `%`, `==`, `!=`, `<`, `<=`, `>`, `>=`,
 `&&`, `||`, `else`, `|`, `^`, `<<`, `>>`), assignment operators, `as`, `catch`, `!!`, `?!`. The tokens `-`, `*`,
 `&`, `..`, `..=`, `(`, `[` and `!` can also begin an expression, so a line starting with one of them begins a new
-statement. A `?` at the start of a line begins a type (`?u32 x = ..`). Inside parentheses and brackets line breaks are insignificant; inside the braces of a block they are
+statement, also after a type (`w := k as f64` followed by a line `[]u8 b = ..`) and after an error variant
+(`.. catch return oof::Bad` followed by a line `(a, b)`). A `?` at the start of a line begins a type (`?u32 x = ..`). Inside parentheses and brackets line breaks are insignificant; inside the braces of a block they are
 significant.
 
 The following details complete the rule:

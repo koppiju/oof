@@ -71,7 +71,9 @@ impl Parser {
         let ty = self.nested(|p| p.ty_inner());
         self.type_nesting -= 1;
         let ty = ty?;
-        if self.type_nesting == 0 && self.at(Punct::LBracket) && self.nth_is(1, Punct::RBracket) {
+        // `[` on the next line starts a statement (`x as f64` NL `[]u8 b = ..`)
+        let brackets_follow = self.at(Punct::LBracket) && self.nth_is(1, Punct::RBracket) && !self.at_line_break();
+        if self.type_nesting == 0 && brackets_follow {
             self.trailing_brackets(&ty);
         }
         Ok(ty)
@@ -143,8 +145,9 @@ impl Parser {
             }
             TokenKind::Ident(_) | TokenKind::Keyword(Keyword::SelfType) => {
                 let path = self.path()?;
-                // `T[]` is no list of type arguments: `ty` reports the brackets after the whole type
-                let args = match self.at(Punct::LBracket) && !self.nth_is(1, Punct::RBracket) {
+                // `T[]` is no list of type arguments: `ty` reports the brackets after the whole type; `[` on the next
+                // line starts a statement
+                let args = match self.at(Punct::LBracket) && !self.nth_is(1, Punct::RBracket) && !self.at_line_break() {
                     true => self.type_list(Punct::LBracket, Punct::RBracket)?,
                     false => vec![],
                 };
