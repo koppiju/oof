@@ -24,7 +24,7 @@ use crate::rng::Rng;
 pub(super) const ENCLOSING_HELPERS: &[&str] = &[
     "struct EnLeaf(i32 id, i32 act, ?&mut EnTop up)",
     "struct EnHolder(*mut EnLeaf leaf, [*mut EnLeaf] items)",
-    "struct EnCur([*mut EnLeaf] items, usize pos: pos < items.len)",
+    "struct EnCur([*mut EnLeaf] items, [*mut EnLeaf] more, usize pos: pos < items.len && pos < more.len)",
     "struct EnTop(i32 n, *mut EnHolder h, EnHolder inl, ?*mut EnLeaf opt, EnCur cur)",
     "impl EnLeaf {",
     "    @implicit pub u0 drop(Self self) {",
@@ -41,8 +41,9 @@ pub(super) const ENCLOSING_HELPERS: &[&str] = &[
     "}",
     "EnCur en_cur(i32 id) {",
     "    a := en_one(id, 0)",
-    "    if a.len == 0 { oof \"en_one makes one leaf\"!! }",
-    "    EnCur(a, 0)",
+    "    b := en_one(id + 1, 0)",
+    "    if a.len == 0 || b.len == 0 { oof \"en_one makes one leaf\"!! }",
+    "    EnCur(a, b, 0)",
     "}",
     "u0 en_act(&mut EnTop t, i32 act) {",
     "    t.n += 1",
@@ -54,7 +55,7 @@ pub(super) const ENCLOSING_HELPERS: &[&str] = &[
     "    if act == 6 { t.opt = some(en_leaf(84, 0)) }",
     "    if act == 7 { discard t.h.items.pop() }",
     "    if act == 8 { t.inl.leaf = en_leaf(85, 0) }",
-    "    if act == 9 { t.n += t.cur.items[t.cur.pos].id }",
+    "    if act == 9 { t.n += t.cur.items[t.cur.pos].id + t.cur.more[t.cur.pos].id }",
     "    if act == 10 { t.cur = en_cur(86) }",
     "}",
 ];
@@ -63,7 +64,8 @@ pub(super) const ENCLOSING_HELPERS: &[&str] = &[
 const ACTIONS: usize = 11;
 
 /// The places of a top `top` that hold a leaf, as written in a scenario.
-const LEAVES: &[&str] = &["top.h.leaf", "top.inl.leaf", "top.h.items[0]", "top.h.items[1]", "top.cur.items[0]"];
+const LEAVES: &[&str] =
+    &["top.h.leaf", "top.inl.leaf", "top.h.items[0]", "top.h.items[1]", "top.cur.items[0]", "top.cur.more[0]"];
 
 /// The leaf places outside the struct with a field condition: a joint assignment may combine them freely (one that
 /// writes into a struct with a field condition writes only fields of that struct).
@@ -135,7 +137,8 @@ impl Scenario {
     }
 
     /// A joint assignment: of two leaf places (possibly the same one twice), of the owner above leaves and the
-    /// inline struct beside it, or of the array and the position of the struct with a field condition.
+    /// inline struct beside it, or of the arrays (one or both) and the position of the struct with a field
+    /// condition.
     fn joint(&mut self) {
         match self.rng.below(4) {
             0 => {
@@ -158,7 +161,15 @@ impl Scenario {
                 self.next_id += 1;
                 let (id, act) = (self.next_id, self.rng.below(ACTIONS));
                 self.line(format!("a{id} := en_one({id}, {act})"));
-                self.line(format!("if a{id}.len > 0 {{ top.cur.items, top.cur.pos = a{id}, 0 }}"));
+                if self.rng.chance(50) {
+                    self.line(format!("if a{id}.len > 0 {{ top.cur.items, top.cur.pos = a{id}, 0 }}"));
+                } else {
+                    self.next_id += 1;
+                    let (id2, act2) = (self.next_id, self.rng.below(ACTIONS));
+                    self.line(format!("b{id} := en_one({id2}, {act2})"));
+                    let both = format!("top.cur.items, top.cur.more, top.cur.pos = a{id}, b{id}, 0");
+                    self.line(format!("if a{id}.len > 0 && b{id}.len > 0 {{ {both} }}"));
+                }
             }
         }
     }

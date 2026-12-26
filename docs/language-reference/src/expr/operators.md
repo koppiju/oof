@@ -673,8 +673,7 @@ u8 main() {
 }
 ```
 
-If one of the places is a field with a condition, all of them must be different fields of the same value, and at most
-one of them can have a move type.
+If one of the places is a field with a condition, all of them must be different fields of the same value.
 
 **Old values.** An old value whose destruction runs a destructor is destroyed after the last value is stored, in the
 order of the places (see [Overwriting](../ownership/lifecycle.md#destruction)). Such a destructor therefore sees all

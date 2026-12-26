@@ -10,9 +10,9 @@
 //! nothing); if one place lies in a field with a condition, every place does, all lie in one struct value, named the
 //! same way in all of them (`p.x, p.y`, not `p.x, l.y` with a link `l` that may lead to `p`), and do not overlap (no
 //! other place may write the struct value, a link or an index it is reached by: `p, p.x`, `l, l.x`, `i, ps[i].x`,
-//! `*a, b.x` with links `a` and `b` that may be the same); and at most one of the
-//! written values is of a move type. The old values are destroyed after the last write (the lowering marks the end of
-//! the assignment), so a destructor finds the conditions holding again.
+//! `*a, b.x` with links `a` and `b` that may be the same). The old values are destroyed after the last write (the
+//! lowering marks the end of the assignment), so a destructor finds the conditions holding again, however many of
+//! the values are of move types.
 
 use super::super::Checker;
 use crate::datastructures::ir::ast;
@@ -147,19 +147,6 @@ impl Checker<'_> {
                            after the other");
                 self.emit(d);
             }
-        }
-        if constrained.is_empty() {
-            return;
-        }
-        let moved: Vec<usize> = (0..targets.len()).filter(|i| !self.is_copy(targets[*i].1)).collect();
-        if let [first, second, ..] = moved[..] {
-            let d = self
-                .err(places[second].span, "this joint assignment of fields with conditions writes two values of move types")
-                .local_label(places[first].span, "the first value of a move type")
-                .note("a joint assignment of fields with conditions can move only one value into the struct value \
-                       for now; the old values are destroyed after the last write")
-                .hint("write at most one value of a move type in a joint assignment of fields with conditions");
-            self.emit(d);
         }
     }
 

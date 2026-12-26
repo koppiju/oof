@@ -1,0 +1,42 @@
+//@ run
+// Joint assignment of fields with conditions (`expr/operators.md`) with two values of move types: every old array is
+// destroyed after the last write, in the order of the places. The destructors of old elements read the struct value
+// through their links and find the new arrays, with the position kept in bounds by the condition
+// `pos < a.len && pos < b.len`.
+use std.io
+
+struct Leaf(i64 id, ?&S up)
+struct S([Leaf] a, [Leaf] b, usize pos: pos < a.len && pos < b.len)
+
+impl Leaf {
+    @implicit pub u0 drop(Self self) {
+        if some(s) = self.up {
+            io::println(f"leaf {self.id} goes, a[pos] is {s.a[s.pos].id}, b[pos] is {s.b[s.pos].id}")
+        }
+    }
+}
+
+[Leaf] row(i64 first, usize n) {
+    mut r := new [Leaf]
+    for i in 0..n { r.push(Leaf(first + i as i64, none)) }
+    r
+}
+
+u0 restart(&mut S s, [Leaf] a2, [Leaf] b2: a2.len > 0 && b2.len > 0) {
+    s.a, s.b, s.pos = a2, b2, 0
+}
+
+u8 main() {
+    a1 := row(100, 3)
+    b1 := row(200, 3)
+    a2 := row(10, 1)
+    b2 := row(20, 1)
+    if a1.len > 2 && b1.len > 2 {
+        s := new S(a1, b1, 2)
+        s.a[2].up = some(&*s)
+        s.b[2].up = some(&*s)
+        if a2.len > 0 && b2.len > 0 { restart(&mut *s, a2, b2) }
+        io::println(f"pos {s.pos}")
+    }
+    0
+}

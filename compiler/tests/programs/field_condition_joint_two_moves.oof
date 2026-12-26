@@ -1,9 +1,19 @@
-//@ compile-fail: this joint assignment of fields with conditions writes two values of move types
-// A destructor of an old value could run while the struct value is half written.
+//@ run
+// Joint assignment of fields with conditions (`expr/operators.md`) with two values of move types: the old arrays are
+// destroyed after the last write, so the condition holds whenever a destructor could look at the struct value.
+use std.io
+
 struct Buf([u8] data, [u8] spare, usize n: n <= data.len && n <= spare.len)
+
+[u8] filled(usize n) {
+    mut a := new [u8]
+    for _ in 0..n { a.push(7) }
+    a
+}
 
 u8 main() {
     mut b := Buf(new [u8], new [u8], 0)
-    b.data, b.spare = new [u8], new [u8]
+    b.data, b.spare, b.n = filled(3), filled(4), 0
+    io::println(f"{b.data.len} {b.spare.len} {b.n}")
     0
 }
