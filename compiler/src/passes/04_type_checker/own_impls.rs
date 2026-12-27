@@ -7,6 +7,7 @@
 use super::Checker;
 use crate::datastructures::ir::hir::ExprId;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::implements;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
 
@@ -28,7 +29,7 @@ struct MissingBound {
 impl<'p> Checker<'p> {
     /// Whether `ty`, or an instance of it if it has type parameters, may have an impl of `tr` of its own.
     pub(super) fn may_have_own_impl(&mut self, ty: TyId, tr: DefId) -> bool {
-        self.impls_of(tr).into_iter().any(|i| self.header_may_match(i, ty))
+        implements::may_have_own_impl(self, ty, tr)
     }
 
     /// The indexes of the impls of the trait `tr`.
@@ -41,7 +42,7 @@ impl<'p> Checker<'p> {
         self.match_impl(pattern, ty, count).is_some()
     }
 
-    fn header_may_match(&mut self, index: usize, ty: TyId) -> bool {
+    pub(super) fn header_may_match(&mut self, index: usize, ty: TyId) -> bool {
         let ty = self.resolve(ty);
         self.may_overlap(self.trait_impls[index].self_ty, ty)
     }

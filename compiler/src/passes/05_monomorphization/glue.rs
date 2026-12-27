@@ -110,16 +110,13 @@ impl Builder {
 
 impl Mono<'_> {
     /// The function the language provides as the implementation of the required trait member `member` for the
-    /// concrete type `self_ty` (synthesized on first use). For a type that has none, the type checker accepted an impl
-    /// that was not found here: compiling on with a function that the program does not have could copy a value that has
-    /// no copies.
+    /// concrete type `self_ty`, which it implements the trait for (synthesized on first use).
     pub(super) fn intrinsic_impl(&mut self, member: DefId, self_ty: TyId) -> DefId {
         if let Some(d) = self.fn_instances.get(&(member, vec![self_ty])) {
             return *d;
         }
         let Some(sig) = self.generic.fns.get(&member).cloned() else { return member };
         let name = self.instance_name(member, Some(self_ty), &[]);
-        assert!(self.is_provided(member, self_ty), "the program calls `{name}`, but no impl of it was found");
         let sig = self.concrete_sig(&sig, &[self_ty]);
         let ret = sig.ret;
         let params: Vec<(String, TyId)> = sig.params.iter().map(|p| (p.name.clone(), p.ty)).collect();
@@ -159,41 +156,6 @@ impl Mono<'_> {
         let body = b.finish(value);
         self.typed.bodies.insert(inst, body);
         inst
-    }
-
-    /// Whether the language provides the required trait member `member` for the type `ty` (`Checker::implements` decides
-    /// the same for the types of the program).
-    fn is_provided(&mut self, member: DefId, ty: TyId) -> bool {
-        let (lang, member) = (self.generic.lang, Some(member));
-        let kind = self.typed.types.kind(ty).clone();
-        let is_number = matches!(kind, TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::Raw { .. });
-        let is_sequence = self.sequence_elem(ty).is_some();
-        if member == lang.clone_fn {
-            return match kind {
-                TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Array { .. } => true,
-                TyKind::Optional(t) if matches!(self.typed.types.kind(t), TyKind::Owner { .. }) => true,
-                _ => self.is_copy_value(ty) || self.is_tuple(ty) || self.is_declared_in(&self.generic.derived_clone, ty),
-            };
-        }
-        if member == lang.fmt_fn {
-            return match kind {
-                TyKind::Bool | TyKind::EnumSet(_) | TyKind::Optional(_) | TyKind::Owner { .. } => true,
-                TyKind::Struct { def, .. } if Some(self.generic_def(def)) == lang.range => true,
-                TyKind::Enum { def, .. } if self.wrapper_members.contains_key(&def) => true,
-                _ => is_number || is_sequence || self.is_tuple(ty) || self.is_declared_in(&self.generic.derived_fmt, ty),
-            };
-        }
-        if member == lang.eq_fn {
-            return match kind {
-                TyKind::Bool | TyKind::EnumSet(_) | TyKind::Fn(_) | TyKind::Optional(_) => true,
-                TyKind::Enum { def, .. } if self.typed.enums.get(&def).is_some_and(|e| !e.is_sum_type()) => true,
-                _ => is_number || is_sequence || self.is_derived_eq(ty),
-            };
-        }
-        if member == lang.cmp_fn {
-            return is_number || is_sequence || self.is_derived_ord(ty);
-        }
-        member == lang.hash_fn && self.is_declared_in(&self.generic.derived_hash, ty)
     }
 
     /// `f` (implementing the member `member` of the trait `tr` for the type arguments `args`, `Self` first), or an

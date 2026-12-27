@@ -40,6 +40,7 @@ mod repeat;
 mod resolve;
 mod rewrite;
 mod sequence_glue;
+mod trait_world;
 #[cfg(test)]
 mod tests;
 mod value_sets;
@@ -49,8 +50,10 @@ use std::collections::{HashMap, HashSet, VecDeque};
 
 use crate::datastructures::ir::hir;
 use crate::datastructures::library::LibraryFns;
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::GenericItems;
+use crate::datastructures::types::implements::ImplInstance;
 use crate::datastructures::types::sigs::{EnumSig, StructSig, Typed};
 use crate::datastructures::types::ty::{EnumSetTy, TyId};
 use crate::passes::resolver::Program;
@@ -126,8 +129,15 @@ struct Mono<'a> {
     /// for check instances ([`check_instances`]): the instances whose bodies are built; the other instances get
     /// signatures only, and trait members called on type parameters stay abstract
     check_only: Option<HashSet<DefId>>,
+    /// `(trait, type arguments of a member: Self, then those of the trait)` → the impl that serves them with its type
+    /// arguments, or `None` for the language's own ([`resolve`])
+    chosen_impls: HashMap<(DefId, Vec<TyId>), Option<ImplInstance>>,
+    /// the `(type, trait)` goals being decided ([`trait_world`])
+    trait_goals: Vec<(TyId, DefId)>,
     /// the instance being created or rewritten, for diagnostics
     current: Option<Instance>,
+    /// where the call is that a function is being chosen for ([`resolve`])
+    call_site: Option<(ModuleId, Span)>,
     /// an instance → the one that needed it first, for diagnostics (none for what concrete code needs)
     origins: HashMap<Instance, Instance>,
     /// the instances that cannot be created because of their const arguments (reported)
@@ -166,7 +176,10 @@ impl<'a> Mono<'a> {
             deferred: HashMap::new(),
             deferred_statics: HashMap::new(),
             check_only: None,
+            chosen_impls: HashMap::new(),
+            trait_goals: Vec::new(),
             current: None,
+            call_site: None,
             origins: HashMap::new(),
             rejected: HashSet::new(),
             unexplained: Vec::new(),

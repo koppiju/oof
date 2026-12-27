@@ -17,6 +17,7 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::generics::{GenericParam, Generics};
+use crate::datastructures::types::implements::{TraitWorld, is_fmt_member};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
 
@@ -42,11 +43,6 @@ impl<'p> Checker<'p> {
             t if t == l.ord => Some(&mut self.derived_ord),
             _ => None,
         }
-    }
-
-    /// Whether the struct or enum `def` is declared `@impl(tr)`.
-    pub(super) fn derives(&mut self, def: DefId, tr: DefId) -> bool {
-        self.derived_set_mut(tr).is_some_and(|set| set.contains(&def))
     }
 
     /// The span of `tr` in the `@impl(..)` of the struct or enum `def`, if it is written there.
@@ -126,7 +122,7 @@ impl<'p> Checker<'p> {
     /// Whether a field or payload of type `ty` lets the compiler implement `tr` for its struct or enum.
     fn is_derivable_member(&mut self, ty: TyId, tr: DefId) -> bool {
         match Some(tr) == self.lang.fmt {
-            true => self.is_fmt_member(ty),
+            true => is_fmt_member(self, ty, tr),
             false => self.implements(ty, tr),
         }
     }

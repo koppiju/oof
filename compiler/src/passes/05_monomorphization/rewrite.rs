@@ -50,7 +50,9 @@ impl Mono<'_> {
                 }
                 ExprKind::Call { callee, ty_args, .. } | ExprKind::FnRef { def: callee, ty_args } => {
                     let concrete: Vec<TyId> = ty_args.iter().map(|t| self.concrete_keeping_exts(*t, args)).collect();
+                    self.call_site = Some((self.program.def(body.owner).module, body.exprs[i].span));
                     *callee = self.resolve_callee(*callee, &concrete);
+                    self.call_site = None;
                     ty_args.clear();
                 }
                 ExprKind::Tuple(elems) => {

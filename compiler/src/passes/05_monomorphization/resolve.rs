@@ -2,14 +2,23 @@
 //! implements it for the `Self` type (`docs/language-reference/src/items/traits.md`): the function of the matching impl, the
 //! trait's provided function instantiated for `Self` if the impl does not override it, or, for the traits the
 //! language implements (`Clone`, `Eq`, `Ord` of primitive types), a synthesized function (`glue.rs`). The type checker
-//! chose the impl by the same algorithm ([`match_type`]). An
+//! decides by the same rule whether a type implements a trait (`datastructures/types/implements.rs`). An
 //! implementing function with a smaller error type than the trait's is called through an adapter with the trait's
 //! signature, so that every call keeps the result type the type checker gave it.
 
 use super::Mono;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::implements::{Belonging, ImplInstance, TraitWorld, belonging, provides};
 use crate::datastructures::types::matching::match_type;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::diag::Diag;
+
+/// Why no function can be chosen for a call that the type checker accepted.
+struct Undecided {
+    /// the impls that were considered, by their indexes
+    impls: Vec<usize>,
+    why: &'static str,
+}
 
 impl Mono<'_> {
     /// The function called by a call of `callee` with the concrete type arguments `args`.
@@ -32,30 +41,21 @@ impl Mono<'_> {
     /// [`Self::resolve_member`] for the type arguments `args` of the member: the `Self` type, then the arguments of
     /// a generic trait (which the provided functions of the trait are instantiated with). A type may implement a
     /// generic trait once per set of declared arguments (`FromError[FsErr]`, `FromError[NetErr]`): the impl whose
-    /// declared arguments are the given ones is chosen (the first matching impl if only `Self` is given).
+    /// declared arguments are the given ones is chosen.
     fn resolve_member_with(&mut self, tr: DefId, member: DefId, args: &[TyId]) -> DefId {
         let self_ty = args[0];
-        if self.check_only.is_some() && args.iter().any(|a| self.typed.types.has_params(*a)) {
+        if self.check_only.is_some() && args.iter().any(|a| self.depends_on_params(*a)) {
             return self.abstract_member(member, args);
         }
         if matches!(self.typed.types.kind(self_ty), TyKind::Never) {
             return self.diverging_member(member, args);
         }
-        for i in 0..self.generic.impls.len() {
-            let imp = &self.generic.impls[i];
-            if imp.trait_ != tr {
-                continue;
-            }
-            let (pattern, n, implementing) = (imp.self_ty, imp.generics.len(), imp.members.get(&member).copied());
-            let mut found = vec![None; n];
-            if !match_type(&mut self.written_types(), pattern, self_ty, &mut found) {
-                continue;
-            }
-            let Some(impl_args) = found.into_iter().collect::<Option<Vec<TyId>>>() else { continue };
-            if !self.declares_args(i, tr, &impl_args, &args[1..]) {
-                continue;
-            }
-            return match implementing {
+        let chosen = match self.chosen_impl(tr, args) {
+            Ok(chosen) => chosen,
+            Err(reason) => return self.report_undecided(tr, member, args, reason),
+        };
+        if let Some((i, impl_args)) = chosen {
+            return match self.generic.impls[i].members.get(&member).copied() {
                 Some(f) => {
                     let f = self.fn_instance(f, &impl_args);
                     self.adapt_error_ty(tr, member, args, f)
@@ -72,9 +72,67 @@ impl Mono<'_> {
         let provided = self.generic.traits.get(&tr).is_some_and(|t| t.provided.contains(&member));
         if provided {
             self.fn_instance(member, args)
-        } else {
+        } else if provides(self, self_ty, tr) {
             self.intrinsic_impl(member, self_ty)
+        } else {
+            self.report_undecided(tr, member, args, Undecided { impls: vec![], why: "it has no impl" })
         }
+    }
+
+    /// The impl of the trait `tr` for the type arguments `args` of its members, with its own type arguments; `None` if the
+    /// type has none of its own. The type checker has decided by the same rule (`datastructures/types/implements.rs`) that
+    /// the type implements the trait. An impl whose bounds do not hold, or two impls, would mean that it accepted something
+    /// else than what runs here, and the function of the wrong impl could read the value as another type: that is an error.
+    fn chosen_impl(&mut self, tr: DefId, args: &[TyId]) -> Result<Option<ImplInstance>, Undecided> {
+        let key = (tr, args.to_vec());
+        if let Some(chosen) = self.chosen_impls.get(&key) {
+            return Ok(chosen.clone());
+        }
+        let mut chosen: Option<ImplInstance> = None;
+        for i in 0..self.generic.impls.len() {
+            if self.generic.impls[i].trait_ != tr {
+                continue;
+            }
+            let Some(impl_args) = self.impl_args(i, args[0]) else { continue };
+            if !self.declares_args(i, tr, &impl_args, &args[1..]) {
+                continue;
+            }
+            if !matches!(belonging(self, i, args[0]), Some(Belonging::Serves(_))) {
+                return Err(Undecided { impls: vec![i], why: "the bounds of the impl for it do not hold" });
+            }
+            if let Some((first, _)) = chosen {
+                return Err(Undecided { impls: vec![first, i], why: "two impls for it fit" });
+            }
+            chosen = Some((i, impl_args));
+        }
+        self.chosen_impls.insert(key, chosen.clone());
+        Ok(chosen)
+    }
+
+    /// Reports that no function can be chosen for the member `member` of the trait `tr` and the type arguments `args`, at the
+    /// call. The type checker accepted the call, so this is a defect of the compiler; an error keeps it from running
+    /// a function that is meant for another type. The result has no return, in case that a pass goes on with it.
+    fn report_undecided(&mut self, tr: DefId, member: DefId, args: &[TyId], reason: Undecided) -> DefId {
+        let (module, span) = self.call_site.unwrap_or_else(|| {
+            let within = self.program.def(self.current.as_ref().map_or(member, |(def, _)| *def));
+            (within.module, within.span)
+        });
+        let (tr_name, name) = (self.program.def(tr).name.clone(), self.program.def(member).name.clone());
+        let ty = self.ty_display(args[0]);
+        let msg = format!("cannot decide which `{name}` of the trait `{tr_name}` to call for the type `{ty}`");
+        if !self.diags.iter().any(|d| d.module == module && d.span == span && d.msg == msg) {
+            let mut d = Diag::error(module, span, msg).note(format!(
+                "the type checker found that `{ty}` implements `{tr_name}`, but {}; this is a defect of the compiler, not of \
+                 the program, and it stops here because the wrong function could read the value as another type",
+                reason.why
+            ));
+            for i in reason.impls {
+                let def = self.program.def(self.generic.impls[i].def);
+                d = d.label(def.module, def.span, format!("this impl of `{tr_name}` was considered"));
+            }
+            self.diags.push(d.hint("please report it with the program"));
+        }
+        self.diverging_member(member, args)
     }
 
     /// Whether the impl `i` (with the type arguments `impl_args`) implements the trait `tr` with the declared
@@ -85,6 +143,23 @@ impl Mono<'_> {
         let trait_args: Vec<TyId> = self.generic.impls[i].trait_args.iter().take(declared).copied().collect();
         let mut types = self.written_types();
         trait_args.iter().zip(given).all(|(a, g)| match_type(&mut types, *a, *g, &mut found))
+    }
+
+    /// Whether the type `ty` contains a type parameter, also as an argument of an instance (`Tree[T]`, which is a type of its
+    /// own here). Only check instances have such types; the bounds of an impl can't be decided for them.
+    fn depends_on_params(&self, ty: TyId) -> bool {
+        let mut parts = Vec::new();
+        let mut found = false;
+        self.typed.types.visit_ty(ty, &mut |kind| match kind {
+            TyKind::Param { .. } => found = true,
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
+                parts.extend(self.adt_origin.get(def).map(|(_, args)| args.clone()).unwrap_or_default());
+                parts.extend(self.tuple_origin.get(def).cloned().unwrap_or_default());
+                parts.extend(self.wrapper_sets.get(def).map(|set| set.values.clone()).unwrap_or_default());
+            }
+            _ => {}
+        });
+        found || parts.into_iter().any(|part| self.depends_on_params(part))
     }
 
     /// For check instances: the member `member` of a trait for type arguments (`Self` and the trait's) that contain

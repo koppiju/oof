@@ -15,6 +15,7 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{ExtConversion, ExtSig};
+use crate::datastructures::types::implements;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::{Binding, TypeTarget};
 use crate::datastructures::span::Span;
@@ -266,11 +267,7 @@ impl<'p> Checker<'p> {
     /// The primitive type (`u1`, `char`, a number) that the `ext` type `ty` is made of, through further `ext`
     /// types; `None` for other types.
     pub(super) fn primitive_repr(&mut self, ty: TyId) -> Option<TyId> {
-        let mut t = self.ext_repr(ty)?;
-        while let Some(inner) = self.ext_repr(t) {
-            t = inner;
-        }
-        matches!(self.kind_of(t), TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_)).then_some(t)
+        implements::primitive_repr(self, ty)
     }
 
     /// `e` with every `ext` type around its type replaced by its representation: what patterns are matched against.

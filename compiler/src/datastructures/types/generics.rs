@@ -288,10 +288,24 @@ pub struct GenericItems {
     pub derived_hash: HashSet<DefId>,
     /// the structs and enums declared `@impl(Ord)` (lexicographic over the fields)
     pub derived_ord: HashSet<DefId>,
+    /// the indexes of the type parameters named by `@linear(R)` on a struct or enum, which is as affine as their arguments
+    pub linear_params: HashMap<DefId, Vec<usize>>,
     pub lang: LangItems,
 }
 
 impl GenericItems {
+    /// The structs and enums declared `@impl(tr)`, if the compiler can implement `tr`.
+    pub fn derived(&self, tr: DefId) -> Option<&HashSet<DefId>> {
+        match Some(tr) {
+            t if t == self.lang.clone => Some(&self.derived_clone),
+            t if t == self.lang.fmt => Some(&self.derived_fmt),
+            t if t == self.lang.eq => Some(&self.derived_eq),
+            t if t == self.lang.hash => Some(&self.derived_hash),
+            t if t == self.lang.ord => Some(&self.derived_ord),
+            _ => None,
+        }
+    }
+
     /// The trait of a trait member function.
     pub fn trait_of_member(&self, f: DefId) -> Option<DefId> {
         self.traits.iter().find(|(_, t)| t.members.contains(&f)).map(|(d, _)| *d)

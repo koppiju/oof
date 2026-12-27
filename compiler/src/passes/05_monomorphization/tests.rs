@@ -313,3 +313,35 @@ fn instances_for_ext_types_keep_their_arguments() {
     };
     assert_eq!(fields("Of[Celsius]"), fields("Of[Kelvin]"));
 }
+
+/// If monomorphization cannot confirm an impl that the type checker relied on, the user gets an error at the call that names
+/// type and trait: neither a wrong function nor a crash. No program is known that leads there, so the test changes the
+/// impls in between.
+#[test]
+fn an_undecided_impl_is_an_error_at_the_call() {
+    let src = "trait Tag { u32 .tag() }\nstruct G[T](T x)\nimpl Tag for G[T: Copy] { u32 .tag() { 1 } }\n\
+               impl Tag for u8 { u32 .tag() { 2 } }\nu8 main() { g := G(5u16); discard g.tag(); 0 }";
+    type Change = fn(&mut Vec<crate::datastructures::types::generics::TraitImpl>);
+    let unmet: Change = |impls| {
+        let tag = impls[0].trait_;
+        impls.iter_mut().filter(|i| i.trait_ == tag).for_each(|i| {
+            i.generics.params.iter_mut().for_each(|p| p.bounds.push(tag));
+        });
+    };
+    let twice: Change = |impls| impls.push(impls[0].clone());
+    let none: Change = |impls| impls.clear();
+    for (change, why) in [(unmet, "the bounds of the impl for it do not hold"), (twice, "two impls for it fit"), (none, "it has no impl")] {
+        let mut diags = Diags::default();
+        let mut program = load_source(src, &mut diags);
+        let mut typed = check_program(&program, &mut diags);
+        assert!(!diags.has_errors(), "{:#?}", diags.list);
+        let tag = program.defs.iter().find(|(_, d)| d.name == "Tag").map(|(id, _)| id).expect("the trait");
+        typed.generic.impls.retain(|i| i.trait_ == tag);
+        change(&mut typed.generic.impls);
+        let (_, errors) = super::run(&mut program, typed, crate::datastructures::library::LibraryFns::Reached);
+        let [e] = &errors[..] else { panic!("one error expected: {errors:#?}") };
+        assert_eq!(e.msg, "cannot decide which `tag` of the trait `Tag` to call for the type `G[u16]`");
+        assert!(src[e.span.lo..e.span.hi].starts_with("g.tag()"), "{e:#?}");
+        assert!(format!("{e:?}").contains(why), "{e:#?}");
+    }
+}

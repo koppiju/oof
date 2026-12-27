@@ -1,0 +1,41 @@
+// The impl that a generic function reaches through a bound is the one that the type checker found, with its bounds: numeric
+// and `Copy` bounds, `Affine` with owners, `@linear(R)`, traits of the program, impls that need another impl, and a type that
+// contains itself.
+use std.io
+use cix.num::{int}
+
+trait Name { u32 .name() }
+impl Name for u8 { u32 .name() { 8 } }
+
+struct Num[T](T x)
+impl Name for Num[T: int] { u32 .name() { this.x as u32 + 100 } }
+
+struct Pair[A, B](A a, B b)
+impl Name for Pair[A: Name, B: Name] { u32 .name() { this.a.name() * 1000 + this.b.name() } }
+
+struct Held[T](*mut T x)
+impl Name for Held[T: Name + Affine] { u32 .name() { this.x.name() + 1 } }
+
+ext u8 as Level
+impl Name for Level { u32 .name() { 3 } }
+
+@impl(Clone, Eq, Fmt) struct Tree[T](T v, [Tree[T]] below)
+impl Name for Tree[T: Clone + Eq + Fmt] {
+    u32 .name() {
+        mut n := 1u32
+        for t in &this.below { n += t.name() }
+        n
+    }
+}
+
+u32 name[T: Name](&T x) { x.name() }
+u32 twice[T: Name](&T x) { name(x) + name(x) }
+u1 same[T: Clone + Eq + Affine](&T x) { y := x.clone(); y == *x }
+
+u8 main() {
+    io::println(f"{name(&Num(5u16))} {twice(&Num(1i64))}")
+    io::println(f"{name(&Pair(1u8, Num(2u8)))} {twice(&Held(new Pair(2u8, 9u8 as Level)))}")
+    tree := Tree(1u8, new [Tree(2u8, new [Tree[u8]]), Tree(3u8, new [Tree[u8]])])
+    io::println(f"{name(&tree)} {same(&tree)} {tree}")
+    0
+}

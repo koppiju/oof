@@ -16,6 +16,7 @@ use crate::datastructures::types::conditions::CondExpr;
 use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::generics::{IndexItems, IterItems, LangItems, OpaqueRet, TraitImpl, TraitSig};
+use crate::datastructures::types::implements::TraitWorld;
 use crate::datastructures::types::numeric::NumMarkers;
 use crate::passes::resolver::{FINISH_TRY_PRINT, NUM_MODULE};
 use crate::datastructures::types::ty::{TyId, TyKind};

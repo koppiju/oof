@@ -26,39 +26,10 @@ use super::structs::TypeDecl;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::implements::{self, Affinity};
 use crate::datastructures::types::sigs::Destructor;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::{Diag, Fix};
-
-/// Where the values of a type may be destroyed implicitly.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum Affinity {
-    /// everywhere: the type is affine
-    Everywhere,
-    /// only inside this module (a private `@implicit` destructor)
-    Module(ModuleId),
-    /// nowhere: the type is linear
-    Nowhere,
-}
-
-impl Affinity {
-    /// Where values of a type that holds values of both affinities may be destroyed implicitly: where both may.
-    fn meet(self, other: Affinity) -> Affinity {
-        match (self, other) {
-            (Affinity::Everywhere, a) | (a, Affinity::Everywhere) => a,
-            (Affinity::Module(m), Affinity::Module(n)) if m == n => Affinity::Module(m),
-            _ => Affinity::Nowhere,
-        }
-    }
-
-    pub(super) fn holds_in(self, module: ModuleId) -> bool {
-        match self {
-            Affinity::Everywhere => true,
-            Affinity::Module(m) => m == module,
-            Affinity::Nowhere => false,
-        }
-    }
-}
 
 /// A field of a struct or a payload of an enum, for the rules of its type's declaration.
 pub(super) struct Member {
@@ -94,42 +65,9 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Where values of the type may be destroyed implicitly. A type parameter is affine if it is bounded by `Copy`,
-    /// `Affine` or a numeric marker; a struct or enum is affine as its destructor says (its fields are the destructor's business).
+    /// Where values of the type may be destroyed implicitly ([`implements::affinity`]).
     pub(super) fn affinity(&mut self, ty: TyId) -> Affinity {
-        let ty = self.resolve(ty);
-        match self.kind_of(ty) {
-            TyKind::Future(_) | TyKind::Raw { own: true, .. } => Affinity::Nowhere,
-            TyKind::Param { index, .. } => {
-                let bounds = self.generics.params.get(index as usize).map(|p| p.bounds.clone()).unwrap_or_default();
-                let affine = [self.lang.copy, self.lang.affine].into_iter().flatten().any(|b| bounds.contains(&b))
-                    || self.lang.num.strongest(&bounds).is_some();
-                if affine { Affinity::Everywhere } else { Affinity::Nowhere }
-            }
-            TyKind::Ext { .. } => match self.ext_repr(ty) {
-                Some(r) => self.affinity(r),
-                None => Affinity::Everywhere,
-            },
-            TyKind::Struct { def, args } | TyKind::Enum { def, args } => match self.destructor_of(def) {
-                // `@linear(R)`: as affine as the arguments for `R`
-                None => (self.linearity_params(def).into_iter())
-                    .filter_map(|i| args.get(i).copied())
-                    .map(|t| self.affinity(t))
-                    .fold(Affinity::Everywhere, Affinity::meet),
-                Some(d) if !d.implicit => Affinity::Nowhere,
-                Some(d) if self.program.def(d.def).is_pub => Affinity::Everywhere,
-                Some(_) => Affinity::Module(self.program.def(def).module),
-            },
-            TyKind::Owner { target: t, .. }
-            | TyKind::Buffer(t)
-            | TyKind::Optional(t)
-            | TyKind::Sync { inner: t, .. }
-            | TyKind::Array { elem: t, .. }
-            | TyKind::Result { ok: t, .. } => self.affinity(t),
-            // linear if an element is linear (D153)
-            TyKind::Tuple(elems) => elems.into_iter().map(|e| self.affinity(e)).fold(Affinity::Everywhere, Affinity::meet),
-            _ => Affinity::Everywhere,
-        }
+        implements::affinity(self, ty)
     }
 
     /// Whether `ty` implements the marker trait `Affine`: its values may be destroyed implicitly everywhere.

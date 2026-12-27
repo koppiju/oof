@@ -111,6 +111,7 @@ mod test_fns;
 mod test_inputs;
 mod test_suts;
 mod trait_bounds;
+mod trait_world;
 mod traits;
 mod types;
 mod union_enums;
@@ -475,7 +476,10 @@ impl<'p> Checker<'p> {
     fn finish(mut self) -> Typed {
         // a stage of compile-time evaluation runs no `main` (D238)
         let main = self.find_main().filter(|_| !self.program.consts.staging);
+        let adts = self.struct_items.keys().chain(self.enum_items.keys());
+        let linear_params = adts.map(|d| (*d, self.linearity_params(*d))).filter(|(_, params)| !params.is_empty()).collect();
         let mut generic = GenericItems {
+            linear_params,
             traits: self.traits,
             impls: self.trait_impls,
             derived_clone: self.derived_clone,

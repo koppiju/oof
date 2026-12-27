@@ -9,6 +9,7 @@ use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind, Types
 use super::infer::InferTable;
 use crate::passes::lexer::IntSuffix;
 use crate::datastructures::types::display::render_ty_aliased;
+use crate::datastructures::types::implements;
 use crate::passes::resolver::{Binding, Program};
 use crate::datastructures::span::Span;
 use crate::utils::diag::Fix;
@@ -460,56 +461,18 @@ impl<'p> Checker<'p> {
 
     /// Whether `==` is defined for the type.
     pub(super) fn supports_eq(&mut self, ty: TyId) -> bool {
-        if self.param_num_class(ty).is_some() {
-            return true;
-        }
-        if let Some(r) = self.primitive_repr(ty) {
-            return self.supports_eq(r);
-        }
-        match self.kind_of(ty) {
-            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
-            TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error | TyKind::Never => true,
-            TyKind::Enum { def, .. } => !self.is_sum_type(def),
-            TyKind::EnumSet(_) => !self.set_holds_values(ty),
-            TyKind::Raw { .. } | TyKind::Fn(_) => true,
-            TyKind::Optional(inner) => {
-                let inner = self.resolve(inner);
-                inner == self.common.never || self.supports_eq(inner)
-            }
-            _ => false,
-        }
+        implements::has_eq(self, ty)
     }
 
     /// Whether `<`, `<=`, `>`, `>=` are defined for the type.
     pub(super) fn supports_ord(&mut self, ty: TyId) -> bool {
-        if self.param_num_class(ty).is_some() {
-            return true;
-        }
-        if let Some(r) = self.primitive_repr(ty) {
-            return self.supports_ord(r);
-        }
-        matches!(
-            self.kind_of(ty),
-            TyKind::Char
-                | TyKind::Int(_)
-                | TyKind::Float(_)
-                | TyKind::IntVar(_)
-                | TyKind::FloatVar(_)
-                | TyKind::Raw { .. }
-                | TyKind::Error
-                | TyKind::Never
-        )
+        implements::has_ord(self, ty)
     }
 
-    /// Whether sequences (arrays, growable arrays, slices) of elements of type `elem` can be compared element by
-    /// element: with `==` (`ordering` false) if the elements are `Eq`, with `<` (`ordering` true) if they are `Ord`.
-    /// The comparison operators on sequences and the language's impls of `Eq` and `Ord` for them both ask this, so
-    /// that a sequence type implements the trait exactly when the operator is defined for it.
+    /// Whether sequences of elements of type `elem` can be compared with `==`, or with `<` if `ordering`
+    /// ([`implements::compares_elements`]).
     pub(super) fn compares_elements(&mut self, elem: TyId, ordering: bool) -> bool {
-        match ordering {
-            false => self.supports_eq(elem) || self.lang.eq.is_some_and(|e| self.implements(elem, e)),
-            true => self.supports_ord(elem) || self.lang.ord.is_some_and(|o| self.implements(elem, o)),
-        }
+        implements::compares_elements(self, elem, ordering)
     }
 
     /// Whether the type (deeply) contains `never` (an uninferable `none` or empty list).

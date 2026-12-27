@@ -18,6 +18,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericParam, Generics};
+use crate::datastructures::types::implements;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
 
@@ -393,206 +394,40 @@ impl<'p> Checker<'p> {
     /// Whether `ty` implements the trait `tr`: through a bound (type parameters), intrinsically
     /// (`docs/language-reference/src/items/traits.md#intrinsic-traits`; primitive types implement `Eq` and `Ord` where the
     /// operators are built in), or by an `impl` (whose own bounds must hold for the matched type arguments).
-    ///
-    /// Recursive types (`@impl(Clone) struct Tree(?*Tree left)`) are handled coinductively: a goal that is already
-    /// being proven is assumed to hold.
     pub(super) fn implements(&mut self, ty: TyId, tr: DefId) -> bool {
-        let ty = self.resolve(ty);
-        if self.implements_goals.contains(&(ty, tr)) {
-            return true;
-        }
-        self.implements_goals.push((ty, tr));
-        let holds = self.implements_uncached(ty, tr);
-        self.implements_goals.pop();
-        holds
-    }
-
-    fn implements_uncached(&mut self, ty: TyId, tr: DefId) -> bool {
-        let lang = self.lang;
-        match self.kind_of(ty) {
-            TyKind::Error | TyKind::Never => return true,
-            TyKind::Param { index, .. } => {
-                let bounds = self.generics.params.get(index as usize).map(|p| p.bounds.clone()).unwrap_or_default();
-                // every copy type is a clone type
-                let implied = Some(tr) == lang.clone && lang.copy.is_some_and(|c| bounds.contains(&c));
-                if let Some(class) = lang.num.class_of(tr) {
-                    return self.implements_marker(ty, class);
-                }
-                // so is every type with an implicit destructor, the copy types included
-                if Some(tr) == lang.affine && self.is_affine(ty) {
-                    return true;
-                }
-                return bounds.contains(&tr) || implied || self.marker_implies(ty, tr);
-            }
-            TyKind::IntVar(_) | TyKind::FloatVar(_) if !self.is_lang_trait(tr) => {
-                let t = self.resolve_default(ty);
-                return self.implements(t, tr);
-            }
-            _ => {}
-        }
-        if Some(tr) == lang.copy {
-            return self.is_copy(ty);
-        }
-        // closed membership: only the machine number types themselves, not `ext` types of them
-        if let Some(class) = lang.num.class_of(tr) {
-            return self.implements_marker(ty, class);
-        }
-        // an `ext` type inherits the impls of its representation unless it has one of its own (D150, `own_impls.rs`)
-        if let Some(repr) = self.ext_repr(ty) {
-            return self.find_impl(ty, tr).is_some() || !self.may_have_own_impl(ty, tr) && self.implements(repr, tr);
-        }
-        if Some(tr) == lang.affine {
-            return self.is_affine(ty);
-        }
-        if Some(tr) == lang.clone && self.is_intrinsic_clone(ty) {
-            return true;
-        }
-        if Some(tr) == lang.eq && (self.supports_eq(ty) || self.is_derived_eq(ty))
-            || Some(tr) == lang.ord && (self.supports_ord(ty) || self.is_derived_by_fields(ty, tr))
-            || self.is_sequence_comparable(ty, tr)
-        {
-            return true;
-        }
-        if Some(tr) == lang.fmt && self.is_intrinsic_fmt(ty) {
-            return true;
-        }
-        if Some(tr) == lang.hash && self.is_derived_by_fields(ty, tr) {
-            return true;
-        }
-        self.find_impl(ty, tr).is_some()
+        implements::implements(self, ty, tr)
     }
 
     /// Whether `tr` is one of the traits the language implements for primitive types.
-    fn is_lang_trait(&self, tr: DefId) -> bool {
+    pub(super) fn is_lang_trait(&self, tr: DefId) -> bool {
         let l = self.lang;
         [l.copy, l.affine, l.clone, l.eq, l.ord].contains(&Some(tr))
     }
 
-    /// The (first) impl of `tr` whose self type matches `ty` and whose bounds hold, with the impl's type arguments.
-    pub(super) fn find_impl(&mut self, ty: TyId, tr: DefId) -> Option<(usize, Vec<TyId>)> {
-        self.impls_from(ty, tr, 0)
-    }
-
-    /// Every impl of the trait `tr` that covers `ty` ([`Self::find_impl`]): one per set of arguments of a generic trait
+    /// Every impl of the trait `tr` that implements it for `ty`, with its type arguments: one per set of arguments of a generic trait
     /// (`FromError[FsErr]`, `FromError[NetErr]`), at most one for other traits.
     pub(super) fn find_impls(&mut self, ty: TyId, tr: DefId) -> Vec<(usize, Vec<TyId>)> {
         let mut out = Vec::new();
         let mut from = 0;
-        while let Some((i, args)) = self.impls_from(ty, tr, from) {
+        while let Some((i, args)) = implements::serving_impl(self, ty, tr, from) {
             out.push((i, args));
             from = i + 1;
         }
         out
     }
 
-    /// The first impl of `tr` covering `ty` among the impls from the index `from` on.
-    fn impls_from(&mut self, ty: TyId, tr: DefId, from: usize) -> Option<(usize, Vec<TyId>)> {
-        for i in from..self.trait_impls.len() {
-            if self.trait_impls[i].trait_ != tr {
-                continue;
-            }
-            let (pattern, g) = (self.trait_impls[i].self_ty, self.trait_impls[i].generics.clone());
-            let Some(subst) = self.match_impl(pattern, ty, g.len()) else { continue };
-            if self.leaves_open(pattern, &subst) {
-                continue;
-            }
-            let error = self.common.error;
-            let args: Vec<TyId> = subst.into_iter().map(|s| s.unwrap_or(error)).collect();
-            let bounds_hold =
-                g.params.iter().zip(&args).all(|(p, a)| p.bounds.clone().into_iter().all(|b| self.implements(*a, b)));
-            if bounds_hold {
-                return Some((i, args));
-            }
-        }
-        None
-    }
-
-    /// Whether the language implements `Fmt` for `ty`: numbers, `u1`, `char`, raw pointers (their address), strings (`[]char`, `[N]char`,
-    /// `[char]`), arrays, slices and growable arrays of `Fmt` elements (D203), enums without payloads and enum sets (D154, D228),
-    /// optionals and owners of `Fmt` types (D156), the structs and enums declared `@impl(Fmt)` whose fields are
-    /// formattable members, the tuples whose elements are formattable members (D153: a link element is written
-    /// shallowly as `&T`, as in a derived `Fmt`), and the ranges of `Fmt` values.
-    pub(super) fn is_intrinsic_fmt(&mut self, ty: TyId) -> bool {
-        let Some(fmt) = self.lang.fmt else { return false };
-        match self.kind_of(ty) {
-            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
-            // a set holding values is written by the `Fmt` of its members (D228, D249)
-            TyKind::EnumSet(_) if self.set_holds_values(ty) => {
-                let atoms = self.set_atoms(ty);
-                let mut members: Vec<TyId> =
-                    atoms.into_iter().map(|a| self.types.intern(TyKind::Enum { def: a, args: vec![] })).collect();
-                members.extend(self.set_values(ty));
-                members.into_iter().all(|m| self.implements(m, fmt))
-            }
-            TyKind::EnumSet(_) => true,
-            // its address, `0x7ffc..`: formatting never reads through a raw pointer
-            TyKind::Raw { .. } => true,
-            // text, or `[a, b, c]` (D203)
-            TyKind::Slice { elem, .. } | TyKind::Array { elem, .. } | TyKind::Buffer(elem) => {
-                elem == self.common.char || self.implements(elem, fmt)
-            }
-            TyKind::Optional(t) | TyKind::Owner { target: t, .. } => self.implements(t, fmt),
-            TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_fmt.contains(&def) => {
-                let fields = self.member_tys(def, &args);
-                fields.into_iter().all(|f| self.is_fmt_member(f))
-            }
-            TyKind::Tuple(elems) => elems.into_iter().all(|e| self.is_fmt_member(e)),
-            // `2..5` (`std.range`)
-            TyKind::Struct { def, args } if Some(def) == self.lang.range => args.into_iter().all(|a| self.implements(a, fmt)),
-            _ => false,
-        }
-    }
-
-    /// Whether a field or payload of type `ty` can be written by a derived `Fmt` (D156): a type implementing `Fmt`,
-    /// a link (written shallowly as `&Name`, so that back links cannot recurse), or an optional or owner of such a
-    /// member.
-    pub(super) fn is_fmt_member(&mut self, ty: TyId) -> bool {
-        let Some(fmt) = self.lang.fmt else { return false };
-        match self.kind_of(ty) {
-            TyKind::Link { .. } => true,
-            TyKind::Optional(t) | TyKind::Owner { target: t, .. } => self.is_fmt_member(t),
-            _ => self.implements(ty, fmt),
-        }
-    }
-
-    /// Whether the language implements `Eq` for `ty` beyond the built-in `==`: the structs and enums declared
-    /// `@impl(Eq)` whose fields (payload fields) implement it (D143), and tuples of such types (D153).
-    pub(super) fn is_derived_eq(&mut self, ty: TyId) -> bool {
-        let Some(eq) = self.lang.eq else { return false };
-        match self.kind_of(ty) {
-            TyKind::Tuple(elems) => elems.into_iter().all(|e| self.implements(e, eq)),
-            _ => self.is_derived_by_fields(ty, eq),
-        }
-    }
-
-    /// Whether the language implements `tr` (`Eq` or `Ord`) for `ty` as a sequence: the arrays, growable arrays and
-    /// slices whose elements can be compared by the operator, which compares them element by element (`==`) or
-    /// lexicographically (`<`, a prefix first; `docs/language-reference/src/expr/operators.md#comparison-operators`).
-    /// Text (`[char]`, `[]char`) is one of them.
-    pub(super) fn is_sequence_comparable(&mut self, ty: TyId, tr: DefId) -> bool {
+    /// Whether the type parameter `ty` implements `tr` by its bounds.
+    pub(super) fn param_implements(&mut self, ty: TyId, tr: DefId) -> bool {
         let lang = self.lang;
-        let ordering = match Some(tr) {
-            t if t == lang.eq && lang.slice_eq.is_some() => false,
-            t if t == lang.ord && lang.slice_order.is_some() => true,
-            _ => return false,
-        };
-        match self.kind_of(ty) {
-            TyKind::Array { elem, .. } | TyKind::Buffer(elem) | TyKind::Slice { elem, .. } => {
-                self.compares_elements(elem, ordering)
-            }
-            _ => false,
+        if let Some(class) = lang.num.class_of(tr) {
+            return self.implements_marker(ty, class);
         }
-    }
-
-    /// Whether the language implements `tr` (`Eq`, `Hash` or `Ord`) for `ty` field by field: the structs and enums
-    /// declared `@impl(Tr)` whose fields (payload fields) implement it.
-    fn is_derived_by_fields(&mut self, ty: TyId, tr: DefId) -> bool {
-        let (TyKind::Struct { def, args } | TyKind::Enum { def, args }) = self.kind_of(ty) else { return false };
-        if !self.derived_set_mut(tr).is_some_and(|set| set.contains(&def)) {
-            return false;
-        }
-        let fields = self.member_tys(def, &args);
-        fields.into_iter().all(|f| self.implements(f, tr))
+        let TyKind::Param { index, .. } = self.kind_of(ty) else { return false };
+        let bounds = self.generics.params.get(index as usize).map(|p| p.bounds.clone()).unwrap_or_default();
+        // every copy type is a clone type and an affine type, and so is every number
+        let is_number = lang.num.strongest(&bounds).is_some();
+        let implied = [lang.clone, lang.affine].contains(&Some(tr)) && lang.copy.is_some_and(|c| bounds.contains(&c));
+        bounds.contains(&tr) || implied || is_number && Some(tr) == lang.affine || self.marker_implies(ty, tr)
     }
 
     /// The field types of the struct, or the payload types of every variant of the enum, `def` with type arguments
@@ -604,32 +439,6 @@ impl<'p> Checker<'p> {
                 tys.into_iter().map(|t| self.types.subst(t, args)).collect()
             }
             None => self.struct_field_tys(def, args),
-        }
-    }
-
-    /// Whether `ty` implements `Clone` without an impl (`docs/language-reference/src/items/traits.md#clone`): copy types, owners
-    /// and growable arrays of clone types, arrays of clone types, optionals of copy types and of owners of clone types
-    /// (an inline payload cannot be linked, so other optionals cannot be cloned), move types declared `@impl(Clone)`
-    /// whose fields are clone types, and tuples of clone types (D153).
-    pub(super) fn is_intrinsic_clone(&mut self, ty: TyId) -> bool {
-        if self.is_copy(ty) {
-            return true;
-        }
-        let Some(clone) = self.lang.clone else { return false };
-        match self.kind_of(ty) {
-            TyKind::Owner { target: t, .. }
-            | TyKind::Buffer(t)
-            | TyKind::Array { elem: t, .. } => self.implements(t, clone),
-            TyKind::Optional(t) => match self.kind_of(t) {
-                TyKind::Owner { target, .. } => self.implements(target, clone),
-                _ => false,
-            },
-            TyKind::Struct { def, args } | TyKind::Enum { def, args } if self.derived_clone.contains(&def) => {
-                let fields = self.member_tys(def, &args);
-                fields.into_iter().all(|f| self.implements(f, clone))
-            }
-            TyKind::Tuple(elems) => elems.into_iter().all(|e| self.implements(e, clone)),
-            _ => false,
         }
     }
 }
