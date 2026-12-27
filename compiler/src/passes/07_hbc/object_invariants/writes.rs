@@ -12,17 +12,40 @@ use crate::passes::hbc::summaries::{callees, destroyed_places};
 use crate::passes::hbc::types::TypeRel;
 
 /// The fields a function may write; `None`: any field.
-type Fields = Option<BTreeSet<FieldRef>>;
+type Fields = Option<FieldSet>;
+
+/// A set of fields: those named, and those stored in a storage of one of the types (a write through a link to a
+/// storage of type `t` may write every field of type `t`). The fields of a storage type are not listed one by one:
+/// a function that writes a global `i64` would otherwise list the `i64` fields of all structs, and every function
+/// that reaches it too.
+#[derive(Debug, Default, Clone)]
+struct FieldSet {
+    fields: BTreeSet<FieldRef>,
+    storage: BTreeSet<TyId>,
+}
+
+impl FieldSet {
+    fn len(&self) -> usize {
+        self.fields.len() + self.storage.len()
+    }
+
+    fn extend(&mut self, other: &FieldSet) {
+        self.fields.extend(other.fields.iter().copied());
+        self.storage.extend(other.storage.iter().copied());
+    }
+}
 
 /// The fields each function may write, by itself and through the functions and destructors it reaches.
 #[derive(Debug, Default)]
 pub(super) struct Writes {
     by_function: HashMap<DefId, Fields>,
+    /// the type of every field that is a slot ([`super::slot_fields`]): written by a write to a storage of its type
+    slot_ty: HashMap<FieldRef, TyId>,
 }
 
 impl Writes {
     pub(super) fn of(rel: &TypeRel, bodies: &HashMap<DefId, Body>, slots: &HashMap<TyId, Vec<FieldRef>>) -> Writes {
-        let mut by_function: HashMap<DefId, Fields> = bodies.iter().map(|(d, body)| (*d, own(rel, body, slots))).collect();
+        let mut by_function: HashMap<DefId, Fields> = bodies.iter().map(|(d, body)| (*d, own(rel, body))).collect();
         let reached: HashMap<DefId, Vec<Option<DefId>>> = bodies.iter().map(|(d, body)| (*d, callees(rel, body))).collect();
         // (the least fixpoint: a function writes what the functions it reaches write)
         let mut changed = true;
@@ -34,7 +57,7 @@ impl Writes {
                 let mut any = false;
                 for callee in reached {
                     match callee.and_then(|c| by_function.get(&c)) {
-                        Some(Some(more)) => fields.extend(more.iter().copied()),
+                        Some(Some(more)) => fields.extend(more),
                         _ => any = true,
                     }
                 }
@@ -47,37 +70,41 @@ impl Writes {
                 }
             }
         }
-        Writes { by_function }
+        let slot_ty = slots.iter().flat_map(|(t, fields)| fields.iter().map(|f| (*f, *t))).collect();
+        Writes { by_function, slot_ty }
     }
 
     /// Whether a call of `f` leaves every one of the fields as it is in every object that lives on.
     pub(super) fn keeps(&self, f: DefId, fields: &[FieldRef]) -> bool {
-        matches!(self.by_function.get(&f), Some(Some(written)) if fields.iter().all(|x| !written.contains(x)))
+        let Some(Some(written)) = self.by_function.get(&f) else { return false };
+        fields.iter().all(|x| {
+            !written.fields.contains(x) && self.slot_ty.get(x).is_none_or(|t| !written.storage.contains(t))
+        })
     }
 }
 
 /// The fields the statements of the body may write themselves. A write that names no field — through a link to
 /// storage of some type, or to an element — counts as a write to every field of that type, and to every field of
 /// the structs stored in it.
-fn own(rel: &TypeRel, body: &Body, slots: &HashMap<TyId, Vec<FieldRef>>) -> Fields {
-    let mut out = BTreeSet::new();
+fn own(rel: &TypeRel, body: &Body) -> Fields {
+    let mut out = FieldSet::default();
     // all fields of the structs stored inline in a value of type `t`
-    let inside = |t: TyId, out: &mut BTreeSet<FieldRef>| {
+    let inside = |t: TyId, out: &mut FieldSet| {
         for s in rel.inline_types(t).into_iter().chain([t]).filter(|s| matches!(rel.kind(*s), TyKind::Struct { .. })) {
-            out.extend((0..field_count(rel, s)).map(|field| FieldRef { strukt: s, field }));
+            out.fields.extend((0..field_count(rel, s)).map(|field| FieldRef { strukt: s, field }));
         }
     };
-    let storage = |t: Option<TyId>, out: &mut BTreeSet<FieldRef>| -> bool {
+    let storage = |t: Option<TyId>, out: &mut FieldSet| -> bool {
         let Some(t) = t else { return false };
-        out.extend(slots.get(&t).into_iter().flatten().copied());
+        out.storage.insert(t);
         inside(t, out);
         true
     };
-    let write = |p: &Place, out: &mut BTreeSet<FieldRef>| -> bool {
+    let write = |p: &Place, out: &mut FieldSet| -> bool {
         match written(rel, &body.locals, p) {
             Written::Local => true,
             Written::Field(f) => {
-                out.insert(f);
+                out.fields.insert(f);
                 if let Some(t) = field_ty(rel, f.strukt, f.field) {
                     inside(t, out);
                 }
@@ -86,7 +113,7 @@ fn own(rel: &TypeRel, body: &Body, slots: &HashMap<TyId, Vec<FieldRef>>) -> Fiel
             Written::Target(t) | Written::Element(t) => storage(t, out),
         }
     };
-    let moves = |o: &Operand, out: &mut BTreeSet<FieldRef>| match o {
+    let moves = |o: &Operand, out: &mut FieldSet| match o {
         Operand::Move(p) => write(p, out),
         _ => true,
     };
