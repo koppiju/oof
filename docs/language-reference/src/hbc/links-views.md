@@ -128,11 +128,12 @@ and has not joined) and those its callers hold at the call.
   a task's accesses through its own link are what its view protects ([Views of
   tasks](../concurrency.md#views-of-tasks)). Functions called through pointers the compiler does not resolve, and
   destructors, have callers it does not see and keep their checks.
-- *Preview (D243).* The root an access through a link parameter's target lies in is also one its arguments point
-  into. Where every call passes a link to a variable of the caller, or such a parameter of the caller passed on, the
+- *Preview (D243).* The root a place reached through a link parameter's target lies in (an access, or a view a
+  `lock` block or a match arm holds on it) is also one the parameter's arguments point into. Where every call passes a link to a variable of the caller, or such a parameter of the caller passed on, the
   root has the type of one of those variables. `write(&mut out, v)` with `out` a local `[char]` at every call is
   then not checked against a view of a `Json` (a match arm binding `*v` in place) or of a `Config` (a task reading
-  it), although a `[char]` may lie in either: no `[char]` variable is one.
+  it), although a `[char]` may lie in either: no `[char]` variable is one. Likewise a `lock` block on a field of a
+  parameter's target, where every caller passes a local `W`, holds no view on an `O` that stores a `W`.
 - *Preview.* The lock of [`sync` storage](../concurrency.md#lock-blocks) is never checked: an access to such storage
   is made through a link derived from the binding of a `lock` block on it, and no such link outlives the block (a
   compile error), so the access runs while its thread holds the lock — also in a function called from the block,

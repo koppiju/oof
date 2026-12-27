@@ -28,8 +28,9 @@
 //!
 //! - **Foreign-free parameters** (D243, [`foreign`]): an access through the target of a link parameter that every
 //!   call passes a link no view of other code covers (a task's own link, say) is not checked against the views of
-//!   the callers. The root types of every access through a link parameter's target are narrowed to those of
-//!   the variables the arguments point into, where every call is known ([`foreign::ParamRoots`]).
+//!   the callers. The root types of every place reached through a link parameter's target (of accesses and of
+//!   views alike) are narrowed to those of the variables the arguments point into, where every call is known
+//!   ([`foreign::param_roots`], [`place_roots`]).
 //!
 //! (MIR construction already omits access checks on places whose roots cannot have a type any view is held on, and
 //! on shared-mutable storage, for the reason above.)
@@ -64,7 +65,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasher;
 
-use self::foreign::{Definitions, Param, ParamRoots, param_facts, through_param};
+use self::foreign::{Definitions, Param, foreign_free, through_param};
 use self::views::{
     BodyViews, CallUnderViews, CallerKind, Callers, Under, View, ViewSet, calls_under_views, under_views,
 };
@@ -74,17 +75,31 @@ use super::{concurrency, sorted_defs};
 use super::types::{Crossing, TySet, TypeRel};
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict, ViewHolder};
 use crate::datastructures::ir::hir::CaptureMode;
-use crate::datastructures::ir::mir::{Body, Callee, InstrId, Lent, Place, RtOpKind, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{
+    Body, Callee, InstrId, Lent, Place, Projection, RtOpKind, StatementKind, TerminatorKind,
+};
 use crate::datastructures::types::def::DefId;
 
-/// Possible root types of the storage root containing `p` (empty for globals, which carry no metadata).
+/// Possible root types of the storage root containing `p` (empty for globals, which carry no metadata). A place
+/// reached through the target of a link parameter ([`foreign::through_param`]) lies in a root of the types its
+/// arguments point into as well ([`TypeRel::param_target_roots`], [`foreign::param_roots`]).
 pub(crate) fn place_roots(rel: &TypeRel, body: &Body, p: &Place) -> TySet {
     if p.global.is_some() && rel.first_crossing(&body.locals, p).1 == Crossing::None {
         return TySet::default();
     }
-    match rel.crossing_roots(&rel.last_crossing(&body.locals, p)) {
+    let types = match rel.crossing_roots(&rel.last_crossing(&body.locals, p)) {
         Some(r) => r,
         None => TySet::one(body.local(p.local).ty),
+    };
+    let param = p.global.is_none() && (1..=body.arg_count as u32).contains(&p.local.0);
+    match param.then(|| rel.param_target_roots(body.owner, p.local)).flatten() {
+        Some(roots)
+            if matches!(p.projection.first(), Some(Projection::Deref))
+                && matches!(rel.crossings(&body.locals, p).as_slice(), [(0, Crossing::Link(_))]) =>
+        {
+            types.intersection(&roots)
+        }
+        _ => types,
     }
 }
 
@@ -163,7 +178,7 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &R
     let everything = all_views(rel, bodies);
     let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
     let under = under_views(rel, bodies, &views, &everything);
-    let facts = param_facts(rel, bodies, &views, regions);
+    let free = foreign_free(rel, bodies, &views, regions);
     let callers = Callers::new(rel, bodies);
     let monomorphic = rel.monomorphic(bodies);
     let mut out = HashMap::new();
@@ -181,11 +196,11 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &R
                 held.views().iter().map(|v| (&views.views[v], &anchors[v])).collect();
             // an access through the target of a foreign-free parameter runs under no view of the callers (D243)
             let own: Option<Param> = through_param(rel, &defs, place).map(|q| (d, q));
-            let under = if own.is_some_and(|p| facts.free.contains(&p)) { &none } else { under };
+            let under = if own.is_some_and(|p| free.contains(&p)) { &none } else { under };
             let callers = callers.of(d);
-            let (write, lent) = (*write, *lent);
-            let check = Access { id: op.id, at, place, write, lent, callers, own, monomorphic };
-            out.insert(op.id, check.verdict(rel, body, regions, &facts.roots, &held, under));
+            let (write, lent, through_param) = (*write, *lent, own.is_some());
+            let check = Access { id: op.id, at, place, write, lent, callers, through_param, monomorphic };
+            out.insert(op.id, check.verdict(rel, body, regions, &held, under));
         });
     }
     // checks in unreachable blocks
@@ -207,8 +222,8 @@ struct Access<'b> {
     lent: Lent,
     /// how the function is called (words the views of its callers)
     callers: CallerKind,
-    /// the link parameter through whose target it reaches its root ([`foreign::through_param`])
-    own: Option<Param>,
+    /// it reaches its root through the target of a link parameter ([`foreign::through_param`])
+    through_param: bool,
     /// the program is monomorphic ([`TypeRel::monomorphic`]): only the concrete root types of the place count
     monomorphic: bool,
 }
@@ -221,16 +236,10 @@ impl Access<'_> {
         rel: &TypeRel,
         body: &Body,
         regions: &Regions,
-        param_roots: &ParamRoots,
         held: &[(&View, &OnceCell<PrivateAnchors>)],
         under: &Under,
     ) -> Verdict {
         let types = place_roots(rel, body, self.place);
-        // through a parameter: the root is also one the arguments may point into
-        let types = match self.own {
-            Some(p) => param_roots.narrow(p, types),
-            None => types,
-        };
         // the generic stand-ins of a monomorphic program are no root's type: a view shares the root only through a
         // concrete one (an intersection with the concrete part is an intersection with a concrete type of the view)
         let types = if self.monomorphic { rel.concrete_roots(&types) } else { types };
@@ -277,7 +286,7 @@ impl Access<'_> {
                      view of {on} during the access ({how})"
                 ),
             };
-            if self.own.is_some() && self.callers != CallerKind::Pointer {
+            if self.through_param && self.callers != CallerKind::Pointer {
                 detail.push_str(", unless every call passes a link that no view of other code covers");
                 if holders.contains(&ViewHolder::Context) {
                     detail.push_str(" (such as a task's own link to a variable of the code that starts it)");

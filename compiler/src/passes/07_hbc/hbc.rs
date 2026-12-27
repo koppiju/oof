@@ -267,6 +267,8 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         // the calls through pointers that became direct calls have summaries now
         rel.set_resizes(resizes::summaries(&rel, &mir.bodies));
     }
+    // the calls are final now (devirtualized): the arguments tell where parameters' targets lie
+    timing::time("parameter roots", || rel.set_param_roots(access::foreign::param_roots(&rel, &mir.bodies)));
     timing::time("lent accesses", || access::lending::mark_lent_accesses(&rel, &mut mir.bodies));
     let plan = timing::time("ownership descent", || ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr));
     if settings.mode == HbcMode::Optimized {

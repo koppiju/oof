@@ -1,0 +1,17 @@
+//@ panic: runtime check A0001 in poke failed: access conflicts with a held view
+// D243 parameter roots for views: the `W` inside an `O` reaches the locking function through another function's
+// parameter.
+struct W(i64 a, i64 b)
+struct O(W w, i64 c)
+u0 poke(&mut O o) { o.c += 1
+ o.w.a += 1 }
+u0 hold(&mut W v, &mut O o) { lock v.b as mut x { poke(o)
+ x += 1 } }
+u0 via(&mut W v, &mut O o) { hold(v, o) }
+u8 main() { mut w := W(1, 2)
+ mut o := O(W(3, 4), 5)
+ via(&mut w, &mut o)
+ l := &mut o.w
+ m := &mut o
+ via(l, m)
+ 0 }

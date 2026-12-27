@@ -24,12 +24,12 @@
 //! ([`through_param`]) ignores the views of the callers ([`super::Access::verdict`]); the function's own views and
 //! the locks of shared-mutable storage still count.
 //!
-//! **Root types** ([`ParamRoots`]). The same call sites tell where a parameter's target may lie: in a variable of
-//! a caller (whose type is known exactly), or where a parameter of a caller points, transitively. An access through
-//! the target stays in that root, so its root types are those of the place and those of the arguments: they narrow
-//! both the judgement of the access ([`super::Access::verdict`]) and of the views a caller holds at a call
-//! ([`held_on`]). (The root a link taken of a variable points into is that variable's storage for as long as the
-//! link lives: a variable is not moved while a link to it exists.)
+//! **Root types** ([`param_roots`]). The same call sites tell where a parameter's target may lie: in a variable of
+//! a caller (whose type is known exactly), or where a parameter of a caller points, transitively. A place reached
+//! through the target stays in that root, so its root types are those of the place and those of the arguments; they
+//! narrow the root types of every such place ([`place_roots`]): of accesses, of the views registered on it, and of
+//! the targets of links passed on ([`held_on`]). (The root a link taken of a variable points into is that variable's
+//! storage for as long as the link lives: a variable is not moved while a link to it exists.)
 //!
 //! *Soundness* (notes `concurrency-own-view.md`): a view on the target held by anybody else during the call was
 //! registered either before the call — then the caller held it at the call (the caller's frame storage is reached
@@ -211,104 +211,76 @@ fn unknown_callers(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<DefI
     unknown
 }
 
-/// The caller facts on the link parameters of all functions: the foreign-free parameters and the root types of
-/// the parameters' targets (see the module documentation).
-pub(crate) struct ParamFacts {
-    pub free: HashSet<Param>,
-    pub roots: ParamRoots,
-}
-
-/// The foreign-free parameters of all functions and the root types of their targets.
-pub(crate) fn param_facts(
-    rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
-    views: &HashMap<DefId, BodyViews>,
-    regions: &Regions,
-) -> ParamFacts {
-    let unknown = unknown_callers(rel, bodies);
-    let roots = ParamRoots::new(rel, bodies, &unknown);
-    let free = foreign_free(rel, bodies, views, regions, &unknown, &roots);
-    ParamFacts { free, roots }
-}
-
-/// The types the storage root of a link parameter's target may have, by its arguments (`TySet::all` where an
-/// argument's source is not known).
+/// The types the storage root of a link parameter's target may have, by its arguments, for the parameters the
+/// body never assigns ([`Definitions::fixed_param`]) where they are known: [`TypeRel::set_param_roots`] records
+/// them, and [`place_roots`] narrows the root types of every place reached through such a target to them.
 ///
 /// The target of a link taken of a place in the caller's frame lies in that local, whose type is known exactly;
 /// one passed on from a parameter of the caller lies where the caller's parameter points. Every other argument, and
-/// every parameter of a function whose calls are not all known or that is never called, may point anywhere. An
-/// access through the target ([`through_param`]) stays in that root, so its root types are those of the place
+/// every parameter of a function whose calls are not all known or that is never called, may point anywhere. A place
+/// reached through the target ([`through_param`]) stays in that root, so its root types are those of the place
 /// *and* those of the parameter: `write(&mut out, v)` with `out` a local `[char]` of every caller writes no `Json`
-/// that a match arm on `*v` binds in place, although a `[char]` may lie in a `Json`.
-pub(crate) struct ParamRoots(HashMap<Param, TySet>);
-
-impl ParamRoots {
-    fn new(rel: &TypeRel, bodies: &HashMap<DefId, Body>, unknown: &HashSet<DefId>) -> ParamRoots {
-        let mut args: Vec<(DefId, Param, LinkSource)> = Vec::new();
-        for d in sorted_defs(bodies) {
-            let body = &bodies[&d];
-            let defs = Definitions::new(body);
-            for bb in &body.blocks {
-                let TerminatorKind::Call { callee, args: ops, .. } = &bb.terminator.kind else { continue };
-                let callee = match callee {
-                    Callee::Fn(f) => *f,
-                    Callee::Spawn(s) => s.func,
-                    Callee::Indirect(_) | Callee::Intrinsic { .. } => continue,
-                };
-                let Some(target) = bodies.get(&callee) else { continue };
-                for (op, param) in ops.iter().zip(target.args()) {
-                    args.push((d, (callee, param), defs.source(rel, op)));
-                }
-            }
-        }
-        let called: HashSet<DefId> = args.iter().map(|(_, (f, _), _)| *f).collect();
-        let mut roots: HashMap<Param, TySet> = bodies
-            .iter()
-            .flat_map(|(d, b)| b.args().map(move |a| (*d, a)))
-            .map(|(d, a)| {
-                let open = unknown.contains(&d) || !called.contains(&d);
-                ((d, a), if open { TySet::all() } else { TySet::default() })
-            })
-            .collect();
-        loop {
-            let mut changed = false;
-            for (caller, param, source) in &args {
-                let add = match source {
-                    LinkSource::Frame(p) => place_roots(rel, &bodies[caller], p),
-                    LinkSource::Param(q) => roots.get(&(*caller, *q)).cloned().unwrap_or_else(TySet::all),
-                    LinkSource::Unknown => TySet::all(),
-                };
-                let entry = roots.entry(*param).or_default();
-                if !add.subset_of(entry) {
-                    entry.extend(&add);
-                    changed = true;
-                }
-            }
-            if !changed {
-                return ParamRoots(roots);
+/// that a match arm on `*v` binds in place, although a `[char]` may lie in a `Json`; and a `lock` block on a
+/// field of `*v`, where every caller passes a local `Json`, holds no view on a `Config` that stores one.
+pub(crate) fn param_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> FxHashMap<Param, TySet> {
+    let unknown = unknown_callers(rel, bodies);
+    let mut args: Vec<(DefId, Param, LinkSource)> = Vec::new();
+    let mut fixed: HashSet<Param> = HashSet::new();
+    for d in sorted_defs(bodies) {
+        let body = &bodies[&d];
+        let defs = Definitions::new(body);
+        fixed.extend(body.args().filter(|a| defs.fixed_param(*a)).map(|a| (d, a)));
+        for bb in &body.blocks {
+            let TerminatorKind::Call { callee, args: ops, .. } = &bb.terminator.kind else { continue };
+            let callee = match callee {
+                Callee::Fn(f) => *f,
+                Callee::Spawn(s) => s.func,
+                Callee::Indirect(_) | Callee::Intrinsic { .. } => continue,
+            };
+            let Some(target) = bodies.get(&callee) else { continue };
+            for (op, param) in ops.iter().zip(target.args()) {
+                args.push((d, (callee, param), defs.source(rel, op)));
             }
         }
     }
-
-    /// The root types of the place `p` of `def` reached through the target of its parameter `q`
-    /// ([`through_param`]): those of the place and those of the parameter's target.
-    pub(crate) fn narrow(&self, (def, q): Param, types: TySet) -> TySet {
-        match self.0.get(&(def, q)) {
-            Some(roots) => types.intersection(roots),
-            None => types,
+    let called: HashSet<DefId> = args.iter().map(|(_, (f, _), _)| *f).collect();
+    let mut roots: HashMap<Param, TySet> = bodies
+        .iter()
+        .flat_map(|(d, b)| b.args().map(move |a| (*d, a)))
+        .map(|(d, a)| {
+            let open = unknown.contains(&d) || !called.contains(&d);
+            ((d, a), if open { TySet::all() } else { TySet::default() })
+        })
+        .collect();
+    loop {
+        let mut changed = false;
+        for (caller, param, source) in &args {
+            let add = match source {
+                LinkSource::Frame(p) => place_roots(rel, &bodies[caller], p),
+                LinkSource::Param(q) => roots.get(&(*caller, *q)).cloned().unwrap_or_else(TySet::all),
+                LinkSource::Unknown => TySet::all(),
+            };
+            let entry = roots.entry(*param).or_default();
+            if !add.subset_of(entry) {
+                entry.extend(&add);
+                changed = true;
+            }
+        }
+        if !changed {
+            break;
         }
     }
+    roots.into_iter().filter(|(p, r)| !r.all && fixed.contains(p)).collect()
 }
 
 /// The foreign-free parameters of all functions (see the module documentation).
-fn foreign_free(
+pub(crate) fn foreign_free(
     rel: &TypeRel,
     bodies: &HashMap<DefId, Body>,
     views: &HashMap<DefId, BodyViews>,
     regions: &Regions,
-    unknown: &HashSet<DefId>,
-    roots: &ParamRoots,
 ) -> HashSet<Param> {
+    let unknown = unknown_callers(rel, bodies);
     let mut free: HashSet<Param> = bodies
         .iter()
         .filter(|(d, _)| !unknown.contains(d))
@@ -316,7 +288,7 @@ fn foreign_free(
         .collect();
     let sites: Vec<(DefId, Vec<PassedLink>)> = sorted_defs(bodies)
         .into_iter()
-        .map(|d| (d, passed_links(rel, bodies, d, &views[&d], regions, roots)))
+        .map(|d| (d, passed_links(rel, bodies, d, &views[&d], regions)))
         .collect();
     loop {
         let before = free.len();
@@ -354,7 +326,6 @@ fn passed_links(
     def: DefId,
     views: &BodyViews,
     regions: &Regions,
-    roots: &ParamRoots,
 ) -> Vec<PassedLink> {
     let body = &bodies[&def];
     let defs = Definitions::new(body);
@@ -376,7 +347,7 @@ fn passed_links(
         for (i, (op, param)) in args.iter().zip(target.args()).enumerate() {
             let source = defs.source(rel, op);
             let mutable = writable(rel, target.local(param).ty);
-            let types = source_types(rel, def, body, &source, roots);
+            let types = source_types(rel, body, &source);
             let foreign_view = unviewed.get(i).copied().unwrap_or(true)
                 || held.iter().any(|v| held_on(&roots_at, &views.views[v], &source, &types, mutable));
             out.push(PassedLink { param: (callee, param), source, foreign_view });
@@ -385,19 +356,16 @@ fn passed_links(
     out
 }
 
-/// The root types the target of a link from `source` in the body of `def` may have, as [`held_on`] matches them
-/// against the types of a view (empty for an unknown source, which every view may lie on); those of a parameter's
-/// target are narrowed by its arguments ([`ParamRoots`]).
-fn source_types(rel: &TypeRel, def: DefId, body: &Body, source: &LinkSource, roots: &ParamRoots) -> TySet {
+/// The root types the target of a link from `source` may have, as [`held_on`] matches them against the types of a
+/// view (empty for an unknown source, which every view may lie on).
+fn source_types(rel: &TypeRel, body: &Body, source: &LinkSource) -> TySet {
     match source {
         LinkSource::Frame(p) => {
             let mut types = place_roots(rel, body, p);
             types.extend(&rel.place_ty(&body.locals, p).map_or_else(TySet::all, TySet::one));
             types
         }
-        LinkSource::Param(q) => {
-            roots.narrow((def, *q), place_roots(rel, body, &Place::local(*q).project(Projection::Deref)))
-        }
+        LinkSource::Param(q) => place_roots(rel, body, &Place::local(*q).project(Projection::Deref)),
         LinkSource::Unknown => TySet::default(),
     }
 }
