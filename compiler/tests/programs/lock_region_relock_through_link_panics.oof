@@ -1,0 +1,26 @@
+//@ panic: runtime check D0002 in f failed
+// `f` write-locks the storage behind `a` and then read-locks `G`; called with `a == &G` it locks `G` twice. Lock
+// regions prove the pushes onto `x.items` (no relocation check is left), so only the lock-order check D0002, which is
+// never removed for a lock reached through a link of unknown origin, stops the second block from linking into storage
+// that the pushes reallocate.
+use std.io
+struct Box([i64] items)
+sync Box H = Box(new [i64])
+sync Box G = Box(new [i64])
+u0 f(&mut sync Box a) {
+    lock *a as mut x {
+        x.items.push(1)
+        lock G as r {
+            k := &r.items[0]
+            for i in 0..300 { x.items.push(i) }
+            io::println(f"{*k}")
+        }
+    }
+}
+u8 main() {
+    lock G as mut g { g.items.push(3) }
+    lock H as h, G as g { io::println(f"{h.items.len} {g.items.len}") }
+    f(&mut H)
+    f(&mut G)
+    0
+}

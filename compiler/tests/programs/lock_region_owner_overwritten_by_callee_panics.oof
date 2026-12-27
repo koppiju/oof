@@ -1,0 +1,17 @@
+//@ panic: runtime check L0001 in wipe failed
+// The locked object is destroyed while its block runs: `wipe` overwrites the owner `p` of the object that `x` locks.
+// Storage reached through an owner gets no lock value, so the call is judged with `x` linking into the object, and
+// `wipe` keeps its lifetime check.
+use std.io
+struct Box([i64] items)
+u0 wipe(&mut *mut sync Box q) { *q = new Box(new [i64]) }
+u8 main() {
+    mut *mut sync Box p = new Box(new [i64])
+    lock *p as mut x {
+        x.items.push(1)
+        wipe(&mut p)
+        for i in 0..100 { x.items.push(i) }
+        io::println(f"{x.items.len}")
+    }
+    0
+}

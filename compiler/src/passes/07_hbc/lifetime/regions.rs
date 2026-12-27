@@ -101,10 +101,12 @@
 //! the uncounted-holder analysis and the type-level filter (`lifetime`).
 
 mod sealed;
+mod unclean;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::derived::Derived;
+use super::lock_regions::LockRegions;
 use super::link_flow::{
     ArgReach, CallSite, Escape, Event, Install, LinkFlow, Location, Reach, RegionCheck, Root, Tgt, addressed_locals,
 };
@@ -423,6 +425,8 @@ type JudgedCall = (Location, CallSite, Vec<BTreeSet<Local>>);
 /// The region analysis of one body: where classes merge and open, and the checks and calls to judge.
 #[derive(Debug)]
 struct FnRegions {
+    /// the function
+    owner: DefId,
     steps: Vec<(Location, Step)>,
     /// the states at the entry of every block
     ins: Vec<Option<State>>,
@@ -437,6 +441,11 @@ struct FnRegions {
     /// the installations guarded by ownership checks; `true`: a link to the frame storage of the local the value
     /// is taken from is created somewhere in the body
     installs: Vec<(Location, Install, bool)>,
+    /// the ends of the blocks of the lock values of an owning body (`lock_regions`), with the regions some holder
+    /// or carrier is labelled with there
+    lock_ends: Vec<(Location, Local, BTreeSet<Root>)>,
+    /// the regions of the storage that the bindings of the body's `lock` blocks on `sync` storage link to
+    lock_targets: BTreeSet<Root>,
 }
 
 /// The region state at one program point of a body, with the parameter regions not known to be closed on entry.
@@ -512,6 +521,12 @@ impl Point {
         known && !(addressed && i.into.foreign) && apart()
     }
 
+    /// Whether argument `i` of the call lies in tracked regions only (and reaches some).
+    fn tracks_arg(&self, call: &CallSite, i: usize) -> bool {
+        let tracked = |a: &ArgReach| !a.reach.foreign && !a.reach.roots.is_empty() && self.all_tracked(&a.reach.roots);
+        call.args.get(i).is_some_and(tracked)
+    }
+
     /// Whether the call passes a closed region to parameter `i` of the callee: the argument lies in tracked regions
     /// only, no holder of the caller links into their heap storage during the call (other than the `harmless`
     /// ones: they point at the storage the parameter points at or at storage that owns it, not into what it owns),
@@ -573,6 +588,7 @@ impl FnRegions {
         let mut heap_linked: BTreeSet<Root> = BTreeSet::new();
         let mut view_places = HashMap::new();
         let (mut checks, mut calls, mut installs) = (Vec::new(), Vec::new(), Vec::new());
+        let (mut lock_ends, mut lock_targets) = (Vec::new(), BTreeSet::new());
         // shared-mutable storage is reachable from other threads
         for l in (0..body.locals.len() as u32).map(Local).filter(|l| body.local(*l).sync) {
             steps.extend([Opened::Region(Root::Local(l)), Opened::Frame(l)].map(|o| ((0, 0), Step::Open(o))));
@@ -616,6 +632,8 @@ impl FnRegions {
                 steps.extend(frames.chain(regions).map(|o| (at, step(o))));
             }
             Event::Fresh(root) => steps.push((at, Step::Fresh(root))),
+            Event::LockEnd { value, labelled } => lock_ends.push((at, value, labelled)),
+            Event::LockTarget(roots) => lock_targets.extend(roots),
             Event::Strays { from, opened, behind } => {
                 steps.push((at, Step::Strays { from, opened, behind, arrival: false }))
             }
@@ -662,7 +680,20 @@ impl FnRegions {
         let linked = |i: &Install| i.source.is_none_or(|l| addressed.contains(&l));
         let installs = installs.into_iter().map(|(at, i): (Location, Install)| (at, linked(&i), i));
         let installs = installs.map(|(at, addressed, i)| (at, i, addressed)).collect();
-        FnRegions { steps, ins, params, view_places, heap_linked, checks, calls, installs }
+        let owner = body.owner;
+        FnRegions {
+            owner,
+            steps,
+            ins,
+            params,
+            view_places,
+            heap_linked,
+            checks,
+            calls,
+            installs,
+            lock_ends,
+            lock_targets,
+        }
     }
 
     /// The region state before the statement (or terminator) at `at`, or `after` its effects. `closed`: whether the
@@ -688,10 +719,27 @@ impl FnRegions {
         point.tracked(r) && !labelled.iter().any(|l| point.state.classes.rep(*l) == class)
     }
 
+    /// The merges of the body that store owning values into the regions its `lock` blocks on `sync` storage lock.
+    /// The owning body of the function (`lock_regions`) stores them into its lock values instead, which are no
+    /// regions of the callers; but the callers must know what moved into the storage they passed: a link they
+    /// hold into such a value points into that storage afterwards. What moves *out* of locked storage is nothing
+    /// the callers hold links into (the lock invariant), so the summary of the owning body is right about it:
+    /// a value taken out of a `lock` block and returned is a region of its own for the caller.
+    fn stored_into_locked(&self) -> Vec<BTreeSet<Root>> {
+        let locked = |roots: &BTreeSet<Root>| !roots.is_disjoint(&self.lock_targets);
+        let stored = |step: &Step| match step {
+            Step::Merge(roots) if locked(roots) => Some(roots.clone()),
+            Step::Move { into, from, .. } if locked(into) => Some(into.union(from).copied().collect()),
+            _ => None,
+        };
+        self.steps.iter().filter_map(|(_, step)| stored(step)).collect()
+    }
+
     /// The summary of the body (see [`RegionSummary`]): by the classes of all merges of the body, wherever they
-    /// happen.
-    fn summary(&self, slots: &[Root]) -> RegionSummary {
+    /// happen, and the merges `also` (those of the body an owning body stands for, [`Self::stored_into_locked`]).
+    fn summary(&self, slots: &[Root], also: &[BTreeSet<Root>]) -> RegionSummary {
         let mut classes = Partition::default();
+        also.iter().for_each(|roots| classes.merge(roots));
         // `opened`: the regions the body opens; `arrived`: those storage of the callers arrives in (open for the
         // callers as well, but no reason to open what lies behind the parameters)
         let (mut opened, mut arrived): (BTreeSet<Root>, BTreeSet<Root>) = Default::default();
@@ -805,38 +853,81 @@ fn slots(flow: &LinkFlow) -> Vec<Root> {
 /// counts of heap storage.
 pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &mut Summaries) -> Regions {
     let defs = sorted_defs(bodies);
-    for d in &defs {
-        summaries.set_region(*d, RegionSummary::none(bodies[d].arg_count));
-    }
-    // least fixpoint of the summaries; the analyses of the last round use the final summaries (a function whose
-    // reads did not change keeps its analysis)
-    let mut analyses: HashMap<DefId, FnRegions> = HashMap::new();
-    fixpoint_by_reads(&defs, summaries, |summaries, d| {
-        let flow = LinkFlow::new(rel, &bodies[&d], summaries);
-        let regions = FnRegions::new(&flow);
-        let summary = regions.summary(&slots(&flow));
-        analyses.insert(d, regions);
-        summaries.set_region(d, summary)
-    });
-    let facts = param_facts(rel, bodies, &analyses);
-    let mut checks = HashMap::new();
-    for d in &defs {
-        let regions = &analyses[d];
-        for (at, c, harmless) in &regions.checks {
-            let point = regions.point(*at, c.after_effects, &facts[d]);
-            checks.insert(c.check, c.places.iter().map(|p| point.tracking(p, c, harmless)).collect());
+    let mut locks = LockRegions::new(rel, bodies);
+    let (mut analyses, mut owning): (HashMap<DefId, FnRegions>, HashMap<DefId, FnRegions>) = Default::default();
+    // the lock values, the summaries and the parameter facts depend on each other: bindings only ever lose their
+    // lock values, and the summaries are computed again without them (once, unless the program stores linked
+    // values into `sync` storage)
+    let facts = loop {
+        for d in &defs {
+            summaries.set_region(*d, RegionSummary::none(bodies[d].arg_count));
         }
-    }
+        analyses.clear();
+        owning.clear();
+        // least fixpoint of the summaries; the analyses of the last round use the final summaries (a function
+        // whose reads did not change keeps its analysis)
+        fixpoint_by_reads(&defs, summaries, |summaries, d| {
+            let flow = LinkFlow::new(rel, &bodies[&d], summaries);
+            let regions = FnRegions::new(&flow);
+            let summary = match locks.of(d) {
+                Some(o) => {
+                    let flow = LinkFlow::new(rel, &o.body, summaries).owning_locks(o.lock_values());
+                    let held = FnRegions::new(&flow);
+                    let summary = held.summary(&slots(&flow), &regions.stored_into_locked());
+                    owning.insert(d, held);
+                    summary
+                }
+                None => regions.summary(&slots(&flow), &[]),
+            };
+            analyses.insert(d, regions);
+            summaries.set_region(d, summary)
+        });
+        let judged = Judged { plain: &analyses, owning: &owning };
+        let facts = param_facts(rel, bodies, &judged);
+        if locks.is_empty() || !unclean::restrict(rel, bodies, summaries, &mut locks, &judged, &facts) {
+            break facts;
+        }
+    };
+    let judged = Judged { plain: &analyses, owning: &owning };
+    let mut checks = HashMap::new();
     let mut apart = HashSet::new();
-    for d in &defs {
-        let regions = &analyses[d];
+    // the owning body of a function decides only where the body does not track the inspected storage (the locked
+    // storage, values taken out of it): elsewhere a lock value is no holder of the real locked place, so the body,
+    // which sees the binding link to that place, is the one to trust
+    let plain = defs.iter().map(|d| (&analyses[d], false));
+    for (regions, owning) in plain.chain(judged.owning.values().map(|r| (r, true))) {
+        let closed = &facts[&regions.owner];
+        for (at, c, harmless) in &regions.checks {
+            let point = regions.point(*at, c.after_effects, closed);
+            let tracking: Vec<Tracking> = c.places.iter().map(|p| point.tracking(p, c, harmless)).collect();
+            let known = checks.entry(c.check).or_insert_with(|| vec![Tracking::Untracked; tracking.len()]);
+            for (old, new) in known.iter_mut().zip(tracking) {
+                let unlinked = |t: &Tracking| matches!(t, Tracking::Tracked(holders) if holders.is_empty());
+                if *old == Tracking::Untracked || (!owning && unlinked(&new)) {
+                    *old = new;
+                }
+            }
+        }
         let judged = regions.installs.iter().filter(|(at, i, addressed)| {
-            regions.point(*at, false, &facts[d]).installs_apart(i, *addressed)
+            regions.point(*at, false, closed).installs_apart(i, *addressed)
         });
         apart.extend(judged.map(|(_, i, _)| i.check));
     }
     let isolated = sealed::analyze(rel, bodies, summaries, &analyses);
     Regions { checks, bodies: analyses, isolated, apart }
+}
+
+/// The region analyses that judge the calls of the functions: of the owning body of a function that has one
+/// (`lock_regions`), of its body otherwise.
+struct Judged<'a> {
+    plain: &'a HashMap<DefId, FnRegions>,
+    owning: &'a HashMap<DefId, FnRegions>,
+}
+
+impl Judged<'_> {
+    fn of(&self, f: DefId) -> &FnRegions {
+        self.owning.get(&f).unwrap_or_else(|| &self.plain[&f])
+    }
 }
 
 /// The functions whose callers are not all known calls: their address is taken, they run as a context, or they are
@@ -857,18 +948,25 @@ fn unknown_callers(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<DefI
 
 /// The parameter facts of all functions: the greatest fixpoint of "every call site passes a closed region" (judged
 /// in the state before the call: what the callee does is its own business).
-fn param_facts(rel: &TypeRel, bodies: &HashMap<DefId, Body>, analyses: &HashMap<DefId, FnRegions>) -> ParamFacts {
+fn param_facts(rel: &TypeRel, bodies: &HashMap<DefId, Body>, analyses: &Judged) -> ParamFacts {
     let unknown = unknown_callers(rel, bodies);
     let mut facts: ParamFacts = bodies.iter().map(|(d, b)| (*d, vec![!unknown.contains(d); b.arg_count])).collect();
     loop {
         let mut refuted: Vec<(DefId, usize)> = Vec::new();
         for d in sorted_defs(bodies) {
-            let regions = &analyses[&d];
-            for (at, call, harmless) in &regions.calls {
-                let Some(callee) = facts.get(&call.callee) else { continue };
-                let point = regions.point(*at, false, &facts[&d]);
-                let passes = |i: usize| harmless.get(i).is_some_and(|h| point.passes_closed(call, i, h));
-                refuted.extend((0..callee.len()).filter(|i| callee[*i] && !passes(*i)).map(|i| (call.callee, i)));
+            // the owning body judges the calls; where the body tracks an argument itself, it must agree (as for
+            // the checks, a lock value is no holder of the real locked place)
+            let judges = [(analyses.of(d), false)].into_iter();
+            let plain = analyses.owning.contains_key(&d).then(|| (&analyses.plain[&d], true));
+            for (regions, tracked_only) in judges.chain(plain) {
+                for (at, call, harmless) in &regions.calls {
+                    let Some(callee) = facts.get(&call.callee) else { continue };
+                    let point = regions.point(*at, false, &facts[&d]);
+                    let judged = |i: usize| !tracked_only || point.tracks_arg(call, i);
+                    let passes = |i: usize| harmless.get(i).is_some_and(|h| point.passes_closed(call, i, h));
+                    let refutes = |i: &usize| callee[*i] && judged(*i) && !passes(*i);
+                    refuted.extend((0..callee.len()).filter(refutes).map(|i| (call.callee, i)));
+                }
             }
         }
         if refuted.is_empty() {

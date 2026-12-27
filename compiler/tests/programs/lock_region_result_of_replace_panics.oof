@@ -1,0 +1,24 @@
+//@ panic: runtime check T0001 in main failed
+//@ report: 4 checks (1 bounds, 1 isolation, 1 lifetime, 1 relocation)
+// The value a `sync` local receives from `replace` may be linked (`first`): the creation keeps its isolation
+// check, which fails, and the pushes onto the locked storage keep their relocation check.
+use std.io
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+u0 grow(&mut sync Todos db) {
+    lock *db as mut d {
+        for i in 2..200 { d.items.push(Todo(i, "more".copy())) }
+    }
+}
+
+u8 main() {
+    mut y := new [Todo]
+    y.push(Todo(1, "first".copy()))
+    mut t := Todos(y, 1)
+    first := &t.items[0]
+    sync Todos todos = replace(&mut t, Todos(new [Todo], 1))
+    grow(&mut todos)
+    io::println(f"{first.id} {first.title}")
+    0
+}

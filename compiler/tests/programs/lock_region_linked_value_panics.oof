@@ -1,0 +1,32 @@
+//@ panic: runtime check T0001 in store failed
+//@ report: 3 checks (1 isolation, 1 lifetime, 1 relocation; 1 invariant)
+// A value that may be linked when it moves into `sync` storage takes the region away: the caller of `store` may
+// link into the array (`first` does), so the move keeps its isolation check, and the pushes of `grow` keep their
+// relocation check. The isolation check fails: `first` would point into the storage of `todos` outside of every
+// `lock` block.
+use std.io
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+
+sync Todos todos = Todos(new [Todo], 1)
+
+u0 store([Todo] y) {
+    lock todos as mut d { d.items = y }
+}
+
+u0 grow() {
+    lock todos as mut d {
+        for i in 2..100 { d.items.push(Todo(i, "more".copy())) }
+    }
+}
+
+u8 main() {
+    mut y := new [Todo]
+    y.push(Todo(1, "first".copy()))
+    first := &y[0]
+    store(y)
+    grow()
+    io::println(f"{first.id}")
+    0
+}

@@ -1,0 +1,25 @@
+//@ panic: runtime check T0001 in main failed
+//@ report: 3 checks (1 isolation, 1 lifetime, 1 relocation)
+// `sync` storage that receives the result of a call is not followed: `first` links into the array `build` was
+// given, so the creation keeps its isolation check and the pushes onto the locked storage keep their relocation
+// check. The isolation check fails.
+use std.io
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+u0 grow(&mut sync Todos db) {
+    lock *db as mut d {
+        for i in 2..200 { d.items.push(Todo(i, "more".copy())) }
+    }
+}
+
+Todos build([Todo] y) { Todos(y, 1) }
+u8 main() {
+    mut y := new [Todo]
+    y.push(Todo(1, "first".copy()))
+    first := &y[0]
+    sync Todos todos = build(y)
+    grow(&mut todos)
+    io::println(f"{first.id} {first.title}")
+    0
+}

@@ -1,0 +1,23 @@
+//@ panic: runtime check R0002 in grow failed
+//@ report: 2 checks (1 lifetime, 1 relocation)
+// Inside the block the links of the block are followed as for a local: `first` is alive over the pushes of the
+// loop, so their relocation check stays and fails when the array grows; the push before it needs none.
+use std.io
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+
+u0 grow(&mut sync Todos db) {
+    lock *db as mut d {
+        d.items.push(Todo(1, "first".copy()))
+        first := &d.items[0]
+        for i in 2..100 { d.items.push(Todo(i, "more".copy())) }
+        io::println(f"{first.id}")
+    }
+}
+
+u8 main() {
+    sync Todos todos = Todos(new [Todo], 1)
+    grow(&mut todos)
+    0
+}

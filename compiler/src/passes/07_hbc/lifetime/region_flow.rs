@@ -162,6 +162,12 @@ impl LinkFlow<'_> {
             }
             self.owners_into(s, dest, from, ev);
         }
+        if let StatementKind::Assign(dest, Rvalue::Link { place, .. }) = st
+            && let Some(binding) = dest.whole_local()
+            && self.body.sync_bindings.get(&binding) == Some(place)
+        {
+            ev(Event::LockTarget(self.place_reach(s, place).roots));
+        }
         if let StatementKind::Rt(op) = st
             && let RtOpKind::EnterView { place, .. } | RtOpKind::CheckAccess { place, .. } = &op.kind
         {
@@ -233,6 +239,10 @@ impl LinkFlow<'_> {
             },
             StatementKind::StorageDead(l) if !self.holder(*l) => {
                 let root = Root::Local(*l);
+                if self.lock_values.contains(l) {
+                    let labelled = self.heap_holders(s).into_iter().map(|(_, root)| root).collect();
+                    ev(Event::LockEnd { value: *l, labelled });
+                }
                 let labelled = s.values().flatten().any(|t| t.root() == Some(root));
                 if !labelled {
                     ev(Event::Fresh(root));

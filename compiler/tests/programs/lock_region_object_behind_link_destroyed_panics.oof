@@ -1,0 +1,21 @@
+//@ panic: runtime check L0001 in go failed
+// Control: the object behind the `&mut sync` parameter `l` is owned by `h.p`, which `go` overwrites inside the block.
+// `go` reaches an owner of `sync` objects, so `l`'s storage gets no lock value and the overwrite keeps its lifetime
+// check.
+use std.io
+struct Box([i64] items)
+struct Holder(*mut sync Box p)
+u0 go(&mut sync Box l, &mut Holder h) {
+    lock *l as mut x {
+        x.items.push(1)
+        h.p = new Box(new [i64])
+        for i in 0..100 { x.items.push(i) }
+        io::println(f"{x.items.len}")
+    }
+}
+u8 main() {
+    mut h := Holder(new Box(new [i64]))
+    &mut sync Box l = &mut *h.p
+    go(l, &mut h)
+    0
+}

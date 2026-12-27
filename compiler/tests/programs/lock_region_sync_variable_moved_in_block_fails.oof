@@ -1,0 +1,15 @@
+//@ compile-fail: the `sync` variable `s` can only be accessed in a `lock` block
+// Control: a `sync` variable cannot be moved while it is locked (nor anywhere else outside a `lock` block), so its
+// storage lives as long as the block.
+use std.io
+struct Box([i64] items)
+u8 main() {
+    sync Box s = Box(new [i64])
+    lock s as mut x {
+        x.items.push(1)
+        t := s
+        for i in 0..100 { x.items.push(i) }
+        io::println(f"{x.items.len} {t.items.len}")
+    }
+    0
+}

@@ -135,6 +135,7 @@ mod header_free;
 mod link_counts;
 mod link_flow;
 mod linkable;
+mod lock_regions;
 mod places;
 mod refutation;
 mod region_flow;

@@ -1,0 +1,15 @@
+//@ compile-fail: destroying a temporary value at the end of the scope, but `x` may still link into it
+// `replace` takes the owner of the locked object out of `p`; destroying it ends the storage `x` still links into.
+use std.io
+struct Box([i64] items)
+u8 main() {
+    mut *mut sync Box p = new Box(new [i64])
+    lock *p as mut x {
+        x.items.push(1)
+        old := replace(&mut p, new Box(new [i64]))
+        discard old
+        for i in 0..100 { x.items.push(i) }
+        io::println(f"{x.items.len}")
+    }
+    0
+}

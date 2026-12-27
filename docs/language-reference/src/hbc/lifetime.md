@@ -247,6 +247,77 @@ R0002  check  relocation  `push` onto `items` may relocate its buffer
        reason:  `first` may still link into the checked value here
 ```
 
+### Storage locked for writing
+
+*Preview.* While a `lock` block holds `sync` storage for writing, the storage is a region of the block, like the
+value of a local declared there: no other thread reaches it, and the thread itself reaches it only through the
+binding. So a `push`, an overwrite or a move inside the block needs no check if no link of the block points into
+the storage at that point — whoever calls the function, and whatever links the program takes in other blocks:
+
+```oof
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+
+u0 create(&mut sync Todos db, [char] title) {
+    lock *db as mut d {
+        d.items.push(Todo(d.next, title))   // no check: no link into the list exists while the lock is acquired
+        d.next += 1
+    }
+}
+
+u0 remove(&mut sync Todos db, u64 id) {
+    lock *db as mut d {
+        mut kept := new [Todo]
+        for t in replace(&mut d.items, new [Todo]) {    // the old list is a region of its own now
+            if t.id != id { kept.push(t) }
+        }
+        d.items = kept                                  // no check
+    }
+}
+```
+
+This rests on one fact: **when a write lock is acquired, no link into the heap storage of the locked variable
+exists.** Links taken through a binding end with their block
+([Lock blocks](../concurrency.md#lock-blocks)), no other block on the storage is running, and a thread cannot lock
+storage it already holds. Inside the block the compiler follows the links as it does for a local: a link that is
+alive over the `push` keeps the check, a callee that is handed the storage (`insert(&mut d.items, t)`) is handed a
+region, and a value moved out of the block (`replace` above) stays tracked — also when the function returns it
+or hands it to its caller through a link parameter: for the caller it is a value nothing links into.
+
+Two other rules carry this. A thread that locks storage it already holds is stopped by the lock-order check of the
+second acquisition, and that check is never removed where the storage is reached through a link (`lock *a` with a
+parameter `a`, which may link to a variable that is locked already). And every value that moves into `sync` storage
+from outside the block is checked for isolation, or the move is rejected — which is why a value the block hands out
+to its caller is one nothing links into.
+
+One kind of link is not taken through a binding: a link created *before* its target became part of `sync` storage.
+
+```oof
+mut y := new [Todo]
+...
+first := &y[0]
+lock *db as mut d { d.items = y }       // `first` would point into the storage of `*db`, outside of every block
+```
+
+Such a move is rejected or checked where it happens (the isolation check of a move into `sync` storage). In
+addition, where the compiler cannot rule such links out statically, it does not treat the storage as a region.
+Storage of a type keeps its checks in `lock` blocks if, somewhere in the program,
+
+- an owning value is stored into `sync` storage (or a `sync` variable, object or global is created from it) and
+  the value does not come from a tracked region that no link points into — a value of unknown origin, a
+  parameter of a function called through a pointer, a value the caller may still link into, the result of a
+  call that a `sync` variable is initialized with directly;
+- a value that owns heap storage of that type is written through an
+  [inner lock](../concurrency.md#hierarchical-locks) (their installations are not followed yet).
+
+Storage that owns `sync` objects (`*mut sync T` fields) is not treated as a region either: links to those objects
+are values that tasks may hold at any time. Nor is storage that the block itself could destroy: only a `sync`
+variable or global, or the object behind a `&mut sync` link in a function that reaches no owner of `sync` objects
+(`lock *db` with `db` a `&mut sync Todos` parameter), is a region of its block. An object locked through its owner
+(`lock *p`, `lock *v[0]`) keeps its checks, since overwriting `p` or clearing `v` inside the block would free the
+storage the block works on. Read locks give `&` links, which change nothing, so there is nothing
+to prove for them.
+
 ### Thread-local globals
 
 *Preview.* A `@tls` global is, for the thread that owns the instance, a variable of the function the thread starts
