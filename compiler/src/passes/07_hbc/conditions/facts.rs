@@ -73,6 +73,17 @@ impl Val {
     }
 }
 
+/// The value of a constant, if the analysis can name it (the same in every state).
+pub(crate) fn const_val(c: &Const) -> Option<Val> {
+    match c {
+        Const::Int { value, .. } => Some(Val::Int(*value as i128)),
+        Const::Bool(b) => Some(Val::Int(*b as i128)),
+        Const::Char(c) => Some(Val::Int(*c as i128)),
+        Const::Float { value, .. } => Some(Val::Float(value.to_bits())),
+        _ => None,
+    }
+}
+
 /// A fact about values.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub(crate) enum Fact {
@@ -247,24 +258,37 @@ impl<'r> Facts<'r> {
     /// The value of an operand, if the analysis can name it.
     pub fn val(&self, s: &State, o: &Operand) -> Option<Val> {
         match o {
-            Operand::Const(Const::Int { value, .. }) => Some(Val::Int(*value as i128)),
-            Operand::Const(Const::Bool(b)) => Some(Val::Int(*b as i128)),
-            Operand::Const(Const::Char(c)) => Some(Val::Int(*c as i128)),
-            Operand::Const(Const::Float { value, .. }) => Some(Val::Float(value.to_bits())),
-            Operand::Const(_) => None,
+            Operand::Const(c) => const_val(c),
             Operand::Copy(p) | Operand::Move(p) => self.place_val(s, p),
+        }
+    }
+
+    /// Whether [`Facts::val`] names the operand in every state: a constant it names, or a place that is not read
+    /// through a link (which [`Facts::normalize`] may replace by a place with an index projection) and has no index
+    /// projection.
+    pub fn named_in_every_state(&self, o: &Operand) -> bool {
+        match o {
+            Operand::Const(c) => const_val(c).is_some(),
+            Operand::Copy(p) | Operand::Move(p) => {
+                let through = p.global.is_none() && p.projection.first() == Some(&Projection::Deref);
+                self.static_const(p).is_some() || (!through && self.trackable(p))
+            }
         }
     }
 
     /// The value at the place `p`.
     pub fn place_val(&self, s: &State, p: &Place) -> Option<Val> {
-        if let Some(g) = p.global.filter(|_| p.projection.is_empty())
-            && let Some(c) = self.rel.tcx.typed.static_consts.get(&g)
-        {
-            return Some(Val::Int(*c));
+        if let Some(c) = self.static_const(p) {
+            return Some(Val::Int(c));
         }
         let p = self.normalize(s, p);
         self.trackable(&p).then_some(Val::At(p))
+    }
+
+    /// The value of the place if it is a global with a constant value.
+    fn static_const(&self, p: &Place) -> Option<i128> {
+        let g = p.global.filter(|_| p.projection.is_empty())?;
+        self.rel.tcx.typed.static_consts.get(&g).copied()
     }
 
     /// The length of the sequence at `p` (a constant for arrays).

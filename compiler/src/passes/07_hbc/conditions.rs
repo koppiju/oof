@@ -31,7 +31,7 @@ mod entail;
 mod facts;
 mod terms;
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 
 use self::entail::{Known, Num, Truth};
@@ -56,14 +56,14 @@ use crate::utils::items::def_module;
 /// The diagnostics of the unproven and refuted condition obligations of all bodies.
 pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Body>) -> Vec<Diag> {
     let mut diags = Vec::new();
-    let entries = context_entries(rel, bodies);
+    let entries = OnceCell::new();
     for d in super::sorted_defs(bodies) {
         let body = &bodies[&d];
         if !has_obligations(body) {
             continue;
         }
         let cx = Facts::new(rel, body);
-        let mut ins = solve(&cx, entries.get(&d).cloned().unwrap_or_default());
+        let mut ins = solve(&cx, entry_of(&entries, rel, bodies, d));
         let is_obligation = |st: &Statement| matches!(st.kind, StatementKind::CondObligation(_));
         for (b, bb) in body.blocks.iter().enumerate() {
             // (only up to the last obligation of the block)
@@ -87,9 +87,13 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
 /// `-1` or the dividend not the smallest value) into [`Rvalue::UncheckedBinary`]: the facts that prove
 /// preconditions also remove the checks of divisions (`b: b != 0` → `a / b` unchecked).
 pub(crate) fn elide_division_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
-    let entries = context_entries(rel, bodies);
-    for (d, body) in bodies.iter_mut() {
-        let proven = proven_divisions(rel, body, entries.get(d).cloned().unwrap_or_default());
+    let entries = OnceCell::new();
+    let proven: Vec<(DefId, Vec<(usize, usize)>)> = bodies
+        .iter()
+        .map(|(d, body)| (*d, proven_divisions(rel, body, || entry_of(&entries, rel, bodies, *d))))
+        .collect();
+    for (d, proven) in proven {
+        let body = bodies.get_mut(&d).expect("a body of the program");
         for (b, i) in proven {
             let StatementKind::Assign(_, rv) = &mut body.blocks[b].statements[i].kind else { continue };
             if let Rvalue::Binary(op, x, y) = rv {
@@ -102,17 +106,31 @@ pub(crate) fn elide_division_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, B
 /// Whether the division (or remainder) of the statement `statement` of the block `block` of `body` cannot fail, by
 /// the facts of the body alone (for the search of missing preconditions, D242).
 pub(crate) fn proves_division(rel: &TypeRel, body: &Body, block: usize, statement: usize) -> bool {
-    proven_divisions(rel, body, State::default()).contains(&(block, statement))
+    proven_divisions(rel, body, State::default).contains(&(block, statement))
 }
 
-/// The divisions and remainders of the body (block, statement) that cannot fail.
-fn proven_divisions(rel: &TypeRel, body: &Body, entry: State) -> Vec<(usize, usize)> {
+/// The divisions and remainders of the body (block, statement) that cannot fail; `entry`: the facts the body starts
+/// with, asked for only if the body is analysed.
+fn proven_divisions(rel: &TypeRel, body: &Body, entry: impl FnOnce() -> State) -> Vec<(usize, usize)> {
     let is_division = |st: &Statement| matches!(st.kind, StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, ..)));
-    if !body.blocks.iter().flat_map(|bb| &bb.statements).any(is_division) {
+    // the divisions with their positions (block, statement) and operands
+    let divisions = || {
+        body.blocks.iter().enumerate().flat_map(|(b, bb)| {
+            bb.statements.iter().enumerate().filter_map(move |(i, st)| match &st.kind {
+                StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, x, y)) => Some(((b, i), x, y)),
+                _ => None,
+            })
+        })
+    };
+    if divisions().next().is_none() {
         return Vec::new();
     }
     let cx = Facts::new(rel, body);
-    let mut ins = solve(&cx, entry);
+    // (a body whose divisions cannot fail in any state is not analysed: the analysis would prove all of them)
+    if divisions().all(|(_, x, y)| division_cannot_fail_anywhere(&cx, x, y)) {
+        return divisions().map(|(at, ..)| at).collect();
+    }
+    let mut ins = solve(&cx, entry());
     let mut proven = Vec::new();
     for (b, bb) in body.blocks.iter().enumerate() {
         // (only up to the last division of the block)
@@ -139,18 +157,38 @@ fn proven_divisions(rel: &TypeRel, body: &Body, entry: State) -> Vec<(usize, usi
 /// Whether `x / y` (or `x % y`) of integers cannot fail: `y != 0`, and for signed integers `y != -1` or `x` is not
 /// the smallest value.
 fn division_cannot_fail(cx: &Facts, s: &State, x: &Operand, y: &Operand) -> bool {
-    let int = |o: &Operand| match o {
-        Operand::Const(Const::Int { ty, .. }) => Some(*ty),
-        Operand::Copy(p) | Operand::Move(p) => cx.rel.place_ty(&cx.body.locals, p),
-        _ => None,
-    };
-    let Some(TyKind::Int(it)) = int(x).or_else(|| int(y)).map(|t| cx.rel.kind(t)) else { return false };
+    let Some(it) = division_int(cx, x, y) else { return false };
     let (Some(vx), Some(vy)) = (cx.val(s, x), cx.val(s, y)) else { return false };
     let k = known(cx, s, &[&vx, &vy], None);
     let holds = |op, a: &Val, b: &Val| k.compare(op, a, b, false) == Truth::Holds;
     let nonzero = holds(CmpOp::Ne, &vy, &Val::Int(0));
     let no_overflow = !it.is_signed() || holds(CmpOp::Ne, &vy, &Val::Int(-1)) || holds(CmpOp::Ne, &vx, &Val::Int(it.range().0));
     nonzero && no_overflow
+}
+
+/// Whether [`division_cannot_fail`] holds in every state: `x / y` (or `x % y`) of integers whose divisor is a
+/// constant other than 0 (and -1 for signed integers), with a dividend the analysis names in every state. The facts
+/// entail `c != 0` for every constant `c` other than 0: unless they contradict each other (where everything holds),
+/// constants are the representatives of their classes of the same values, and the distance between two constants
+/// is their difference ([`entail`]). The same holds for `c != -1`.
+fn division_cannot_fail_anywhere(cx: &Facts, x: &Operand, y: &Operand) -> bool {
+    let Some(it) = division_int(cx, x, y) else { return false };
+    let Operand::Const(c) = y else { return false };
+    let Some(Val::Int(c)) = facts::const_val(c) else { return false };
+    c != 0 && (!it.is_signed() || c != -1) && cx.named_in_every_state(x)
+}
+
+/// The integer type of the division `x / y` (or `x % y`), if it divides integers.
+fn division_int(cx: &Facts, x: &Operand, y: &Operand) -> Option<IntTy> {
+    let int = |o: &Operand| match o {
+        Operand::Const(Const::Int { ty, .. }) => Some(*ty),
+        Operand::Copy(p) | Operand::Move(p) => cx.rel.place_ty(&cx.body.locals, p),
+        _ => None,
+    };
+    match cx.rel.kind(int(x).or_else(|| int(y))?) {
+        TyKind::Int(it) => Some(*it),
+        _ => None,
+    }
 }
 
 /// Removes the obligations of all bodies (after [`check`]).
@@ -166,7 +204,11 @@ fn has_obligations(body: &Body) -> bool {
     body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| matches!(st.kind, StatementKind::CondObligation(_)))
 }
 
-/// The in-states of the blocks of the body.
+/// The facts the body `d` starts with ([`context_entries`], computed on the first request).
+fn entry_of(entries: &OnceCell<HashMap<DefId, State>>, rel: &TypeRel, bodies: &HashMap<DefId, Body>, d: DefId) -> State {
+    entries.get_or_init(|| context_entries(rel, bodies)).get(&d).cloned().unwrap_or_default()
+}
+
 /// The facts each function lifted from a `context` block starts with: those that hold at its start about the
 /// values it captures by value (copies and moves keep the values they had; captures by link are left out, since
 /// the captured storage may change while the task runs). Bodies are visited in definition order, so a context
