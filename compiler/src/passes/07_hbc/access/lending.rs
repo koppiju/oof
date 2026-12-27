@@ -130,7 +130,7 @@ impl<'b> BodyLending<'b> {
         let mut held = HashMap::new();
         views.for_each_point(&mut |at, h| {
             if points.contains(&at) {
-                held.insert(at, h.clone());
+                held.insert(at, h.views());
             }
         });
         let mut derived = Vec::new();

@@ -61,7 +61,7 @@ impl View {
 
 /// The views that may be held at a point, as indices into the views of the body ([`BodyViews::views`]).
 #[derive(Debug, Clone, Default, PartialEq)]
-struct Held {
+pub(crate) struct Held {
     /// lexical views with the number of their open registrations
     lexical: BTreeMap<usize, u8>,
     /// the views of the contexts whose futures are in these locals
@@ -71,7 +71,8 @@ struct Held {
 }
 
 impl Held {
-    fn views(&self) -> BTreeSet<usize> {
+    /// The indices of the views.
+    pub(crate) fn views(&self) -> BTreeSet<usize> {
         let lexical = self.lexical.iter().filter(|(_, n)| **n > 0).map(|(v, _)| *v);
         lexical.chain(self.promised.values().flatten().copied()).chain(self.loose.iter().copied()).collect()
     }
@@ -220,12 +221,12 @@ impl<'b> BodyViews<'b> {
         starts.into_iter().map(|(v, at)| (v, at, &self.views[v]))
     }
 
-    /// Calls `visit(location, views)` with the views that may be held before every statement and terminator of the
-    /// reached blocks.
-    pub(crate) fn for_each_point(&self, visit: &mut dyn FnMut(Location, &BTreeSet<usize>)) {
+    /// Calls `visit(location, held)` with the views that may be held before every statement and terminator of the
+    /// reached blocks (`held.views()`, which the visitor computes only at the points it is interested in).
+    pub(crate) fn for_each_point(&self, visit: &mut dyn FnMut(Location, &Held)) {
         for (b, s) in self.ins.iter().enumerate() {
             let Some(s) = s else { continue };
-            self.block(b, &mut s.clone(), &mut |k, held| visit((b, k), &held.views()));
+            self.block(b, &mut s.clone(), &mut |k, held| visit((b, k), held));
         }
     }
 }
@@ -328,15 +329,15 @@ pub(crate) fn calls_under_views(rel: &TypeRel, views: &BodyViews) -> Vec<CallUnd
                 let Some((places, _)) = destroyed_places(&st.kind) else { return };
                 for p in places {
                     match rel.place_ty(&body.locals, p) {
-                        Some(t) => out.extend(rel.destructors(t).into_iter().map(|d| (Some(d), held.clone()))),
-                        None => out.push((None, held.clone())),
+                        Some(t) => out.extend(rel.destructors(t).into_iter().map(|d| (Some(d), held.views()))),
+                        None => out.push((None, held.views())),
                     }
                 }
             }
             None => match &bb.terminator.kind {
-                TerminatorKind::Call { callee: Callee::Fn(f), .. } => out.push((Some(*f), held.clone())),
-                TerminatorKind::Call { callee: Callee::Spawn(s), .. } => out.push((Some(s.func), held.clone())),
-                TerminatorKind::Call { callee: Callee::Indirect(_), .. } => out.push((None, held.clone())),
+                TerminatorKind::Call { callee: Callee::Fn(f), .. } => out.push((Some(*f), held.views())),
+                TerminatorKind::Call { callee: Callee::Spawn(s), .. } => out.push((Some(s.func), held.views())),
+                TerminatorKind::Call { callee: Callee::Indirect(_), .. } => out.push((None, held.views())),
                 _ => {}
             },
         }

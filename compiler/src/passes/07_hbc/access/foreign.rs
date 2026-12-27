@@ -264,6 +264,7 @@ fn passed_links(
             Callee::Indirect(_) | Callee::Intrinsic { .. } => return,
         };
         let Some(target) = bodies.get(&callee) else { return };
+        let held = held.views();
         for (i, (op, param)) in args.iter().zip(target.args()).enumerate() {
             let source = defs.source(rel, op);
             let mutable = writable(rel, target.local(param).ty);
