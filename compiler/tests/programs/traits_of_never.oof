@@ -1,0 +1,18 @@
+// `never` implements every trait: there is no value for which a function of the trait could be called. The functions exist
+// all the same, since the code for an instance such as `P[never]` refers to them.
+use std.io
+
+trait Tag { u32 .tag() }
+
+@impl(Fmt, Eq) struct P[T](u32 n, ?T x)
+
+u32 tag_or[T: Tag](?&T x, u32 other) {
+    match x { some(v) => v.tag(), none => other }
+}
+
+u8 main() {
+    p := P[never](3, none)
+    io::println(f"{p} {p == P[never](3, none)} {p == P[never](4, none)}")
+    io::println(f"{tag_or[never](none, 5)}")
+    0
+}

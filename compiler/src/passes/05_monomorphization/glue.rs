@@ -219,14 +219,7 @@ impl Mono<'_> {
         let inst = self.add_fn(member, name, sig);
         self.fn_instances.insert(key, inst);
         let mut b = Builder::new(inst, self.program.def(f).span);
-        if let Some(mutable) = receiver {
-            let value_ty = self.value_ty(self_ty);
-            let this_ty = self.typed.types.link(mutable, value_ty);
-            b.param("this", this_ty, LocalKind::This);
-        }
-        for (name, ty) in params {
-            b.param(&name, ty, LocalKind::Param);
-        }
+        self.member_params(&mut b, self_ty, receiver, params);
         let args = b.params_as_args();
         let call = b.expr(ExprKind::Call { callee: f, ty_args: vec![], args }, result);
         let value = if result == ret {
@@ -235,6 +228,44 @@ impl Mono<'_> {
             let ok = b.expr(ExprKind::CallValue, ret);
             b.expr(ExprKind::Handle { call, ok, handler: Handler::Forward }, ret)
         };
+        let body = b.finish(value);
+        self.typed.bodies.insert(inst, body);
+        inst
+    }
+
+    /// Declares the parameters of a trait member: `this` for a method, whose receiver is mutable as `receiver` says, then
+    /// `params`.
+    fn member_params(&mut self, b: &mut Builder, self_ty: TyId, receiver: Option<bool>, params: Vec<(String, TyId)>) {
+        if let Some(mutable) = receiver {
+            let value_ty = self.value_ty(self_ty);
+            let this_ty = self.typed.types.link(mutable, value_ty);
+            b.param("this", this_ty, LocalKind::This);
+        }
+        for (name, ty) in params {
+            b.param(&name, ty, LocalKind::Param);
+        }
+    }
+
+    /// The member `member` of a trait for the type arguments `args` (`Self` first) as a function that does not return:
+    /// `{ loop {} }`. For the type `never`, which implements every trait: no value exists that the function could be called
+    /// for, but the derived `Fmt` of a `struct P[T](?T x)` refers to it in the instance `P[never]`.
+    pub(super) fn diverging_member(&mut self, member: DefId, args: &[TyId]) -> DefId {
+        let key = (member, args.to_vec());
+        if let Some(d) = self.fn_instances.get(&key) {
+            return *d;
+        }
+        let Some(sig) = self.generic.fns.get(&member).cloned() else { return member };
+        let sig = self.concrete_sig(&sig, args);
+        let params: Vec<(String, TyId)> = sig.params.iter().map(|p| (p.name.clone(), p.ty)).collect();
+        let receiver = sig.receiver;
+        let name = self.instance_name(member, Some(args[0]), &[]);
+        let inst = self.add_fn(member, name, sig);
+        self.fn_instances.insert(key, inst);
+        let mut b = Builder::new(inst, self.program.def(member).span);
+        self.member_params(&mut b, args[0], receiver, params);
+        let (unit, never) = (self.typed.common.unit, self.typed.common.never);
+        let empty = b.block(vec![], None, unit);
+        let value = b.expr(ExprKind::Loop { body: empty, invariant: None, measure: None }, never);
         let body = b.finish(value);
         self.typed.bodies.insert(inst, body);
         inst

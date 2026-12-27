@@ -9,7 +9,7 @@
 use super::Mono;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::matching::match_type;
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 
 impl Mono<'_> {
     /// The function called by a call of `callee` with the concrete type arguments `args`.
@@ -37,6 +37,9 @@ impl Mono<'_> {
         let self_ty = args[0];
         if self.check_only.is_some() && args.iter().any(|a| self.typed.types.has_params(*a)) {
             return self.abstract_member(member, args);
+        }
+        if matches!(self.typed.types.kind(self_ty), TyKind::Never) {
+            return self.diverging_member(member, args);
         }
         for i in 0..self.generic.impls.len() {
             let imp = &self.generic.impls[i];
