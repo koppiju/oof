@@ -51,7 +51,7 @@ const MAX_STEPS_THROUGH: usize = 80_000;
 const MAX_STEPS_LOOPS: usize = 20_000;
 
 /// Why a body that exceeds the limits is given up.
-const TOO_MANY_PATHS: &str = "too many paths";
+pub(super) const TOO_MANY_PATHS: &str = "too many paths";
 
 /// The states that may wait to be executed, and the objects a state may name; a body that needs more is given up.
 const MAX_PENDING: usize = 4_000;

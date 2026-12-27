@@ -132,6 +132,13 @@ impl Through {
         self.search_copies() > MAX_SEARCH_COPIES
     }
 
+    /// Whether the body is that of one of the functions, or has a copy of one: only then does its check ask
+    /// whether the function has a window of its own ([`super::Candidates::inlined`],
+    /// [`super::Candidates::windowless`]).
+    pub(super) fn executes(&self, functions: &BTreeSet<DefId>) -> bool {
+        functions.contains(&self.body.owner) || self.copied_from.iter().flatten().any(|f| functions.contains(f))
+    }
+
     fn search_copies(&self) -> usize {
         self.heads().iter().zip(&self.copied_from).filter(|(h, from)| **h && from.is_some()).count()
     }
