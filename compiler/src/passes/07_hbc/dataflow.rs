@@ -112,30 +112,61 @@ pub(crate) fn on_all_edges<S: Clone>(t: &TerminatorKind, state: Option<S>) -> Ed
     edges
 }
 
-/// Blocks that lie on a cycle of the control-flow graph (inside a loop).
+/// Blocks that lie on a cycle of the control-flow graph (inside a loop): the blocks of the strongly connected
+/// components with more than one block, and the blocks that jump to themselves. Linear in the size of the graph
+/// (Tarjan's algorithm, iterative).
 pub(crate) fn in_cycle(body: &Body) -> Vec<bool> {
-    let n = body.blocks.len();
-    let succ: Vec<Vec<usize>> = body
-        .blocks
-        .iter()
-        .map(|b| successors(&b.terminator.kind).map(|s| s.0 as usize).collect())
-        .collect();
-    (0..n)
-        .map(|start| {
-            let mut seen = vec![false; n];
-            let mut stack: Vec<usize> = succ[start].clone();
-            while let Some(x) = stack.pop() {
-                if x == start {
-                    return true;
+    let succ: Vec<Vec<usize>> =
+        body.blocks.iter().map(|b| successors(&b.terminator.kind).map(|s| s.0 as usize).collect()).collect();
+    on_cycle(&succ)
+}
+
+/// The nodes of the graph with the successor lists `succ` that lie on a cycle (see [`in_cycle`]).
+fn on_cycle(succ: &[Vec<usize>]) -> Vec<bool> {
+    let n = succ.len();
+    let mut cyclic: Vec<bool> = (0..n).map(|b| succ[b].contains(&b)).collect();
+    // `index[b]`: the visit number of `b` (`usize::MAX`: not visited); `low[b]`: the smallest visit number reached
+    // from `b`'s subtree within its component
+    let (mut index, mut low, mut on_stack) = (vec![usize::MAX; n], vec![0; n], vec![false; n]);
+    let (mut stack, mut next) = (Vec::new(), 0);
+    for root in 0..n {
+        if index[root] != usize::MAX {
+            continue;
+        }
+        // the path of the traversal: each block with the position of its next successor to follow
+        let mut path: Vec<(usize, usize)> = vec![(root, 0)];
+        (index[root], low[root], on_stack[root]) = (next, next, true);
+        stack.push(root);
+        next += 1;
+        while let Some((b, i)) = path.last_mut() {
+            let b = *b;
+            if let Some(&s) = succ[b].get(*i) {
+                *i += 1;
+                if index[s] == usize::MAX {
+                    (index[s], low[s], on_stack[s]) = (next, next, true);
+                    stack.push(s);
+                    next += 1;
+                    path.push((s, 0));
+                } else if on_stack[s] {
+                    low[b] = low[b].min(index[s]);
                 }
-                if !seen[x] {
-                    seen[x] = true;
-                    stack.extend(succ[x].iter().copied());
+                continue;
+            }
+            path.pop();
+            if let Some(&(parent, _)) = path.last() {
+                low[parent] = low[parent].min(low[b]);
+            }
+            if low[b] == index[b] {
+                let at = stack.iter().rposition(|x| *x == b).expect("the root of a component is on the stack");
+                let component = stack.split_off(at);
+                for x in &component {
+                    on_stack[*x] = false;
+                    cyclic[*x] |= component.len() > 1;
                 }
             }
-            false
-        })
-        .collect()
+        }
+    }
+    cyclic
 }
 
 /// What a backward search does at a terminator.
@@ -167,4 +198,39 @@ pub(crate) fn calls_before(body: &Body, at: usize, visit: impl Fn(&TerminatorKin
     }
     found.sort_by_key(|s| s.lo);
     found
+}
+
+#[cfg(test)]
+mod tests {
+    use super::on_cycle;
+
+    /// Whether `start` is reached again from its successors (the definition, quadratic).
+    fn reaches_itself(succ: &[Vec<usize>], start: usize) -> bool {
+        let (mut seen, mut stack) = (vec![false; succ.len()], succ[start].clone());
+        while let Some(x) = stack.pop() {
+            if x == start {
+                return true;
+            }
+            if !std::mem::replace(&mut seen[x], true) {
+                stack.extend(&succ[x]);
+            }
+        }
+        false
+    }
+
+    #[test]
+    fn the_nodes_on_cycles_are_those_that_reach_themselves() {
+        // pseudo-random graphs (a linear congruential generator), sparse and dense, with self-loops
+        let mut seed: u64 = 7;
+        let mut next = |m: usize| {
+            seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+            (seed >> 33) as usize % m
+        };
+        for round in 0..300 {
+            let n = 1 + round % 23;
+            let succ: Vec<Vec<usize>> = (0..n).map(|_| (0..next(3 + round % 3)).map(|_| next(n)).collect()).collect();
+            let expected: Vec<bool> = (0..n).map(|b| reaches_itself(&succ, b)).collect();
+            assert_eq!(on_cycle(&succ), expected, "{succ:?}");
+        }
+    }
 }
