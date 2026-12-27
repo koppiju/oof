@@ -1,9 +1,10 @@
 //@ run
-//@ report: 2 checks (2 lifetime)
+//@ report: 1 check (1 lifetime)
 // `sync` storage held for writing is a region of its block: the handlers are called through pointers by several
 // tasks, links into the elements are taken in other blocks (`find`, `total`) and stored elsewhere (`keep`), and
 // still the pushes, overwrites and moves in the write blocks need no check. Only `keep` has a check (its links
-// are stored in an object), and `main` one for the tasks that use `db`.
+// are stored in an object): `main` destroys `db` after the tasks that use it have been joined, and none of the
+// handlers keeps the link it is given.
 use std.io
 use std.thread
 

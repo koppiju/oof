@@ -1,0 +1,31 @@
+//@ run
+//@ report: 0 checks
+// The function pushes onto its `sync` local while the workers it lent the local run; the workers link into the
+// local's array only inside their blocks. The type of the local is clean (nothing installed into `sync` storage
+// can link elsewhere), so its region is closed like that of any local: after the joins, its destruction needs no
+// check.
+use std.io
+use std.thread
+
+struct Db([i64] items)
+
+i64 work(&mut sync Db db, i64 k) {
+    mut i64 s = 0
+    for i in 0..200 {
+        lock *db as mut d {
+            d.items.push(k + i)
+            for &v in d.items[..] { s += *v }
+        }
+    }
+    s
+}
+
+u8 main() {
+    sync Db shared = Db(new [i64])
+    workers := for k in 0..4 { thread::spawn work(&mut shared, k) }
+    for i in 0..200 { lock shared as mut d { d.items.push(i) } }
+    mut i64 t = 0
+    for w in workers { t += w->join() }
+    lock shared as d { io::println(f"{d.items.len}") }
+    0
+}

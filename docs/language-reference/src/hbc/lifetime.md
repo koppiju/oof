@@ -402,6 +402,21 @@ variable or global, or the object behind a `&mut sync` link in a function that r
 storage the block works on. Read locks give `&` links, which change nothing, so there is nothing
 to prove for them.
 
+*Preview.* A `sync` variable whose heap storage can only be linked through bindings — none of the types its
+storage may own is one the rules above exclude, and it owns no `sync` objects — is also a region of the function
+that declares it, like a variable that is not shared. Other threads reach it only through a link to the variable,
+inside their own blocks, and their links end with those blocks: where such a link leaves the function (stored in
+a global, kept by a called function or by a task that is not bounded by its join), the region opens there; a link
+given to a task bounded by its join is held by the future until the join. So the destruction of the variable
+needs no check once every task it was lent to has been joined:
+
+```oof
+sync Todos shared = Todos(new [Todo], 1)
+workers := for _ in 0..4 { thread::spawn serve(&mut shared) }      // `serve` locks `*db` and keeps no link
+for w in workers { w->join() }
+                                        // end of scope: `shared` is destroyed without a check
+```
+
 ### Thread-local globals
 
 *Preview.* A `@tls` global is, for the thread that owns the instance, a variable of the function the thread starts

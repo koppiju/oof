@@ -1,0 +1,30 @@
+//@ panic: runtime check L0001 in main failed: the object is destroyed or relocated while links to it still exist
+// Handlers called through a pointer by tasks; one of them keeps the link to the `sync` local in a `sync` global,
+// so the tasks are not bounded by their joins, and the destruction of the local stays checked.
+use std.io
+use std.thread
+
+struct Db([i64] items)
+
+sync ?&mut sync Db KEPT = none
+
+u0 fill(&mut sync Db d, u64 n) {
+    lock *d as mut x { x.items.push(n as i64) }
+}
+
+u0 stash(&mut sync Db d, u64 n) {
+    lock KEPT as mut k { k = some(d) }
+}
+
+u8 main() {
+    handlers := [fill, stash]
+    if true {
+        sync Db db = Db(new [i64])
+        tasks := for h in handlers { thread::spawn h(&mut db, 1) }
+        for t in tasks { t->join() }
+    }
+    mut usize n = 0
+    lock KEPT as k { if some(_) = k { n = 1 } }
+    io::println(f"{n}")
+    0
+}

@@ -1,0 +1,30 @@
+//@ panic: runtime check L0001 in main failed: the object is destroyed or relocated while links to it still exist
+// A link to a `sync` local is kept in a `sync` global beyond the local's scope: the link leaves the holders of the
+// function, which opens the local's region, so its destruction stays checked, and the check fails.
+use std.io
+use std.thread
+
+struct Db([i64] items)
+
+sync ?&mut sync Db KEPT = none
+
+u0 stash(&mut sync Db d) {
+    lock KEPT as mut k { k = some(d) }
+}
+
+u0 fill(&mut sync Db d) {
+    lock *d as mut x { x.items.push(4) }
+}
+
+u8 main() {
+    if true {
+        sync Db shared = Db(new [i64])
+        f := thread::spawn fill(&mut shared)
+        f->join()
+        stash(&mut shared)
+    }
+    mut usize n = 0
+    lock KEPT as k { if some(_) = k { n = 1 } }
+    io::println(f"{n}")
+    0
+}
