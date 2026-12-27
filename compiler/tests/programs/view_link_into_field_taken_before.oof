@@ -1,0 +1,16 @@
+//@ panic: runtime check A0002 in bump failed: access conflicts with a held view
+// A link into a field of `u` is taken before the `lock` block on `u`; the write through it inside the block
+// conflicts with the block's view, although the link's type (`&mut i64`) names no type any block locks: the target
+// of a link may lie inside a root of any type that stores it, here the locked `U`.
+use std.io
+struct U(i64 n, i64 m)
+u0 bump(&mut i64 x) { *x += 1 }
+u8 main() {
+    mut u := U(0, 0)
+    l := &mut u.n
+    lock u as v {
+        bump(l)
+        io::println(f"{v.n}")
+    }
+    0
+}

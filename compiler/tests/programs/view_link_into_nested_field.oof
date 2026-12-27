@@ -1,0 +1,15 @@
+//@ panic: runtime check A0002 in main failed: access conflicts with a held view
+// The link points to a struct stored inline two levels down in the locked `Out`; reading through it while the
+// block writes `o` conflicts with the exclusive view.
+use std.io
+struct In(i64 a, i64 b)
+struct Out(In i, i64 c)
+u8 main() {
+    mut o := Out(In(0, 0), 0)
+    l := &o.i
+    lock o as mut v {
+        v.i.a = 5
+        io::println(f"{l.a}")
+    }
+    0
+}

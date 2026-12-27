@@ -1,6 +1,8 @@
 //! Access checks (`A`) for held views (book: `hbc/links-views.md`, "Held views"; `concurrency.md`): inserted into
 //! the lowered body before every read and write of a place that may lie in a root of a type on which some `lock`
-//! block or context holds a view, or that is shared-mutable storage (the held-type set, [`HeldTypes::all`]).
+//! block, match arm or context holds a view, or that is shared-mutable storage (the held-type set,
+//! [`HeldTypes::all`]). The target of a link may lie inside a root of any type that stores it inline
+//! ([`HeldTypes::inline`]).
 //!
 //! Views of contexts protect more than the root they are registered on (`docs/language-reference/src/concurrency.md`, "What a
 //! context may use"): a context uses the whole subtree its root owns. For roots of the types contexts hold views
@@ -15,6 +17,7 @@
 //! Intrinsics that modify the place they are given a link to (`push`, `pop`, `replace`, `swap`) write it.
 //!
 //! [`HeldTypes::all`]: super::HeldTypes::all
+//! [`HeldTypes::inline`]: super::HeldTypes::inline
 //! [`HeldTypes::contexts`]: super::HeldTypes::contexts
 
 use super::Builder;
@@ -72,7 +75,10 @@ impl Builder<'_, '_> {
     }
 
     /// Whether an access to `p` may conflict with a held view: it may reach a root of a type in the held-type set,
-    /// and not through the binding of a `lock` block (or a context's parameter holding its view).
+    /// and not through the binding of a `lock` block (or a context's parameter holding its view). The base local is
+    /// such a root if its type is held; the target of a link (or of an owner) may lie inside a root of any type
+    /// that stores it inline, so it counts if one of those is held (a link to a field of a struct that a `lock`
+    /// block or a running task views may have been taken before the view).
     fn needs_access_check(&self, p: &Place) -> bool {
         if p.global.is_some() || self.lock_bindings.contains(&p.local) {
             return false;
@@ -83,7 +89,14 @@ impl Builder<'_, '_> {
         }
         let path = self.path_types(p);
         let named = self.body.local(p.local).name.is_some();
-        path.iter().enumerate().any(|(i, (_, t))| (i > 0 || named) && (self.held.all.contains(t) || self.stores_matched(*t)))
+        let held = |i: usize, t: TyId| match i {
+            0 => named && self.held.all.contains(&t),
+            // a target: it may lie inside a root of any type that stores it inline
+            _ => {
+                self.held.all.contains(&t) || self.held.inline.contains(&t) || matches!(self.kind(t), TyKind::Param { .. })
+            }
+        };
+        path.iter().enumerate().any(|(i, (_, t))| held(i, *t) || ((i > 0 || named) && self.stores_matched(*t)))
     }
 
     /// Whether a value of the type stores a value that an arm with in-place bindings may hold a view of (D121):
