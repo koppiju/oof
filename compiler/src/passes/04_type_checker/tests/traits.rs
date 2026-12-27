@@ -442,3 +442,23 @@ fn derived_and_explicit_impls_exclude_each_other() {
         }
     }
 }
+
+/// The function of an impl fails with the trait's errors or a part of them, however the trait's error type stores its
+/// errors (`Mono::adapt_error_ty` converts them). One with other errors is rejected with both signatures.
+#[test]
+fn impl_functions_fail_with_a_part_of_the_errors_of_the_trait() {
+    let with = |errors: &str| {
+        format!(
+            "struct S(u8 x)\nenum A(X, Y)\nenum B(Z([char]), W)\nenum C(V)\n\
+             trait Tr {{ u8 .f() !A | B | u32 }}\nimpl Tr for S {{ u8 .f(){errors} {{ 1 }} }}\nu8 main() {{ 0 }}"
+        )
+    };
+    for errors in ["", " !A", " !B", " !A | B", " !B | u32", " !u32 | B | A"] {
+        ok(&with(errors));
+    }
+    for errors in [" !C", " !A | C", " !A | u8", " !u32"] {
+        let d = format!("{:?}", error_with(&with(errors), "`f` does not match its declaration in `Tr`"));
+        assert!(d.contains("its errors are not a part of the trait's"), "{errors}: {d}");
+        assert!(d.contains("expected `u8 .f() !"), "{errors}: {d}");
+    }
+}

@@ -339,10 +339,10 @@ impl<'p> Checker<'p> {
         match self.types.kind(ty).clone() {
             TyKind::Unit => false,
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
-            // a set holding values is copied if all its enums are copy types
-            TyKind::EnumSet(_) => {
-                let atoms = self.set_atoms(ty);
-                atoms.into_iter().all(|a| self.enums.get(&a).is_none_or(|e| e.is_copy))
+            // a set holding values is copied if all its members are copy types
+            TyKind::EnumSet(set) => {
+                set.atoms.iter().all(|a| self.enums.get(a).is_none_or(|e| e.is_copy))
+                    && set.values.into_iter().all(|v| self.is_copy(v))
             }
             // a result is copied like a pair of its value and error (D228)
             TyKind::Enum { def, args } if Some(def) == self.lang.result => args.into_iter().all(|a| self.is_copy(a)),
@@ -403,6 +403,11 @@ impl<'p> Checker<'p> {
     /// Whether the enum `def` is a sum type (has a variant with a payload).
     pub(super) fn is_sum_type(&self, def: DefId) -> bool {
         self.enums.get(&def).is_some_and(|e| e.is_sum_type())
+    }
+
+    /// Whether sets with the enum `def` hold values ([`EnumSig::needs_value_in_sets`](crate::datastructures::types::sigs::EnumSig)).
+    pub(super) fn needs_value_in_sets(&self, def: DefId) -> bool {
+        self.enums.get(&def).is_some_and(|e| e.needs_value_in_sets())
     }
 
     /// `u0` and types equivalent to it (`[T; 0]`), which cannot be the type of a variable, parameter or field.

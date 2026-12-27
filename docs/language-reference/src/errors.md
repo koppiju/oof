@@ -267,7 +267,8 @@ u8 main() {
 cannot read: Denied
 ```
 
-`catch { .. }` without a name destroys the error. If the error type is
+`catch` without a name (`catch 0`, `catch { .. }`) destroys the error after the value or block has been evaluated, like
+the end of the block does in `catch e { .. }`. If the error type is
 [linear](ownership/lifecycle.md#destructors), this is not allowed: bind the error and use it up.
 
 ### Printing errors
@@ -576,7 +577,9 @@ parse error BadDigit
 3. `call!` forwards an error if its type is a member. A union or enum set can be forwarded if all its members belong to
    the function's union.
 4. In a `match`, the pattern `T name` matches the member `T` (`T _` without a name, `T mut name` to change the
-   variable). Variants of the member enums are matched as usual. The arms must cover all members, or end with `_`.
+   variable). Variants of the member enums are matched as usual, except those of a
+   [`@linear` enum](items/enums.md#copied-moved-or-linear): take its value whole, `T name`, and use it up. The arms must
+   cover all members, or end with `_`.
 5. `{e}` prints the member that the union holds, if all members can be printed.
 6. A type parameter cannot stand next to other members: in `!T | u32`, `T` could be `u32`. Wrap it in a struct of its
    own.

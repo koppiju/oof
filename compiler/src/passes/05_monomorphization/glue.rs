@@ -23,7 +23,7 @@
 use super::Mono;
 use crate::datastructures::ir::ast::{BinOp, NodeId};
 use crate::datastructures::ir::hir::{
-    Arm, Block, Body, Cond, ElemAccess, ExprId, ExprKind, ForIter, Handler, Intrinsic, Lit, LocalDecl,
+    Arm, Block, Body, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, Lit, LocalDecl,
     LocalId, LocalKind, Pat, PatId, PatKind, Stmt,
 };
 use crate::datastructures::span::Span;
@@ -159,23 +159,27 @@ impl Mono<'_> {
     }
 
     /// `f` (implementing the member `member` of the trait `tr` for the type arguments `args`, `Self` first), or an
-    /// adapter with the member's signature if `f`'s result type differs (a smaller error type).
+    /// adapter with the member's signature if `f`'s result type differs (a smaller error type). The adapter converts an
+    /// error that the larger type stores in another form, like the one of a function pointer ([`super::fn_adapters`]).
     pub(super) fn adapt_error_ty(&mut self, tr: DefId, member: DefId, args: &[TyId], f: DefId) -> DefId {
         let Some(generic_sig) = self.generic.fns.get(&member).cloned() else { return f };
         let self_ty = args[0];
         let sig = self.concrete_sig(&generic_sig, args);
-        let f_result = self.typed.fns.get(&f).map(|s| s.result);
-        if f_result == Some(sig.result) {
+        let result = match self.typed.fns.get(&f).map(|s| s.result) {
+            Some(result) => self.concrete(result, &[]),
+            None => sig.result,
+        };
+        if result == sig.result {
             return f;
         }
         let mut key_args = args.to_vec();
-        key_args.push(f_result.unwrap_or(sig.result));
+        key_args.push(result);
         let key = (member, key_args);
         if let Some(d) = self.fn_instances.get(&key) {
             return *d;
         }
         let name = format!("{} as {}", self.instance_name(member, Some(self_ty), &[]), self.program.def(tr).name);
-        let (ret, result) = (sig.ret, f_result.unwrap_or(sig.result));
+        let (ret, error_ty) = (sig.ret, sig.error_ty);
         let params: Vec<(String, TyId)> = sig.params.iter().map(|p| (p.name.clone(), p.ty)).collect();
         let receiver = sig.receiver;
         let inst = self.add_fn(member, name, sig);
@@ -187,8 +191,7 @@ impl Mono<'_> {
         let value = if result == ret {
             call
         } else {
-            let ok = b.expr(ExprKind::CallValue, ret);
-            b.expr(ExprKind::Handle { call, ok, handler: Handler::Forward }, ret)
+            self.forward_error(&mut b.body, call, ret, error_ty.expect("the trait's function can fail as well"))
         };
         let body = b.finish(value);
         self.typed.bodies.insert(inst, body);

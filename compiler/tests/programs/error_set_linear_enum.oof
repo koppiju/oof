@@ -1,0 +1,40 @@
+//@ run
+// A `@linear` enum without payloads in an error union: the error holds its value, and the program uses it up.
+use std.io
+
+u32 open(u32 n) !Held | Busy | [char] {
+    if n == 0 { oof Held::Read }
+    if n == 1 { oof Busy::Later }
+    n
+}
+
+u32 only_enums(u32 n) !Held | Busy {
+    if n == 0 { oof Held::Write }
+    if n == 1 { oof Busy::Later }
+    n
+}
+
+u32 forward(u32 n) !Held | Busy | [char] { only_enums(n)! + open(n)! }
+
+u8 main() {
+    for n in 0u32..3 {
+        v := forward(n) catch e {
+            match e {
+                Held h => { h->drop() },
+                Busy::Later => io::println("later"),
+                [char] text => io::println(text),
+            }
+            0
+        }
+        io::println(f"{v}")
+    }
+    0
+}
+
+@copy enum Busy(Later)
+@linear enum Held(Read, Write)
+impl Held {
+    u0 drop(Self self) {
+        match self { Held::Read => io::println("read released"), Held::Write => io::println("write released") }
+    }
+}

@@ -263,10 +263,10 @@ impl EnumSetTy {
     }
 
     /// Whether a value of the set is held as the value of its member, together with which member it is: some atom is
-    /// an enum with payloads (`is_sum_type`), or there is a member that is no enum. A value of any other set is its
+    /// an enum with payloads or a destructor (`needs_value`, `EnumSig::needs_value_in_sets`), or there is a member that is no enum. A value of any other set is its
     /// variant id. The type checker and monomorphization both decide by this.
-    pub fn holds_values(&self, is_sum_type: impl Fn(DefId) -> bool) -> bool {
-        !self.values.is_empty() || self.atoms.iter().any(|a| is_sum_type(*a))
+    pub fn holds_values(&self, needs_value: impl Fn(DefId) -> bool) -> bool {
+        !self.values.is_empty() || self.atoms.iter().any(|a| needs_value(*a))
     }
 }
 

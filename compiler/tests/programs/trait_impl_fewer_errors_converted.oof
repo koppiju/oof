@@ -1,0 +1,94 @@
+//@ run
+// The function of an impl may fail with fewer errors than the trait says, also where the trait's error type holds values and
+// stores an error in another form (here because `Lamp` has a destructor, `Text` a payload and `[T]` is no enum).
+use std.io
+
+enum Lamp(On, Off)
+impl Lamp { @implicit pub u0 drop(Self self) { io::print(" drop") } }
+@copy enum Other(Y, Z)
+enum Text(Long([char]), Short)
+@copy enum Plain(P, Q)
+
+trait Go: Affine {
+    u8 .go(u32 n) !Lamp | Other | Text
+    u8 .twice(u32 n) !Lamp | Other | Text { this.go(n)! + this.go(n + 1)! }
+}
+struct OneEnum(u8 x)
+struct Ids(u8 x)
+struct Payload(u8 x)
+struct Two(u8 x)
+struct Never(u8 x)
+impl Go for OneEnum { u8 .go(u32 n) !Lamp { if n == 0 { oof Lamp::Off }; 1 } }
+impl Go for Ids { u8 .go(u32 n) !Other { if n == 0 { oof Other::Z }; 2 } }
+impl Go for Payload { u8 .go(u32 n) !Text { if n == 0 { oof Text::Long("long") }; 3 } }
+impl Go for Two { u8 .go(u32 n) !Text | Other { if n == 0 { oof Text::Short }; if n == 1 { oof Other::Y }; 4 } }
+impl Go for Never { u8 .go(u32 _n) { 5 } }
+
+u0 show(Lamp | Other | Text e) {
+    match e {
+        Lamp::On => io::print("on"),
+        Lamp::Off => io::print("off"),
+        Other::Y => io::print("y"),
+        Other::Z => io::print("z"),
+        Text t => match t { Text::Long(s) => io::print(f"{s}"), Text::Short => io::print("short") },
+    }
+}
+
+u0 all[T: Go](T x) {
+    for n in 0u32..2 {
+        r := x.go(n) catch e {
+            show(e)
+            0
+        }
+        io::print(f" {r}")
+        s := x.go(n) catch 9
+        io::print(f" {s};")
+    }
+    t := x.twice(0) catch e {
+        show(e)
+        0
+    }
+    io::println(f" {t}")
+}
+
+/// A generic impl, a function that an `ext` type inherits, and sets without values.
+struct Box[T: Affine](T x)
+ext Box[T] as Crate[T: Affine]
+trait Open: Affine {
+    u8 .open(u32 n) ![char] | [Self] | Lamp | u32
+    u8 .peek(u32 n) !Other | Plain
+}
+impl Open for Box[T: Affine + Clone] {
+    u8 .open(u32 n) ![char] | [Box[T]] {
+        if n == 0 { oof ['a', 'b'] }
+        if n == 1 { oof [Box(this.x.clone())] }
+        6
+    }
+    u8 .peek(u32 n) !Plain { if n == 0 { oof Plain::Q }; 7 }
+}
+u0 open_all[S: Open](S x) {
+    for n in 0u32..3 {
+        r := x.open(n) catch e {
+            match e {
+                [char] text => io::print(f"text {text.len}"),
+                [S] boxes => io::print(f"boxes {boxes.len}"),
+                Lamp _ => io::print("lamp"),
+                u32 k => io::print(f"number {k}"),
+            }
+            0
+        }
+        q := x.peek(n) catch e { match e { Other::Y => 10, Other::Z => 11, Plain::P => 12, Plain::Q => 13 } }
+        io::println(f" {r} {q}")
+    }
+}
+
+u8 main() {
+    all(OneEnum(0))
+    all(Ids(0))
+    all(Payload(0))
+    all(Two(0))
+    all(Never(0))
+    open_all(Box(1u16))
+    open_all(Box(1u16) as Crate[u16])
+    0
+}

@@ -125,6 +125,14 @@ impl EnumSig {
     pub fn is_sum_type(&self) -> bool {
         self.variants.iter().any(|v| !v.fields.is_empty())
     }
+
+    /// Whether a set with this enum among its atoms holds the values of its members ([`EnumSetTy::holds_values`]) and not
+    /// only variant ids: a value of this enum has a payload, or a destructor that must run.
+    ///
+    /// [`EnumSetTy::holds_values`]: super::ty::EnumSetTy::holds_values
+    pub fn needs_value_in_sets(&self) -> bool {
+        self.is_sum_type() || self.destructor.is_some()
+    }
 }
 
 /// A parameter of a function signature.

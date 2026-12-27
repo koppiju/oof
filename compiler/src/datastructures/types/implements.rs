@@ -135,6 +135,8 @@ pub trait TraitWorld {
     fn derives(&mut self, def: DefId, tr: DefId) -> bool;
     /// Whether the enum `def` has payloads.
     fn is_sum_type(&self, def: DefId) -> bool;
+    /// Whether sets with the enum `def` hold values ([`EnumSig::needs_value_in_sets`](super::sigs::EnumSig)).
+    fn needs_value_in_sets(&self, def: DefId) -> bool;
     fn declared_affinity(&self, def: DefId) -> DeclaredAffinity;
 
     /// `ty` as far as it is inferred.
@@ -275,7 +277,7 @@ fn provides_fmt<W: TraitWorld>(w: &mut W, ty: TyId, fmt: DefId) -> bool {
     match w.kind_of(ty) {
         TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
         // a set holding values is written by the `Fmt` of its members (D228, D249)
-        TyKind::EnumSet(set) if set.holds_values(|a| w.is_sum_type(a)) => {
+        TyKind::EnumSet(set) if set.holds_values(|a| w.needs_value_in_sets(a)) => {
             let atoms: Vec<TyId> = set.atoms.iter().map(|a| w.enum_ty(*a)).collect();
             all_implement(w, atoms, fmt) && all_implement(w, set.values, fmt)
         }
@@ -366,7 +368,7 @@ pub fn has_eq<W: TraitWorld>(w: &mut W, ty: TyId) -> bool {
         TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
         TyKind::Error | TyKind::Never => true,
         TyKind::Enum { def, .. } => !w.is_sum_type(def),
-        TyKind::EnumSet(set) => !set.holds_values(|a| w.is_sum_type(a)),
+        TyKind::EnumSet(set) => !set.holds_values(|a| w.needs_value_in_sets(a)),
         TyKind::Raw { .. } | TyKind::Fn(_) => true,
         TyKind::Optional(inner) => has_eq(w, inner),
         _ => false,
@@ -421,6 +423,11 @@ pub fn affinity<W: TraitWorld>(w: &mut W, ty: TyId) -> Affinity {
         | TyKind::Result { ok: t, .. } => affinity(w, t),
         // linear if an element is linear (D153)
         TyKind::Tuple(elems) => common_affinity(w, elems),
+        // a value of one of the members
+        TyKind::EnumSet(set) => {
+            let atoms = set.atoms.iter().map(|a| w.enum_ty(*a)).collect();
+            common_affinity(w, atoms).meet(common_affinity(w, set.values))
+        }
         _ => Affinity::Everywhere,
     }
 }

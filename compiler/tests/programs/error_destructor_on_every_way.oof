@@ -1,0 +1,100 @@
+//@ run
+//@ warning: the variable `v` is never used
+//@ warning: the variable `t` is never used
+//@ warning: the variable `o` is never used
+//@ warning: the variable `l` is never used
+//@ warning: the variable `i` is never used
+//@ warning: the variable `e` is never used
+// The destructor of an enum without payloads runs exactly once for every error, whichever way the error ends.
+use std.io
+
+enum Lamp(On, Off)
+impl Lamp { @implicit pub u0 drop(Self self) { io::print(" drop") } }
+@copy enum Other(Z)
+
+u8 one() !Lamp { oof Lamp::On }
+?u8 opt() !Lamp { oof Lamp::On }
+u8 set() !Lamp | Other { oof Lamp::On }
+u8 union() !Lamp | u32 { oof Lamp::On }
+u8 forward() !Lamp { one()! }
+u8 widen() !Lamp | Other { one()! }
+u8 replaced() !Other { one() catch { oof Other::Z } }
+u8 replaced_named() !Other { one() catch e { oof Other::Z } }
+u8 kept() !Lamp { one() catch e { oof e } }
+
+u8 leaves_by_return() { one() catch { return 7 } }
+u32 leaves_by_break() {
+    mut n := 0u32
+    for i in 0u32..3 {
+        n += 1
+        discard one() catch { break }
+    }
+    n
+}
+u32 leaves_by_continue() {
+    mut n := 0u32
+    for i in 0u32..2 {
+        discard one() catch { continue }
+        n += 1
+    }
+    n
+}
+Result[u8, Lamp] stored() { r := one()
+    r }
+
+u8 main() {
+    io::print("value:")
+    a := one() catch 0
+    io::print("\nblock:")
+    b := one() catch { 0 }
+    io::print("\nunderscore:")
+    c := one() catch _ { 0 }
+    io::print("\nname:")
+    d := one() catch e { 0 }
+    io::print("\nvariant arm:")
+    f := one() catch e { match e { Lamp::On => 0, Lamp::Off => 1 } }
+    io::print("\nwildcard arm:")
+    g := one() catch e { match e { _ => 0 } }
+    io::print("\nafter the block:")
+    discard one() catch { io::print(" handler")
+        0 }
+    io::print("\nafter the block, named:")
+    discard one() catch _ { io::print(" handler")
+        0 }
+    io::print("\nset, value:")
+    h := set() catch 0
+    io::print("\nset, variant arm:")
+    i := set() catch e { match e { Lamp::On => 0, _ => 1 } }
+    io::print("\nset, wildcard arm:")
+    j := set() catch e { match e { Other::Z => 0, _ => 1 } }
+    io::print("\nunion, type arm:")
+    k := union() catch e { match e { Lamp l => 0, u32 o => 1 } }
+    io::print("\nforwarded:")
+    l := forward() catch 0
+    io::print("\nwidened:")
+    m := widen() catch 0
+    io::print("\nreplaced:")
+    n := replaced() catch 0
+    io::print("\nreplaced, named:")
+    o := replaced_named() catch 0
+    io::print("\nraised again:")
+    p := kept() catch 0
+    io::print("\nreturn:")
+    q := leaves_by_return()
+    io::print("\nbreak:")
+    r := leaves_by_break()
+    io::print("\ncontinue:")
+    s := leaves_by_continue()
+    io::print("\nstored:")
+    if true { t := one() }
+    io::print("\ndiscard:")
+    discard one() catch { 0 }
+    io::print("\nstored, caught:")
+    u := stored() catch 0
+    io::print("\nquestion mark:")
+    v := opt()?.leading_zeros()
+    io::print("\nelse:")
+    w := opt()?.leading_zeros() else 5
+    io::println(f"\n{a}{b}{c}{d}{f}{g}{h}{i}{j}{k}{l}{m}{n}{o}{p}{q}{r}{s}{u}{w}")
+    0
+}

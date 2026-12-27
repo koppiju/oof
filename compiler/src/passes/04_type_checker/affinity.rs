@@ -390,7 +390,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether `ty` is a struct or enum declared `@linear`.
-    fn is_linear_decl(&mut self, ty: TyId) -> bool {
+    pub(super) fn is_linear_decl(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
                 matches!(self.type_decl(def), Some(TypeDecl::Linear(_)))

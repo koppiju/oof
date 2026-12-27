@@ -65,12 +65,12 @@ impl Builder<'_, '_> {
         match *handler {
             Handler::Catch { binding, block } => {
                 self.push_scope(ScopeKind::Block);
-                // the error as a value: bound, or (a value that is not a variant id) held by a temporary that the
-                // block's scope destroys
-                let carried_as_word = self.tcx.typed.types.error_word(error_ty).is_some();
+                // the error as a value: bound, or (unless it is a variant id that nothing must run for) held by a
+                // temporary that the block's scope destroys
+                let only_a_word = self.is_only_a_word(error_ty);
                 let held = match binding {
                     Some(b) => Some(self.declare(b)),
-                    None if carried_as_word => None,
+                    None if only_a_word => None,
                     None => Some(self.temp(error_ty)),
                 };
                 if let Some(held) = held {
@@ -208,6 +208,16 @@ impl Builder<'_, '_> {
             Some(word_ty) => self.converted_error(error, word_ty, ty),
             None => error,
         }
+    }
+
+    /// Whether an error of the type `ty` is nothing but its variant id: the outcome of a call carries it as that, and its
+    /// enum has no destructor.
+    fn is_only_a_word(&self, ty: TyId) -> bool {
+        let has_destructor = match self.kind(ty) {
+            TyKind::Enum { def, .. } => self.tcx.typed.enums.get(def).is_some_and(|e| e.destructor.is_some()),
+            _ => false,
+        };
+        self.tcx.typed.types.error_word(ty).is_some() && !has_destructor
     }
 
     /// The error `error` of type `from` as a value of `to` (both error types of the same set, or one the error word

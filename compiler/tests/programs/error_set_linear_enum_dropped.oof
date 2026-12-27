@@ -1,0 +1,17 @@
+//@ compile-fail: value of linear type `Held` must be consumed
+// `catch _` would drop the lock that the error holds.
+use std.io
+
+@linear enum Held(Read, Write)
+impl Held { u0 drop(Self self) { io::println("released") } }
+@copy enum Busy(Later)
+
+u8 open(u32 n) !Held | Busy {
+    if n == 0 { oof Held::Read }
+    1
+}
+
+u8 main() {
+    discard open(0) catch _ { 0 }
+    0
+}

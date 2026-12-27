@@ -31,6 +31,10 @@ impl TraitWorld for Mono<'_> {
         self.generic_enums.get(&def).or_else(|| self.typed.enums.get(&def)).is_some_and(|e| e.is_sum_type())
     }
 
+    fn needs_value_in_sets(&self, def: DefId) -> bool {
+        self.typed.enums.get(&def).is_some_and(|e| e.needs_value_in_sets())
+    }
+
     fn declared_affinity(&self, def: DefId) -> DeclaredAffinity {
         let destructor = match (self.generic_structs.get(&def), self.generic_enums.get(&def)) {
             (Some(s), _) => s.destructor,

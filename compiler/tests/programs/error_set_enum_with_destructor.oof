@@ -1,0 +1,34 @@
+//@ run
+// The destructor of an enum without payloads runs for an error in a set like for any other value of the enum.
+use std.io
+
+enum Lamp(On, Off)
+impl Lamp { @implicit pub u0 drop(Self self) { io::println("lamp ends") } }
+@copy enum Other(Z)
+
+u8 one() !Lamp { oof Lamp::On }
+
+u8 two(u32 n) !Lamp | Other {
+    if n == 0 { oof Lamp::Off }
+    if n == 1 { oof Other::Z }
+    7
+}
+
+u8 more(u32 n) !Lamp | Other | u32 { two(n)! }
+
+u0 lose[T: Affine](T x) { io::println("in lose") }
+
+u8 main() {
+    discard one() catch { 0 }
+    for n in 0u32..3 {
+        io::println(f"round {n}")
+        discard two(n) catch { 0 }
+        discard two(n) catch e {
+            match e { Lamp::On => io::println("on"), Lamp::Off => io::println("off"), Other::Z => io::println("other") }
+            0
+        }
+        r := more(n)
+        lose(r)
+    }
+    0
+}

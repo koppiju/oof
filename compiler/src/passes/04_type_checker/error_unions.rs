@@ -54,8 +54,8 @@ impl<'p> Checker<'p> {
                 members.values.extend(values);
                 true
             }
-            TyKind::Enum { def, args } if args.is_empty() && (self.has_variant_ids(def) || self.is_affine(ty)) => {
-                members.atoms.push(def);
+            _ if let Some(atom) = self.as_atom(ty) => {
+                members.atoms.push(atom);
                 true
             }
             TyKind::Param { name, .. } => {
@@ -111,10 +111,10 @@ impl<'p> Checker<'p> {
                     members.atoms.extend(atoms);
                     members.values.extend(values);
                 }
-                TyKind::Enum { def, args } if args.is_empty() && (self.has_variant_ids(def) || self.is_affine(e)) => {
-                    members.atoms.push(def)
-                }
-                _ => members.values.push(e),
+                _ => match self.as_atom(e) {
+                    Some(atom) => members.atoms.push(atom),
+                    None => members.values.push(e),
+                },
             }
         }
         Some(self.union_of(members.atoms, members.values))

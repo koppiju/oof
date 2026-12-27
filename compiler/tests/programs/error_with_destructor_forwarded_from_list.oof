@@ -1,0 +1,33 @@
+//@ run
+// `return r!` for a result of a list moves the error out of the list: it is destroyed once, by the caller. The union with a
+// struct counted as a type that is copied, and the list destroyed the error as well.
+use std.io
+
+struct Guard(u8 n)
+impl Guard { @implicit pub u0 drop(Self self) { io::println(f"drop {self.n}") } }
+
+u32 make(u32 n) !Guard | u8 {
+    if n == 1 { oof Guard(7) }
+    if n == 2 { oof 8u8 }
+    n
+}
+
+u32 first_error([Result[u32, Guard | u8]] results) !Guard | u8 {
+    for r in results { return r! }
+    0
+}
+
+u8 main() {
+    for n in 0u32..3 {
+        r := make(n)
+        v := first_error([r]) catch e {
+            match e {
+                Guard g => io::println(f"guard {g.n}"),
+                u8 k => io::println(f"number {k}"),
+            }
+            99
+        }
+        io::println(f"value {v}")
+    }
+    0
+}

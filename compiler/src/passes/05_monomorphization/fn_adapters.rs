@@ -124,6 +124,20 @@ impl Mono<'_> {
         ExprKind::Lambda { params: outer_params, body: value }
     }
 
+    /// `call!` in a function that fails with errors of type `to`, the value of type `ret` of the fallible call `call`. Its
+    /// error is converted if `to` stores it in another form.
+    pub(super) fn forward_error(&mut self, body: &mut Body, call: ExprId, ret: TyId, to: TyId) -> ExprId {
+        let TyKind::Result { err: from, .. } = *self.typed.types.kind(body.expr(call).ty) else {
+            unreachable!("the outcome of a fallible call")
+        };
+        if !self.typed.types.same_error_storage(from, to) {
+            return self.forward_widened(body, call, ret, to);
+        }
+        let (span, origin) = (body.expr(call).span, body.expr(call).origin);
+        let ok = push_expr(body, ExprKind::CallValue, ret, span, origin);
+        push_expr(body, ExprKind::Handle { call, ok, handler: Handler::Forward }, ret, span, origin)
+    }
+
     /// `call!` in a function that fails with errors of type `to`, which holds values: the value of type `ret` of the
     /// fallible call `call`, whose error is converted to `to` and forwarded.
     fn forward_widened(&mut self, body: &mut Body, call: ExprId, ret: TyId, to: TyId) -> ExprId {

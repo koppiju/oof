@@ -1,0 +1,26 @@
+value: drop
+block: drop
+underscore: drop
+name: drop
+variant arm: drop
+wildcard arm: drop
+after the block: handler drop
+after the block, named: handler drop
+set, value: drop
+set, variant arm: drop
+set, wildcard arm: drop
+union, type arm: drop
+forwarded: drop
+widened: drop
+replaced: drop
+replaced, named: drop
+raised again: drop
+return: drop
+break: drop
+continue: drop drop
+stored: drop
+discard: drop
+stored, caught: drop
+question mark: drop
+else: drop
+00000000100000071005

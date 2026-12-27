@@ -101,3 +101,31 @@ fn unions_print_when_every_member_does() {
         "Fmt",
     );
 }
+
+/// A linear member, or one that is no copy type, decides for the whole union, wherever it stands and whichever kind of type
+/// it is: the bound is not satisfied at the call, and no operator drops the error.
+#[test]
+fn a_union_is_as_linear_and_as_copyable_as_its_members() {
+    let decls = "@linear struct Lin(u32 n)\n@copy enum B(Z)\nu0 lose[T: Affine](T x) { discard x }\nu0 twice[T: Copy](T x) { discard x }\n\
+                 T cloned[T: Clone](&T x) { x.clone() }\nu8 b() !B { 1 }\n";
+    // declared behind its use, too: sets are lowered before the destructors are known
+    let plain = "@linear enum Plain(X, Y)\n";
+    let sum = "@linear enum Sum(V(u32), W)\n";
+    let body = |error: &str, body: &str| {
+        format!("{plain}{decls}u8 f() !{error} {{ 1 }}\n?u8 o() !{error} {{ 1 }}\nu8 main() {{\n {body}\n 0 }}\n{sum}")
+    };
+    for member in ["Lin", "Plain", "Sum", "[Lin]", "(Lin, u8)", "?Plain"] {
+        for others in ["", " | B", " | u32", " | B | u32"] {
+            let error = format!("{member}{others}");
+            for operator in ["x := f() catch 0", "x := f() catch { 0 }"] {
+                err(&body(&error, operator), "must be consumed, but `catch` drops it");
+            }
+            err(&body(&error, "x := o()?.leading_zeros()"), "must be consumed, but `?.` drops it");
+            err(&body(&error, &format!("Result[u8, {error}] r = f()\n lose(r)")), ": Affine` is not satisfied");
+            err(&body(&error, &format!("Result[u8, {error}] r = f()\n twice(r)")), ": Copy` is not satisfied");
+        }
+    }
+    err(&body("[char] | u32", "discard f() catch e { twice(e)\n 0 }"), ": Copy` is not satisfied");
+    err(&body("[char] | u32", "discard f() catch e { discard cloned(&e)\n 0 }"), ": Clone` is not satisfied");
+    ok(&body("B | u32", "discard f() catch e { twice(e)\n lose(cloned(&e))\n 0 }"));
+}

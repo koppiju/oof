@@ -31,6 +31,10 @@ impl TraitWorld for Checker<'_> {
         Checker::is_sum_type(self, def)
     }
 
+    fn needs_value_in_sets(&self, def: DefId) -> bool {
+        Checker::needs_value_in_sets(self, def)
+    }
+
     fn declared_affinity(&self, def: DefId) -> DeclaredAffinity {
         DeclaredAffinity::Same(match self.destructor_of(def) {
             // `@linear(R)`: as affine as the arguments for `R`

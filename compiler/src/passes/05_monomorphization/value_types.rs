@@ -157,7 +157,7 @@ impl ValueTypes<'_> {
     }
 
     fn holds_values(&self, set: &EnumSetTy) -> bool {
-        set.holds_values(|a| self.enums.get(&a).is_some_and(EnumSig::is_sum_type))
+        set.holds_values(|a| self.enums.get(&a).is_some_and(EnumSig::needs_value_in_sets))
     }
 }
 

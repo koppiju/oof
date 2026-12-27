@@ -274,7 +274,9 @@ true
 
 1. It defines every required function, of the same kind (method, mutating method or associated function), with the same
    parameter types and the same return type, and `unsafe` if the trait says so.
-2. Its functions may fail with fewer errors than the trait says, but not with more.
+2. Its functions may fail with fewer errors than the trait says, but not with more: with one of the enums in the
+   trait's error type, or with a union of some of its members. A single type that is no enum, such as `![char]`, must be
+   the trait's error type.
 3. It may replace provided functions, with [`override`](#override).
 4. It contains no other functions. Helpers belong into an inherent impl.
 5. `pub` is not written on its functions.

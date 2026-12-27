@@ -1,0 +1,11 @@
+off drop 0 drop 9; 1 1;off drop 0
+z 0 9; 2 2;z 0
+long 0 9; 3 3;long 0
+short 0 9;y 0 9;short 0
+ 5 5; 5 5; 10
+text 2 0 13
+boxes 1 0 7
+ 6 7
+text 2 0 13
+boxes 1 0 7
+ 6 7

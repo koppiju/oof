@@ -28,7 +28,7 @@ use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
 impl Mono<'_> {
     /// Whether the enum set `set` holds values ([`EnumSetTy::holds_values`]).
     pub(super) fn set_holds_values(&self, set: &EnumSetTy) -> bool {
-        set.holds_values(|a| self.typed.enums.get(&a).is_some_and(EnumSig::is_sum_type))
+        set.holds_values(|a| self.typed.enums.get(&a).is_some_and(EnumSig::needs_value_in_sets))
     }
 
     /// The wrapper enum of the set `set`, whose members are concrete (created on first use): `A | B | u32` with the

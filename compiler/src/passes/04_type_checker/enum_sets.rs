@@ -56,13 +56,11 @@ impl<'p> Checker<'p> {
         let ts = self.ty_str(ty);
         let (msg, why, hint) = match self.kind_of(ty) {
             TyKind::EnumSet(EnumSetTy { atoms, .. }) if !atoms.is_empty() => return Some(atoms),
-            TyKind::Enum { def, .. } if self.has_variant_ids(def) => return Some(vec![def]),
-            // an enum with payloads: its values are held by the set (D228)
-            TyKind::Enum { def, args } if args.is_empty() && self.is_affine(ty) => return Some(vec![def]),
+            _ if let Some(atom) = self.as_atom(ty) => return Some(vec![atom]),
             TyKind::Error => return None,
             TyKind::Enum { args, .. } if args.is_empty() => (
                 format!("the linear enum `{ts}` cannot be an operand of `{sym}` yet"),
-                "a set holding values of a linear enum is not supported yet".to_string(),
+                "a value of a set is only its variant: nothing could use up the linear value".to_string(),
                 "match the values of the enum on their own".to_string(),
             ),
             TyKind::Enum { .. } => (
@@ -108,6 +106,16 @@ impl<'p> Checker<'p> {
         self.program.children(atom).iter().copied().collect()
     }
 
+    /// The enum that `ty` is, if it can be an atom of a set: it has no type parameters and is not linear. A value of a set
+    /// may be only a variant id (D228), which nothing could consume as a value of its enum. In an error union, a linear enum
+    /// is one of the `values`. Sets are lowered before all destructors are known, so the declaration decides.
+    pub(super) fn as_atom(&mut self, ty: TyId) -> Option<DefId> {
+        match self.kind_of(ty) {
+            TyKind::Enum { def, args } if args.is_empty() && !self.is_linear_decl(ty) => Some(def),
+            _ => None,
+        }
+    }
+
     /// The atoms that declare the `members`: their enums and enumerations (a union of whole atoms has these as its
     /// atoms).
     fn owners_of(&self, members: &BTreeSet<DefId>) -> Vec<DefId> {
@@ -138,12 +146,12 @@ impl<'p> Checker<'p> {
         first.is_some_and(|v| self.variant_ids.ids.binary_search(v).is_ok())
     }
 
-    /// Whether `ty` is an enum set type with an enum with payloads among its atoms, or an error union with members
+    /// Whether `ty` is an enum set type with an enum with payloads or a destructor among its atoms, or an error union with members
     /// that are no enums (D249): its values are held as values of their members (monomorphization makes the set an
     /// enum with one variant per member), not as variant ids (D228).
     pub(in crate::passes::type_checker) fn set_holds_values(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
-            TyKind::EnumSet(set) => set.holds_values(|a| self.is_sum_type(a)),
+            TyKind::EnumSet(set) => set.holds_values(|a| self.needs_value_in_sets(a)),
             _ => false,
         }
     }
@@ -151,7 +159,7 @@ impl<'p> Checker<'p> {
     /// The name of a member of the set `ty` whose values are more than a variant: an enum with payloads or a type that
     /// is no enum. `None` if the set holds no values.
     pub(super) fn value_member(&mut self, ty: TyId) -> Option<String> {
-        let atom = self.set_atoms(ty).into_iter().find(|a| self.is_sum_type(*a));
+        let atom = self.set_atoms(ty).into_iter().find(|a| self.needs_value_in_sets(*a));
         match atom {
             Some(a) => Some(self.program.def(a).name.clone()),
             None => self.set_values(ty).first().copied().map(|v| self.ty_str(v)),
@@ -186,7 +194,10 @@ impl<'p> Checker<'p> {
         let mut values = Vec::new();
         for ty in [a, b] {
             match self.kind_of(ty) {
-                TyKind::Enum { def, .. } => atoms.push(def),
+                TyKind::Enum { .. } => match self.as_atom(ty) {
+                    Some(atom) => atoms.push(atom),
+                    None => values.push(ty),
+                },
                 _ => {
                     atoms.extend(self.set_atoms(ty));
                     values.extend(self.set_values(ty));

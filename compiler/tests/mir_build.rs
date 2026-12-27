@@ -11,6 +11,7 @@ use oof::datastructures::types::def::DefKind;
 use oof::utils::diag::{Diag, Diags};
 use oof::passes::resolver::{load_source, Program};
 use oof::datastructures::types::sigs::Typed;
+use oof::datastructures::types::ty::TyKind;
 
 struct Built {
     program: Program,
@@ -2006,4 +2007,20 @@ fn collecting_loops_check_a_count_that_does_not_hold() {
         });
         assert_eq!(bounds_checks(&changed), 2, "{}", changed.pretty("main"));
     }
+}
+
+#[test]
+fn a_caught_error_is_held_only_if_a_destructor_must_run() {
+    let caught = |methods: &str| {
+        let b = build(&format!(
+            "enum Lamp(On, Off)\n{methods}\nu8 one() !Lamp {{ oof Lamp::On }}\nu0 caught() {{ discard one() catch 0 }}\nu8 main() {{ 0 }}"
+        ));
+        let body = b.body("caught");
+        let lamps = body.locals.iter().filter(|l| {
+            matches!(b.typed.types.kind(l.ty), TyKind::Enum { def, .. } if b.program.def(*def).name == "Lamp")
+        });
+        (lamps.count() > 0, b.pretty("caught").matches("DestroyGroup").count())
+    };
+    assert_eq!(caught(""), (false, 0));
+    assert_eq!(caught("impl Lamp { @implicit pub u0 drop(Self self) {} }"), (true, 1));
 }

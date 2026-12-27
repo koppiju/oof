@@ -365,7 +365,10 @@ impl<'p> Checker<'p> {
             problems.push("`unsafe` differs");
         }
         match (actual.error_ty, expected.error_ty) {
-            (Some(a), Some(e)) if !self.error_fits(a, e) => problems.push("its error type does not fit the trait's"),
+            // (a smaller set that the trait's stores in another form is converted by an adapter, `Mono::adapt_error_ty`)
+            (Some(a), Some(e)) if !self.error_fits(a, e) && !self.set_subset(a, e) => {
+                problems.push("its errors are not a part of the trait's (a single error type that is no enum must be the trait's)");
+            }
             (Some(_), None) => problems.push("it has an error clause but the trait's function cannot fail"),
             _ => {}
         }
@@ -400,7 +403,7 @@ impl<'p> Checker<'p> {
         sig
     }
 
-    /// `R .name(A a)` for diagnostics.
+    /// `R .name(A a) !E` for diagnostics.
     fn sig_display(&mut self, name: &str, sig: &crate::datastructures::types::sigs::FnSig) -> String {
         let params: Vec<String> = sig.params.iter().map(|p| format!("{} {}", self.ty_str(p.ty), p.name)).collect();
         let prefix = match sig.receiver {
@@ -408,7 +411,8 @@ impl<'p> Checker<'p> {
             Some(false) => ".",
             None => "",
         };
-        format!("{} {}{}({})", self.ty_str(sig.ret), prefix, name, params.join(", "))
+        let error = sig.error_ty.map(|e| format!(" !{}", self.ty_str(e))).unwrap_or_default();
+        format!("{} {}{}({}){error}", self.ty_str(sig.ret), prefix, name, params.join(", "))
     }
 
     /// Every required function of the trait must be defined by the impl.

@@ -25,6 +25,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   rejected or stop with a check. A destructor of a value in the block can't lock the same storage again or wait for a task:
   declare that value outside of the block. A link from a variable outside of the block to a value in it, or to the locked
   storage if a destructor runs after the release, is reported: declare the variable that holds the link in the block, too.
+- A `@linear` enum without payloads in a set of errors is never lost: with `u8 open() !Held | Busy`, `open() catch 0`
+  dropped a `Held` silently. The union holds its value now, and it must be used up: `match e { Held h => h->drop(), .. }`. The
+  destructor of an enum without payloads runs also for an error that `catch 0`, `catch { .. }` or `?.` drops.
+- `T: Copy`, `T: Clone` and `T: Affine` look at every member of an error union: `[char] | u32` counted as a copy type.
+  So the destructor of an error ran twice in `for r in results { return r! }` with a list of `Result[T, D | u8]`.
+- The function of an impl may fail with fewer errors than the trait says also if the trait's errors carry values:
+  `!ParseErr` for `!ParseErr | IoErr`. It was rejected if one of the enums has a payload.
 - An error union keeps an `ext` type apart from the type it is made from and from other `ext` types of it. In
   `!Small | Big` with `ext usize as Small` and `ext usize as Big`, a `Big` arrived in the arm `Small s` of a `match`, and `{e}`
   used the `Fmt` of the wrong type. If the module of `Small` relied on its own checks in `unsafe` code, the program read
