@@ -33,6 +33,15 @@ to a group.
 Because links internal to the group are released before the counts are checked, cycles of links inside the group —
 back links, sibling links, a node linking to itself — never prevent destruction.
 
+**`sync` objects** (*preview*). Before step 1, every `sync` object of the group whose parts have destructors is
+checked like in step 3: its count must be zero. Other threads reach a `sync` object only through counted links,
+inside `lock` blocks the destroying thread does not take; once the count is zero, no other thread can be in such a
+block while the destructors change the object's parts. Run after the destructors only, the check came too late: a
+destructor and a `lock` block of another thread could free the same storage. The links stored inside the group are
+not released yet at this point, so the early check is left out for a `sync` object that a member of the group may
+link to by its types (a guard holding `&mut sync T` destroyed together with the `*mut sync T`); there the destructors
+still run before the check. Making that case exact is an open point.
+
 ```oof
 {
     mut a := new Node(1, none, none)

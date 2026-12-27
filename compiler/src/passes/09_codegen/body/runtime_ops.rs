@@ -80,12 +80,17 @@ impl Cx<'_> {
                 self.place_ty(&pc).map(|t| (pc, t, member))
             })
             .collect();
+        let tys: Vec<TyId> = pcs.iter().map(|(_, t, _)| *t).collect();
+        let prechecked = self.prechecked_members(&tys);
         let mut out = String::new();
         for phase in Phase::ALL {
-            if phase == Phase::Check && site.is_none() {
+            if phase.checks() && site.is_none() {
                 continue;
             }
-            for (pc, ty, member) in &pcs {
+            for ((pc, ty, member), prechecked) in pcs.iter().zip(&prechecked) {
+                if phase == Phase::Precheck && !prechecked {
+                    continue;
+                }
                 // a destructor member destroys no storage: the storage of its remaining parts is checked by their
                 // own members; the root is checked before its parts (see `Phase::Check`)
                 if phase == Phase::Check && pc.root != "NULL" && !matches!(member, Member::Destructor(_)) {
@@ -365,7 +370,7 @@ impl Cx<'_> {
                 let free = self.free_call(target, &format!("(void *){owner}"));
                 let _ = writeln!(out, "    if ({owner}) {{ {free} {owner} = NULL; }}");
             }
-            Phase::Hooks | Phase::Release => {}
+            Phase::Precheck | Phase::Hooks | Phase::Release => {}
         }
     }
 

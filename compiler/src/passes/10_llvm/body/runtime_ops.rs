@@ -433,11 +433,16 @@ impl Ll<'_, '_> {
                 members.push((p, ty, member));
             }
         }
+        let tys: Vec<TyId> = members.iter().map(|(_, t, _)| *t).collect();
+        let prechecked = self.cx.prechecked_members(&tys);
         for phase in Phase::ALL {
-            if phase == Phase::Check && site.is_none() {
+            if phase.checks() && site.is_none() {
                 continue;
             }
-            for (p, ty, member) in &members {
+            for ((p, ty, member), prechecked) in members.iter().zip(&prechecked) {
+                if phase == Phase::Precheck && !prechecked {
+                    continue;
+                }
                 // a destructor member destroys no storage: the storage of its remaining parts is checked by their
                 // own members; the root is checked before its parts (see `Phase::Check`)
                 if phase == Phase::Check && !p.root.is_null() && !matches!(member, Member::Destructor(_)) {
