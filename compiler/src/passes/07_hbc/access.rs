@@ -30,7 +30,8 @@
 //!   call passes a link no view of other code covers (a task's own link, say) is not checked against the views of
 //!   the callers.
 //!
-//! (MIR construction already omits access checks on types that are never locked.)
+//! (MIR construction already omits access checks on places whose roots cannot have a type any view is held on, and
+//! on shared-mutable storage, for the reason above.)
 //!
 //! *Soundness.* A view is registered by `enter_view` on a place, or by a context start on the target of a link. A
 //! function other than the one that owns a private root reaches the root only through a link derived from a link

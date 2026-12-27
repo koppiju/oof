@@ -71,8 +71,8 @@ use super::{PTy, Sites, TyCx};
 use super::ty_cx::{TEMPORARY_VALUE, Temporaries};
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId, PatId};
 use crate::datastructures::ir::mir::{
-    BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, Origin, VarCond, Place, Projection, RETURN_PLACE, RtKind, RtOp,
-    RtOpKind, Statement, StatementKind, Terminator, TerminatorKind,
+    BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, LockMode, Origin, VarCond, Place, Projection, RETURN_PLACE,
+    RtKind, RtOp, RtOpKind, Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::instrumentation::SiteRole;
 use crate::datastructures::span::Span;
@@ -83,11 +83,17 @@ use crate::utils::diag::Diag;
 pub(crate) use self::receiver_moves::moved_fields_read_by_destructors;
 pub(crate) use self::receiver_unpacking::unpacked_linked_receivers;
 
-/// Types of places on which views may be held or that are shared-mutable storage ("held-type sets").
+/// Types of places on which views may be held ("held-type sets").
+///
+/// Shared-mutable storage contributes no type: a `lock` block on it acquires its lock instead of registering a
+/// view, and every access to it holds that lock — it is reached only through the binding of a block, and no link
+/// derived from the binding outlives the block (`hbc::lock_links`, an error in every mode). An access check could
+/// only find the lock held by its own thread, so an access whose root type is only ever locked as shared-mutable
+/// storage gets none.
 #[derive(Debug, Default)]
 pub(crate) struct HeldTypes {
-    /// the types the storage roots of the targets of `lock` blocks may have ([`lock_roots`]; of shared-mutable
-    /// targets: of their contents) and of the locals contexts use by link for reading or writing: accesses to roots
+    /// the types the storage roots of the targets of `lock` blocks that register a view ([`registers_view`]) may
+    /// have ([`lock_roots`]) and of the locals contexts use by link for reading or writing: accesses to roots
     /// of these types get access checks. A view is held on the root of its place, not only on the place: a link to
     /// the whole struct taken before `lock u.a as mut x` writes `u.a` without passing the binding
     pub all: HashSet<TyId>,
@@ -98,8 +104,8 @@ pub(crate) struct HeldTypes {
     /// link to it, and also through the storage that holds it (the struct with the field, the array with the
     /// element): accesses to places of types that store one of these types get access checks
     pub matched: HashSet<TyId>,
-    /// the types stored inline (fields, payloads, elements of fixed arrays and of buffers) in the roots of the targets of `lock`
-    /// blocks and in the locals contexts use by link, the types themselves among them: the types of the targets of
+    /// the types stored inline (fields, payloads, elements of fixed arrays and of buffers) in the roots of the targets
+    /// of `lock` blocks that register a view and in the locals contexts use by link, the types themselves among them: the types of the targets of
     /// links that may point into a root on which such a view may be held. (A link into the payload of a
     /// value an arm matches in place is not followed: the view of the arm keeps the payload where it is, which
     /// only writes to the storage that holds the matched value can change, [`Self::matched`].)
@@ -114,9 +120,11 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
     let containers = Containers::new(tcx);
     let bodies = tcx.typed.bodies.values().chain(tcx.typed.statics.values().map(|(_, b)| b));
     for body in bodies {
+        let registers = registers_view(body);
         for e in &body.exprs {
             if let ExprKind::Lock { targets, .. } = &e.kind {
-                for t in targets {
+                for t in targets.iter().filter(|t| registers(t)) {
+                    // an inner lock's root is shared-mutable storage, reached as its contents
                     viewed.extend(lock_roots(tcx, &containers, body, t.place).into_iter().map(|ty| match tcx.kind(ty) {
                         TyKind::Sync { inner, .. } => *inner,
                         _ => ty,
@@ -145,6 +153,33 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
         }
     }
     held
+}
+
+/// Whether a `lock` target of `body` registers a held view: it is ordinary storage, or an inner lock (D142) that
+/// is not taken in the side table of a frame. Shared-mutable targets acquire their lock instead, and so do the inner
+/// targets under a frame lock (a read lock on the root whose inner locks write), at any depth.
+fn registers_view(body: &hir::Body) -> impl Fn(&hir::LockTarget) -> bool + '_ {
+    let mut by_binding: HashMap<LocalId, &hir::LockTarget> = HashMap::new();
+    for e in &body.exprs {
+        if let ExprKind::Lock { targets, .. } = &e.kind {
+            by_binding.extend(targets.iter().map(|t| (t.binding, t)));
+        }
+    }
+    move |t| {
+        // the bases of inner locks lead outwards to the block on the shared-mutable root
+        let mut cur = t;
+        while let Some(base) = cur.inner {
+            match by_binding.get(&base) {
+                Some(b) => cur = b,
+                None => return true,
+            }
+        }
+        match (cur.sync, t.inner) {
+            (false, _) => true,
+            (true, None) => false,
+            (true, Some(_)) => concurrency::lock_mode(cur) != LockMode::Frame,
+        }
+    }
 }
 
 /// The types that store a type inline (fields, payloads, elements of fixed arrays), or as the elements of a growable

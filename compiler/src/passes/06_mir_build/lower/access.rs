@@ -1,8 +1,8 @@
 //! Access checks (`A`) for held views (book: `hbc/links-views.md`, "Held views"; `concurrency.md`): inserted into
 //! the lowered body before every read and write of a place that may lie in a root of a type on which some `lock`
-//! block, match arm or context holds a view, or that is shared-mutable storage (the held-type set,
-//! [`HeldTypes::all`]). The target of a link may lie inside a root of any type that stores it inline
-//! ([`HeldTypes::inline`]).
+//! block, match arm or context holds a view (the held-type set, [`HeldTypes::all`]). The target of a link may lie
+//! inside a root of any type that stores it inline ([`HeldTypes::inline`]). Shared-mutable storage needs no check:
+//! every access to it holds its lock ([`HeldTypes`]).
 //!
 //! Views of contexts protect more than the root they are registered on (`docs/language-reference/src/concurrency.md`, "What a
 //! context may use"): a context uses the whole subtree its root owns. For roots of the types contexts hold views
@@ -16,6 +16,7 @@
 //!
 //! Intrinsics that modify the place they are given a link to (`push`, `pop`, `replace`, `swap`) write it.
 //!
+//! [`HeldTypes`]: super::HeldTypes
 //! [`HeldTypes::all`]: super::HeldTypes::all
 //! [`HeldTypes::inline`]: super::HeldTypes::inline
 //! [`HeldTypes::contexts`]: super::HeldTypes::contexts
