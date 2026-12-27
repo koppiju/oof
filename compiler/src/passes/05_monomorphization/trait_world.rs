@@ -17,6 +17,11 @@ impl TraitWorld for Mono<'_> {
         &self.generic.impls
     }
 
+    fn candidates(&mut self, ty: TyId, tr: DefId) -> Vec<usize> {
+        let kind = TraitWorld::kind_of(self, ty);
+        self.impl_index.candidates(tr, &kind)
+    }
+
     fn derives(&mut self, def: DefId, tr: DefId) -> bool {
         self.generic.derived(tr).is_some_and(|set| set.contains(&def))
     }

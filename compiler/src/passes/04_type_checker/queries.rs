@@ -7,6 +7,8 @@ use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
+#[cfg(test)]
+use crate::datastructures::types::implements::Headers;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Program;
@@ -162,4 +164,28 @@ impl<'p> Checker<'p> {
         }
         cx
     }
+}
+
+/// [`implements::index_gaps`](crate::datastructures::types::implements::index_gaps) for the types of the checked program `typed`.
+#[cfg(test)]
+pub fn index_gaps(program: &Program, typed: &Typed, hidden: Option<Headers>) -> (Vec<(TyId, usize)>, usize) {
+    use crate::datastructures::types::ty::InferVar;
+
+    let mut diags = Diags::default();
+    let module = program.modules[0].id;
+    let mut cx = Checker::for_queries(program, typed, &mut diags, QueryScope { module, owner: None });
+    let types = 0..cx.types.len() as u32;
+    // the types of literals in bodies, whose variables ended with their functions: open again
+    let last = types.clone().filter_map(|t| match cx.types.kind(TyId(t)) {
+        TyKind::IntVar(v) | TyKind::FloatVar(v) => Some(v.0),
+        _ => None,
+    });
+    for v in 0..last.max().map_or(0, |v| v + 1) {
+        if cx.types.find(&TyKind::IntVar(InferVar(v))).is_some() {
+            cx.infer.new_int(&mut cx.types, 0, Span::default());
+        } else {
+            cx.infer.new_float(&mut cx.types, 0.0, Span::default());
+        }
+    }
+    crate::datastructures::types::implements::index_gaps(&mut cx, types, hidden)
 }

@@ -89,10 +89,7 @@ impl Mono<'_> {
             return Ok(chosen.clone());
         }
         let mut chosen: Option<ImplInstance> = None;
-        for i in 0..self.generic.impls.len() {
-            if self.generic.impls[i].trait_ != tr {
-                continue;
-            }
+        for i in self.candidates(args[0], tr) {
             let Some(impl_args) = self.impl_args(i, args[0]) else { continue };
             if !self.declares_args(i, tr, &impl_args, &args[1..]) {
                 continue;

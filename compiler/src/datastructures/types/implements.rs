@@ -7,9 +7,11 @@
 //! would make an owner out of a number. So there is one decision, and each pass says through [`TraitWorld`] how its types
 //! are read (as [`super::matching`] does for the headers of impls alone).
 
+use std::collections::HashMap;
+
 use super::def::{DefId, ModuleId};
 use super::generics::{LangItems, TraitImpl};
-use super::ty::{TyId, TyKind};
+use super::ty::{TyId, TyKind, Types};
 
 /// Where the values of a type may be destroyed implicitly.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -60,10 +62,73 @@ pub enum Belonging {
     Unmet,
 }
 
+/// The impls of a program by their trait and the struct, enum or `ext` type that they are for. A decision asks only those
+/// that may fit: a program can have an impl of `Fmt` for each of its types, and going through all of them for every type
+/// takes quadratic time.
+#[derive(Default)]
+pub struct ImplIndex {
+    /// the number of impls entered
+    len: usize,
+    /// the impls of a trait for the named type, or those for other types and type parameters (`None`), in ascending order
+    by_head: HashMap<(DefId, Option<DefId>), Vec<usize>>,
+    by_trait: HashMap<DefId, Vec<usize>>,
+}
+
+impl ImplIndex {
+    /// Enters the impls that were added to `impls` since the last call.
+    pub fn update(&mut self, types: &Types, impls: &[TraitImpl]) {
+        for (i, imp) in impls.iter().enumerate().skip(self.len) {
+            let head = named(types.kind(imp.self_ty));
+            self.by_head.entry((imp.trait_, head)).or_default().push(i);
+            self.by_trait.entry(imp.trait_).or_default().push(i);
+        }
+        self.len = impls.len();
+    }
+
+    /// The impls of `tr` whose header may be for a type of the kind `kind`, in ascending order.
+    pub fn candidates(&self, tr: DefId, kind: &TyKind) -> Vec<usize> {
+        let of_head = |head| self.by_head.get(&(tr, head)).into_iter().flatten().copied();
+        match kind {
+            TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Ext { .. } => {
+                let mut found: Vec<usize> = of_head(named(kind)).chain(of_head(None)).collect();
+                found.sort_unstable();
+                found
+            }
+            TyKind::Unit
+            | TyKind::Bool
+            | TyKind::Char
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::Array { .. }
+            | TyKind::Tuple(_)
+            | TyKind::Optional(_)
+            | TyKind::Owner { .. }
+            | TyKind::Buffer(_)
+            | TyKind::Link { .. }
+            | TyKind::Slice { .. }
+            | TyKind::Raw { .. }
+            | TyKind::Fn(_) => of_head(None).collect(),
+            // not known yet, or with another reading: every impl is asked
+            _ => self.by_trait.get(&tr).cloned().unwrap_or_default(),
+        }
+    }
+}
+
+/// The struct, enum or `ext` type of the kind `kind`. The header of an impl for one is for its instances only
+/// ([`super::matching`]).
+fn named(kind: &TyKind) -> Option<DefId> {
+    match kind {
+        TyKind::Struct { def, .. } | TyKind::Enum { def, .. } | TyKind::Ext { def, .. } => Some(*def),
+        _ => None,
+    }
+}
+
 /// How a pass reads the types of its program.
 pub trait TraitWorld {
     fn lang(&self) -> LangItems;
     fn trait_impls(&self) -> &[TraitImpl];
+    /// The impls of `tr` whose header may be for `ty` ([`ImplIndex::candidates`]).
+    fn candidates(&mut self, ty: TyId, tr: DefId) -> Vec<usize>;
 
     /// Whether the struct or enum `def` is declared `@impl(tr)`.
     fn derives(&mut self, def: DefId, tr: DefId) -> bool;
@@ -150,14 +215,10 @@ fn decide<W: TraitWorld>(w: &mut W, ty: TyId, tr: DefId) -> bool {
 /// type has one per set of arguments of a generic trait (`FromError[FsErr]`, `FromError[NetErr]`), and at most one of
 /// another trait.
 pub fn serving_impl<W: TraitWorld>(w: &mut W, ty: TyId, tr: DefId, from: usize) -> Option<ImplInstance> {
-    for i in from..w.trait_impls().len() {
-        if w.trait_impls()[i].trait_ == tr
-            && let Some(Belonging::Serves(args)) = belonging(w, i, ty)
-        {
-            return Some((i, args));
-        }
-    }
-    None
+    w.candidates(ty, tr).into_iter().filter(|i| *i >= from).find_map(|i| match belonging(w, i, ty)? {
+        Belonging::Serves(args) => Some((i, args)),
+        Belonging::Unmet => None,
+    })
 }
 
 /// How the impl `index` belongs to `ty`; `None` if its header is for other types.
@@ -170,7 +231,7 @@ pub fn belonging<W: TraitWorld>(w: &mut W, index: usize, ty: TyId) -> Option<Bel
 
 /// Whether `ty`, or an instance of it if it has type parameters, may have an impl of `tr` of its own.
 pub fn may_have_own_impl<W: TraitWorld>(w: &mut W, ty: TyId, tr: DefId) -> bool {
-    (0..w.trait_impls().len()).any(|i| w.trait_impls()[i].trait_ == tr && w.may_belong(i, ty))
+    w.candidates(ty, tr).into_iter().any(|i| w.may_belong(i, ty))
 }
 
 /// Whether the language implements `tr` for `ty`, which is no `ext` type.
@@ -367,4 +428,95 @@ pub fn affinity<W: TraitWorld>(w: &mut W, ty: TyId) -> Affinity {
 /// Where values that hold one of each of `tys` may be destroyed implicitly.
 fn common_affinity<W: TraitWorld>(w: &mut W, tys: Vec<TyId>) -> Affinity {
     tys.into_iter().map(|t| affinity(w, t)).fold(Affinity::Everywhere, Affinity::meet)
+}
+
+/// The impls that [`ImplIndex`] keeps in one place, by what their headers are for.
+#[cfg(test)]
+#[derive(Clone, Copy, PartialEq)]
+pub enum Headers {
+    /// a struct, an enum or an `ext` type
+    Named,
+    /// a type parameter or any other type
+    Other,
+}
+
+/// The pairs of a type and an impl whose header is for the type, but which the index does not name for it: there must be none, or
+/// a type would silently lose an impl. Also the number of pairs whose header is for the type. The impls with `hidden` headers
+/// count as missing in the index.
+#[cfg(test)]
+pub fn index_gaps<W: TraitWorld>(w: &mut W, types: std::ops::Range<u32>, hidden: Option<Headers>) -> (Vec<(TyId, usize)>, usize) {
+    let (mut gaps, mut fitting) = (Vec::new(), 0);
+    for ty in types.map(TyId) {
+        for i in 0..w.trait_impls().len() {
+            if w.impl_args(i, ty).is_some() || w.may_belong(i, ty) {
+                fitting += 1;
+                let (tr, header) = (w.trait_impls()[i].trait_, w.trait_impls()[i].self_ty);
+                let header = if named(&w.kind_of(header)).is_some() { Headers::Named } else { Headers::Other };
+                if hidden == Some(header) || !w.candidates(ty, tr).contains(&i) {
+                    gaps.push((ty, i));
+                }
+            }
+        }
+    }
+    (gaps, fitting)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Headers;
+    use crate::datastructures::dependencies::Dependencies;
+    use crate::datastructures::library::{LibraryFns, PreludeModules};
+    use crate::driver::front_end;
+    use crate::passes::resolver::DiskSources;
+    use crate::passes::{monomorphization, type_checker};
+
+    /// The index names every impl that the search through all of them finds, in both passes: for every type of every test
+    /// program, rejected ones included, and every impl. `OOF_INDEX_PROGRAMS` names a file that lists more programs.
+    #[test]
+    fn the_index_names_every_impl_that_fits() {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs");
+        let mut files: Vec<_> = std::fs::read_dir(&dir).unwrap().map(|e| e.unwrap().path()).collect();
+        if let Some(list) = std::env::var_os("OOF_INDEX_PROGRAMS") {
+            files.extend(std::fs::read_to_string(list).unwrap().lines().map(Into::into));
+        }
+        files.retain(|f| f.extension().is_some_and(|e| e == "oof"));
+        files.sort();
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+        let fitting: [usize; 2] = std::thread::scope(|s| {
+            let parts = files.chunks(files.len().div_ceil(threads));
+            let parts: Vec<_> = parts.map(|part| s.spawn(|| part.iter().map(|f| fitting_impls(f)).collect::<Vec<_>>())).collect();
+            let counts = parts.into_iter().flat_map(|p| p.join().unwrap());
+            counts.fold([0, 0], |[a, b], [c, d]| [a + c, b + d])
+        });
+        println!("{} programs, pairs of a type and an impl that fits (checker, monomorphization): {fitting:?}", files.len());
+        assert!(fitting.iter().all(|n| *n > 1000), "{fitting:?}");
+    }
+
+    /// The comparison above finds a missing entry, in both passes and for each kind of header.
+    #[test]
+    fn an_impl_that_the_index_does_not_name_is_found() {
+        let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs/impls_with_bounds_through_generic_bodies.oof");
+        for hidden in [Headers::Named, Headers::Other] {
+            let front = front_end(&file, &Dependencies::default(), &DiskSources, LibraryFns::Reached, PreludeModules::Used);
+            let (mut program, typed) = (front.program, front.typed.expect("a program without errors"));
+            assert!(!type_checker::index_gaps(&program, &typed, Some(hidden)).0.is_empty());
+            assert!(!monomorphization::index_gaps(&mut program, typed, Some(hidden)).0.is_empty());
+        }
+    }
+
+    /// Compares index and search for the program `file`; the number of pairs that fit in each pass.
+    fn fitting_impls(file: &std::path::Path) -> [usize; 2] {
+        let front = front_end(file, &Dependencies::default(), &DiskSources, LibraryFns::Reached, PreludeModules::Used);
+        let rejected = front.has_errors();
+        let Some(typed) = front.typed else { return [0, 0] };
+        let (gaps, checked) = type_checker::index_gaps(&front.program, &typed, None);
+        assert!(gaps.is_empty(), "type checker, {}: {gaps:?}", file.display());
+        if rejected {
+            return [checked, 0];
+        }
+        let mut program = front.program;
+        let (gaps, concrete) = monomorphization::index_gaps(&mut program, typed, None);
+        assert!(gaps.is_empty(), "monomorphization, {}: {gaps:?}", file.display());
+        [checked, concrete]
+    }
 }

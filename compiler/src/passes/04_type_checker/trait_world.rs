@@ -16,6 +16,12 @@ impl TraitWorld for Checker<'_> {
         &self.trait_impls
     }
 
+    fn candidates(&mut self, ty: TyId, tr: DefId) -> Vec<usize> {
+        let kind = Checker::kind_of(self, ty);
+        self.impl_index.update(&self.types, &self.trait_impls);
+        self.impl_index.candidates(tr, &kind)
+    }
+
     fn derives(&mut self, def: DefId, tr: DefId) -> bool {
         self.derived_set_mut(tr).is_some_and(|set| set.contains(&def))
     }

@@ -118,6 +118,8 @@ mod union_enums;
 mod whole_slices;
 
 pub use self::lints::{Lint, allowed_at, lint_modules, lint_program};
+#[cfg(test)]
+pub use self::queries::index_gaps;
 pub use self::queries::{
     ConstantInstance, QueryReceiver, QueryScope, assoc_constant_instance, primitive_assoc_fns, receiver_methods,
 };
@@ -144,6 +146,7 @@ use crate::datastructures::types::annotations::Annotations;
 use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, TraitImpl, TraitSig};
+use crate::datastructures::types::implements::ImplIndex;
 use crate::datastructures::types::sigs::{EnumSig, VariantIds, ExtSig, FnSig, PureUse, StructSig, Typed};
 use crate::datastructures::types::test_plans::{SutTarget, TestPlan};
 use crate::datastructures::types::ty::{Common, TyId, Types};
@@ -359,6 +362,8 @@ pub(super) struct Checker<'p> {
     defer_obligations: bool,
     /// the `(type, trait)` goals of `implements` being proven (for recursive types)
     implements_goals: Vec<(TyId, DefId)>,
+    /// the entries of `trait_impls` by trait and type, updated when it is asked
+    impl_index: ImplIndex,
     /// the values of immutable globals computed by `const_static`, or why they have none
     const_cache: HashMap<DefId, Result<i128, const_errors::ConstError>>,
     /// globals and associated constants whose constant value is being computed, each for the one before it (to
@@ -456,6 +461,7 @@ impl<'p> Checker<'p> {
             obligations: Vec::new(),
             defer_obligations: true,
             implements_goals: Vec::new(),
+            impl_index: ImplIndex::default(),
             const_cache: HashMap::new(),
             const_evaluating: Vec::new(),
             assoc_const_cache: HashMap::new(),

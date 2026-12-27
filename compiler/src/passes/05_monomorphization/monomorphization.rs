@@ -53,7 +53,7 @@ use crate::datastructures::library::LibraryFns;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::GenericItems;
-use crate::datastructures::types::implements::ImplInstance;
+use crate::datastructures::types::implements::{ImplIndex, ImplInstance};
 use crate::datastructures::types::sigs::{EnumSig, StructSig, Typed};
 use crate::datastructures::types::ty::{EnumSetTy, TyId};
 use crate::passes::resolver::Program;
@@ -67,6 +67,16 @@ type Instance = (DefId, Vec<TyId>);
 
 /// The maximal nesting depth of the type arguments of an instance.
 pub const MAX_TYPE_DEPTH: usize = 40;
+
+/// [`implements::index_gaps`](crate::datastructures::types::implements::index_gaps) for the types of the concrete program.
+#[cfg(test)]
+pub fn index_gaps(program: &mut Program, typed: Typed, hidden: Option<crate::datastructures::types::implements::Headers>) -> (Vec<(TyId, usize)>, usize) {
+    let mut m = Mono::new(program, typed);
+    m.rewrite_concrete_items();
+    m.drain();
+    let types = 0..m.typed.types.len() as u32;
+    crate::datastructures::types::implements::index_gaps(&mut m, types, hidden)
+}
 
 /// Instantiates the generic items of the program (see the module documentation); `library` selects the concrete
 /// library functions that are kept. Errors (runaway instantiation) are returned as diagnostics.
@@ -132,6 +142,8 @@ struct Mono<'a> {
     /// `(trait, type arguments of a member: Self, then those of the trait)` → the impl that serves them with its type
     /// arguments, or `None` for the language's own ([`resolve`])
     chosen_impls: HashMap<(DefId, Vec<TyId>), Option<ImplInstance>>,
+    /// the impls by trait and type
+    impl_index: ImplIndex,
     /// the `(type, trait)` goals being decided ([`trait_world`])
     trait_goals: Vec<(TyId, DefId)>,
     /// the instance being created or rewritten, for diagnostics
@@ -151,6 +163,8 @@ struct Mono<'a> {
 impl<'a> Mono<'a> {
     fn new(program: &'a mut Program, mut typed: Typed) -> Mono<'a> {
         let generic = std::mem::take(&mut typed.generic);
+        let mut impl_index = ImplIndex::default();
+        impl_index.update(&typed.types, &generic.impls);
         let is_generic = |d: &DefId| generic.generics.contains_key(d);
         let generic_structs = typed.structs.extract_if(|d, _| is_generic(d)).collect();
         let generic_enums = typed.enums.extract_if(|d, _| is_generic(d)).collect();
@@ -177,6 +191,7 @@ impl<'a> Mono<'a> {
             deferred_statics: HashMap::new(),
             check_only: None,
             chosen_impls: HashMap::new(),
+            impl_index,
             trait_goals: Vec::new(),
             current: None,
             call_site: None,
