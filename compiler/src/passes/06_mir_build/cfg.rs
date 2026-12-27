@@ -1,22 +1,58 @@
 //! Control-flow graph helpers on MIR bodies.
 
+use std::iter::FusedIterator;
+use std::slice;
+
 use crate::datastructures::ir::mir::{BlockId, Body, TerminatorKind};
 
-/// The blocks a terminator may jump to.
-pub(crate) fn successors(t: &TerminatorKind) -> Vec<BlockId> {
-    match t {
-        TerminatorKind::Goto(b) => vec![*b],
-        TerminatorKind::If { then, else_, .. } => vec![*then, *else_],
-        TerminatorKind::Switch { targets, otherwise, .. } => {
-            targets.iter().map(|(_, b)| *b).chain([*otherwise]).collect()
-        }
-        TerminatorKind::Call { target, .. } => vec![*target],
+/// The blocks a terminator may jump to: the targets of a switch in order, then its `otherwise` block; the `then`
+/// and `else` blocks of an `If`; the target of a `Goto` or call.
+pub(crate) fn successors(t: &TerminatorKind) -> Successors<'_> {
+    let (cases, fixed, len) = match t {
+        TerminatorKind::Goto(b) => (&[][..], [*b, *b], 1),
+        TerminatorKind::If { then, else_, .. } => (&[][..], [*then, *else_], 2),
+        TerminatorKind::Switch { targets, otherwise, .. } => (&targets[..], [*otherwise, *otherwise], 1),
+        TerminatorKind::Call { target, .. } => (&[][..], [*target, *target], 1),
         TerminatorKind::Return
         | TerminatorKind::Panic(_)
         | TerminatorKind::PanicError { .. }
-        | TerminatorKind::Unreachable => vec![],
+        | TerminatorKind::Unreachable => (&[][..], [BlockId(0), BlockId(0)], 0),
+    };
+    Successors { cases: cases.iter(), fixed, next: 0, len }
+}
+
+/// The successors of a block ([`successors`]), without allocating.
+#[derive(Clone)]
+pub(crate) struct Successors<'t> {
+    /// the targets of the cases of a switch, visited first
+    cases: slice::Iter<'t, (u128, BlockId)>,
+    /// the other targets: `fixed[next..len]` remain
+    fixed: [BlockId; 2],
+    next: u8,
+    len: u8,
+}
+
+impl Iterator for Successors<'_> {
+    type Item = BlockId;
+
+    fn next(&mut self) -> Option<BlockId> {
+        if let Some((_, b)) = self.cases.next() {
+            return Some(*b);
+        }
+        let b = self.fixed[..self.len as usize].get(self.next as usize)?;
+        self.next += 1;
+        Some(*b)
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let n = self.cases.len() + (self.len - self.next) as usize;
+        (n, Some(n))
     }
 }
+
+impl ExactSizeIterator for Successors<'_> {}
+
+impl FusedIterator for Successors<'_> {}
 
 /// The jump targets of a terminator, for renumbering.
 pub(crate) fn successors_mut(t: &mut TerminatorKind) -> Vec<&mut BlockId> {

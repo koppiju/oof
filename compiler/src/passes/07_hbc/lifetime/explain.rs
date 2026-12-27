@@ -231,7 +231,7 @@ pub(super) fn used_on_every_path(body: &Body, site: Site, holder: Local) -> bool
             continue;
         }
         let succs = successors(&bb.terminator.kind);
-        if succs.is_empty() {
+        if succs.len() == 0 {
             return false;
         }
         for s in succs {

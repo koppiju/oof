@@ -272,7 +272,7 @@ fn solve(cx: &Facts, entry: State) -> Vec<Option<State>> {
                 edges.push((*otherwise, Some(s)));
                 edges
             }
-            k => successors(k).into_iter().map(|t| (t, Some(s.clone()))).collect(),
+            k => successors(k).map(|t| (t, Some(s.clone()))).collect(),
         }
     };
     forward_at(cx.body, entry, &join, &transfer)

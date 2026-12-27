@@ -68,7 +68,7 @@ impl Through {
         let body = &self.body;
         let n = body.blocks.len();
         let succ = |b: usize| -> Vec<usize> {
-            let mut out: Vec<usize> = crate::passes::mir_build::successors(&body.blocks[b].terminator.kind).into_iter().map(|t| t.0 as usize).collect();
+            let mut out: Vec<usize> = crate::passes::mir_build::successors(&body.blocks[b].terminator.kind).map(|t| t.0 as usize).collect();
             out.extend(self.calls.get(&b));
             out
         };
@@ -305,7 +305,7 @@ fn quiet_loops(rel: &TypeRel, body: &Body, entries: &[usize], heads: &[bool]) ->
 /// again without leaving them. A loop around it is no part of it, a loop inside it is. `entries`: the blocks besides
 /// the first at which the execution of the body may start (the first blocks of the copies of callees).
 pub(super) fn loop_blocks(body: &Body, entries: &[usize], h: usize) -> Vec<usize> {
-    let succ = |b: usize| successors(&body.blocks[b].terminator.kind).into_iter().map(|t| t.0 as usize);
+    let succ = |b: usize| successors(&body.blocks[b].terminator.kind).map(|t| t.0 as usize);
     // (the blocks that are reached without the head are not dominated by it)
     let roots = std::iter::once(0).chain(entries.iter().copied()).filter(|r| *r != h && *r < body.blocks.len());
     let mut outside: BTreeSet<usize> = roots.collect();
@@ -344,7 +344,7 @@ pub(super) fn loop_blocks(body: &Body, entries: &[usize], h: usize) -> Vec<usize
 /// Whether every way back to the head `h` comes from its loop `blocks`: no cycle through the head enters it from a
 /// block the head does not dominate (which a body built from structured loops never has).
 fn closed_loop(body: &Body, blocks: &[usize], h: usize) -> bool {
-    let succ = |b: usize| successors(&body.blocks[b].terminator.kind).into_iter().map(|t| t.0 as usize);
+    let succ = |b: usize| successors(&body.blocks[b].terminator.kind).map(|t| t.0 as usize);
     let mut reached = BTreeSet::new();
     let mut work = vec![h];
     while let Some(b) = work.pop() {

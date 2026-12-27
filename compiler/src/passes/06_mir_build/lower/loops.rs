@@ -301,7 +301,7 @@ impl Builder<'_, '_> {
         self.cur = done;
         self.goto(forget);
         self.cur = brk;
-        if self.body.blocks.iter().any(|bb| successors(&bb.terminator.kind).contains(&brk)) {
+        if self.body.blocks.iter().any(|bb| successors(&bb.terminator.kind).any(|b| b == brk)) {
             self.destroy_unreached(seq);
         }
         self.goto(forget);

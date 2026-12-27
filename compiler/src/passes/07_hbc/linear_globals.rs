@@ -515,7 +515,7 @@ impl Obligations<'_> {
             no_empty.iter().for_each(|g| no.empty(*g));
             return vec![(*then, then_state), (*else_, Some(no))];
         }
-        successors(&bb.terminator.kind).into_iter().map(|x| (x, Some(s.clone()))).collect()
+        successors(&bb.terminator.kind).map(|x| (x, Some(s.clone()))).collect()
     }
 
     /// The error for the global `g` at the end of the body.

@@ -729,6 +729,6 @@ impl<'a> Walker<'a> {
             _ => {}
         }
         self.finish();
-        successors(&block.terminator.kind).into_iter().map(|s| (s, Some(self.state.clone()))).collect()
+        successors(&block.terminator.kind).map(|s| (s, Some(self.state.clone()))).collect()
     }
 }
