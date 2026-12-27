@@ -45,7 +45,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::dataflow::{Edges, forward};
+use super::dataflow::{Edges, forward, on_all_edges};
 use super::facts::is_transparent;
 use super::sorted_defs;
 use super::summaries::runs_destructors;
@@ -54,7 +54,6 @@ use crate::datastructures::ir::mir::{
     Body, InstrId, Lent, Local, Operand, Place, Projection, RtOp, RtOpKind, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
-use crate::passes::mir_build::successors;
 
 /// The access checks erased by subsumption, each with the check that subsumes it.
 pub(crate) type Subsumed = HashMap<InstrId, InstrId>;
@@ -141,7 +140,7 @@ impl Subsumption<'_> {
             self.statement(&mut s, &st.kind);
         }
         self.terminator(&mut s, &bb.terminator.kind);
-        successors(&bb.terminator.kind).map(|x| (x, Some(s.clone()))).collect()
+        on_all_edges(&bb.terminator.kind, Some(s))
     }
 
     /// An access check `op`: the check that subsumes it, if one does (the smallest id, for a deterministic report);

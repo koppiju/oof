@@ -30,7 +30,7 @@
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-use super::dataflow::{Edges, forward};
+use super::dataflow::{Edges, forward, on_all_edges};
 use super::emptiness::zero_test;
 use super::global_writes::{GlobalWrites, Globals, mutable_links, written_global};
 use super::summaries::destroyed_places;
@@ -43,7 +43,6 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
-use crate::passes::mir_build::successors;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::items::def_module;
@@ -515,7 +514,7 @@ impl Obligations<'_> {
             no_empty.iter().for_each(|g| no.empty(*g));
             return vec![(*then, then_state), (*else_, Some(no))];
         }
-        successors(&bb.terminator.kind).map(|x| (x, Some(s.clone()))).collect()
+        on_all_edges(&bb.terminator.kind, Some(s))
     }
 
     /// The error for the global `g` at the end of the body.

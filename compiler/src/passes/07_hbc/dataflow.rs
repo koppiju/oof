@@ -95,9 +95,21 @@ pub(crate) fn loop_heads(body: &Body) -> Vec<bool> {
     heads
 }
 
-/// Successor edges of a block, each paired with a copy of `state`.
-pub(crate) fn same_on_all_edges<S: Clone>(body: &Body, b: usize, state: Option<S>) -> Vec<(BlockId, Option<S>)> {
-    successors(&body.blocks[b].terminator.kind).map(|s| (s, state.clone())).collect()
+/// Successor edges of a block, each with `state` ([`on_all_edges`]).
+pub(crate) fn same_on_all_edges<S: Clone>(body: &Body, b: usize, state: Option<S>) -> Edges<S> {
+    on_all_edges(&body.blocks[b].terminator.kind, state)
+}
+
+/// Successor edges of a terminator, each with `state`: a copy for every edge but the last, which takes it.
+pub(crate) fn on_all_edges<S: Clone>(t: &TerminatorKind, state: Option<S>) -> Edges<S> {
+    let mut edges: Edges<S> = successors(t).map(|s| (s, None)).collect();
+    if let Some(((_, last), rest)) = edges.split_last_mut() {
+        for (_, out) in rest {
+            *out = state.clone();
+        }
+        *last = state;
+    }
+    edges
 }
 
 /// Blocks that lie on a cycle of the control-flow graph (inside a loop).

@@ -48,7 +48,7 @@ use std::collections::{BTreeSet, HashMap};
 use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
 use self::lookups::{Lookups, Reads};
-use super::dataflow::{Edges, forward_at, loop_heads};
+use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::mir::{
@@ -56,7 +56,6 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
-use crate::passes::mir_build::successors;
 use crate::utils::fx_hash::FxHashMap;
 
 /// How often the in-state of a loop head may grow towards landmarks before growing bounds jump to the bounds of the
@@ -765,7 +764,7 @@ impl<'r> Ranges<'r> {
         };
         match branch {
             Some((c, then, else_)) => vec![(then, self.branch(&s, c, true)), (else_, self.branch(&s, c, false))],
-            None => successors(&bb.terminator.kind).map(|x| (x, Some(s.clone()))).collect(),
+            None => on_all_edges(&bb.terminator.kind, Some(s)),
         }
     }
 

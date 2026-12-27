@@ -103,7 +103,7 @@ use std::collections::{HashMap, HashSet};
 
 use aliasing::{Aliasing, Seat, link_creation};
 
-use super::dataflow::{Edges, forward_at};
+use super::dataflow::{Edges, forward_at, on_all_edges};
 use super::object_invariants::Invariants;
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
@@ -114,7 +114,6 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
-use crate::passes::mir_build::successors;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 enum Fact {
@@ -807,7 +806,7 @@ impl Facts<'_> {
             };
             return vec![(*then, Some(taken(true))), (*else_, Some(taken(false)))];
         }
-        successors(&bb.terminator.kind).map(|x| (x, Some(s.clone()))).collect()
+        on_all_edges(&bb.terminator.kind, Some(s))
     }
 }
 

@@ -36,7 +36,7 @@ use std::collections::HashMap;
 
 use self::entail::{Known, Num, Truth};
 use self::facts::{Facts, State, Val, negated, relation};
-use super::dataflow::{forward_at, loop_heads};
+use super::dataflow::{forward_at, loop_heads, on_all_edges};
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::StaticMode;
 use crate::datastructures::ir::ast::BinOp;
@@ -48,7 +48,6 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermStep};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyKind};
-use crate::passes::mir_build::successors;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Edit, Fix};
 use crate::utils::items::def_module;
@@ -272,7 +271,7 @@ fn solve(cx: &Facts, entry: State) -> Vec<Option<State>> {
                 edges.push((*otherwise, Some(s)));
                 edges
             }
-            k => successors(k).map(|t| (t, Some(s.clone()))).collect(),
+            k => on_all_edges(k, Some(s)),
         }
     };
     forward_at(cx.body, entry, &join, &transfer)
