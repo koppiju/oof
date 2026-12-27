@@ -348,7 +348,7 @@ impl<'a> Cx<'a> {
 
     /// Type queries shared with MIR construction.
     pub(crate) fn tcx(&self) -> TyCx<'a> {
-        TyCx { program: self.program, typed: self.typed }
+        TyCx::new(self.program, self.typed)
     }
 
     /// Generates the functions of the program (its own, the library functions and instances they name, the glue

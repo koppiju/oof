@@ -393,7 +393,7 @@ fn replacing_an_array_replaces_the_arrays_in_its_elements() {
                u0 replace(&mut T t) { t.rows = new [Row] }\nu0 shrink(&mut [Row] rows) { discard rows.pop() }\n\
                u0 grow(&mut [Row] rows) { rows.push(Row(new [Cell])) }\nu8 main() { 0 }";
     let o = run(src);
-    let tcx = TyCx { program: &o.program, typed: &o.typed };
+    let tcx = TyCx::new(&o.program, &o.typed);
     let rel = TypeRel::new(&tcx);
     let summaries = super::super::resizes::summaries(&rel, &o.mir.bodies);
     // the element types of the array types a function may resize or replace

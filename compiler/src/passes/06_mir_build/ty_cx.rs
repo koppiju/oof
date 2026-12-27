@@ -1,11 +1,12 @@
 //! Type queries on MIR places, shared by lowering, drop elaboration, hybrid borrow checking and the code generator.
 
 use std::collections::HashSet;
+use std::sync::OnceLock;
 
 use crate::datastructures::ir::mir::{self, Local, Operand, Place, Projection, Rvalue};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::display::render_ty;
-use crate::datastructures::types::sigs::{FieldSig, Typed, VariantSig};
+use crate::datastructures::types::sigs::{DestructorOwners, FieldSig, Typed, VariantSig};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Program;
 use crate::utils::items;
@@ -14,6 +15,8 @@ use crate::utils::items;
 pub(crate) struct TyCx<'a> {
     pub program: &'a Program,
     pub typed: &'a Typed,
+    /// the owners of the destructors, built on the first request (`typed` cannot change while it is borrowed)
+    destructor_owners: OnceLock<DestructorOwners>,
 }
 
 /// Type of a place.
@@ -32,6 +35,16 @@ fn is_pointer(k: &TyKind) -> bool {
 }
 
 impl<'a> TyCx<'a> {
+    pub fn new(program: &'a Program, typed: &'a Typed) -> TyCx<'a> {
+        TyCx { program, typed, destructor_owners: OnceLock::new() }
+    }
+
+    /// The structs and enums by their destructors (for questions about many functions: [`Typed::destructor_owner`]
+    /// searches all types).
+    pub fn destructor_owners(&self) -> &DestructorOwners {
+        self.destructor_owners.get_or_init(|| DestructorOwners::of(self.typed))
+    }
+
     pub fn kind(&self, ty: TyId) -> &'a TyKind {
         self.typed.types.kind(ty)
     }

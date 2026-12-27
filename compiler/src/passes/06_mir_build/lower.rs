@@ -246,7 +246,7 @@ pub(crate) fn lower_body(
     // the receiver of a destructor is not destroyed by the destructor itself: its fields are destroyed by the
     // destruction protocol after the destructor has run. An explicit destructor is an ordinary function that
     // consumes its parameter: it is never run by the protocol, which only destroys the fields of such values.
-    let is_destructor = tcx.typed.implicit_destructor_owner(owner).is_some();
+    let is_destructor = tcx.destructor_owners().implicit_destructor_owner(owner).is_some();
     let scoped = if is_destructor { vec![] } else { params.clone() };
     b.scopes.push(Scope { kind: ScopeKind::Block, locals: scoped, views: vec![], locks: vec![], inner: None, consumed: vec![] });
 

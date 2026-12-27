@@ -337,3 +337,45 @@ impl Typed {
         self.destructor_owner(f).filter(|(_, d)| d.implicit).map(|(owner, _)| owner)
     }
 }
+
+/// The structs and enums by their destructors and error-path destructors: the answers of
+/// [`Typed::destructor_owner`], [`Typed::implicit_destructor_owner`] and [`Typed::on_error_owner`] without a search
+/// through all types, for passes that ask for every function. Valid as long as the types do not change.
+#[derive(Debug, Default)]
+pub struct DestructorOwners {
+    by_destructor: HashMap<DefId, (DefId, Destructor)>,
+    by_on_error: HashMap<DefId, DefId>,
+}
+
+impl DestructorOwners {
+    pub fn of(typed: &Typed) -> DestructorOwners {
+        let mut owners = DestructorOwners::default();
+        for (owner, d) in typed.destructors() {
+            // (a function is the destructor of one type; should two share it, the smaller id is taken in every run)
+            let entry = owners.by_destructor.entry(d.def).or_insert((owner, d));
+            if owner < entry.0 {
+                *entry = (owner, d);
+            }
+            if let Some(f) = d.on_error {
+                let entry = owners.by_on_error.entry(f).or_insert(owner);
+                *entry = (*entry).min(owner);
+            }
+        }
+        owners
+    }
+
+    /// See [`Typed::destructor_owner`].
+    pub fn destructor_owner(&self, f: DefId) -> Option<(DefId, Destructor)> {
+        self.by_destructor.get(&f).copied()
+    }
+
+    /// See [`Typed::implicit_destructor_owner`].
+    pub fn implicit_destructor_owner(&self, f: DefId) -> Option<DefId> {
+        self.destructor_owner(f).filter(|(_, d)| d.implicit).map(|(owner, _)| owner)
+    }
+
+    /// See [`Typed::on_error_owner`].
+    pub fn on_error_owner(&self, f: DefId) -> Option<DefId> {
+        self.by_on_error.get(&f).copied()
+    }
+}

@@ -220,7 +220,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let mut verdicts: HashMap<InstrId, Verdict> = HashMap::new();
     let mut observers: HashMap<InstrId, Vec<InstrId>> = HashMap::new();
     let mut subsumed = subsumption::Subsumed::new();
-    let tcx = TyCx { program, typed };
+    let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
     timing::note(|| format!("{} functions", mir.bodies.len()));
     timing::time("resize summaries", || rel.set_resizes(resizes::summaries(&rel, &mir.bodies)));
@@ -346,7 +346,7 @@ pub fn ownership_plan(
     bodies: &HashMap<DefId, Body>,
     repr: OwnershipRepr,
 ) -> OwnershipPlan {
-    let tcx = TyCx { program, typed };
+    let tcx = TyCx::new(program, typed);
     ownership::descent::plan(&TypeRel::new(&tcx), bodies, repr)
 }
 

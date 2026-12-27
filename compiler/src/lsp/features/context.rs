@@ -371,7 +371,7 @@ impl<'a> FileView<'a> {
                 (None, e.ty)
             }
         };
-        let tcx = TyCx { program: &self.analysis.program, typed };
+        let tcx = TyCx::new(&self.analysis.program, typed);
         // an `ext` type is copied exactly if its representation is (the type checker's types still have them)
         let mut repr = ty;
         while let TyKind::Ext { def, .. } = typed.types.kind(repr) {

@@ -73,7 +73,7 @@ pub fn plan(program: &Program, typed: &Typed, bodies: &HashMap<DefId, Body>) -> 
         pointer_targets: bodies.values().flat_map(named_functions).filter(|f| bodies.contains_key(f)).collect(),
         ..StackPlan::default()
     };
-    let tcx = TyCx { program, typed };
+    let tcx = TyCx::new(program, typed);
     let mut graph: BTreeMap<DefId, Edges> = BTreeMap::new();
     for (def, body) in bodies {
         let edges = graph.entry(*def).or_default();
