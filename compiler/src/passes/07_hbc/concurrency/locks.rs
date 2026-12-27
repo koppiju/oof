@@ -39,6 +39,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::Program;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::{def_module, item_path, short_location};
 
 /// The storage a lock target names.
@@ -380,7 +381,7 @@ fn atomic_globals(
 }
 
 /// Whether a deadlock check remains among the verdicts: then erased blocks are still counted as held locks.
-pub(crate) fn deadlock_check_remains(verdicts: &HashMap<InstrId, Verdict>) -> bool {
+pub(crate) fn deadlock_check_remains(verdicts: &FxHashMap<InstrId, Verdict>) -> bool {
     verdicts.iter().any(|(id, v)| id.kind == RtKind::DeadlockCheck && matches!(v, Verdict::Residual(_)))
 }
 

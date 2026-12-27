@@ -1,6 +1,7 @@
 //! Removal of erased runtime operations from MIR bodies.
 
 use std::collections::HashSet;
+use std::hash::BuildHasher;
 
 use crate::datastructures::ir::mir::{
     Body, Const, InstrId, Operand, RtOpKind, Rvalue, StatementKind, TerminatorKind,
@@ -9,7 +10,7 @@ use crate::datastructures::ir::mir::{
 /// Removes the runtime operations with the given ids: `Rt` statements are deleted (a test of a memory predicate is
 /// replaced by storing `true`, its result; a lock acquisition loses its targets), lifetime checks of destruction groups and the sites of calls (relocation
 /// checks of `push`, operations of context starts) are detached (the group / the call itself stays).
-pub(crate) fn remove(body: &mut Body, ids: &HashSet<InstrId>) {
+pub(crate) fn remove<S: BuildHasher>(body: &mut Body, ids: &HashSet<InstrId, S>) {
     if ids.is_empty() {
         return;
     }
