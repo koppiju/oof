@@ -1,0 +1,13 @@
+//@ hbc: full
+//@ run
+// The twin of `buffer_link_within_capacity_refuted.oof` with full instrumentation: the program compiles, and the
+// relocation check of the second `push` passes because the first allocation holds four elements.
+use std.io
+u8 main() {
+    mut [i32] values = new [i32]
+    values.push(20)
+    &mut i32 first = &mut values[0]
+    values.push(*first + 1)
+    io::println(f"{*first} {values.len}")
+    0
+}
