@@ -209,33 +209,33 @@ impl Machine<'_> {
                 let fields = (0..self.layouts.struct_field_count(def))
                     .filter_map(|i| Some((self.layouts.field_offset(ty, i as u32), self.layouts.struct_field(def, i)?)));
                 let fields: Vec<(u64, TyId)> = fields.collect();
-                let fields = fields.into_iter().filter(|(_, t)| !matches!(self.shape(*t), Shape::Inert)).collect();
-                Shape::Struct(fields)
+                Shape::Struct(fields.into_iter().filter(|(_, t)| !self.is_inert(*t)).collect())
             }
+            _ if self.is_inert(ty) => Shape::Inert,
             TyKind::Owner { .. } => Shape::Owner,
-            TyKind::Optional(inner) if matches!(self.layouts.kind(*inner), TyKind::Owner { .. } | TyKind::Struct { .. }) => {
-                Shape::Optional
-            }
+            TyKind::Optional(_) => Shape::Optional,
             TyKind::Array { elem, len } => {
                 let (elem, len) = (*elem, len.known().unwrap_or(0));
-                match self.shape(elem) {
-                    Shape::Inert => Shape::Inert,
-                    _ => Shape::Array { elem, size: self.layouts.size(elem), len },
-                }
+                Shape::Array { elem, size: self.layouts.size(elem), len }
             }
-            TyKind::Buffer(elem) => {
-                let elem = *elem;
-                match self.shape(elem) {
-                    Shape::Inert => Shape::Inert,
-                    _ => Shape::Buffer(elem),
-                }
-            }
-            _ => Shape::Inert,
+            TyKind::Buffer(elem) => Shape::Buffer(*elem),
+            _ => unreachable!("a type that is not inert"),
         };
         if let Some(p) = &mut self.proofs {
             p.shapes.insert(ty, shape.clone());
         }
         shape
+    }
+
+    /// Whether the snapshot finds nothing in a value of the type. A struct is always walked, so this follows only the type
+    /// expression and ends for structs that contain each other through growable arrays.
+    fn is_inert(&self, ty: TyId) -> bool {
+        match self.layouts.kind(ty) {
+            TyKind::Struct { .. } | TyKind::Owner { .. } => false,
+            TyKind::Optional(inner) => !matches!(self.layouts.kind(*inner), TyKind::Owner { .. } | TyKind::Struct { .. }),
+            TyKind::Array { elem, .. } | TyKind::Buffer(elem) => self.is_inert(*elem),
+            _ => true,
+        }
     }
 
     /// The addresses of the elements of the growable array of type `ty` (elements `elem`) at `addr`; none if its

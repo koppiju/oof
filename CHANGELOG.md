@@ -28,6 +28,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A `@linear` enum without payloads in a set of errors is never lost: with `u8 open() !Held | Busy`, `open() catch 0`
   dropped a `Held` silently. The union holds its value now, and it must be used up: `match e { Held h => h->drop(), .. }`. The
   destructor of an enum without payloads runs also for an error that `catch 0`, `catch { .. }` or `?.` drops.
+- `oofc run --interpret --assert-proofs` no longer overflows its stack on structs that contain each other through growable
+  arrays.
 - `T: Copy`, `T: Clone` and `T: Affine` look at every member of an error union: `[char] | u32` counted as a copy type.
   So the destructor of an error ran twice in `for r in results { return r! }` with a list of `Result[T, D | u8]`.
 - The function of an impl may fail with fewer errors than the trait says also if the trait's errors carry values:
