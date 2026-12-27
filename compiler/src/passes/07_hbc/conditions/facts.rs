@@ -396,14 +396,22 @@ impl<'r> Facts<'r> {
     }
 
     /// A write to (or a move out of) the place `p`. A write into an element leaves the length of the sequence as it
-    /// is; a write through a link of a value without sequences, links or owners in it changes no length.
+    /// is; a write through a link of a value without sequences, links or owners in it changes no length. A direct
+    /// write to a global or a local whose address is taken also ends the values (and, if it may change one, the
+    /// lengths) read through links: the link may lead to the written place.
     pub fn write(&self, s: &mut State, p: &Place) {
         let p = self.normalize(s, p);
         self.reroot(s, &p);
         let local = p.global.is_none().then_some(p.local);
+        // a direct write to storage that links may point to (a global, a local whose address is taken) may change
+        // what a link with an unknown target reads: `*r` of a link `r` returned by a call may be the written place
+        let written = (!p.has_deref() && self.volatile(&p)).then(|| self.rel.place_ty(&self.body.locals, &p));
+        let reached = |q: &Place| {
+            written.is_some_and(|w| w.is_none_or(|w| self.rel.write_may_reach(&self.body.locals, q, w)))
+        };
         let overwritten = |v: &Val| match v {
-            Val::Len(q) => replaces(&p, q),
-            v => v.place().is_some_and(|q| q.may_overlap(&p)),
+            Val::Len(q) => replaces(&p, q) || reached(q),
+            v => v.place().is_some_and(|q| q.may_overlap(&p) || reached(q)),
         };
         kill(s, &overwritten, &|l| Some(l) == local);
         if p.has_deref() {
