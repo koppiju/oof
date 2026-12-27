@@ -1,0 +1,29 @@
+//@ panic: runtime check T0003 in main failed: the value is not isolated: a link from outside points into it
+// A function that is lent the storage of two `lock` blocks may move values from one into the other: both are
+// checked at the call. Here `k` links into the array that `exchange` moves into `second`.
+use std.io
+
+struct Todo(u64 id, [char] title)
+struct Todos([Todo] items, u64 next)
+
+sync Todos first = Todos(new [Todo], 1)
+sync Todos second = Todos(new [Todo], 1)
+
+u0 exchange(&mut [Todo] x, &mut [Todo] y) { swap(x, y) }
+
+u0 grow() {
+    lock second as mut b {
+        for i in 2..200 { b.items.push(Todo(i, "more".copy())) }
+    }
+}
+
+u8 main() {
+    lock first as mut a { a.items.push(Todo(1, "first title".copy())) }
+    lock first as mut a {
+        k := &a.items[0]
+        lock second as mut b { exchange(&mut a.items, &mut b.items) }
+        grow()
+        io::println(f"{k.id} {k.title}")
+    }
+    0
+}

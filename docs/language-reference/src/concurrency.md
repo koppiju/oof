@@ -573,6 +573,12 @@ move values) checked at the call;
 if it could move in a value that the caller cannot check — one it reaches through links stored in its arguments —
 the call is a compile error.
 
+The storage of two `lock` blocks counts as different storage here, since the blocks release it at different times.
+A value that moves from the storage of an outer block into that of a block inside it (`lock a as mut x { lock b as
+mut y { swap(&mut x.items, &mut y.items) } }`) is checked like a value from outside: a link of the outer block
+into it would still be used after the inner block has given up its lock. The bindings of one block (`lock a as mut
+x, b as mut y { ... }`) hold their storage together, so values move between them freely.
+
 **No checks for the lock.** *Preview.* Because of these rules, every access to `sync` storage holds its lock, and the
 compiler inserts no runtime check for it. Such storage can only be reached through the binding of a `lock` block on
 it (a `sync` place or an `&sync` link offers nothing else), and every link derived from the binding ends in the block,
