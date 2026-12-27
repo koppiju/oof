@@ -1,0 +1,17 @@
+//@ compile-fail: the precondition `x != 0` of `div` is not known to hold here
+// As `division_bool_copy_implied_self`, with a precondition: the implication about the old `c` proves nothing.
+u32 div(u32 a, u32 b: b != 0) { a / b }
+
+u32 f(u32 x, u32 y) {
+    mut c := false
+    mut q := false
+    if y > 5 {
+        c = x != 0
+        q = true
+    }
+    c = q
+    if c { return div(10, x) }
+    0
+}
+
+u8 main() { f(0, 9) as u8 }

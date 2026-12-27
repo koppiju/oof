@@ -1,0 +1,13 @@
+//@ panic: division by zero
+// The stored test `ok` no longer excludes 0 once `clear` has written `x`: the division keeps its check and panics.
+u0 clear(&mut u32 p) { *p = 0 }
+
+u32 f(u32 x0) {
+    mut x := x0
+    ok := x != 0
+    clear(&mut x)
+    if ok { return 10 / x }
+    0
+}
+
+u8 main() { f(5) as u8 }

@@ -92,7 +92,8 @@ point of a function:
 
 - the results of tests on every path before it (`if`, `while`, `match` on integers, both operands of `&&` and `||`,
   and `assume`): after `if b != 0 { .. }` the branch knows `b != 0`, after `while i < xs.len { .. }` the code after
-  the loop knows `i >= xs.len`;
+  the loop knows `i >= xs.len`; a test stored in a `u1` variable counts as the test itself
+  (`ok := x != 0 && y != 0; if ok { .. }`, also negated: `bad := x == 0; if !bad { .. }`);
 - copies (`y := x`), lengths (of arrays: their constant length), whole slices (`xs[..].len` is `xs.len`) and
   checked arithmetic with constants (`n - 1` is exactly one less than `n`; it would panic otherwise);
 - the function's own preconditions and the conditions of the variables it reads;

@@ -1,0 +1,18 @@
+//@ compile-fail: the precondition `x != 0` of `div` is not known to hold here
+// The right operand of `&&` runs after the left one has been tested: it zeroes `x`, so the stored `&&` does not
+// show `x != 0`.
+u32 div(u32 a, u32 b: b != 0) { a / b }
+
+u1 clear(&mut u32 p) {
+    *p = 0
+    true
+}
+
+u32 f(u32 x0) {
+    mut x := x0
+    ok := x != 0 && clear(&mut x)
+    if ok { return div(10, x) }
+    0
+}
+
+u8 main() { f(5) as u8 }

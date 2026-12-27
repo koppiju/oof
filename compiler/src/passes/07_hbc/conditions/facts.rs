@@ -6,7 +6,7 @@
 //! | `Le { a, b, k }` | `a = b + k` / `a = b - k` (checked arithmetic: the result is exact), the edges of a branch on a comparison | the same |
 //! | `Ne(a, b)` | the edges of a branch on `a != b` / `a == b` | the same |
 //! | `Op(d, op, a, b)` | `d = a op b` of integers, `op` one of `+ - * / %` (not a sum or difference with a constant, which `Le` describes): checked arithmetic panics instead of wrapping, unchecked arithmetic is proven exact, so `d` holds the exact result | the same, for `d`, `a`, `b` |
-//! | `Cmp(c, op, a, b)` | `c = a op b`; `c = !d` of a `d` with a comparison (negated) | the same, for `c`, `a`, `b` |
+//! | `Cmp(c, op, a, b)` | `c = a op b`; `c = !d` of a `d` with a comparison (negated); `c = d` of a `u1` local `d` with one (`ok := x != 0` copies the temporary of the comparison) | the same, for `c`, `a`, `b` |
 //! | `Points(l, P)` | `l = &P`; `l = q` of a link `q` (`P` is `*q`) (`*l` is `P`: places through `*l` are read as places of `P`) | an assignment to `l`; any action that may change a link or owner that `P` is reached through (a write to a link `q` with `P` = `*q..` first restates the facts about `P` through `*l`) |
 //!
 //! A value may change by an assignment to (or a move out of, or `StorageLive` of) a place it overlaps, and — if it is
@@ -104,7 +104,7 @@ pub(crate) enum Fact {
     Points(Local, Place),
     /// the fact holds if the `u1` local `c` is `value` (from a join of a path where `c` has the other value: the
     /// value of `a && b` and `a || b` is computed on two paths; `c = !d` implies with the other value what `d`
-    /// implies)
+    /// implies, `c = d` with the same)
     Implied { c: Local, value: bool, fact: Box<Fact> },
 }
 
@@ -571,6 +571,12 @@ impl<'r> Facts<'r> {
                 {
                     out.push(Fact::same(a, b));
                 }
+                // a copy of a `u1` local holds the same comparison and implies the same (`ok := x != 0; if ok`)
+                if let (Some(c), Some(q)) = (whole, o.place().and_then(Place::whole_local))
+                    && self.is_bool(c)
+                {
+                    out.extend(self.bool_facts(s, dest, c, q, false));
+                }
                 // a copy of a link points to the same place (a link parameter passed on: `*l` is `*q`)
                 if let (Some(l), Some(q)) = (whole, o.place())
                     && self.is_link(dest)
@@ -613,28 +619,10 @@ impl<'r> Facts<'r> {
             }
             // `c = !q`: the negated comparison, and what `q` implies as implied by the other value of `c`
             // (`if !(i < n && n <= a.len) { return }`)
-            Rvalue::Unary(UnOp::Not, Operand::Copy(p) | Operand::Move(p)) => {
-                let (Some(c), Some(q)) = (whole, p.whole_local()) else { return Vec::new() };
-                // `c` holds the negation of what `q` holds
-                let negation = |f: &Fact| match f {
-                    Fact::Cmp { c: x, op, a, b, float } if *x == q => negated(*op, *float)
-                        .map(|n| Fact::Cmp { c, op: n, a: a.clone(), b: b.clone(), float: *float }),
-                    _ => None,
-                };
-                // (a fact that mentions `c`, as a value or as the condition of an implied fact, speaks of its old
-                // value: after `t := b == true`, `b = !t` would state that `b` holds `b != true`, a contradiction
-                // from which everything follows)
-                s.iter()
-                    .filter(|f| !f.mentions(dest))
-                    .filter_map(|f| match f {
-                        Fact::Implied { c: x, value, fact } if *x == q => {
-                            let fact = if fact.condition() == Some(q) { negation(fact)? } else { (**fact).clone() };
-                            Some(Fact::Implied { c, value: !value, fact: Box::new(fact) })
-                        }
-                        f => negation(f),
-                    })
-                    .collect()
-            }
+            Rvalue::Unary(UnOp::Not, Operand::Copy(p) | Operand::Move(p)) => match (whole, p.whole_local()) {
+                (Some(c), Some(q)) => self.bool_facts(s, dest, c, q, true),
+                _ => Vec::new(),
+            },
             Rvalue::Aggregate(AggregateKind::Struct(_), ops) => ops
                 .iter()
                 .enumerate()
@@ -670,6 +658,37 @@ impl<'r> Facts<'r> {
             }
             _ => Vec::new(),
         }
+    }
+
+    /// The facts about the `u1` local `q` (the comparison it holds, the facts its values imply), restated for the
+    /// `u1` local `c` at `dest` that is assigned `q` (`c = q`) or, if `negate`, `!q`. Facts that mention `dest`, as
+    /// a value or as a condition (also inside an implied fact: a join after `c = x != 0` on one path implies that
+    /// comparison of `c` by the value of `q`), are left out: they speak of the old value of `c` (after
+    /// `t := b == true`, `b = !t` would otherwise state that `b` holds `b != true`, a contradiction from which
+    /// everything follows).
+    fn bool_facts(&self, s: &State, dest: &Place, c: Local, q: Local, negate: bool) -> Vec<Fact> {
+        let restated = |f: &Fact| match f {
+            Fact::Cmp { c: x, op, a, b, float } if *x == q => {
+                let op = if negate { negated(*op, *float)? } else { *op };
+                Some(Fact::Cmp { c, op, a: a.clone(), b: b.clone(), float: *float })
+            }
+            _ => None,
+        };
+        s.iter()
+            .filter(|f| !f.mentions(dest))
+            .filter_map(|f| match f {
+                Fact::Implied { c: x, value, fact } if *x == q => {
+                    let fact = if fact.condition() == Some(q) { restated(fact)? } else { (**fact).clone() };
+                    Some(Fact::Implied { c, value: *value != negate, fact: Box::new(fact) })
+                }
+                f => restated(f),
+            })
+            .collect()
+    }
+
+    /// Whether the local is a `u1`.
+    fn is_bool(&self, l: Local) -> bool {
+        matches!(self.rel.kind(self.body.local(l).ty), TyKind::Bool)
     }
 
     /// The fact `Op(d, op, a, b)` of the integer `d = a op b` (`a` is the left operand, to tell floats), unless it is
@@ -786,11 +805,10 @@ impl<'r> Facts<'r> {
     /// The `u1` locals the state knows the value of. (Only a branch on a `u1` local, or its negation, uses what
     /// its value implies: an integer that holds 0 or 1, as the discriminant of an optional, implies nothing.)
     fn known_bools(&self, s: &State) -> BTreeSet<(Local, bool)> {
-        let is_bool = |l: Local| matches!(self.rel.kind(self.body.local(l).ty), TyKind::Bool);
         s.iter()
             .filter_map(|f| match f {
                 Fact::Same(Val::At(p), Val::Int(v @ (0 | 1))) => {
-                    Some((p.whole_local().filter(|l| is_bool(*l))?, *v == 1))
+                    Some((p.whole_local().filter(|l| self.is_bool(*l))?, *v == 1))
                 }
                 _ => None,
             })

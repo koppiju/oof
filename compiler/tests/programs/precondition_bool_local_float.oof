@@ -1,0 +1,12 @@
+//@ compile-fail: the precondition `x >= 1.0` of `need` is not known to hold here
+// `!(x < 1.0)` is not `x >= 1.0` for NaN: a negated float test stored in a variable (and copied) proves nothing.
+f32 need(f32 b: b >= 1.0) { b }
+
+f32 f(f32 x) {
+    lt := x < 1.0
+    again := lt
+    if !again { return need(x) }
+    0.0
+}
+
+u8 main() { f(2.0) as u8 }
