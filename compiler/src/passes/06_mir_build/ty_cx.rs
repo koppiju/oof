@@ -590,14 +590,20 @@ impl<'a> TyCx<'a> {
     /// `head.next`, "the argument of the call to `max`", "`prev` of" it for a field; "a temporary value" if its
     /// value goes nowhere the program names.
     pub fn place_ref_in(&self, body: &mir::Body, place: &Place) -> String {
+        self.temp_place_ref(&Temporaries::Scan(body), place)
+    }
+
+    /// [`Self::place_ref_in`] with the questions about the temporaries of the body answered by `temps`.
+    pub fn temp_place_ref(&self, temps: &Temporaries, place: &Place) -> String {
+        let body = temps.body();
         let decl = &body.locals[place.local.0 as usize];
         if place.global.is_some() || decl.name.is_some() || place.local == mir::RETURN_PLACE {
             return format!("`{}`", self.place_desc(&body.locals, place));
         }
         let whole = self
-            .temp_destination(body, place.local)
+            .temp_destination(temps, place.local)
             .or_else(|| {
-                let callee = self.call_argument(body, place.local)?;
+                let callee = self.call_argument(temps, place.local)?;
                 Some(format!("the argument of the call to {callee}"))
             })
             .unwrap_or_else(|| TEMPORARY_VALUE.to_string());
@@ -611,49 +617,39 @@ impl<'a> TyCx<'a> {
         temporary_ref(&desc, TEMPORARY_VALUE).unwrap_or_else(|| format!("`{desc}`"))
     }
 
-    /// What the whole temporary `t` is passed to as an argument of a call in `body`: "`max`", "a function pointer"
+    /// What the whole temporary `t` is passed to as an argument of a call in the body: "`max`", "a function pointer"
     /// for an indirect call, or "the task" for a task start (which captures it).
-    pub fn call_argument(&self, body: &mir::Body, t: Local) -> Option<String> {
-        body.blocks.iter().find_map(|b| {
-            let mir::TerminatorKind::Call { callee, args, .. } = &b.terminator.kind else { return None };
-            if !args.iter().any(|a| is_whole_local(a, t)) {
-                return None;
-            }
-            match callee {
-                mir::Callee::Fn(def) => Some(format!("`{}`", items::item_path(self.program, *def))),
-                mir::Callee::Indirect(_) => Some("a function pointer".to_string()),
-                mir::Callee::Spawn(_) => Some("the task".to_string()),
-                mir::Callee::Intrinsic { .. } => None,
-            }
+    pub fn call_argument(&self, temps: &Temporaries, t: Local) -> Option<String> {
+        Some(match temps.callee(t)? {
+            mir::Callee::Fn(def) => format!("`{}`", items::item_path(self.program, *def)),
+            mir::Callee::Indirect(_) => "a function pointer".to_string(),
+            mir::Callee::Spawn(_) => "the task".to_string(),
+            mir::Callee::Intrinsic { .. } => unreachable!("calls of intrinsics take no temporaries for messages"),
         })
     }
 
-    /// The link the temporary `t` of `body` holds, for messages: "to `x`" for `t = &x`, "`l`" for a copy of the
+    /// The link the temporary `t` of the body holds, for messages: "to `x`" for `t = &x`, "`l`" for a copy of the
     /// named link `l`.
-    pub fn held_link(&self, body: &mir::Body, t: Local) -> Option<String> {
+    pub fn held_link(&self, temps: &Temporaries, t: Local) -> Option<String> {
+        let body = temps.body();
         let named = |p: &Place| p.global.is_some() || body.locals[p.local.0 as usize].name.is_some();
-        body.blocks.iter().flat_map(|b| &b.statements).find_map(|st| {
-            let mir::StatementKind::Assign(dest, rv) = &st.kind else { return None };
-            if dest.local != t || !dest.projection.is_empty() || dest.global.is_some() {
-                return None;
+        temps.assignments(t).find_map(|rv| match rv {
+            Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => {
+                Some(format!("to {}", self.temp_place_ref(temps, place)))
             }
-            match rv {
-                Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => {
-                    Some(format!("to {}", self.place_ref_in(body, place)))
-                }
-                Rvalue::Use(Operand::Copy(p)) if named(p) => Some(format!("`{}`", self.place_desc(&body.locals, p))),
-                _ => None,
-            }
+            Rvalue::Use(Operand::Copy(p)) if named(p) => Some(format!("`{}`", self.place_desc(&body.locals, p))),
+            _ => None,
         })
     }
 
     /// Where the value of the temporary `t` goes: moved into a new object (followed to the place the owner is stored
     /// in) or into a named place.
-    fn temp_destination(&self, body: &mir::Body, t: Local) -> Option<String> {
+    fn temp_destination(&self, temps: &Temporaries, t: Local) -> Option<String> {
+        let body = temps.body();
         let mut cur = t;
         let mut new_object: Option<TyId> = None;
         for _ in 0..8 {
-            let (dest, rv) = moved_into(body, cur)?;
+            let (dest, rv) = temps.moved_into(cur)?;
             if let Rvalue::New(_) = rv {
                 new_object = new_object.or(Some(body.locals[cur.0 as usize].ty));
             }
@@ -674,6 +670,102 @@ impl<'a> TyCx<'a> {
     }
 }
 
+/// What the messages about the temporaries of a body ask: the call a whole local is passed to, the assignments to
+/// it and the assignment that moves it. `Scan` searches the body for each question (for a few messages), `Index`
+/// answers from tables built in one pass over it (for messages about many temporaries); the answers are the same.
+pub(crate) enum Temporaries<'b> {
+    Scan(&'b mir::Body),
+    Index(TempIndex<'b>),
+}
+
+/// The tables of [`Temporaries::Index`], by local.
+pub(crate) struct TempIndex<'b> {
+    body: &'b mir::Body,
+    /// the callee of the first call (in block order) that is no intrinsic and takes the whole local as argument
+    callee: Vec<Option<&'b mir::Callee>>,
+    /// the right-hand sides of the assignments to the whole local, in order
+    assigned: Vec<Vec<&'b Rvalue>>,
+    /// the first assignment that moves the whole local as an operand: its destination and right-hand side
+    moved_into: Vec<Option<(&'b Place, &'b Rvalue)>>,
+}
+
+impl<'b> Temporaries<'b> {
+    /// The tables for the questions about `body`.
+    pub fn index(body: &'b mir::Body) -> Temporaries<'b> {
+        let n = body.locals.len();
+        let (callee, assigned, moved_into) = (vec![None; n], vec![Vec::new(); n], vec![None; n]);
+        let mut index = TempIndex { body, callee, assigned, moved_into };
+        let whole = |p: &Place| (p.projection.is_empty() && p.global.is_none()).then_some(p.local.0 as usize);
+        for bb in &body.blocks {
+            for st in &bb.statements {
+                let mir::StatementKind::Assign(dest, rv) = &st.kind else { continue };
+                if let Some(d) = whole(dest) {
+                    index.assigned[d].push(rv);
+                }
+                let moved = rv.operands().into_iter().filter_map(|o| match o {
+                    Operand::Move(p) => whole(p),
+                    _ => None,
+                });
+                for t in moved {
+                    index.moved_into[t].get_or_insert((dest, rv));
+                }
+            }
+            if let mir::TerminatorKind::Call { callee, args, .. } = &bb.terminator.kind
+                && !matches!(callee, mir::Callee::Intrinsic { .. })
+            {
+                for t in args.iter().filter_map(|a| a.place().and_then(whole)) {
+                    index.callee[t].get_or_insert(callee);
+                }
+            }
+        }
+        Temporaries::Index(index)
+    }
+
+    fn body(&self) -> &'b mir::Body {
+        match self {
+            Temporaries::Scan(body) => body,
+            Temporaries::Index(index) => index.body,
+        }
+    }
+
+    /// The callee of the first call that is no intrinsic and takes the whole local `t` as argument.
+    fn callee(&self, t: Local) -> Option<&'b mir::Callee> {
+        match self {
+            Temporaries::Scan(body) => body.blocks.iter().find_map(|b| {
+                let mir::TerminatorKind::Call { callee, args, .. } = &b.terminator.kind else { return None };
+                let intrinsic = matches!(callee, mir::Callee::Intrinsic { .. });
+                (!intrinsic && args.iter().any(|a| is_whole_local(a, t))).then_some(callee)
+            }),
+            Temporaries::Index(index) => index.callee[t.0 as usize],
+        }
+    }
+
+    /// The right-hand sides of the assignments to the whole local `t`, in order.
+    fn assignments(&self, t: Local) -> Box<dyn Iterator<Item = &'b Rvalue> + '_> {
+        match self {
+            Temporaries::Scan(body) => Box::new(body.blocks.iter().flat_map(|b| &b.statements).filter_map(move |st| {
+                let mir::StatementKind::Assign(dest, rv) = &st.kind else { return None };
+                (dest.local == t && dest.projection.is_empty() && dest.global.is_none()).then_some(rv)
+            })),
+            Temporaries::Index(index) => Box::new(index.assigned[t.0 as usize].iter().copied()),
+        }
+    }
+
+    /// The assignment that moves the whole temporary `t` (as an operand of its right-hand side): its destination and
+    /// right-hand side.
+    fn moved_into(&self, t: Local) -> Option<(&'b Place, &'b Rvalue)> {
+        match self {
+            Temporaries::Scan(body) => body.blocks.iter().flat_map(|b| &b.statements).find_map(|st| match &st.kind {
+                mir::StatementKind::Assign(dest, rv) if rv.operands().iter().any(|o| is_moved_whole(o, t)) => {
+                    Some((dest, rv))
+                }
+                _ => None,
+            }),
+            Temporaries::Index(index) => index.moved_into[t.0 as usize],
+        }
+    }
+}
+
 /// How [`TyCx::place_desc`] names a temporary (which [`TyCx::place_ref_in`] replaces by where its value goes).
 const TEMPORARY: &str = "a temporary";
 
@@ -690,22 +782,14 @@ fn temporary_ref(desc: &str, whole: &str) -> Option<String> {
     })
 }
 
+/// Whether `o` moves the whole local `t`.
+fn is_moved_whole(o: &Operand, t: Local) -> bool {
+    matches!(o, Operand::Move(p) if p.local == t && p.projection.is_empty() && p.global.is_none())
+}
+
 /// Whether `o` is the whole local `t` (copied or moved).
 fn is_whole_local(o: &Operand, t: Local) -> bool {
     matches!(o, Operand::Move(p) | Operand::Copy(p) if p.local == t && p.projection.is_empty() && p.global.is_none())
-}
-
-/// The assignment that moves the whole temporary `t` (as an operand of its right-hand side): its destination and
-/// right-hand side.
-fn moved_into(body: &mir::Body, t: Local) -> Option<(&Place, &Rvalue)> {
-    body.blocks.iter().flat_map(|b| &b.statements).find_map(|st| match &st.kind {
-        mir::StatementKind::Assign(dest, rv)
-            if rv.operands().iter().any(|o| matches!(o, Operand::Move(p) if p.local == t && p.projection.is_empty() && p.global.is_none())) =>
-        {
-            Some((dest, rv))
-        }
-        _ => None,
-    })
 }
 
 #[cfg(test)]

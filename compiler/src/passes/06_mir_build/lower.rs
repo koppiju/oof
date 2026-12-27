@@ -68,7 +68,7 @@ use std::collections::{HashMap, HashSet};
 
 use self::scopes::{LoopCx, Scope, ScopeKind};
 use super::{PTy, Sites, TyCx};
-use super::ty_cx::TEMPORARY_VALUE;
+use super::ty_cx::{TEMPORARY_VALUE, Temporaries};
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId, PatId};
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, InstrId, Local, LocalDecl, Origin, VarCond, Place, Projection, RETURN_PLACE, RtKind, RtOp,
@@ -311,11 +311,16 @@ impl<'a> Builder<'a, '_> {
     /// The descriptions of the sites that name a place in a temporary, completed once the body is lowered: link
     /// counts by [`Self::temporary_link`], other sites by where the temporary's value goes (`TyCx::place_ref_in`).
     fn describe_temporaries(&mut self) {
-        for (id, place, template) in std::mem::take(&mut self.temp_sites) {
-            let desc = match template {
-                None => format!("link count: counts the link {}", self.temporary_link(id, &place)),
-                Some(t) => t.replace("{}", &self.tcx.place_ref_in(&self.body, &place)),
+        let descriptions: Vec<(InstrId, String)> = {
+            let temps = Temporaries::index(&self.body);
+            let describe = |(id, place, template): &(InstrId, Place, Option<String>)| match template {
+                None => format!("link count: counts the link {}", self.temporary_link(&temps, *id, place)),
+                Some(t) => t.replace("{}", &self.tcx.temp_place_ref(&temps, place)),
             };
+            self.temp_sites.iter().map(|site| (site.0, describe(site))).collect()
+        };
+        self.temp_sites.clear();
+        for (id, desc) in descriptions {
             self.sites.set_description(id, desc);
         }
     }
@@ -339,11 +344,10 @@ impl<'a> Builder<'a, '_> {
     /// "passed to `add`" (a link copied from elsewhere),
     /// "to `counter` captured by the task", "stored in the new `Node` in `curr.next`" (where the temporary's value
     /// goes, `TyCx::place_ref_in`) or "to `x`" (the link the temporary holds, `TyCx::held_link`).
-    fn temporary_link(&self, id: InstrId, place: &Place) -> String {
-        let body = &self.body;
+    fn temporary_link(&self, temps: &Temporaries, id: InstrId, place: &Place) -> String {
         let whole = place.projection.is_empty();
-        let held = || self.tcx.held_link(body, place.local).filter(|_| whole);
-        match self.tcx.call_argument(body, place.local).filter(|_| whole) {
+        let held = || self.tcx.held_link(temps, place.local).filter(|_| whole);
+        match self.tcx.call_argument(temps, place.local).filter(|_| whole) {
             Some(callee) if callee == "the task" => match held() {
                 Some(link) => return format!("{link} captured by the task"),
                 None => return "captured by the task".to_string(),
@@ -359,7 +363,7 @@ impl<'a> Builder<'a, '_> {
             }
             None => {}
         }
-        match (self.tcx.place_ref_in(body, place), held()) {
+        match (self.tcx.temp_place_ref(temps, place), held()) {
             (r, Some(link)) if r == TEMPORARY_VALUE => link,
             (r, _) => format!("stored in {r}"),
         }
