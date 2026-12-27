@@ -708,17 +708,24 @@ impl Contracts {
             TyKind::Link { .. } | TyKind::Owner { .. } => pointee(rel, ty(l)),
             _ => None,
         };
-        let fits = |below: Local, holder: Local| {
-            below != holder && matches!((link_to(below), holder_of(holder)), (Some(t), Some(s)) if owns_by_fields(rel, s, t))
-        };
-        let locals = || (0..body.locals.len() as u32).map(Local);
-        for (b, _) in heads.iter().enumerate().filter(|(_, h)| **h) {
-            // (of variables and parameters: a temporary does not live across a loop head)
-            let named = |l: &Local| body.locals[l.0 as usize].name.is_some() || (1..=body.arg_count as u32).contains(&l.0);
-            for below in locals().filter(named) {
-                let holders = locals().filter(named).filter(|h| fits(below, *h));
-                facts.extend(holders.map(|holder| Fact::Head(def, b, Rel { below, holder })));
+        // (of variables and parameters: a temporary does not live across a loop head)
+        let named = |l: &Local| body.locals[l.0 as usize].name.is_some() || (1..=body.arg_count as u32).contains(&l.0);
+        let locals = || (0..body.locals.len() as u32).map(Local).filter(named);
+        // the pairs of a link and a holder whose struct may own the link's target; they are the same at every head
+        let mut owns: HashMap<(TyId, TyId), bool> = HashMap::new();
+        let mut owners = Vec::new();
+        if heads.contains(&true) {
+            let links: Vec<(Local, TyId)> = locals().filter_map(|l| Some((l, link_to(l)?))).collect();
+            let holders: Vec<(Local, TyId)> = locals().filter_map(|l| Some((l, holder_of(l)?))).collect();
+            for &(below, t) in &links {
+                let fits = |&(holder, s): &(Local, TyId)| {
+                    below != holder && *owns.entry((s, t)).or_insert_with(|| owns_by_fields(rel, s, t))
+                };
+                owners.extend(holders.iter().copied().filter(fits).map(|(holder, _)| Rel { below, holder }));
             }
+        }
+        for (b, _) in heads.iter().enumerate().filter(|(_, h)| **h) {
+            facts.extend(owners.iter().map(|r| Fact::Head(def, b, *r)));
             facts.extend(views.iter().map(|v| Fact::View(def, b, *v)));
             facts.extend(cursors.iter().map(|c| Fact::HeadField(def, b, *c)));
         }
