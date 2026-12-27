@@ -59,13 +59,14 @@ pub(crate) mod foreign;
 pub(crate) mod lending;
 pub(crate) mod views;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasher;
 
 use self::foreign::{Definitions, Param, foreign_free, through_param};
 use self::views::{BodyViews, CallUnderViews, CallerKind, Callers, Under, View, calls_under_views, under_views};
 use super::lifetime::Location;
-use super::lifetime::regions::{Regions, RootsAt, ViewRoot};
+use super::lifetime::regions::{PrivateAnchors, Regions, RootsAt, ViewRoot};
 use super::{concurrency, sorted_defs};
 use super::types::{Crossing, TySet, TypeRel};
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict, ViewHolder};
@@ -168,10 +169,13 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &R
         let (views, under) = (&views[&d], &under[&d]);
         let defs = Definitions::new(body);
         let none = Under::default();
+        // (computed for the views a check needs them for)
+        let anchors: Vec<OnceCell<PrivateAnchors>> = views.views.iter().map(|_| OnceCell::new()).collect();
         views.for_each_point(&mut |at, held| {
             let Some(StatementKind::Rt(op)) = body.blocks[at.0].statements.get(at.1).map(|st| &st.kind) else { return };
             let RtOpKind::CheckAccess { place, write, lent } = &op.kind else { return };
-            let held: Vec<&View> = held.views().iter().map(|v| &views.views[*v]).collect();
+            let held: Vec<(&View, &OnceCell<PrivateAnchors>)> =
+                held.views().iter().map(|v| (&views.views[*v], &anchors[*v])).collect();
             // an access through the target of a foreign-free parameter runs under no view of the callers (D243)
             let own: Option<Param> = through_param(rel, &defs, place).map(|q| (d, q));
             let under = if own.is_some_and(|p| free.contains(&p)) { &none } else { under };
@@ -207,8 +211,16 @@ struct Access<'b> {
 }
 
 impl Access<'_> {
-    /// The verdict of the check, given the views that may be held at it (`held`) and those the function runs under.
-    fn verdict(&self, rel: &TypeRel, body: &Body, regions: &Regions, held: &[&View], under: &Under) -> Verdict {
+    /// The verdict of the check, given the views that may be held at it (`held`, with what may give them a private
+    /// root, once computed) and those the function runs under.
+    fn verdict(
+        &self,
+        rel: &TypeRel,
+        body: &Body,
+        regions: &Regions,
+        held: &[(&View, &OnceCell<PrivateAnchors>)],
+        under: &Under,
+    ) -> Verdict {
         let types = place_roots(rel, body, self.place);
         // the generic stand-ins of a monomorphic program are no root's type: a view shares the root only through a
         // concrete one (an intersection with the concrete part is an intersection with a concrete type of the view)
@@ -219,7 +231,18 @@ impl Access<'_> {
         let lent = self.lent == Lent::Yes;
         let mut reasons = Vec::new();
         // the views of this function on the same root (of a lent access: those of its contexts only)
-        for view in held.iter().filter(|v| (self.write || v.exclusive) && !(lent && v.is_lexical())) {
+        let anchors = OnceCell::new();
+        for (view, on) in held.iter().filter(|(v, _)| (self.write || v.exclusive) && !(lent && v.is_lexical())) {
+            // (a view that can share no private root with the access, and no shared one of a common type, does not
+            // conflict: its roots at the point need not be computed)
+            let may_conflict = shared && view.types.intersects(&types)
+                || !types.is_empty() && {
+                    let on = on.get_or_init(|| regions.private_anchors(view.ops.iter().map(|(op, _)| *op)));
+                    anchors.get_or_init(|| regions.private_anchors([self.id])).may_meet(on)
+                };
+            if !may_conflict {
+                continue;
+            }
             let view_roots: BTreeSet<ViewRoot> =
                 view.ops.iter().flat_map(|(op, _)| roots_at.view_roots(*op)).collect();
             let same_private = roots.iter().any(|r| *r != ViewRoot::Shared && view_roots.contains(r));
@@ -641,9 +664,9 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
     }
     // the roots of the views of each reader, computed once for all the context views that test it, and the roots
     // of the views judged at each reader
-    let reader_roots: Vec<std::cell::OnceCell<BTreeSet<ViewRoot>>> =
-        readers.iter().map(|_| Default::default()).collect();
+    let reader_roots: Vec<OnceCell<BTreeSet<ViewRoot>>> = readers.iter().map(|_| Default::default()).collect();
     let reader_at: Vec<RootsAt> = readers.iter().map(|r| regions.at(r.at)).collect();
+    let reader_anchors: Vec<OnceCell<PrivateAnchors>> = readers.iter().map(|_| OnceCell::new()).collect();
     let mut out = HashSet::new();
     let mut kept = HashMap::new();
     for d in sorted_defs(bodies) {
@@ -659,6 +682,7 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
         });
         for (i, _, view) in views.context_views() {
             let site = view.ops[0].0;
+            let anchors = OnceCell::new();
             let observes = |(k, r): (usize, &Reader)| {
                 if !(r.writes || view.exclusive) {
                     return false;
@@ -666,10 +690,15 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
                 let roots = reader_roots[k].get_or_init(|| reader_at[k].view_roots(r.site));
                 let shared = roots.contains(&ViewRoot::Shared) && r.types.intersects(&view.types);
                 let held = held_at.get(&r.id).is_some_and(|h| h.contains(&i));
-                shared || held && {
-                    let on = reader_at[k].view_roots(site);
-                    roots.iter().any(|x| *x == ViewRoot::Shared || on.contains(x))
-                }
+                // (a private root of the reader lies under the view only if they may share one)
+                let same_private = || {
+                    let reader = reader_anchors[k].get_or_init(|| regions.private_anchors([r.site]));
+                    reader.may_meet(anchors.get_or_init(|| regions.private_anchors([site]))) && {
+                        let on = reader_at[k].view_roots(site);
+                        roots.iter().any(|x| on.contains(x))
+                    }
+                };
+                shared || held && (roots.contains(&ViewRoot::Shared) || same_private())
             };
             let observers: Vec<InstrId> =
                 readers.iter().enumerate().filter(|r| observes(*r)).map(|(_, r)| r.id).collect();
