@@ -1,0 +1,16 @@
+//@ panic: division by zero
+// The join knows "if not `q`, then `c` holds `x != 0`". `c = !q` restates what `q` implies for `c`, but that
+// implication speaks of the old `c`: it is left out, and `10 / x` keeps its check.
+u32 f(u32 x, u32 y) {
+    mut c := false
+    mut q := true
+    if y > 5 {
+        c = !(x == 0)
+        q = false
+    }
+    c = !q
+    if !c { return 0 }
+    10 / x
+}
+
+u8 main() { f(0, 9) as u8 }

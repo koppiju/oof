@@ -1,0 +1,19 @@
+//@ compile-fail: the precondition `x != 0` of `div` is not known to hold here
+// As `division_implied_condition_rewritten`: after `q` is assigned, the implication of the join about the old `q`
+// does not prove the precondition.
+u32 div(u32 a, u32 b: b != 0) { a / b }
+
+u32 f(u32 x, u32 y) {
+    mut q := false
+    mut c := false
+    if y > 5 {
+        q = !(x == 0)
+        c = true
+    }
+    q = !(y != 7)
+    if !c { return 0 }
+    if !q { return 0 }
+    div(10, x)
+}
+
+u8 main() { f(0, 7) as u8 }

@@ -14,8 +14,10 @@
 //! ([`Body::writable_through_links`]; shared links cannot write) — by a write through a
 //! dereference, a call (other than printing or `len`), a destruction that runs a user destructor, and the
 //! acquisition or release of locks (other threads; shared-mutable storage changes only while its lock is held).
-//! A `StorageDead` ends the comparisons and implications whose condition is the dead local (only a branch on the
-//! local, or its negation, uses them). Values reached through index projections are not tracked. Lengths follow the
+//! A `StorageDead` ends the comparisons and implications that depend on the dead local (only a branch on the
+//! local, or its negation, uses them). A `u1` local a fact depends on is its condition and, for an implied fact,
+//! also that of the fact it implies (`Implied { c, .., Cmp { q, .. } }` from a join): writing either ends it.
+//! Values reached through index projections are not tracked. Lengths follow the
 //! rules the bounds analysis uses ([`super::super::lengths`]): a write into an element, a write through a link of a
 //! value without sequences or links in it, and a call keep the lengths that cannot change by them; `push` and `pop`
 //! end only the lengths of their array. A slice made from a link to a sequence, and a copy of a link to one, have its
@@ -169,6 +171,28 @@ impl Fact {
             Fact::Cmp { c, .. } | Fact::Implied { c, .. } => Some(*c),
             _ => None,
         }
+    }
+
+    /// Every `u1` local the fact depends on: its [`Fact::condition`] and those of the facts it implies (a join makes
+    /// `Implied { c, .., Cmp { q, .. } }`: it ends when `q` changes as well as when `c` does).
+    fn conditions(&self) -> impl Iterator<Item = Local> + '_ {
+        let mut next = Some(self);
+        std::iter::from_fn(move || {
+            let f = next?;
+            next = match f {
+                Fact::Implied { fact, .. } => Some(&**fact),
+                _ => None,
+            };
+            Some(f.condition())
+        })
+        .flatten()
+    }
+
+    /// Whether the fact mentions the place `p`: a value read from a place that overlaps it, or a `u1` local that
+    /// is (a part of) it among its [`Fact::conditions`].
+    fn mentions(&self, p: &Place) -> bool {
+        self.vals().any(|v| v.place().is_some_and(|q| q.may_overlap(p)))
+            || self.conditions().any(|c| Place::local(c).may_overlap(p))
     }
 }
 
@@ -449,7 +473,7 @@ impl<'r> Facts<'r> {
             // dead local is not until a `StorageLive` writes it (and ends them); the facts about its value stay,
             // when they may relate other values (`n * n` computed into a temporary), see [`forget_dead`]
             StatementKind::StorageDead(l) => {
-                s.retain(|f| f.condition() != Some(*l));
+                s.retain(|f| f.conditions().all(|c| c != *l));
                 forget_dead(s, *l);
             }
             StatementKind::Drop(_) | StatementKind::DestroyGroup { .. } => {
@@ -508,7 +532,7 @@ impl<'r> Facts<'r> {
     /// copies become exact differences); differences and comparisons end.
     fn shift(&self, s: &mut State, target: &Place, k: i128) {
         let v = Val::At(target.clone());
-        let condition = |f: &Fact| f.condition().is_some_and(|c| Some(c) == target.whole_local());
+        let condition = |f: &Fact| f.conditions().any(|c| Some(c) == target.whole_local());
         let about = take_about(s, &v, &condition);
         if target.has_deref() {
             self.kill_volatile(s);
@@ -597,11 +621,11 @@ impl<'r> Facts<'r> {
                         .map(|n| Fact::Cmp { c, op: n, a: a.clone(), b: b.clone(), float: *float }),
                     _ => None,
                 };
-                // (a fact that mentions `c` speaks of its old value: after `t := b == true`, `b = !t` would state
-                // that `b` holds `b != true`, a contradiction from which everything follows)
-                let about_c = |f: &Fact| f.vals().any(|v| v.place().is_some_and(|p| p.may_overlap(dest)));
+                // (a fact that mentions `c`, as a value or as the condition of an implied fact, speaks of its old
+                // value: after `t := b == true`, `b = !t` would state that `b` holds `b != true`, a contradiction
+                // from which everything follows)
                 s.iter()
-                    .filter(|f| !about_c(f))
+                    .filter(|f| !f.mentions(dest))
                     .filter_map(|f| match f {
                         Fact::Implied { c: x, value, fact } if *x == q => {
                             let fact = if fact.condition() == Some(q) { negation(fact)? } else { (**fact).clone() };
@@ -851,7 +875,7 @@ fn kill(s: &mut State, dead: &dyn Fn(&Val) -> bool, dead_local: &dyn Fn(Local) -
             Fact::Implied { fact, .. } => stale(fact),
             f => stale(f),
         };
-        !points && !f.condition().is_some_and(dead_local) && !f.vals().any(dead)
+        !points && !f.conditions().any(dead_local) && !f.vals().any(dead)
     };
     let kept = |f: &Fact| survives(f) && !matches!(f, Fact::Same(a, b) if a == b);
     // a fact that survives mentions no dead value, so renaming keeps it as it is (it is in order already): only the
