@@ -119,3 +119,47 @@ fn a_function_lent_locked_storage_gets_its_values_checked() {
     let errors = o.errors();
     assert!(errors.iter().any(|e| e.starts_with("the `sync` storage locked as `d` cannot be lent to")), "{errors:?}");
 }
+
+/// `store` is given a value by its caller and, inside a `lock` block, hands it to `put` (declared by `items`)
+/// together with `lent`, built by `holder` from a link into the locked storage. The caller links into the value
+/// over the call if `linked`.
+fn lent_behind_a_link(items: &str, holder: &str, lent: &str, linked: bool) -> Out {
+    let seen = if linked { "i64 seen = l.id" } else { "" };
+    checked(&format!(
+        "struct Into(&mut [Item] list)\nstruct Outer(&mut Into inner)\n{items}\n\
+         u0 store([Item] y) {{ lock shared as mut d {{ {holder}\n put({lent}, y) }} }}\n\
+         u8 main() {{ y := new [Item(1, [2u8])]\n l := &y[0]\n store(y)\n {seen}\n 0 }}"
+    ))
+}
+
+#[test]
+fn a_function_that_finds_locked_storage_behind_a_stored_link_gets_its_values_checked() {
+    const HOLDER: &str = "mut h := Into(&mut d.list)";
+    let stores = [
+        ("u0 put(&mut Into h, [Item] y) { *h.list = y }", HOLDER, "&mut h"),
+        ("u0 put(&mut Into h, [Item] y) { for it in y { h.list.push(it) } }", HOLDER, "&mut h"),
+        (
+            "u0 inner(&mut Into h, [Item] y) { *h.list = y }\nu0 put(&mut Into h, [Item] y) { inner(h, y) }",
+            HOLDER,
+            "&mut h",
+        ),
+        (
+            "u0 put(&mut Outer o, [Item] y) { *o.inner.list = y }",
+            "mut h := Into(&mut d.list)\n mut o := Outer(&mut h)",
+            "&mut o",
+        ),
+    ];
+    for (items, holder, lent) in stores {
+        let o = lent_behind_a_link(items, holder, lent, true);
+        assert!(o.errors().is_empty(), "{items}: {:?}", o.errors());
+        assert_eq!(moves(&o, "store"), ["moving `y` into the `sync` storage locked as `d`"], "{items}");
+        assert!(!o.all_proven("store", RtKind::IsolationCheck), "the caller links into `y`: {items}");
+        // no caller links into the value: the check is proven
+        assert!(lent_behind_a_link(items, holder, lent, false).all_proven("store", RtKind::IsolationCheck));
+    }
+    // a callee that only reads through the holder moves nothing in
+    let reads = "u0 put(&mut Into h, [Item] y) { i64 n = h.list.len as i64 }";
+    let o = lent_behind_a_link(reads, HOLDER, "&mut h", true);
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
+    assert!(moves(&o, "store").is_empty());
+}

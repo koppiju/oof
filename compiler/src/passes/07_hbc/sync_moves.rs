@@ -22,14 +22,16 @@
 //!   created;
 //! - by a store through the binding of a `lock` block, or through a link derived from it: an assignment, `push`,
 //!   `replace`, `swap`;
-//! - by a function that is lent the locked storage for writing (it is given a mutable link derived from a binding),
-//!   which may store what it reaches into it.
+//! - by a function that is lent the locked storage for writing (it is given a mutable link derived from a binding,
+//!   or a value that holds such a link, directly or behind further links), which may store what it reaches into
+//!   it.
 //!
 //! **Checks.** This pass finds these moves with the link-flow analysis in lock-scoping mode (the destination's
 //! links name the binding) and inserts an isolation check (`T`, [`RtOpKind::CheckIsolated`] of the moved value)
 //! before each of them: of the moved operand of a store, and of every value a callee may move into the lent
 //! storage by its region summary — its by-value arguments and the targets of its other mutable link arguments in
-//! the class of the lent parameter. The value of a call stored directly into a `sync` variable is checked after the
+//! the class of the lent parameter, or those it moves into storage found behind the parameter that holds the link
+//! (`RegionSummary::strays`). The value of a call stored directly into a `sync` variable is checked after the
 //! call. The checks are ordinary instrumentation sites, inserted in every mode: the lifetime analysis proves them
 //! where no link can point into the value, rejects the program where a link variable that is used later may (the
 //! static obligation of every lifetime check), and leaves a reported runtime check otherwise. A value read from
@@ -327,7 +329,9 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
         result: &Place,
     ) -> Result<Vec<(Place, Local)>, Local> {
         let lent: Vec<Option<Local>> = args.iter().map(|a| self.lent(s, a)).collect();
-        let Some(first) = lent.iter().flatten().next().copied() else { return Ok(Vec::new()) };
+        let behind: Vec<Behind> = args.iter().map(|a| self.lent_behind(s, a)).collect();
+        let found = behind.iter().find_map(|b| b.binding);
+        let Some(first) = lent.iter().flatten().next().copied().or(found) else { return Ok(Vec::new()) };
         // an unknown callee may move in anything
         let summary = match callee {
             Callee::Fn(f) => (self.regions)().region(*f),
@@ -346,7 +350,34 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
                 }
             }
         }
+        // locked storage the callee reaches through the links stored in what parameter `i` gives access to
+        for (i, binding) in behind.iter().enumerate().filter_map(|(i, b)| Some((i, b.binding?))) {
+            // a value of an opened region, or one found behind stored links that lead elsewhere, has no place
+            // to check
+            let shuffled = summary.shuffles.contains(&i) && summary.shuffles.iter().any(|k| !behind[*k].only_locked);
+            if summary.stray_opens.contains(&i) || shuffled {
+                return Err(binding);
+            }
+            let result = summary.class.len() - 1;
+            let strays = summary.strays.iter().filter(|(slot, there)| *there == i && *slot != result);
+            for a in strays.filter_map(|(slot, _)| args.get(*slot).filter(|_| lent[*slot].is_none())) {
+                moved.extend(self.source(a, returns_links).map_err(|()| binding)?.map(|p| (p, binding)));
+            }
+        }
         Ok(moved)
+    }
+
+    /// The locked storage a callee reaches for writing through the links stored in what the argument gives access
+    /// to (a struct that holds a mutable link derived from a binding, or a link to such a struct).
+    fn lent_behind(&self, s: &Pts, arg: &Operand) -> Behind {
+        let carries = |p: &Place| self.rel.place_ty(&self.body.locals, p).is_none_or(|t| self.rel.carries_links(t));
+        if !arg.place().is_some_and(carries) {
+            return Behind { binding: None, only_locked: true };
+        }
+        let found = self.flow.found_through(s, arg);
+        let bindings = self.bindings(&found);
+        let only_locked = found.iter().all(|t| matches!(t, Tgt::Local(l) | Tgt::Owned(l) if bindings.contains(l)));
+        Behind { binding: bindings.into_iter().next(), only_locked }
     }
 
     /// The place whose value a callee may move out of what the argument `a` gives it: the argument itself if it is
@@ -496,6 +527,14 @@ impl<'c, R: Fn() -> &'c Summaries> Moves<'c, R> {
                  to the function by value"
             ))
     }
+}
+
+/// What a callee finds behind the links stored in what an argument gives access to.
+struct Behind {
+    /// the binding of locked storage it finds there
+    binding: Option<Local>,
+    /// it finds nothing but locked storage there
+    only_locked: bool,
 }
 
 /// The slots in the class of slot `i` of a callee (the other slots it may move owning values to or from), or `None`
