@@ -271,7 +271,7 @@ fn passed_links(
             let mutable = writable(rel, target.local(param).ty);
             let types = source_types(rel, body, &source);
             let foreign_view = unviewed.get(i).copied().unwrap_or(true)
-                || held.iter().any(|v| held_on(&roots_at, &views.views[*v], &source, &types, mutable));
+                || held.iter().any(|v| held_on(&roots_at, &views.views[v], &source, &types, mutable));
             out.push(PassedLink { param: (callee, param), source, foreign_view });
         }
     });
