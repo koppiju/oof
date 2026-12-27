@@ -54,6 +54,24 @@ fn summaries_detect_retained_parameters() {
     });
 }
 
+/// A result whose type holds no link (a raw pointer, a number, a struct of them) is nothing the callers follow:
+/// the links it was made from are retained, also when the conversion is the returned value itself.
+#[test]
+fn links_converted_into_a_link_free_result_are_retained() {
+    let src = "@copy struct P(i32 x)\n@copy struct Raw(#mut P p)\n@copy struct L(&mut P r)\n\
+               #mut P addr(&mut P p) { p as #mut P }\nusize num(&mut P p) { p as #mut P as usize }\n\
+               Raw wrap(&mut P p) { Raw(p as #mut P) }\n\
+               #mut P field(L l) { l.r as #mut P }\n#mut P via(&mut P p) { addr(p) }\n\
+               &mut P back(&mut P p) { p }\nu8 main() { 0 }";
+    summaries_of(src, |s, def| {
+        for f in ["addr", "num", "wrap", "via"] {
+            assert_eq!(s.retains(def(f), 0), Some(true), "`{f}`");
+        }
+        assert_eq!(s.leaks(def("field"), 0), Some(true), "the link found in `l`");
+        assert_eq!(s.retains(def("back"), 0), Some(false), "a returned link is the callers' to follow");
+    });
+}
+
 #[test]
 fn summaries_destroys_include_callees_and_destructors() {
     let src = "struct Node(i32 v, ?*mut Node next)\n@copy struct Guard(i32 id)\n\

@@ -228,6 +228,8 @@ pub(crate) enum Sink {
     Readable(Local),
     /// a raw pointer made from the link
     RawPointer,
+    /// the result of the function, whose type holds no link: a raw pointer or a number made from the link
+    Result,
     /// the storage the first argument of the intrinsic (`push`, `replace`, `swap`) names
     IntrinsicArgument(&'static str),
 }
@@ -646,6 +648,7 @@ impl<'r> LinkFlow<'r> {
             Sink::Place(p) => self.reference(p),
             Sink::Readable(x) => format!("{}, which other code may read", self.reference(&Place::local(*x))),
             Sink::RawPointer => "a raw pointer".to_string(),
+            Sink::Result => "the result, as a raw pointer or number".to_string(),
             Sink::IntrinsicArgument(what) => format!("the argument of `{what}`"),
         }
     }
@@ -801,7 +804,11 @@ impl<'r> LinkFlow<'r> {
                 if !tg.is_empty() {
                     ev(Event::Result(tg.clone()));
                 }
-                if self.returns_dead_ends() {
+                if !self.rel.carries_links(self.body.local(RETURN_PLACE).ty) {
+                    // by its type the result holds no link (a raw pointer or a number made from one): the callers
+                    // follow nothing in it, so the links it was made from escape, as into any such local
+                    self.escape(s, &tg, Escape::Stored(Sink::Result), ev);
+                } else if self.returns_dead_ends() {
                     // the callers can read no link from what the result points to: only its own links escape
                     if !tg.is_empty() {
                         ev(Event::Escape(tg.clone(), Escape::Returned));
