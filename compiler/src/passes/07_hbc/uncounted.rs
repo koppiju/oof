@@ -165,7 +165,7 @@ fn exposure(
 ) -> HashMap<Local, TySet> {
     let body = flow.body;
     let holder = |p: &Place| p.whole_local().filter(|l| flow.holder(*l) || containers.contains_key(l));
-    let release_moved = |s: &mut Holding, ops: &[&Operand]| {
+    let release_moved = |s: &mut Holding, ops: &mut dyn Iterator<Item = &Operand>| {
         for o in ops {
             if let Operand::Move(p) = o
                 && let Some(h) = holder(p)
@@ -202,7 +202,7 @@ fn exposure(
             }
             match &st.kind {
                 StatementKind::Assign(dest, rv) => {
-                    release_moved(s, &rv.operands());
+                    release_moved(s, &mut rv.operands().into_iter());
                     // a new growable array is empty
                     if let Some(h) = holder(dest)
                         && !matches!(rv, Rvalue::NewBuffer)
@@ -230,7 +230,7 @@ fn exposure(
             }
         }
         if let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind {
-            release_moved(s, &args.iter().collect::<Vec<_>>());
+            release_moved(s, &mut args.iter());
             let destroyed = match callee {
                 Callee::Fn(f) => summaries.destroys(*f),
                 // a context runs (and may check link counts) until it is joined
