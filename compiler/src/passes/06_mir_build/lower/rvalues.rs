@@ -127,8 +127,7 @@ impl Builder<'_, '_> {
                 Rvalue::Use(self.operand(x))
             }
             Coercion::WrapSome => Rvalue::Some(self.operand(x)),
-            // an enum value to a set type: its variant id (D228)
-            Coercion::EnumToSet => Rvalue::Cast(self.operand(x), ty),
+            Coercion::EnumToSet => self.variant_id(x, ty),
             // the address is copied out of the owning pointer, which stays where it is (D128)
             Coercion::RawAddress => Rvalue::Use(Operand::Copy(self.place(x))),
             Coercion::OwnerToLink | Coercion::OptionalOwnerToLink => {

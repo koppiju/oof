@@ -1,0 +1,28 @@
+//@ run
+// A variant that is converted to an `ext` type of its enum where it is written, `Lamp::On as Lantern`, is a constant, too: as an
+// error and as a value of a set it becomes its variant id. The code generator had no form for it.
+use std.io
+
+@copy enum Lamp(On, Off)
+@copy enum Other(Y, Z)
+ext Lamp as Lantern
+
+u8 alone(u32 n) !Lantern { if n == 0 { oof (Lamp::On as Lantern) }; 5 }
+u8 back(u32 n) !Lamp { if n == 0 { oof (Lamp::Off as Lantern as Lamp) }; 5 }
+u8 in_a_set(u32 n) !Lamp | Other { if n == 0 { oof (Lamp::On as Lantern as Lamp) }; 5 }
+u8 held(u32 n) !Lantern {
+    lantern := Lamp::Off as Lantern
+    if n == 0 { oof lantern }
+    5
+}
+
+u8 main() {
+    a := alone(0) catch e { match e { Lantern::On => 7, Lantern::Off => 8 } }
+    b := back(0) catch e { match e { Lamp::On => 7, Lamp::Off => 8 } }
+    c := in_a_set(0) catch e { match e { Lamp::On => 7, Lamp::Off => 8, Other::Y => 9, Other::Z => 10 } }
+    d := held(0) catch e { match e { Lantern::On => 7, Lantern::Off => 8 } }
+    io::println(f"{a} {b} {c} {d} {alone(0) catch 0} {alone(1) catch 0}")
+    Lamp | Other set = Lamp::Off as Lantern as Lamp
+    io::println(f"{set == Lamp::Off} {set == Lamp::On}")
+    0
+}

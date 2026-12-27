@@ -30,6 +30,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A `@linear` enum without payloads in a set of errors is never lost: with `u8 open() !Held | Busy`, `open() catch 0`
   dropped a `Held` silently. The union holds its value now, and it must be used up: `match e { Held h => h->drop(), .. }`. The
   destructor of an enum without payloads runs also for an error that `catch 0`, `catch { .. }` or `?.` drops.
+- `oof (Lamp::On as Lantern)` with `ext Lamp as Lantern`, and such a variant as a value of a set, compile now: the code
+  generator reported a gap in the compiler.
 - `oofc run --interpret --assert-proofs` no longer overflows its stack on structs that contain each other through growable
   arrays.
 - `T: Copy`, `T: Clone` and `T: Affine` look at every member of an error union: `[char] | u32` counted as a copy type.

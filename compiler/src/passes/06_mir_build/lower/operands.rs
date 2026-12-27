@@ -2,7 +2,7 @@
 
 use super::Builder;
 use crate::datastructures::ir::hir::{self, Coercion, ExprId, ExprKind};
-use crate::datastructures::ir::mir::{Const, Operand};
+use crate::datastructures::ir::mir::{Const, Operand, Rvalue};
 use crate::datastructures::types::ty::{TyId, TyKind};
 
 impl Builder<'_, '_> {
@@ -56,6 +56,15 @@ impl Builder<'_, '_> {
                 }
             }
             _ => None,
+        }
+    }
+
+    /// The value `e` of an enum without payloads as one of the set type `ty`: its variant id (D228). That of a constant is known,
+    /// also behind a conversion to an `ext` type of the enum (`Lamp::On as Lantern`).
+    pub(super) fn variant_id(&mut self, e: ExprId, ty: TyId) -> Rvalue {
+        match self.operand(e) {
+            Operand::Const(Const::Def(d)) => Rvalue::Use(Operand::Const(Const::VariantId(d))),
+            value => Rvalue::Cast(value, ty),
         }
     }
 

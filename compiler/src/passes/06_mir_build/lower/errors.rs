@@ -21,7 +21,7 @@ use super::Builder;
 use super::scopes::ScopeKind;
 use crate::datastructures::ir::hir::{ErrorText, ExprId, ExprKind, Handler};
 use crate::datastructures::ir::mir::{
-    AggregateKind, BlockId, Const, ErrorExit, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind,
+    AggregateKind, BlockId, ErrorExit, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind,
     TerminatorKind,
 };
 use crate::datastructures::span::Span;
@@ -287,9 +287,9 @@ impl Builder<'_, '_> {
         let e = self.hir.expr(error);
         match e.kind {
             ExprKind::Const(_) => true,
+            ExprKind::Coerce { expr, .. } => self.names_variant(expr),
             _ if self.tcx.typed.types.error_word(e.ty).is_some() => false,
             ExprKind::Local(_) => false,
-            ExprKind::Coerce { expr, .. } => self.names_variant(expr),
             _ => true,
         }
     }
@@ -303,13 +303,14 @@ impl Builder<'_, '_> {
         if word_ty == ty {
             return self.operand(error);
         }
-        if let ExprKind::Const(d) = self.hir.expr(error).kind {
-            return Operand::Const(Const::VariantId(d));
+        match self.variant_id(error, word_ty) {
+            Rvalue::Use(id) => id,
+            conversion => {
+                let word = self.temp(word_ty);
+                self.push(StatementKind::Assign(Place::local(word), conversion));
+                Operand::Move(Place::local(word))
+            }
         }
-        let op = self.operand(error);
-        let word = self.temp(word_ty);
-        self.push(StatementKind::Assign(Place::local(word), Rvalue::Cast(op, word_ty)));
-        Operand::Move(Place::local(word))
     }
 
     /// Runs `emit` with the origin narrowed to the postfix operator of `len` bytes that ends the current expression
