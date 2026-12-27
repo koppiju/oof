@@ -61,6 +61,25 @@ const MAX_OBJECTS: usize = 48;
 /// link was taken of, and the facts still to be assumed.
 type Blank = (Vec<(Local, V)>, Vec<Local>, Vec<Local>, Vec<(Local, Local)>, Vec<Local>, Vec<Rel>, Vec<(Local, u32)>, Vec<FieldIs>, Option<View>, Option<Fact>, Vec<Local>, (Vec<super::state::Carried>, Vec<IxFact>));
 
+/// The [`Blank`] of a state.
+fn blank(st: &State) -> Blank {
+    let pending = &st.pending;
+    (
+        st.locals.iter().map(|(l, v)| (*l, *v)).collect(),
+        st.holding.iter().copied().collect(),
+        st.linked.iter().copied().collect(),
+        st.linker.iter().map(|(h, l)| (*h, *l)).collect(),
+        st.exposed.iter().copied().collect(),
+        pending.assume.clone(),
+        pending.assume_none.clone(),
+        pending.assume_fields.clone(),
+        pending.assume_view,
+        st.viewed,
+        pending.assume_transit.clone(),
+        (pending.assume_carried.clone(), pending.assume_ix.clone()),
+    )
+}
+
 /// Why a statement did not run to its end.
 enum Stop {
     /// a case split: the statement is executed again in each of these states
@@ -286,9 +305,9 @@ impl Window<'_> {
         let mut seen: HashSet<(usize, Blank)> = HashSet::new();
         let params = (1..=body.arg_count).map(|i| Local(i as u32)).collect();
         let mut entry = State::start(params, BTreeSet::new());
-        entry.assume = self.inv.contracts.at_entry(body.owner);
-        entry.assume_none = self.inv.contracts.none_at_entry(body.owner);
-        entry.assume_transit = (1..=body.arg_count).map(|i| Local(i as u32)).filter(|l| self.passes_detached(*l)).collect();
+        entry.pending.assume = self.inv.contracts.at_entry(body.owner);
+        entry.pending.assume_none = self.inv.contracts.none_at_entry(body.owner);
+        entry.pending.assume_transit = (1..=body.arg_count).map(|i| Local(i as u32)).filter(|l| self.passes_detached(*l)).collect();
         // a point of a path: the block, the statement, and whether the path arrives at the block (it is not there
         // again after a case split)
         let mut work: Vec<(usize, usize, bool, State)> = vec![(0, 0, true, entry)];
@@ -353,8 +372,8 @@ impl Window<'_> {
                     // recorded as ownership facts of the start)
                     let _ = facts;
                     st = self.widen(seen_as, blocks);
-                    st.assume_fields = fields;
-                    st.assume_ix = ix_facts;
+                    st.pending.assume_fields = fields;
+                    st.pending.assume_ix = ix_facts;
                 } else if heads[b] {
                     // the facts of the loop head hold when it is reached, and are all that is known in the loop;
                     // with a view, they hold of the heap the view describes
@@ -401,44 +420,24 @@ impl Window<'_> {
                     let viewed = view.map(|v| Fact::View(body.owner, b, v)).or(st.viewed);
                     // (a value that was passed to the window and is not named yet is not judged here)
                     let mut seen_as = seen_as;
-                    for l in std::mem::take(&mut seen_as.assume_transit) {
+                    for l in std::mem::take(&mut seen_as.pending.assume_transit) {
                         let ty = self.body.locals[l.0 as usize].ty;
                         let passed = self.inv.detached.iter().filter(|s| super::holds_plainly(self.rel, ty, **s));
                         seen_as.unseen_free.extend(passed.copied());
                     }
                     self.sync(&State { viewed, ..seen_as }, "at a loop head");
                     st = st.next_window(self.body.locals.len());
-                    st.assume = facts;
-                    st.assume_fields = fields;
-                    st.assume_ix = ix_facts;
-                    st.assume_view = view;
+                    st.pending.assume = facts;
+                    st.pending.assume_fields = fields;
+                    st.pending.assume_ix = ix_facts;
+                    st.pending.assume_view = view;
                     st.viewed = viewed;
                 }
-                let blank: Blank = (
-                    st.locals.iter().map(|(l, v)| (*l, *v)).collect(),
-                    st.holding.iter().copied().collect(),
-                    st.linked.iter().copied().collect(),
-                    st.linker.iter().map(|(h, l)| (*h, *l)).collect(),
-                    st.exposed.iter().copied().collect(),
-                    st.assume.clone(),
-                    st.assume_none.clone(),
-                    st.assume_fields.clone(),
-                    st.assume_view,
-                    st.viewed,
-                    st.assume_transit.clone(),
-                    (st.assume_carried.clone(), st.assume_ix.clone()),
-                );
-                if st.objs.is_empty() && !seen.insert((b, blank)) {
+                if st.objs.is_empty() && !seen.insert((b, blank(&st))) {
                     continue;
                 }
             }
-            let pending = !st.assume.is_empty()
-                || !st.assume_none.is_empty()
-                || !st.assume_fields.is_empty()
-                || !st.assume_transit.is_empty()
-                || !st.assume_carried.is_empty()
-                || !st.assume_ix.is_empty();
-            if pending || st.assume_view.is_some() {
+            if !st.pending.is_empty() {
                 // what is assumed at the start of the window
                 let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
                 match exec.assume() {
@@ -480,21 +479,19 @@ impl Window<'_> {
                     for (id, proof) in proofs {
                         self.record(id, proof);
                     }
-                    vec![(b, i + 1, false, next)]
+                    work.push((b, i + 1, false, next));
                 })
             } else {
                 self.terminator(b, &st).map(|next| {
-                    next.into_iter()
-                        .map(|(t, mut s)| {
-                            s.came_from = Some(b);
-                            s.started = true;
-                            (t, 0, true, s)
-                        })
-                        .collect()
+                    work.extend(next.into_iter().map(|(t, mut s)| {
+                        s.came_from = Some(b);
+                        s.started = true;
+                        (t, 0, true, s)
+                    }));
                 })
             };
             match step {
-                Ok(next) => work.extend(next),
+                Ok(()) => {}
                 Err(Stop::Fork(states)) => work.extend(retry(states, false)),
                 Err(Stop::Infeasible) => {}
                 Err(Stop::GiveUp(why)) => return Err(why),
@@ -737,10 +734,10 @@ impl Window<'_> {
                             next.holding.remove(&l);
                         }
                     }
-                    next.assume = after;
-                    next.assume_none = after_none;
-                    next.assume_carried = carried;
-                    next.assume_ix = after_ix;
+                    next.pending.assume = after;
+                    next.pending.assume_none = after_none;
+                    next.pending.assume_carried = carried;
+                    next.pending.assume_ix = after_ix;
                     next
                 };
                 let mut exec = Exec { w: self, pre: &before, st: before.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
@@ -750,7 +747,7 @@ impl Window<'_> {
                     Some(result) if !quiet => {
                         exec.st.holding.insert(result);
                         if self.passes_detached(result) {
-                            exec.st.assume_transit.push(result);
+                            exec.st.pending.assume_transit.push(result);
                         }
                     }
                     _ => exec.store(destination, V::Unknown)?,
@@ -835,7 +832,7 @@ impl Window<'_> {
     fn sync_or_rescue(&mut self, st: &State, f: crate::datastructures::types::def::DefId) {
         let mut st = st.clone();
         self.sharpen(&mut st);
-        let violated: Vec<Candidate> = st.violated.clone();
+        let violated = st.violated.clone();
         let broken: Vec<Candidate> = self.inv.set.iter().filter(|c| violated.contains(c)).copied().collect();
         let broken = self.inv.may_break(st.named_structs()).into_iter().filter(|c| self.broken(&st, c).is_some()).chain(broken);
         let broken: BTreeSet<Candidate> = broken.collect();

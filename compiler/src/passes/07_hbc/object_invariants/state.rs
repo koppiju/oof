@@ -10,6 +10,107 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyId;
 
+/// A part of a state that the copies of the state share until one of them writes it (copy on write): a state is
+/// copied before every statement, and a statement changes few of its parts.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub(super) struct Shared<T>(Rc<T>);
+
+impl<T> Shared<T> {
+    pub(super) fn new(value: T) -> Shared<T> {
+        Shared(Rc::new(value))
+    }
+}
+
+/// (The writes of sets and maps that most often change nothing leave a shared part shared then.)
+impl<T: Ord + Clone> Shared<BTreeSet<T>> {
+    pub(super) fn insert(&mut self, value: T) -> bool {
+        !self.0.contains(&value) && Rc::make_mut(&mut self.0).insert(value)
+    }
+
+    pub(super) fn remove(&mut self, value: &T) -> bool {
+        self.0.contains(value) && Rc::make_mut(&mut self.0).remove(value)
+    }
+
+    pub(super) fn extend(&mut self, values: impl IntoIterator<Item = T>) {
+        for value in values {
+            self.insert(value);
+        }
+    }
+}
+
+impl<K: Ord + Clone, T: Clone + PartialEq> Shared<BTreeMap<K, T>> {
+    pub(super) fn insert(&mut self, key: K, value: T) -> Option<T> {
+        match self.0.get(&key) {
+            Some(old) if *old == value => Some(value),
+            _ => Rc::make_mut(&mut self.0).insert(key, value),
+        }
+    }
+
+    pub(super) fn remove(&mut self, key: &K) -> Option<T> {
+        self.0.contains_key(key).then(|| Rc::make_mut(&mut self.0).remove(key)).flatten()
+    }
+}
+
+impl<T> std::ops::Deref for Shared<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
+}
+
+impl<T: Clone> std::ops::DerefMut for Shared<T> {
+    /// Copies the part first if another state shares it.
+    fn deref_mut(&mut self) -> &mut T {
+        Rc::make_mut(&mut self.0)
+    }
+}
+
+impl<T: std::fmt::Debug> std::fmt::Debug for Shared<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl<T> From<T> for Shared<T> {
+    fn from(value: T) -> Shared<T> {
+        Shared::new(value)
+    }
+}
+
+impl<'a, T> IntoIterator for &'a Shared<T>
+where
+    &'a T: IntoIterator,
+{
+    type Item = <&'a T as IntoIterator>::Item;
+    type IntoIter = <&'a T as IntoIterator>::IntoIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        (**self).into_iter()
+    }
+}
+
+impl<'a, T: Clone> IntoIterator for &'a mut Shared<T>
+where
+    &'a mut T: IntoIterator,
+{
+    type Item = <&'a mut T as IntoIterator>::Item;
+    type IntoIter = <&'a mut T as IntoIterator>::IntoIter;
+
+    fn into_iter(self) -> Self::IntoIter {
+        (&mut **self).into_iter()
+    }
+}
+
+impl<T, A> FromIterator<A> for Shared<T>
+where
+    T: FromIterator<A>,
+{
+    fn from_iter<I: IntoIterator<Item = A>>(iter: I) -> Shared<T> {
+        Shared::new(iter.into_iter().collect())
+    }
+}
+
 /// An object named by the path (index into [`State::objs`]).
 pub(super) type Sym = usize;
 
@@ -159,15 +260,16 @@ pub(super) struct Obj {
     /// start may no longer hold it
     pub moved: bool,
     /// it was passed to this window: the value of a parameter at the entry, or the result of the call the window
-    /// starts behind. A `Detached` invariant does not speak about it at that sync point ([`State::assume_transit`])
+    /// starts behind. A `Detached` invariant does not speak about it at that sync point ([`Pending::assume_transit`])
     pub transit: bool,
     /// For a link class with an `OwnedOrFree` invariant, if known: the named objects whose link of that class may
     /// have pointed to this object at the start of the window — no other object's did. Known of objects that no
     /// object held at the start (a call result, a variable that held an owner over a call), from the facts the
     /// window starts with ([`Carried::LinkedFrom`])
     pub linked_from: BTreeMap<FieldRef, Vec<Sym>>,
-    /// field values at the start of the window, as far as known
-    pub init: BTreeMap<u32, V>,
+    /// field values at the start of the window, as far as known (shared with the copies of the object, which
+    /// seldom differ in it: [`StartPart::matches`])
+    pub init: Shared<BTreeMap<u32, V>>,
     /// field values written in this window
     pub cur: BTreeMap<u32, V>,
 }
@@ -526,78 +628,101 @@ pub(super) enum Slot {
     Field(Sym, u32),
 }
 
+/// What a window assumes at its start ([`State::pending`]), until the first statement of the window records it in
+/// the state (`Exec::assume`).
+#[derive(Debug, Clone, Default)]
+pub(super) struct Pending {
+    /// the facts about locals: the object the one points to is owned by the object the other denotes
+    pub assume: Vec<Rel>,
+    /// `(local, field)`: the object the local points to has `none` in the field
+    pub assume_none: Vec<(Local, u32)>,
+    /// The locals whose value is passed to this window — the parameters at the entry of the function, the result
+    /// of the call the window starts behind — and may be an object with a `Detached` candidate: such an object is
+    /// named at the start of the window and marked ([`Obj::transit`]).
+    pub assume_transit: Vec<Local>,
+    /// the facts about fields
+    pub assume_fields: Vec<FieldIs>,
+    /// the view through which the loop head the window starts at is seen
+    pub assume_view: Option<View>,
+    /// the facts the path has carried into this window
+    pub assume_carried: Vec<Carried>,
+    /// the facts about indexes
+    pub assume_ix: Vec<IxFact>,
+}
+
+impl Pending {
+    /// Whether nothing is left to record.
+    pub(super) fn is_empty(&self) -> bool {
+        self.assume.is_empty()
+            && self.assume_none.is_empty()
+            && self.assume_transit.is_empty()
+            && self.assume_fields.is_empty()
+            && self.assume_view.is_none()
+            && self.assume_carried.is_empty()
+            && self.assume_ix.is_empty()
+    }
+}
+
 #[derive(Debug, Clone, Default)]
 pub(super) struct State {
     /// (shared with the states the path was copied from until written: [`State::obj_mut`])
-    pub objs: Vec<Rc<Obj>>,
+    pub objs: Shared<Vec<Rc<Obj>>>,
     /// the values of the locals; a local without an entry holds what it held at the start of the window
-    pub locals: BTreeMap<Local, V>,
+    pub locals: Shared<BTreeMap<Local, V>>,
     /// the objects found in unmodelled storage by the statement being executed, in the order of their use (a
     /// statement is executed again after a case split)
     pub scratch: Vec<Sym>,
     /// ownership at the start of the window on ways no owner field of which was written since
-    pub within: Vec<Within>,
+    pub within: Shared<Vec<Within>>,
     /// ownership at the start of the window (every fact that was ever in `within`)
-    pub within_start: Vec<Within>,
+    pub within_start: Shared<Vec<Within>>,
     /// `(x, f)`: an owner field below `x` was written, so the target of the link in `x.f` (unwritten) may no longer
     /// be owned by `x`
-    pub moved_below: BTreeSet<(Sym, u32)>,
+    pub moved_below: Shared<BTreeSet<(Sym, u32)>>,
     /// candidates that a statement of the window has broken for objects the path cannot name
-    pub violated: Vec<Candidate>,
+    pub violated: Shared<Vec<Candidate>>,
     /// slots a link to which was stored where the state does not follow it ([`State::lose`])
-    pub lost: BTreeSet<Slot>,
-    /// the facts about locals the window starts with, until they are recorded as ownership facts: the object the
-    /// one points to is owned by the object the other denotes
-    pub assume: Vec<Rel>,
-    /// `(local, field)`: the object the local points to has `none` in the field at the start of the window; like
-    /// `assume`, until recorded
-    pub assume_none: Vec<(Local, u32)>,
+    pub lost: Shared<BTreeSet<Slot>>,
+    /// what is assumed at the start of the window and not recorded yet
+    pub pending: Shared<Pending>,
     /// The *cells* of the window, by the type of what they hold: storage without a struct that a link of unknown
     /// origin points to and that is neither a field of a struct nor a variable of this function (a variable of a
     /// caller, an element, a payload). Cell `k` is modelled as a variable behind the locals of the body
     /// ([`State::cell`]); an owner it held at the start of the window was owned by no object through a field.
-    pub cells: Vec<TyId>,
+    pub cells: Shared<Vec<TyId>>,
     /// the writes of the window to fields of structs, in the order of their execution, with the statement: for
     /// the report of a candidate the window does not re-establish. (A new object counts as a write to all fields
     /// of its struct: field `u32::MAX`.)
-    pub writes: Vec<(FieldRef, Span)>,
-    /// The locals whose value is passed to this window — the parameters at the entry of the function, the result
-    /// of the call the window starts behind — and may be an object with a `Detached` candidate: such an object is
-    /// named at the start of the window and marked ([`Obj::transit`]). Like `assume`, until recorded.
-    pub assume_transit: Vec<Local>,
+    pub writes: Shared<Vec<(FieldRef, Span)>>,
     /// the objects that are passed on at the sync point the window ends at (moved arguments of a call, the
     /// returned value): a `Detached` invariant does not speak about them there
     pub transit_out: Vec<Sym>,
-    /// the facts about fields the window starts with; like `assume`, until recorded
-    pub assume_fields: Vec<FieldIs>,
-    /// the view through which the loop head the window starts at is seen, until its statement is executed
-    pub assume_view: Option<View>,
     /// the view (as a fact) a window on the path to this point started with: what fails from here on may fail
     /// because that view is wrong. Kept from window to window.
     pub viewed: Option<Fact>,
     /// the locals that hold a value: assigned (or a parameter) and not moved out of, given up or dead since. Kept
     /// from window to window.
-    pub holding: BTreeSet<Local>,
+    pub holding: Shared<BTreeSet<Local>>,
     /// the locals a link to which may exist that the state does not see: nothing is known about their values. At the
     /// start of a window these are the `exposed` locals and those a live holder links to (`linker`); a link that
     /// is created in the window adds its local.
-    pub linked: BTreeSet<Local>,
+    pub linked: Shared<BTreeSet<Local>>,
     /// holder → variable: the holder held a link to the variable when the window started, and holds it still if
     /// it was not written since
-    pub linker: BTreeMap<Local, Local>,
+    pub linker: Shared<BTreeMap<Local, Local>>,
     /// the variables a link to which went where the state does not follow it for good: into an object, a cell, a
     /// call, or storage that is lost. Kept from window to window.
-    pub exposed: BTreeSet<Local>,
+    pub exposed: Shared<BTreeSet<Local>>,
     /// the growable arrays of owners the path has named ([`V::Buf`])
-    pub bufs: Vec<Buf>,
+    pub bufs: Shared<Vec<Shared<Buf>>>,
     /// The values stored in this window as elements of arrays the state does not know (through a link or a slice
     /// of unknown origin), with the struct type their owner type points to: the array may be a field of an object,
     /// which then owns the stored object.
-    pub blind: Vec<(TyId, V)>,
+    pub blind: Shared<Vec<(TyId, V)>>,
     /// the structs an object of which may have left its holder in this window without the state knowing which
     /// object it is: an owner (or an array of owners) that is not followed was moved out of storage that is no
     /// variable of the function
-    pub unseen_free: BTreeSet<TyId>,
+    pub unseen_free: Shared<BTreeSet<TyId>>,
     /// the statement (block, index) before which the window was ended because it runs a destructor: it is not ended
     /// again when the statement is executed again after a case split
     pub synced_at: Option<(usize, usize)>,
@@ -606,18 +731,14 @@ pub(super) struct State {
     /// `(q, p)`: the object `p` was held by `q` at the start of the window — in an owner field, or as a struct in a
     /// field — and that field was written or moved out of since: `p`, with what it owns, may no longer be owned by
     /// the objects that owned `q`. An `OwnedOrFree` invariant asks at the end of the window where `p` is
-    pub cuts: Vec<(Sym, Sym)>,
-    /// the facts the path has carried into this window; like `assume`, until recorded
-    pub assume_carried: Vec<Carried>,
+    pub cuts: Shared<Vec<(Sym, Sym)>>,
     /// the scalars the statement being executed has named, with their slots (a statement is executed again after a
     /// case split, from the state before it)
     pub fresh_scalars: Vec<(Slot, u32)>,
     /// the index fields of named objects the path follows ([`V::Ix`])
-    pub ixs: Vec<Ix>,
+    pub ixs: Shared<Vec<Shared<Ix>>>,
     /// the scalar that stands for a named object as an argument of a term ([`Op::Call`])
-    pub idents: BTreeMap<Sym, u32>,
-    /// the facts about indexes the window starts with; like `assume`, until recorded
-    pub assume_ix: Vec<IxFact>,
+    pub idents: Shared<BTreeMap<Sym, u32>>,
     /// the start part of a state that was found feasible, for states that copied it (most statements leave the
     /// start part as it is: [`StartPart`])
     pub feasible_start: Option<Rc<StartPart>>,
@@ -633,9 +754,9 @@ pub(super) struct State {
 /// the ownership facts of the start.
 #[derive(Debug)]
 pub(super) struct StartPart {
-    objs: Vec<Rc<Obj>>,
+    objs: Shared<Vec<Rc<Obj>>>,
     bufs: Vec<BufStart>,
-    within_start: Vec<Within>,
+    within_start: Shared<Vec<Within>>,
 }
 
 /// The start of an array of owners ([`Buf::start_of`], [`Buf::start`]).
@@ -657,7 +778,7 @@ impl StartPart {
         let same_obj = |(a, b): (&Rc<Obj>, &Rc<Obj>)| {
             Rc::ptr_eq(a, b) || a.ty == b.ty && a.rooted == b.rooted && a.init == b.init
         };
-        let same_buf = |(a, b): (&BufStart, &Buf)| a.start_of == b.start_of && a.start == b.start;
+        let same_buf = |(a, b): (&BufStart, &Shared<Buf>)| a.start_of == b.start_of && a.start == b.start;
         self.objs.len() == st.objs.len()
             && self.objs.iter().zip(&st.objs).all(same_obj)
             && self.bufs.len() == st.bufs.len()
@@ -670,7 +791,7 @@ impl State {
     /// The state a window starts in: nothing is known but which locals hold a value.
     pub(super) fn start(holding: BTreeSet<Local>, linked: BTreeSet<Local>) -> State {
         let lost = linked.iter().map(|l| Slot::Local(*l)).collect();
-        State { holding, linked, lost, ..State::default() }
+        State { holding: holding.into(), linked: linked.into(), lost, ..State::default() }
     }
 
     /// The state the next window starts in (of a body with `locals` locals). A variable a link was taken of is
@@ -703,7 +824,7 @@ impl State {
             exposed.insert(l);
         }
         let linked = exposed.iter().copied().chain(linker.values().copied()).collect();
-        State { viewed: self.viewed, linker, exposed, ..State::start(self.holding.clone(), linked) }
+        State { viewed: self.viewed, linker: linker.into(), exposed: exposed.into(), ..State::start((*self.holding).clone(), linked) }
     }
 
     /// The slot of cell `k` in a body with `locals` locals.
@@ -736,7 +857,7 @@ impl State {
             moved: false,
             transit: false,
             linked_from: BTreeMap::new(),
-            init: BTreeMap::new(),
+            init: Shared::default(),
             cur: BTreeMap::new(),
         };
         self.objs.push(Rc::new(obj));
@@ -998,7 +1119,7 @@ impl State {
 
     /// A new array value.
     pub(super) fn add_buf(&mut self, buf: Buf) -> usize {
-        self.bufs.push(buf);
+        self.bufs.push(buf.into());
         self.bufs.len() - 1
     }
 

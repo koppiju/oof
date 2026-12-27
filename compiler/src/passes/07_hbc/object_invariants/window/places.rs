@@ -72,7 +72,7 @@ impl<'r> Exec<'_, 'r> {
                 || all_above.as_ref().is_some_and(|all| !all.contains(&w.above))
         };
         let kept: Vec<Within> = st.within.iter().filter(|w| keep(w)).copied().collect();
-        self.st.within = kept;
+        self.st.within = kept.into();
         Ok(())
     }
 
@@ -106,7 +106,7 @@ impl<'r> Exec<'_, 'r> {
         let mut states = Vec::new();
         // (an object that a variable held was held by no object: its `Detached` links are `none`, unless it was just
         // passed to the window)
-        let transit = matches!(slot, Slot::Local(l) if pre.assume_transit.contains(&l));
+        let transit = matches!(slot, Slot::Local(l) if pre.pending.assume_transit.contains(&l));
         let detached = |ty: TyId| inv.set.iter().filter_map(move |c| match c {
             Candidate::Detached(f) if f.strukt == ty => Some(f.field),
             _ => None,
