@@ -1,0 +1,16 @@
+//@ compile-fail: `Copied` cannot use the function `check` of `Page`
+// The errors in the list have the type `[Page] | u32` in the function and `[Copied] | u32` for its caller. Only the error of
+// the function itself can be converted.
+struct Page(u32 n)
+
+trait Check: Affine { [Result[u32, [Self] | u32]] .check() }
+
+impl Check for Page { [Result[u32, [Page] | u32]] .check() { [] } }
+
+ext Page as Copied
+
+usize count[T: Check](T x) { x.check().len }
+
+u8 main() {
+    count(Page(0) as Copied) as u8
+}

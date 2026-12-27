@@ -1,0 +1,46 @@
+//@ compile-fail: `Copied` cannot use the function `load` of `Page`
+// The error type of `load` is a struct that has a union in a field: the function stores a `[Page]` in it, and the caller would
+// take that list for a `[Line]`. Only a union that is the error type itself can be converted.
+use std.io
+
+struct Page(usize a, usize b, usize c)
+ext Page as Copied
+struct Book([Page] pages)
+struct Line([char] text)
+struct Failed[T: Affine](Result[u32, [T] | [Line] | usize] outcome)
+
+u32 read(u32 n) ![Page] | [Line] | usize {
+    if n == 0 { oof 4usize }
+    if n == 1 { oof [Page(4096, 64, 64)] }
+    oof [Line("three")]
+}
+
+trait Load: Affine { u0 .load(u32 n) !Failed[Self] }
+
+impl Load for Page {
+    u0 .load(u32 n) !Failed[Page] {
+        outcome := read(n)
+        oof Failed(outcome)
+    }
+}
+
+u0 all[T: Load](T x) {
+    for n in 0u32..3 {
+        x.load(n) catch e {
+            match e.outcome {
+                Ok(v) => io::println(f"value {v}"),
+                Err(failure) => match failure {
+                    [T] pages => io::println(f"pages {pages.len}"),
+                    [Line] lines => io::println(f"line {lines[0].text}"),
+                    usize k => io::println(f"number {k}"),
+                }
+            }
+        }
+    }
+}
+
+u8 main() {
+    all(Page(1, 2, 3))
+    all(Page(1, 2, 3) as Copied)
+    0
+}

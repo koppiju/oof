@@ -568,7 +568,8 @@ parse error BadDigit
 7
 ```
 
-1. The types are the *members* of the union. Their order and repetitions do not matter. A union of enums only is an
+1. The types are the *members* of the union. Their order and repetitions do not matter. An [`ext` type](items/ext.md) and
+   the type it is made from are two members. A union of enums only is an
    [enum set](items/enums.md#enum-sets).
 2. `oof v` picks the member with the type of `v`, or the only member that `v` converts to. If it could be several
    (`oof 5` for `!u32 | i64`), this is an error; write `oof 5u32`.

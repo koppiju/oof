@@ -1,0 +1,20 @@
+  Err(disk full)
+disk full
+  disk full
+  [disk full, Down]
+  Report(error: disk full, tries: 1)
+0
+  Err(no disk)
+no disk
+  no disk
+  [no disk, Down]
+  Report(error: no disk, tries: 1)
+0
+  Err(Slow)
+Slow
+  Slow
+  [Slow, Down]
+  Report(error: Slow, tries: 1)
+0
+  Ok(7)
+7

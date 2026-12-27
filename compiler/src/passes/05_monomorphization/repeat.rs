@@ -17,20 +17,8 @@ use crate::datastructures::ir::hir::{Block, Body, ExprId, ExprKind, LocalDecl, L
 use crate::datastructures::types::ty::TyId;
 
 impl Mono<'_> {
-    /// The types as written, for the type arguments `args`, of the values that `body` repeats: they select the impls of
-    /// `Clone` ([`super::value_types`]).
-    pub(super) fn repeated_types(&mut self, body: &Body, args: &[TyId]) -> HashMap<ExprId, TyId> {
-        let mut types = HashMap::new();
-        for e in &body.exprs {
-            if let ExprKind::Repeat { elem, .. } = e.kind {
-                types.insert(elem, self.concrete_keeping_exts(body.expr(elem).ty, args));
-            }
-        }
-        types
-    }
-
     /// Expands every repetition of a move type in `body` (whose types are concrete); `written` are the types of the
-    /// repeated values ([`Self::repeated_types`]).
+    /// repeated values ([`Self::deciding_types`]).
     pub(super) fn expand_clone_repeats(&mut self, body: &mut Body, written: &HashMap<ExprId, TyId>) {
         let ids = (0..body.exprs.len() as u32).map(ExprId);
         // `new [x; n]`: the block wraps the `new`, whose operand stays a list

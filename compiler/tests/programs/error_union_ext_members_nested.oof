@@ -1,0 +1,85 @@
+//@ run
+// Members that differ only in an `ext` type inside them, in generic types and among numbers, owners and linear types.
+use std.io
+
+ext f64 as Celsius
+ext f64 as Kelvin
+impl Fmt for Celsius { u0 .fmt(&mut Formatter out) { out.write("C") } }
+impl Fmt for Kelvin { u0 .fmt(&mut Formatter out) { out.write("K") } }
+
+u0 measure(u32 n) !Celsius | Kelvin | f64 | [Celsius] | [Kelvin] | (Celsius, u8) | (Kelvin, u8) {
+    if n == 0 { oof (1.0 as Celsius) }
+    if n == 1 { oof (1.0 as Kelvin) }
+    if n == 2 { oof 1.5f64 }
+    if n == 3 { oof [1.0 as Celsius] }
+    if n == 4 { oof [1.0 as Kelvin] }
+    if n == 5 { oof (1.0 as Celsius, 1u8) }
+    if n == 6 { oof (1.0 as Kelvin, 1u8) }
+}
+
+@impl(Fmt) struct Box[T: Affine](T x)
+ext Box[T] as Crate[T: Affine]
+impl Fmt for Crate[T: Affine + Fmt] { u0 .fmt(&mut Formatter out) { out.write(f"Crate {this.x}") } }
+
+// for `T = Celsius`, two of the members are one
+u0 pack[T: Affine](T x, u32 n) !Box[T] | Crate[T] | Box[Celsius] {
+    if n == 0 { oof Box(x) }
+    if n == 1 { oof (Box(x) as Crate[T]) }
+    oof Box(2.0 as Celsius)
+}
+
+u0 unpack[T: Affine + Fmt + Copy](T x) {
+    for n in 0u32..3 {
+        pack(x, n) catch e {
+            io::print(f"{e}: ")
+            match e {
+                Crate[T] c => io::println(f"crate {c}"),
+                Box[Celsius] b => io::println(f"celsius {b}"),
+                Box[T] b => io::println(f"box {b}"),
+            }
+        }
+    }
+}
+
+struct Node(u32 n)
+impl Node { @implicit pub u0 drop(Self self) { io::println(f"end {self.n}") } }
+ext *mut Node as First
+ext *mut Node as Second
+
+u0 node(u32 n) !First | Second {
+    if n == 0 { oof (new Node(1) as First) }
+    oof (new Node(2) as Second)
+}
+
+@linear struct Ticket(u32 n)
+impl Ticket { u0 drop(Self self) { io::println(f"used {self.n}") } }
+ext Ticket as Paid
+ext Ticket as Open
+
+u0 ticket(u32 n) !Paid | Open {
+    if n == 0 { oof (Ticket(1) as Paid) }
+    oof (Ticket(2) as Open)
+}
+
+u8 main() {
+    for n in 0u32..7 {
+        measure(n) catch e { io::println(f"{e}") }
+    }
+    unpack(3.0 as Kelvin)
+    unpack(3.0 as Celsius)
+    for n in 0u32..2 {
+        node(n) catch e {
+            match e { First a => io::println(f"first {a.n}"), Second b => io::println(f"second {b.n}") }
+        }
+        ticket(n) catch e {
+            match e {
+                Paid t => { (t as Ticket)->drop() },
+                Open t => {
+                    io::println("open")
+                    (t as Ticket)->drop()
+                }
+            }
+        }
+    }
+    0
+}

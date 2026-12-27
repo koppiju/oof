@@ -1,0 +1,34 @@
+//@ run
+// A set of enums without payloads writes each value as its enum does: with its `impl Fmt`, if it has one.
+use std.io
+
+@copy enum Disk(Full, Gone)
+@copy enum Net(Down, Slow)
+impl Fmt for Disk { u0 .fmt(&mut Formatter out) { out.write(match *this { Disk::Full => "disk full", Disk::Gone => "no disk" }) } }
+
+@impl(Fmt) struct Report(Disk | Net error, u8 tries)
+
+u8 save(u32 n) !Disk | Net {
+    if n == 0 { oof Disk::Full }
+    if n == 1 { oof Disk::Gone }
+    if n == 2 { oof Net::Slow }
+    7
+}
+
+u0 show[T: Fmt](&T x) { io::println(f"  {x}") }
+
+u8 main() {
+    for n in 0u32..4 {
+        r := save(n)
+        show(&r)
+        v := r catch e {
+            io::println(f"{e}")
+            show(&e)
+            show(&[e, Net::Down])
+            show(&Report(e, 1))
+            0
+        }
+        io::println(f"{v}")
+    }
+    0
+}

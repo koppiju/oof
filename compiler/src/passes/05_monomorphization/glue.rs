@@ -197,7 +197,7 @@ impl Mono<'_> {
 
     /// Declares the parameters of a trait member: `this` for a method, whose receiver is mutable as `receiver` says, then
     /// `params`.
-    fn member_params(&mut self, b: &mut Builder, self_ty: TyId, receiver: Option<bool>, params: Vec<(String, TyId)>) {
+    pub(super) fn member_params(&mut self, b: &mut Builder, self_ty: TyId, receiver: Option<bool>, params: Vec<(String, TyId)>) {
         if let Some(mutable) = receiver {
             let value_ty = self.value_ty(self_ty);
             let this_ty = self.typed.types.link(mutable, value_ty);

@@ -19,7 +19,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::display::render_ty;
 use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::generics::range_fields;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
 use crate::utils::format_spec::{Piece, template};
 
 impl Mono<'_> {
@@ -57,6 +57,10 @@ impl Mono<'_> {
             // a set holding values (D228): the value of the atom it holds
             TyKind::Enum { def, .. } if self.wrapper_members.contains_key(&def) => {
                 let arms = self.fmt_wrapped(b, recv, self_ty);
+                w.stmts.push(Stmt::Expr(arms));
+            }
+            TyKind::EnumSet(set) if !self.writes_variant_names(&set) => {
+                let arms = self.fmt_member_variants(b, recv, &set);
                 w.stmts.push(Stmt::Expr(arms));
             }
             TyKind::Enum { def, .. }
@@ -120,6 +124,30 @@ impl Mono<'_> {
         })
     }
 
+    /// Whether the values of the set `set` of variant ids are written by their names: no member has an `impl Fmt`.
+    fn writes_variant_names(&self, set: &EnumSetTy) -> bool {
+        set.atoms.iter().all(|a| self.generic.derived_fmt.contains(a))
+    }
+
+    /// `match place { A::X => A::X.fmt(out), .. }` for the value at `place` of the set `set` of variant ids: each variant
+    /// is written as a value of its enum, which may have an `impl Fmt`.
+    fn fmt_member_variants(&mut self, b: &mut Builder, place: ExprId, set: &EnumSetTy) -> ExprId {
+        let (unit, place_ty) = (self.typed.common.unit, b.expr_ty(place));
+        let mut arms = Vec::new();
+        for atom in &set.atoms {
+            let atom_ty = self.typed.types.intern(TyKind::Enum { def: *atom, args: vec![] });
+            for variant in self.program.children(*atom).to_vec() {
+                let mut w = FieldWriter { stmts: Vec::new(), pieces: Vec::new(), values: Vec::new() };
+                let pat = b.pat(PatKind::Const(variant), place_ty);
+                let value = b.expr(ExprKind::Const(variant), atom_ty);
+                self.write_value(b, &mut w, value, atom_ty);
+                self.flush(b, &mut w);
+                arms.push(Arm { pat, guard: None, body: b.block(w.stmts, None, unit) });
+            }
+        }
+        b.expr(ExprKind::Match { scrutinee: place, arms }, unit)
+    }
+
     /// The generic struct an instance was made from (the struct itself if it is not an instance).
     pub(super) fn generic_def(&self, def: DefId) -> DefId {
         self.adt_origin.get(&def).map(|(d, _)| *d).unwrap_or(def)
@@ -144,7 +172,8 @@ impl Mono<'_> {
                 w.pieces.push(Piece::Text(format!("&{name}").into_bytes()));
                 return;
             }
-            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) | TyKind::EnumSet(_) => Some(place),
+            TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => Some(place),
+            TyKind::EnumSet(set) => self.writes_variant_names(&set).then_some(place),
             // its address: the target is never read
             TyKind::Raw { .. } => Some(place),
             // a plain enum with the provided `Fmt` is written by its name, like a variant (D228)

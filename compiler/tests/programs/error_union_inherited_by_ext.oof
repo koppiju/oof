@@ -1,0 +1,79 @@
+//@ run
+// `Copy1` and `Copy2` inherit `check` from `Page`, whose errors `[Page] | [Line] | u32 | Bad` they read as `[Copy1] | ..`:
+// each error keeps its place in the union, however the members are ordered.
+use std.io
+
+enum Bad(Torn, Lost(u32))
+struct Line(u32 n)
+struct Page(u32 n)
+
+trait Check: Affine {
+    u32 .check(u32 n) ![Self] | [Line] | u32 | Bad
+    u32 .first(u32 n) ![Self] | u32 {
+        if n == 1 { oof 7 }
+        n
+    }
+}
+
+impl Check for Page {
+    u32 .check(u32 n) ![Page] | [Line] | u32 | Bad {
+        if n == 0 { oof [Page(1), Page(2)] }
+        if n == 1 { oof [Line(3)] }
+        if n == 2 { oof 4 }
+        if n == 3 { oof Bad::Lost(5) }
+        n
+    }
+}
+
+ext Page as Copy1
+ext Copy1 as Copy2
+
+u0 all[T: Check](T x) {
+    for n in 0u32..5 {
+        v := x.check(n) catch e {
+            match e {
+                [T] pages => io::println(f"pages {pages.len}"),
+                [Line] lines => io::println(f"line {lines[0].n}"),
+                u32 k => io::println(f"number {k}"),
+                Bad::Torn => io::println("torn"),
+                Bad::Lost(k) => io::println(f"lost {k}"),
+            }
+            0
+        }
+        io::println(f"value {v}")
+    }
+    discard x.first(1) catch e {
+        match e { [T] _ => io::println("pages"), u32 k => io::println(f"first {k}") }
+        0
+    }
+}
+
+/// The error of a function may be written as `Result[T, E]`, too: it is converted as well.
+trait Parse: Affine { Result[u32, [Self] | [Line] | u32] .parse(u32 n) }
+
+impl Parse for Page {
+    Result[u32, [Page] | [Line] | u32] .parse(u32 n) {
+        if n == 0 { oof [Page(1), Page(2)] }
+        if n == 1 { oof [Line(3)] }
+        4
+    }
+}
+
+u0 parsed[T: Parse](T x) {
+    for n in 0u32..3 {
+        v := x.parse(n) catch e {
+            match e { [T] _ => 10, [Line] lines => lines[0].n, u32 k => k }
+        }
+        io::println(f"parsed {v}")
+    }
+}
+
+u8 main() {
+    all(Page(0))
+    all(Page(0) as Copy1)
+    all((Page(0) as Copy1) as Copy2)
+    parsed(Page(0))
+    parsed(Page(0) as Copy1)
+    parsed((Page(0) as Copy1) as Copy2)
+    0
+}

@@ -345,3 +345,141 @@ fn an_undecided_impl_is_an_error_at_the_call() {
         assert!(format!("{e:?}").contains(why), "{e:#?}");
     }
 }
+
+/// For `ext P as C`, `C` uses the function of `P`. An error union with `Self` in it has other members for `C`, and only the
+/// error of the function itself is converted: a union anywhere else in the signature is an error, however deep it is hidden.
+#[test]
+fn an_inherited_function_with_a_union_hidden_in_its_signature_is_an_error() {
+    let hiding = [
+        "Result[u32, [Self] | u32]",
+        "(Result[u32, [Self] | u32], u8)",
+        "[Result[u32, [Self] | u32]; 2]",
+        "[Result[u32, [Self] | u32]]",
+        "[?Result[u32, [Self] | u32]]",
+        "*Result[u32, [Self] | u32]",
+        "&Result[u32, [Self] | u32]",
+        "&mut Result[u32, [Self] | u32]",
+        "[]Result[u32, [Self] | u32]",
+        "[]mut Result[u32, [Self] | u32]",
+        "#Result[u32, [Self] | u32]",
+        "&sync Result[u32, [Self] | u32]",
+        "fn u32 () ![Self] | u32",
+        "fn u32 (Result[u32, [Self] | u32])",
+        "Box[Result[u32, [Self] | u32]]",
+        "Box[Box[Result[u32, [Self] | u32]]]",
+        "Two[u8, [Result[u32, [Self] | u32]]]",
+        "Fielded[Self]",
+        "Deep[Self]",
+        "Pay[Self]",
+        "FnField[Self]",
+        "Named[Self]",
+        "Future[Result[u32, [Self] | u32]]",
+        // the same type for `C`, but the union is in the second one only
+        "(Half[Self, C], Half[C, Self])",
+    ];
+    let harmless = [
+        "Self",
+        "Box[Self]",
+        "Result[Self, u32]",
+        "Rec[Self]",
+        "Two[Self, Result[u8, u32 | [char]]]",
+        "fn Self (Self)",
+        "(Half[Self, C], Half[Self, C])",
+    ];
+    let refused = ["`C` cannot use the function `m` of `P`"];
+    for place in Place::ALL {
+        for ty in hiding {
+            // `Result[T, E] f()` is `T f() !E`: the union is the error type of the function, which is converted
+            let converted = matches!(place, Place::Return) && ty == hiding[0];
+            let expected: &[&str] = if converted { &[] } else { &refused };
+            if !place.is_illegal(ty) {
+                assert_eq!(inherited_errors(ty, place), expected, "{place:?} {ty}");
+            }
+        }
+        for ty in harmless {
+            if !place.is_illegal(ty) {
+                assert_eq!(inherited_errors(ty, place), [""; 0], "{place:?} {ty}");
+            }
+        }
+    }
+}
+
+/// Where the signature of a trait function has a type.
+#[derive(Debug, Clone, Copy)]
+enum Place {
+    Param,
+    Return,
+    /// `u0 f() !T`
+    Error,
+    /// `u0 f() !T | u8`
+    ErrorMember,
+    /// the parameter is a generic struct with the type in a field
+    Field,
+}
+
+impl Place {
+    const ALL: [Place; 5] = [Place::Param, Place::Return, Place::Error, Place::ErrorMember, Place::Field];
+
+    /// Whether the language does not allow the type `ty` here: an error holds no links, and `Self` alone is no member of a
+    /// union. A `Future` must be consumed.
+    fn is_illegal(self, ty: &str) -> bool {
+        match self {
+            Place::Param | Place::Return => false,
+            Place::Error => ty.starts_with(['&']) || ty.starts_with("[]") || ty.starts_with("Future"),
+            Place::ErrorMember => Place::Error.is_illegal(ty) || ty == "Self",
+            Place::Field => ty.starts_with("Future"),
+        }
+    }
+
+    /// The trait function `m` with the type `ty` here, without its body.
+    fn signature(self, ty: &str) -> String {
+        match self {
+            Place::Param => format!("u0 .m({ty} a)"),
+            Place::Return => format!("{ty} .m()"),
+            Place::Error => format!("u0 .m() !{ty}"),
+            Place::ErrorMember => format!("u0 .m() !{ty} | u8"),
+            Place::Field => "u0 .m(Hold[Self] a)".into(),
+        }
+    }
+}
+
+/// The errors of a program that calls the function `m` of `P` for `ext P as C`, too, where the signature of `m` has the
+/// type `ty` (with `Self`) at `place`.
+fn inherited_errors(ty: &str, place: Place) -> Vec<String> {
+    let of_t = ty.replace("Self", "T");
+    let sig = place.signature(ty);
+    let (arg, call) = match place {
+        Place::Param => (of_t.as_str(), "if some(v) = a { x.m(v) }"),
+        Place::Field => ("Hold[T]", "if some(v) = a { x.m(v) }"),
+        Place::Return if ty.starts_with("Result") => ("u8", "discard x.m() catch { loop {} }"),
+        Place::Return => ("u8", "discard x.m()"),
+        Place::Error | Place::ErrorMember => ("u8", "x.m() catch {}"),
+    };
+    let src = format!(
+        "use std.thread\n\
+         struct P(u32 n)\n\
+         ext P as C\n\
+         struct Box[T](?T x)\n\
+         struct Two[A, D](?A a, ?D d)\n\
+         struct Fielded[T: Affine](?Result[u32, [T] | u32] x)\n\
+         struct Half[A: Affine, D: Affine](?*A a, Fielded[D] d)\n\
+         struct Deep[T: Affine](?Fielded[T] x)\n\
+         enum Pay[T: Affine](No, Yes(Result[u32, [T] | u32]))\n\
+         struct FnField[T: Affine](?fn u32 () ![T] | u32 f)\n\
+         ext Fielded[T] as Named[T: Affine]\n\
+         struct Rec[T: Affine](?*mut Rec[T] next, ?T x)\n\
+         {hold}\n\
+         trait M: Affine {{ {sig} }}\n\
+         impl M for P {{ {own} {{ loop {{}} }} }}\n\
+         u0 go[T: M](T x, ?{arg} a) {{ {call} }}\n\
+         u8 main() {{ go(P(1), none)\n go(P(1) as C, none)\n 0 }}\n",
+        hold = if matches!(place, Place::Field) { format!("struct Hold[T: Affine](?{of_t} x)") } else { String::new() },
+        own = sig.replace("Self", "P"),
+    );
+    let mut diags = Diags::default();
+    let mut program = load_source(&src, &mut diags);
+    let typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors(), "{place:?} {ty}: {:#?}", diags.list);
+    let (_, errors) = super::run(&mut program, typed, crate::datastructures::library::LibraryFns::Reached);
+    errors.into_iter().map(|e| e.msg).collect()
+}

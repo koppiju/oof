@@ -1,0 +1,69 @@
+//@ run
+// The members of an error union stay apart, also if they are stored alike: `Parcel` and the `ext` types made from it. Each
+// value reaches the arm of its type and is written by its `Fmt`, also forwarded, stored and through a function pointer.
+use std.io
+
+trait Tag { u32 .tag() }
+
+struct Parcel(u32 n)
+ext Parcel as Late
+ext Parcel as Lost
+
+impl Tag for Parcel { u32 .tag() { 1 } }
+impl Tag for Late { u32 .tag() { 2 } }
+impl Tag for Lost { u32 .tag() { 3 } }
+
+impl Fmt for Parcel { u0 .fmt(&mut Formatter out) { out.write("parcel") } }
+impl Fmt for Late { u0 .fmt(&mut Formatter out) { out.write("late") } }
+impl Fmt for Lost { u0 .fmt(&mut Formatter out) { out.write("lost") } }
+
+u32 send(u32 n) !Parcel | Late | Lost {
+    if n == 0 { oof Parcel(0) }
+    if n == 1 { oof (Parcel(1) as Late) }
+    if n == 2 { oof (Parcel(2) as Lost) }
+    n
+}
+
+u32 two(u32 n) !Late | Lost {
+    if n == 0 { oof (Parcel(0) as Late) }
+    oof (Parcel(1) as Lost)
+}
+
+u32 more(u32 n) !Parcel | Late | Lost | [char] { send(n)! }
+
+u0 through(fn u32 (u32) !Parcel | Late | Lost f, u32 n) {
+    discard f(n) catch e {
+        io::println(f"through {e}")
+        0
+    }
+}
+
+u8 main() {
+    for n in 0u32..4 {
+        discard more(n) catch e {
+            io::println(f"more {e}")
+            match e {
+                Late p => io::println(f"  Late {p.tag()} {p.n}"),
+                Lost p => io::println(f"  Lost {p.tag()} {p.n}"),
+                Parcel p => io::println(f"  Parcel {p.tag()} {p.n}"),
+                [char] text => io::println(text),
+            }
+            0
+        }
+        r := send(n)
+        io::println(f"stored {r}")
+        match r {
+            Ok(v) => io::println(f"  {v}"),
+            Err(e) => match e {
+                Late p => io::println(f"  Late {p.tag()} {p.n}"),
+                Lost p => io::println(f"  Lost {p.tag()} {p.n}"),
+                Parcel p => io::println(f"  Parcel {p.tag()} {p.n}"),
+            },
+        }
+        through(send, n)
+    }
+    through(two, 0)
+    through(two, 1)
+    through((u32 n) => two(n + 1)!, 0)
+    0
+}

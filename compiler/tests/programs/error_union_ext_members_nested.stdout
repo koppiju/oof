@@ -1,0 +1,20 @@
+C
+K
+1.5
+[C]
+[K]
+(C, 1)
+(K, 1)
+Box(x: K): box Box(x: K)
+Crate K: crate Crate K
+Box(x: C): celsius Box(x: C)
+Box(x: C): celsius Box(x: C)
+Crate C: crate Crate C
+Box(x: C): celsius Box(x: C)
+first 1
+end 1
+used 1
+second 2
+end 2
+open
+used 2

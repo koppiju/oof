@@ -1,0 +1,29 @@
+//@ run
+// `Slot` and `Big` are both stored as a `usize`. The module of `Slot` relies on what its constructor checked, so a `Big`
+// must never arrive as a `Slot`: `read` would read far behind the array.
+use std.io
+use src.modules.slots::Slot
+
+ext usize as Big
+
+usize find(usize n) !Slot | Big {
+    if some(slot) = Slot::of(n) { oof slot }
+    oof (n as Big)
+}
+
+usize forward(usize n) !Slot | Big | [char] { find(n)! }
+
+u8 main() {
+    values := new [10u32, 20, 30, 40]
+    for n in [1usize, 100000000] {
+        discard forward(n) catch e {
+            match e {
+                Slot slot => io::println(f"slot {slot.read(values[..])}"),
+                Big big => io::println(f"big {big as usize}"),
+                [char] text => io::println(text),
+            }
+            0
+        }
+    }
+    0
+}

@@ -66,9 +66,10 @@ impl Mono<'_> {
         }
         // an `ext` type without an impl of its own inherits the one of its representation (D150)
         if let Some(repr) = self.ext_repr(self_ty) {
-            let mut args = args.to_vec();
-            args[0] = repr;
-            return self.resolve_member_with(tr, member, &args);
+            let mut repr_args = args.to_vec();
+            repr_args[0] = repr;
+            let f = self.resolve_member_with(tr, member, &repr_args);
+            return self.inherited_member(member, args, &repr_args, f);
         }
         let provided = self.generic.traits.get(&tr).is_some_and(|t| t.provided.contains(&member));
         if provided {

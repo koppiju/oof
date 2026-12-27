@@ -1,7 +1,9 @@
 //! The two readings of a type (D150). As written, a type selects impls: an `ext` type may implement a trait in another
 //! way than the type it is made from, also where it is a part of another type (`[Celsius]`, `(Celsius, u8)`, a field).
 //! Its *value type* is that of the values that the later passes see, in which every `ext` type is replaced by its
-//! representation.
+//! representation. The value type of an error union keeps its members as written: `!Meters | Feet` tells its members apart
+//! even if both are stored as an `f64`, since code that takes a `Meters` relies on what the module of that type
+//! guarantees for its values.
 //!
 //! The type arguments of an instance are kept as written: `Pair[Celsius, u8]` and `Pair[f64, u8]` are instances of
 //! their own, whose functions call the impls of their arguments. Only the types of their fields are value types. The same
@@ -13,6 +15,7 @@
 use std::collections::HashMap;
 
 use super::Mono;
+use crate::datastructures::ir::hir::{Body, Coercion, ExprId, ExprKind};
 use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::matching::TypeMatcher;
@@ -57,21 +60,15 @@ impl Mono<'_> {
     /// The variants of the concrete enum `def`, each with the types of its payload as written.
     pub(super) fn variants_as_written(&mut self, def: DefId) -> Vec<(VariantSig, Vec<TyId>)> {
         if let Some(members) = self.wrapper_members.get(&def).cloned() {
-            return self.members_as_written(self.value_wrappers.get(&def).copied().unwrap_or(def), members);
+            // (a union enum has the values of the set of its members, in the same order)
+            let of_values = self.value_wrappers.get(&def).copied().unwrap_or(def);
+            return self.typed.enums[&of_values].variants.iter().cloned().zip(members.into_iter().map(|m| vec![m])).collect();
         }
         let variants = self.typed.enums.get(&def).map(|e| e.variants.clone()).unwrap_or_default();
         let mut written = self.parts_as_written(def, |m, d| m.generic_enums.get(&d).map(enum_parts)).into_iter();
         let types = |v: &VariantSig| v.fields.iter().map(|f| written.next().unwrap_or(*f)).collect();
         let types: Vec<Vec<TyId>> = variants.iter().map(types).collect();
         variants.into_iter().zip(types).collect()
-    }
-
-    /// The variants of the wrapper enum `wrapper`, each with the one of `members` whose values it holds.
-    fn members_as_written(&mut self, wrapper: DefId, members: Vec<TyId>) -> Vec<(VariantSig, Vec<TyId>)> {
-        let of_values: Vec<(TyId, TyId)> = members.into_iter().map(|m| (self.value_ty(m), m)).collect();
-        let written = |ty: TyId| of_values.iter().find(|(value, _)| *value == ty).map_or(ty, |(_, m)| *m);
-        let variants = self.typed.enums[&wrapper].variants.iter();
-        variants.map(|v| (v.clone(), v.fields.iter().map(|f| written(*f)).collect())).collect()
     }
 
     /// The types of all parts of the struct or enum `def` as written, concrete. Empty if they are the value types.
@@ -82,6 +79,18 @@ impl Mono<'_> {
             None => (self.ext_parts.get(&def).cloned().unwrap_or_default(), Vec::new()),
         };
         parts.into_iter().map(|t| self.concrete_keeping_exts(t, &args)).collect()
+    }
+
+    /// The types as written, for the type arguments `args`, of the values in `body` whose type decides more than how they are
+    /// stored: which `Clone` a repetition calls, and which member of an error union a value becomes.
+    pub(super) fn deciding_types(&mut self, body: &Body, args: &[TyId]) -> HashMap<ExprId, TyId> {
+        let mut types = HashMap::new();
+        for e in &body.exprs {
+            if let ExprKind::Repeat { elem: value, .. } | ExprKind::Coerce { kind: Coercion::IntoUnion, expr: value } = e.kind {
+                types.insert(value, self.concrete_keeping_exts(body.expr(value).ty, args));
+            }
+        }
+        types
     }
 
     /// Records the types of the `parts` of the struct or enum `def` (not generic) before they are replaced by value
@@ -130,8 +139,8 @@ struct ValueTypes<'a> {
 }
 
 impl ValueTypes<'_> {
-    /// `ty` with every `ext` type replaced by its representation, except in type arguments and tuple types. The type
-    /// checker rejects `ext` types whose representation contains themselves, so this terminates.
+    /// `ty` with every `ext` type replaced by its representation, except in type arguments, tuple types and the members of
+    /// error unions. The type checker rejects `ext` types whose representation contains themselves, so this terminates.
     fn of(&self, types: &mut Types, ty: TyId) -> TyId {
         types.map_ty(ty, &mut |types, t| match types.kind(t).clone() {
             TyKind::Ext { .. } => repr_of(self.exts, types, t).map(|repr| self.of(types, repr)),
@@ -139,12 +148,9 @@ impl ValueTypes<'_> {
                 Some(types.intern(TyKind::Enum { def: *wrapper, args: vec![] }))
             }
             TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Tuple(_) => Some(t),
-            // a union enum and the set of its atoms have the same values (D234)
+            // a union enum and the set of its atoms have the same values (D234); each member stays what it is
             TyKind::EnumSet(set) if self.holds_values(&set) => {
-                let mut values: Vec<TyId> = set.values.iter().map(|v| self.of(types, *v)).collect();
-                values.sort();
-                values.dedup();
-                Some(types.intern(TyKind::EnumSet(EnumSetTy::union(set.atoms, values))))
+                Some(types.intern(TyKind::EnumSet(EnumSetTy::union(set.atoms, set.values))))
             }
             _ => None,
         })

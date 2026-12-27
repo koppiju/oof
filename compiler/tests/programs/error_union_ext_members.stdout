@@ -1,0 +1,20 @@
+more parcel
+  Parcel 1 0
+stored Err(parcel)
+  Parcel 1 0
+through parcel
+more late
+  Late 2 1
+stored Err(late)
+  Late 2 1
+through late
+more lost
+  Lost 3 2
+stored Err(lost)
+  Lost 3 2
+through lost
+stored Ok(3)
+  3
+through late
+through lost
+through lost

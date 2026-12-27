@@ -168,7 +168,7 @@ pub enum TyKind {
 
 impl TyKind {
     /// The types this one is made of.
-    fn components(&self) -> Vec<TyId> {
+    pub fn components(&self) -> Vec<TyId> {
         match self {
             TyKind::Struct { args, .. } | TyKind::Enum { args, .. } | TyKind::Ext { args, .. } => args.clone(),
             TyKind::EnumSet(set) => set.values.clone(),

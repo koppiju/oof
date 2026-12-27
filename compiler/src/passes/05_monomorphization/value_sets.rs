@@ -32,8 +32,8 @@ impl Mono<'_> {
     }
 
     /// The wrapper enum of the set `set`, whose members are concrete (created on first use): `A | B | u32` with the
-    /// variants `A(A)`, `B(B)`, `u32(u32)`. The wrapper of a union enum, or of a set with `ext` types, only selects
-    /// impls: its values have that of the set of their value types ([`super::value_types`]).
+    /// variants `A(A)`, `B(B)`, `u32(u32)`. An `ext` type and the type it is made from are two members. The wrapper of a union
+    /// enum only selects impls: its values have that of the set of its members ([`super::value_types`]).
     pub(super) fn set_wrapper(&mut self, set: EnumSetTy) -> DefId {
         if let Some(w) = self.set_wrappers.get(&set) {
             return *w;
@@ -80,7 +80,7 @@ impl Mono<'_> {
 
     /// The variant of the wrapper enum `wrapper` that holds the values of its member `member` (an enum type for an
     /// atom).
-    fn wrapper_variant(&self, wrapper: DefId, member: TyId) -> Option<DefId> {
+    pub(super) fn wrapper_variant(&self, wrapper: DefId, member: TyId) -> Option<DefId> {
         let i = self.wrapper_members.get(&wrapper)?.iter().position(|m| *m == member)?;
         Some(self.typed.enums[&wrapper].variants[i].def)
     }
@@ -119,6 +119,13 @@ impl Mono<'_> {
         body.pats[pat.0 as usize].kind = PatKind::Variant { def: variant, fields: vec![inner_id] };
     }
 
+    /// The value `expr` of the type `member`, as written, as one of the wrapper enum type `ty` of a union with this member
+    /// (`Coercion::IntoUnion`).
+    pub(super) fn wrap_member(&self, expr: ExprId, member: TyId, ty: TyId) -> ExprKind {
+        let variant = self.wrapper_of(ty).and_then(|wrapper| self.wrapper_variant(wrapper, member));
+        ExprKind::VariantInit { variant: variant.expect("the value's type is a member of the union"), fields: vec![expr] }
+    }
+
     /// The expression of the conversion `kind` of `expr` to the wrapper enum type `ty`, or of a stored result to one
     /// with such an error type, if it is one (see the module documentation); `None` for other conversions.
     pub(super) fn wrap_set_value(&mut self, body: &mut Body, kind: Coercion, expr: ExprId, ty: TyId) -> Option<ExprKind> {
@@ -130,10 +137,6 @@ impl Mono<'_> {
         match (kind, self.typed.types.kind(from).clone()) {
             (Coercion::EnumToSet, TyKind::Enum { def, .. }) => {
                 let variant = self.atom_variant(wrapper, def)?;
-                Some(ExprKind::VariantInit { variant, fields: vec![expr] })
-            }
-            (Coercion::IntoUnion, _) => {
-                let variant = self.wrapper_variant(wrapper, from).expect("the value's type is a member of the union");
                 Some(ExprKind::VariantInit { variant, fields: vec![expr] })
             }
             // a set of variant ids: one arm per variant (D249)

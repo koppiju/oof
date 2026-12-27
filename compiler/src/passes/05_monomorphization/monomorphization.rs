@@ -34,6 +34,7 @@ mod derive_glue;
 mod fn_adapters;
 mod fmt_glue;
 mod glue;
+mod inherited;
 mod instances;
 mod reach;
 mod repeat;
@@ -119,7 +120,7 @@ struct Mono<'a> {
     set_wrappers: HashMap<EnumSetTy, DefId>,
     /// a wrapper enum → its set
     wrapper_sets: HashMap<DefId, EnumSetTy>,
-    /// the wrapper enum of a set with `ext` types, or of a union enum → that of its values ([`value_types`])
+    /// the wrapper enum of a union enum → that of the set of its members ([`value_types`])
     value_wrappers: HashMap<DefId, DefId>,
     /// a wrapper enum → the types of its members, in the order of its variants (an enum type for an atom)
     wrapper_members: HashMap<DefId, Vec<TyId>>,

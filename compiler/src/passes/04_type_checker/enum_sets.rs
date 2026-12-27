@@ -201,7 +201,7 @@ impl<'p> Checker<'p> {
     /// with the `Fmt` the compiler provides (D228).
     pub(super) fn writes_variant_name(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
-            TyKind::EnumSet(_) => !self.set_holds_values(ty),
+            TyKind::EnumSet(set) => !self.set_holds_values(ty) && set.atoms.iter().all(|a| self.derived_fmt.contains(a)),
             TyKind::Enum { def, .. } => self.derived_fmt.contains(&def) && self.has_variant_ids(def),
             _ => false,
         }

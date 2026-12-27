@@ -25,6 +25,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   rejected or stop with a check. A destructor of a value in the block can't lock the same storage again or wait for a task:
   declare that value outside of the block. A link from a variable outside of the block to a value in it, or to the locked
   storage if a destructor runs after the release, is reported: declare the variable that holds the link in the block, too.
+- An error union keeps an `ext` type apart from the type it is made from and from other `ext` types of it. In
+  `!Small | Big` with `ext usize as Small` and `ext usize as Big`, a `Big` arrived in the arm `Small s` of a `match`, and `{e}`
+  used the `Fmt` of the wrong type. If the module of `Small` relied on its own checks in `unsafe` code, the program read
+  memory that does not belong to the value.
+- `{e}` for a value of a set of enums without payloads uses the `impl Fmt` of its enum, if there is one.
 - A memory fault in safe code is fixed: for a type declared `@impl(Fmt)`, an `impl Fmt` for some of its instances, for
   example `impl Fmt for G[T: int]`, ran for every instance of the type and read the value as another type. Declaring both
   is an error now, as it already was for `Clone`, `Eq`, `Hash` and `Ord`.

@@ -1,0 +1,14 @@
+// A type whose values only this module can make: `usize as Slot` is an error elsewhere.
+
+pub ext usize as Slot
+
+impl Slot {
+    pub ?Self of(usize n) {
+        if n < 4 { some(n as Slot) } else { none }
+    }
+
+    // only `of` makes a `Slot`, so the index is below 4
+    pub u32 .read([]u32 values: values.len >= 4) {
+        unsafe *(values as #u32 + (*this as usize))
+    }
+}
