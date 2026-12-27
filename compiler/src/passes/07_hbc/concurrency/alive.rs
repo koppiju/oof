@@ -118,6 +118,9 @@ struct BodyAnalysis<'a> {
     futures: Futures<'a>,
     /// the index of the context start that ends each block
     start_of: HashMap<usize, Start>,
+    /// whether to record the surroundings of the starts (`around`, `during`, `calls`): only a program with lock
+    /// blocks needs them
+    surroundings: bool,
     lost: RefCell<BTreeSet<Start>>,
     confused: RefCell<bool>,
 }
@@ -196,10 +199,22 @@ impl BodyAnalysis<'_> {
         forward(self.body, State::default(), &join, &transfer)
     }
 
+    /// Records the open lock blocks in the surroundings of the live starts.
+    fn note_around(&self, facts: &mut BodyFacts, s: &State) {
+        if self.surroundings && !s.open.is_empty() {
+            for start in s.live_starts() {
+                facts.around.entry(start).or_default().extend(s.open.iter().copied());
+            }
+        }
+    }
+
     fn run(self) -> BodyFacts {
         let mut facts = BodyFacts::default();
         let mut sites: BTreeMap<InstrId, LockSite> = BTreeMap::new();
         let note = |facts: &mut BodyFacts, s: &State, callee: Option<DefId>| {
+            if !self.surroundings {
+                return;
+            }
             facts.calls.push((callee, s.open.clone()));
             for start in s.live_starts() {
                 facts.during.entry(start).or_default().insert(callee);
@@ -230,25 +245,23 @@ impl BodyAnalysis<'_> {
                 }
                 self.statement(&mut s, &st.kind);
                 // the blocks open, or just entered, while a context is live
-                for start in s.live_starts() {
-                    facts.around.entry(start).or_default().extend(s.open.iter().copied());
-                }
+                self.note_around(&mut facts, &s);
             }
             match &self.body.blocks[b].terminator.kind {
                 TerminatorKind::Call { callee: Callee::Fn(f), .. } => note(&mut facts, &s, Some(*f)),
                 TerminatorKind::Call { callee: Callee::Indirect(_), .. } => note(&mut facts, &s, None),
                 TerminatorKind::Call { callee: Callee::Spawn(sp), .. } => {
-                    for start in s.live_starts() {
-                        facts.during.entry(start).or_default().insert(Some(sp.func));
+                    if self.surroundings {
+                        for start in s.live_starts() {
+                            facts.during.entry(start).or_default().insert(Some(sp.func));
+                        }
                     }
                     facts.started.push(sp.func);
                 }
                 _ => {}
             }
             self.terminator(&mut s, b);
-            for start in s.live_starts() {
-                facts.around.entry(start).or_default().extend(s.open.iter().copied());
-            }
+            self.note_around(&mut facts, &s);
         }
         facts.sites = sites.into_values().collect();
         facts.lost = self.lost.into_inner();
@@ -263,6 +276,10 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Aliveness
     // the context starts: (starting function, started function)
     let mut starts: Vec<(DefId, DefId)> = Vec::new();
     let mut facts: HashMap<DefId, BodyFacts> = HashMap::new();
+    // (without lock blocks no pair can overlap, and the surroundings of the starts are not needed)
+    let surroundings = defs.iter().flat_map(|d| bodies[d].blocks.iter().flat_map(|bb| &bb.statements)).any(|st| {
+        matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }))
+    });
     for d in &defs {
         let body = &bodies[d];
         let mut start_of = HashMap::new();
@@ -277,6 +294,7 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Aliveness
             body,
             futures: Futures::new(rel, body),
             start_of,
+            surroundings,
             lost: RefCell::default(),
             confused: RefCell::default(),
         };
@@ -297,11 +315,18 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Aliveness
         pair(&mut out, &all, &all);
         return out;
     }
+    if !surroundings {
+        out.unbounded = starts.iter().enumerate().filter(|(start, (spawner, _))| facts[spawner].lost.contains(start)).count();
+        return out;
+    }
     let graph = Graph::new(rel, bodies, &facts);
     let thread_code = graph.thread_blocks(rel);
+    // (the blocks reachable from each function, computed once)
+    let mut reached: HashMap<Option<DefId>, BTreeSet<InstrId>> = HashMap::new();
+    let mut blocks_from = |f: Option<DefId>| reached.entry(f).or_insert_with(|| graph.blocks_from(f)).clone();
     for (start, (spawner, started)) in starts.iter().enumerate() {
         let f = &facts[spawner];
-        let mut code = graph.blocks_from(Some(*started));
+        let mut code = blocks_from(Some(*started));
         code.extend(thread_code.iter().copied());
         if f.lost.contains(&start) {
             out.unbounded += 1;
@@ -311,7 +336,7 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Aliveness
         let mut around = f.around.get(&start).cloned().unwrap_or_default();
         around.extend(graph.held_on_entry.get(spawner).into_iter().flatten().copied());
         for callee in f.during.get(&start).into_iter().flatten() {
-            around.extend(graph.blocks_from(*callee));
+            around.extend(blocks_from(*callee));
         }
         pair(&mut out, &code, &around);
     }
