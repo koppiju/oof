@@ -1,0 +1,24 @@
+//@ panic: runtime check R0001 in work failed
+//@ report: 4 checks (2 lifetime, 1 ownership, 1 relocation; 1 invariant)
+// A whole array stored through a link found behind a parameter: the caller's link into its elements is seen
+// by the pushes that follow, whose relocation check fails.
+use std.io
+struct Todo(u64 id, [char] title)
+struct H(&mut [Todo] into)
+u0 put(&mut H h, [Todo] ts) { *h.into = ts }
+u0 work([Todo] y) {
+    mut own := new [Todo]
+    {
+        mut h := H(&mut own)
+        put(&mut h, y)
+    }
+    for i in 0..300 { own.push(Todo(i, "more".copy())) }
+}
+u8 main() {
+    mut y := new [Todo]
+    y.push(Todo(1, "first".copy()))
+    first := &y[0]
+    work(y)
+    io::println(f"{first.id}")
+    0
+}
