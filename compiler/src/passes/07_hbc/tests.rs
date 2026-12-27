@@ -28,6 +28,7 @@ mod pins;
 mod preconditions;
 mod ranges;
 mod regions;
+mod release_order;
 mod sealed;
 mod stack;
 mod subsumption;
