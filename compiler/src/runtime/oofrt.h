@@ -662,6 +662,45 @@ static inline void oofrt_check_unlinked_atomic(oofrt_header *root, const oofrt_s
     }
 }
 
+/* The tally of a destruction group (book: `hbc/destruction.md`, "`sync` objects"): the roots of the counted links to
+ * `sync` objects the group stores outside of `sync` objects, recorded before the group's precheck, which allows
+ * exactly these links into its `sync` objects; emptied before the destructors of the group run. Up to
+ * OOFRT_TALLY_INLINE roots are kept without allocating. */
+typedef struct oofrt_tally {
+    oofrt_header **roots;
+    size_t len;
+    size_t cap;
+} oofrt_tally;
+
+extern OOFPORT_TLS oofrt_tally oofrt_group_tally;
+
+/* records a link into `root` (NULL: none) */
+void oofrt_tally_link(oofrt_header *root);
+/* empties the tally */
+void oofrt_tally_end(void);
+
+/* the links into `root` the tally recorded */
+static inline uint64_t oofrt_tallied(oofrt_header *root) {
+    uint64_t n = 0;
+    for (size_t i = 0; i < oofrt_group_tally.len; i++) {
+        n += oofrt_group_tally.roots[i] == root;
+    }
+    return n;
+}
+
+/* L before the destructors of a `sync` object's parts run: no counted links but those of the group's tally */
+static inline void oofrt_precheck_unlinked(oofrt_header *root, const oofrt_site *site) {
+    if (root && oofrt_count(root) != oofrt_tallied(root)) {
+        oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
+    }
+}
+
+static inline void oofrt_precheck_unlinked_atomic(oofrt_header *root, const oofrt_site *site) {
+    if (root && oofrt_count_atomic(root) != oofrt_tallied(root)) {
+        oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
+    }
+}
+
 /* the test of `unlinked(p)` for a place reached through a counted link (D130): that link is the access path itself,
  * so up to `path` links may point into the root */
 static inline void oofrt_check_linked_at_most(oofrt_header *root, uint64_t path, const oofrt_site *site) {

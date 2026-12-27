@@ -81,16 +81,16 @@ impl Cx<'_> {
             })
             .collect();
         let tys: Vec<TyId> = pcs.iter().map(|(_, t, _)| *t).collect();
-        let prechecked = self.prechecked_members(&tys);
+        let tally = site.is_some() && self.group_tallies(&tys);
         let mut out = String::new();
         for phase in Phase::ALL {
-            if phase.checks() && site.is_none() {
+            if (phase.checks() && site.is_none()) || (phase == Phase::Tally && !tally) {
                 continue;
             }
-            for ((pc, ty, member), prechecked) in pcs.iter().zip(&prechecked) {
-                if phase == Phase::Precheck && !prechecked {
-                    continue;
-                }
+            if phase == Phase::Hooks && tally {
+                out.push_str("    oofrt_tally_end();\n");
+            }
+            for (pc, ty, member) in &pcs {
                 // a destructor member destroys no storage: the storage of its remaining parts is checked by their
                 // own members; the root is checked before its parts (see `Phase::Check`)
                 if phase == Phase::Check && pc.root != "NULL" && !matches!(member, Member::Destructor(_)) {
@@ -117,7 +117,7 @@ impl Cx<'_> {
                     }
                     // the root of a storage member is checked below
                     Member::Storage => {}
-                    Member::UncountedHolder if phase == Phase::Release => {}
+                    Member::UncountedHolder if matches!(phase, Phase::Tally | Phase::Release) => {}
                     _ => {
                         if let Some(g) = self.phase_glue(phase, *ty) {
                             let _ = writeln!(out, "    {g}(&{}, {site_arg});", pc.expr);
@@ -370,7 +370,7 @@ impl Cx<'_> {
                 let free = self.free_call(target, &format!("(void *){owner}"));
                 let _ = writeln!(out, "    if ({owner}) {{ {free} {owner} = NULL; }}");
             }
-            Phase::Precheck | Phase::Hooks | Phase::Release => {}
+            Phase::Tally | Phase::Precheck | Phase::Hooks | Phase::Release => {}
         }
     }
 

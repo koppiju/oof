@@ -434,15 +434,15 @@ impl Ll<'_, '_> {
             }
         }
         let tys: Vec<TyId> = members.iter().map(|(_, t, _)| *t).collect();
-        let prechecked = self.cx.prechecked_members(&tys);
+        let tally = site.is_some() && self.cx.group_tallies(&tys);
         for phase in Phase::ALL {
-            if phase.checks() && site.is_none() {
+            if (phase.checks() && site.is_none()) || (phase == Phase::Tally && !tally) {
                 continue;
             }
-            for ((p, ty, member), prechecked) in members.iter().zip(&prechecked) {
-                if phase == Phase::Precheck && !prechecked {
-                    continue;
-                }
+            if phase == Phase::Hooks && tally {
+                self.rt(&mut f.b, "oofrt_tally_end", &[]);
+            }
+            for (p, ty, member) in &members {
                 // a destructor member destroys no storage: the storage of its remaining parts is checked by their
                 // own members; the root is checked before its parts (see `Phase::Check`)
                 if phase == Phase::Check && !p.root.is_null() && !matches!(member, Member::Destructor(_)) {
@@ -467,7 +467,7 @@ impl Ll<'_, '_> {
                         }
                     }
                     Member::Storage => {}
-                    Member::UncountedHolder if phase == Phase::Release => {}
+                    Member::UncountedHolder if matches!(phase, Phase::Tally | Phase::Release) => {}
                     _ => {
                         if let Some(g) = self.cx.phase_glue(phase, *ty) {
                             self.call_glue(&mut f.b, &g, &[p.addr.clone(), site_arg.clone()]);

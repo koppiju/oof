@@ -281,13 +281,9 @@ impl<'a> Cx<'a> {
     /// its parts) or its release (`free`, after its parts).
     fn object_done(&self, phase: Phase, target: TyId, o: &str) -> Option<String> {
         match phase {
-            Phase::Check => {
-                let h = self.object_header(target, o)?;
-                Some(format!("oofrt_check_unlinked{}({h}, site);", self.atomic_suffix(target)))
-            }
+            Phase::Check => Some(self.root_check(phase, target, &self.object_header(target, o)?)),
             Phase::Precheck if matches!(self.kind(target), TyKind::Sync { .. }) => {
-                let h = self.object_header(target, o)?;
-                Some(format!("oofrt_check_unlinked{}({h}, site);", self.atomic_suffix(target)))
+                Some(self.root_check(phase, target, &self.object_header(target, o)?))
             }
             Phase::Free => Some(self.free_call(target, o)),
             _ => None,

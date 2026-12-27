@@ -34,13 +34,15 @@ Because links internal to the group are released before the counts are checked, 
 back links, sibling links, a node linking to itself — never prevent destruction.
 
 **`sync` objects** (*preview*). Before step 1, every `sync` object of the group whose parts have destructors is
-checked like in step 3: its count must be zero. Other threads reach a `sync` object only through counted links,
-inside `lock` blocks the destroying thread does not take; once the count is zero, no other thread can be in such a
-block while the destructors change the object's parts. Run after the destructors only, the check came too late: a
-destructor and a `lock` block of another thread could free the same storage. The links stored inside the group are
-not released yet at this point, so the early check is left out for a `sync` object that a member of the group may
-link to by its types (a guard holding `&mut sync T` destroyed together with the `*mut sync T`); there the destructors
-still run before the check. Making that case exact is an open point.
+checked like in step 3, except for the links the group stores itself: its count must equal the number of those.
+Other threads reach a `sync` object only through counted links, inside `lock` blocks the destroying thread does not
+take; once no link from outside the group is left, no other thread can be in such a block while the destructors
+change the object's parts. Run after the destructors only, the check came too late: a destructor and a `lock` block
+of another thread could free the same storage. The group's own links (a guard holding `&mut sync T` destroyed
+together with the `*mut sync T`) are not released yet at this point; when a member may store one, the links to
+`sync` objects the group holds are first collected at run time, and the check allows exactly those. Links stored
+*inside* `sync` objects are not collected (their parts may only be read once their own check has passed), so a
+`sync` object of the group that another `sync` object of the group links to fails the check.
 
 ```oof
 {

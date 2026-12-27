@@ -1,0 +1,45 @@
+//@ run
+//@ panic: runtime check L0001 in kill failed: the object is destroyed or relocated while links to it still exist
+// Like `concurrency_sync_destructors_after_check`, but the destroyed group also stores a link to the `sync` object
+// (the guard `g`). The check before the destructors allows exactly the links the group stores itself, so it fails
+// for the link of the task, which pushes to the array the destructor reads. Left out for such groups, the
+// destructor read the array while the task grew (and moved) it.
+use std.thread
+sync u1 started = false
+struct Holder([u8] log)
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        mut u64 sum = 0
+        for _ in 0..50 {
+            for x in self.log { sum = sum + x as u64 }
+        }
+        if sum == 1 { discard sum }
+    }
+}
+Holder big() {
+    mut [u8] b = new [u8]
+    for _ in 0..1000 { b.push(1) }
+    Holder(b)
+}
+struct Guard(&mut sync Holder l)
+u0 spin(&mut sync Holder l) {
+    lock started as mut s { s = true }
+    while true {
+        lock *l as mut x { x.log.push(1) }
+    }
+}
+// the guard and the owner are destroyed together at the end of `kill`
+@allow(unused_variable)
+u0 kill(*mut sync Holder p, Guard g) {
+    mut u1 go = false
+    while !go { lock started as s { go = s } }
+}
+u8 main() {
+    *mut sync Holder o = new big()
+    &mut sync Holder l2 = &mut *o
+    g := Guard(&mut *o)
+    t := thread::spawn spin(l2)
+    kill(o, g)
+    t->join()
+    0
+}
