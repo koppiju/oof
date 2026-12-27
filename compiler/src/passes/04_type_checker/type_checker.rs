@@ -103,6 +103,7 @@ pub use self::types::is_primitive_type;
 #[cfg(test)]
 mod tests;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use self::body::BodyCx;
@@ -208,6 +209,9 @@ pub(super) struct Checker<'p> {
 
     structs: HashMap<DefId, StructSig>,
     enums: HashMap<DefId, EnumSig>,
+    /// the `@implicit` destructors of the structs and enums (built on the first request, reset by every change of
+    /// `structs` or `enums`: [`Self::is_implicit_destructor`])
+    implicit_destructors: OnceCell<HashSet<DefId>>,
     fns: HashMap<DefId, FnSig>,
     /// the `@implicit` constructors of each struct and enum (D224, `implicit_inits.rs`)
     implicit_inits: HashMap<DefId, Vec<DefId>>,
@@ -317,6 +321,7 @@ impl<'p> Checker<'p> {
             infer: InferTable::default(),
             structs: HashMap::new(),
             enums: HashMap::new(),
+            implicit_destructors: OnceCell::new(),
             fns: HashMap::new(),
             implicit_inits: HashMap::new(),
             fstrings_as_text: false,

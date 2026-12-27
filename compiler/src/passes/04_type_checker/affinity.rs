@@ -16,6 +16,8 @@
 //!
 //! The marker trait `Affine` holds for the types that are affine everywhere; it cannot be implemented by hand.
 
+use std::cell::OnceCell;
+
 use super::Checker;
 use super::structs::TypeDecl;
 use crate::datastructures::ir::ast;
@@ -64,6 +66,23 @@ pub(super) struct Member {
 }
 
 impl<'p> Checker<'p> {
+    /// Records `dtor` as the destructor of the struct or enum `def`.
+    pub(super) fn set_destructor(&mut self, def: DefId, dtor: Option<Destructor>) {
+        if let Some(s) = self.structs.get_mut(&def) {
+            s.destructor = dtor;
+        } else if let Some(e) = self.enums.get_mut(&def) {
+            e.destructor = dtor;
+        }
+        self.implicit_destructors = OnceCell::new();
+    }
+
+    /// Whether the function `def` is the `@implicit` destructor of a struct or enum.
+    pub(super) fn is_implicit_destructor(&self, def: DefId) -> bool {
+        let dtors = self.structs.values().map(|s| s.destructor).chain(self.enums.values().map(|e| e.destructor));
+        let implicit = || dtors.flatten().filter(|d| d.implicit).map(|d| d.def).collect();
+        self.implicit_destructors.get_or_init(implicit).contains(&def)
+    }
+
     /// The destructor of the struct or enum `def` (written or provided).
     pub(super) fn destructor_of(&self, def: DefId) -> Option<Destructor> {
         match self.structs.get(&def) {

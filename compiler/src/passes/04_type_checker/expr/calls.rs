@@ -744,8 +744,7 @@ impl<'p> Checker<'p> {
     /// An `@implicit` destructor cannot be called explicitly: it runs only when a value is destroyed implicitly
     /// (`docs/language-reference/src/ownership/lifecycle.md#destructors`).
     pub(super) fn check_destructor_call(&mut self, def: DefId, name: &str, span: Span) {
-        let mut dtors = self.structs.values().map(|s| s.destructor).chain(self.enums.values().map(|e| e.destructor));
-        if dtors.any(|d| d.is_some_and(|d| d.def == def && d.implicit)) {
+        if self.is_implicit_destructor(def) {
             let decl = self.program.def(def);
             // removing `@implicit` is an option only for a destructor of this module
             let hint = if decl.module == self.module {
