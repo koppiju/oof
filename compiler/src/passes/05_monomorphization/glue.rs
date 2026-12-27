@@ -208,9 +208,10 @@ impl Mono<'_> {
         }
     }
 
-    /// The member `member` of a trait for the type arguments `args` (`Self` first) as a function that does not return:
-    /// `{ loop {} }`. For the type `never`, which implements every trait: no value exists that the function could be called
-    /// for, but the derived `Fmt` of a `struct P[T](?T x)` refers to it in the instance `P[never]`.
+    /// The member `member` of a trait for the type arguments `args` (`Self` first) as a function that does not return. For
+    /// the type `never`, which implements every trait: no value exists that the function could be called for, but the
+    /// derived `Fmt` of a `struct P[T](?T x)` refers to it in the instance `P[never]`. The body is `{ match *this {} }`, or
+    /// `{ loop {} }` for a function without such a parameter; calls of it are errors (`member_of_never`).
     pub(super) fn diverging_member(&mut self, member: DefId, args: &[TyId]) -> DefId {
         let key = (member, args.to_vec());
         if let Some(d) = self.fn_instances.get(&key) {
@@ -226,11 +227,43 @@ impl Mono<'_> {
         let mut b = Builder::new(inst, self.program.def(member).span);
         self.member_params(&mut b, args[0], receiver, params);
         let (unit, never) = (self.typed.common.unit, self.typed.common.never);
-        let empty = b.block(vec![], None, unit);
-        let value = b.expr(ExprKind::Loop { body: empty, invariant: None, measure: None }, never);
+        let value = match self.never_param(&mut b) {
+            Some(scrutinee) => b.expr(ExprKind::Match { scrutinee, arms: vec![] }, never),
+            None => {
+                let empty = b.block(vec![], None, unit);
+                b.expr(ExprKind::Loop { body: empty, invariant: None, measure: None }, never)
+            }
+        };
         let body = b.finish(value);
         self.typed.bodies.insert(inst, body);
         inst
+    }
+
+    /// Whether the function `f` takes a value of type `never` or a link to one: nothing can call it.
+    pub(super) fn takes_never(&self, f: DefId) -> bool {
+        let Some(body) = self.typed.bodies.get(&f) else { return false };
+        body.params.iter().any(|p| match self.typed.types.kind(body.locals[p.0 as usize].ty) {
+            TyKind::Never => true,
+            TyKind::Link { target, .. } => *target == self.typed.common.never,
+            _ => false,
+        })
+    }
+
+    /// The value of type `never` that the first such parameter is, or links to.
+    fn never_param(&self, b: &mut Builder) -> Option<ExprId> {
+        let never = self.typed.common.never;
+        let params = b.body.params.clone();
+        params.into_iter().find_map(|p| {
+            let ty = b.body.locals[p.0 as usize].ty;
+            match self.typed.types.kind(ty) {
+                TyKind::Never => Some(b.expr(ExprKind::Local(p), never)),
+                TyKind::Link { target, .. } if *target == never => {
+                    let link = b.expr(ExprKind::Local(p), ty);
+                    Some(b.expr(ExprKind::Deref(link), never))
+                }
+                _ => None,
+            }
+        })
     }
 
     /// `*this` and `*other` (the first two parameters), of the type `self_ty`.

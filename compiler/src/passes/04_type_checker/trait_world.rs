@@ -4,6 +4,7 @@
 use super::Checker;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::generics::{LangItems, TraitImpl};
+use crate::datastructures::types::goals::Goals;
 use crate::datastructures::types::implements::{Affinity, DeclaredAffinity, TraitWorld};
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -96,7 +97,7 @@ impl TraitWorld for Checker<'_> {
         self.header_may_match(index, ty)
     }
 
-    fn goals(&mut self) -> &mut Vec<(TyId, DefId)> {
+    fn goals(&mut self) -> &mut Goals {
         &mut self.implements_goals
     }
 }

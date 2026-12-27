@@ -146,6 +146,7 @@ use crate::datastructures::types::annotations::Annotations;
 use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, TraitImpl, TraitSig};
+use crate::datastructures::types::goals::Goals;
 use crate::datastructures::types::implements::ImplIndex;
 use crate::datastructures::types::sigs::{EnumSig, VariantIds, ExtSig, FnSig, PureUse, StructSig, Typed};
 use crate::datastructures::types::test_plans::{SutTarget, TestPlan};
@@ -360,8 +361,8 @@ pub(super) struct Checker<'p> {
     /// bounds recorded while signatures are lowered (checked by `check_deferred_obligations`)
     obligations: Vec<Obligation>,
     defer_obligations: bool,
-    /// the `(type, trait)` goals of `implements` being proven (for recursive types)
-    implements_goals: Vec<(TyId, DefId)>,
+    /// what `implements` is deciding (for recursive types)
+    implements_goals: Goals,
     /// the entries of `trait_impls` by trait and type, updated when it is asked
     impl_index: ImplIndex,
     /// the values of immutable globals computed by `const_static`, or why they have none
@@ -460,7 +461,7 @@ impl<'p> Checker<'p> {
             item_generics: HashMap::new(),
             obligations: Vec::new(),
             defer_obligations: true,
-            implements_goals: Vec::new(),
+            implements_goals: Goals::default(),
             impl_index: ImplIndex::default(),
             const_cache: HashMap::new(),
             const_evaluating: Vec::new(),

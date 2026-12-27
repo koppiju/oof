@@ -11,6 +11,7 @@ use std::collections::HashMap;
 
 use super::def::{DefId, ModuleId};
 use super::generics::{LangItems, TraitImpl};
+use super::goals::Goals;
 use super::ty::{TyId, TyKind, Types};
 
 /// Where the values of a type may be destroyed implicitly.
@@ -168,20 +169,19 @@ pub trait TraitWorld {
         self.impl_args(index, ty).is_some()
     }
 
-    /// The `(type, trait)` goals being decided.
-    fn goals(&mut self) -> &mut Vec<(TyId, DefId)>;
+    /// The goals being decided, and what is known of others.
+    fn goals(&mut self) -> &mut Goals;
 }
 
 /// Whether `ty` implements the trait `tr`. Recursive types (`@impl(Clone) struct Tree(?*Tree left)`) are handled
-/// coinductively: a goal that is already being decided is assumed to hold.
+/// coinductively: a goal that is already being decided is assumed to hold ([`Goals`]).
 pub fn implements<W: TraitWorld>(w: &mut W, ty: TyId, tr: DefId) -> bool {
     let ty = w.resolved(ty);
-    if w.goals().contains(&(ty, tr)) {
-        return true;
+    if let Some(answer) = w.goals().answer_or_open((ty, tr)) {
+        return answer;
     }
-    w.goals().push((ty, tr));
     let holds = decide(w, ty, tr);
-    w.goals().pop();
+    w.goals().close(holds);
     holds
 }
 

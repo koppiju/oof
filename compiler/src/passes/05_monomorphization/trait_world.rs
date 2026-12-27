@@ -4,6 +4,7 @@
 use super::Mono;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::generics::{LangItems, TraitImpl};
+use crate::datastructures::types::goals::Goals;
 use crate::datastructures::types::implements::{Affinity, DeclaredAffinity, TraitWorld};
 use crate::datastructures::types::matching::{TypeMatcher, match_type};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -75,7 +76,7 @@ impl TraitWorld for Mono<'_> {
         match_type(&mut self.written_types(), pattern, ty, &mut found).then_some(found)?.into_iter().collect()
     }
 
-    fn goals(&mut self) -> &mut Vec<(TyId, DefId)> {
+    fn goals(&mut self) -> &mut Goals {
         &mut self.trait_goals
     }
 }

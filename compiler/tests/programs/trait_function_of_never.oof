@@ -1,0 +1,14 @@
+//@ compile-fail: `zero` of the trait `Zero` cannot be called for the type `never`
+// `never` implements every trait, as it has no values. `zero` takes none, so it could run, but there is nothing to run.
+use std.io
+
+trait Zero { u32 zero() }
+impl Zero for u8 { u32 zero() { 7 } }
+
+u32 zero_of[T: Zero](?&T value) { T::zero() }
+
+u8 main() {
+    io::println(f"{zero_of[u8](none)}")
+    io::println(f"{zero_of[never](none)}")
+    0
+}

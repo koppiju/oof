@@ -160,6 +160,14 @@ fn declarations_that_hold_are_accepted() {
     assert!(!shown.contains("Advice"), "{shown}");
 }
 
+/// The functions of `never` in the traits of a program are called with no value, since there is none: they never run, and
+/// are no endless loops.
+#[test]
+fn functions_that_no_value_exists_for_are_proven() {
+    let shown = advice("../programs/traits_of_never.oof", &["--halts=all"]);
+    assert!(!shown.contains("never::"), "{shown}");
+}
+
 /// A `@halts` function with a loop that is not proven, or that calls a function that is not proven, declared
 /// `@diverges` or endless, is an error that names the site, the declaration and the chain of calls.
 #[test]

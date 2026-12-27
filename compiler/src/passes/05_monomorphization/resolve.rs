@@ -7,7 +7,8 @@
 //! signature, so that every call keeps the result type the type checker gave it.
 
 use super::Mono;
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::implements::{Belonging, ImplInstance, TraitWorld, belonging, provides};
 use crate::datastructures::types::matching::match_type;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -48,7 +49,7 @@ impl Mono<'_> {
             return self.abstract_member(member, args);
         }
         if matches!(self.typed.types.kind(self_ty), TyKind::Never) {
-            return self.diverging_member(member, args);
+            return self.member_of_never(tr, member, args);
         }
         let chosen = match self.chosen_impl(tr, args) {
             Ok(chosen) => chosen,
@@ -106,14 +107,40 @@ impl Mono<'_> {
         Ok(chosen)
     }
 
+    /// Where an error about the call of `member` that is being resolved is reported.
+    fn reported_call(&self, member: DefId) -> (ModuleId, Span) {
+        self.call_site.unwrap_or_else(|| {
+            let within = self.program.def(self.current.as_ref().map_or(member, |(def, _)| *def));
+            (within.module, within.span)
+        })
+    }
+
+    /// The member `member` of the trait `tr` for `never`, which implements every trait. Nothing can call a function that takes a
+    /// value of the type; one that takes none could be called, but there is no impl that says what it does: an error.
+    fn member_of_never(&mut self, tr: DefId, member: DefId, args: &[TyId]) -> DefId {
+        let inst = self.diverging_member(member, args);
+        if !self.takes_never(inst) {
+            let (module, span) = self.reported_call(member);
+            let (tr_name, name) = (self.program.def(tr).name.clone(), self.program.def(member).name.clone());
+            let msg = format!("`{name}` of the trait `{tr_name}` cannot be called for the type `never`");
+            if !self.diags.iter().any(|d| d.module == module && d.span == span && d.msg == msg) {
+                let d = Diag::error(module, span, msg)
+                    .note(format!(
+                        "`never` has no values, so it implements every trait without an impl; but `{name}` takes no value of the \
+                         type and could run, and no impl says what it does"
+                    ))
+                    .hint("call the generic function with a type that has an impl of the trait");
+                self.diags.push(d);
+            }
+        }
+        inst
+    }
+
     /// Reports that no function can be chosen for the member `member` of the trait `tr` and the type arguments `args`, at the
     /// call. The type checker accepted the call, so this is a defect of the compiler; an error keeps it from running
     /// a function that is meant for another type. The result has no return, in case that a pass goes on with it.
     fn report_undecided(&mut self, tr: DefId, member: DefId, args: &[TyId], reason: Undecided) -> DefId {
-        let (module, span) = self.call_site.unwrap_or_else(|| {
-            let within = self.program.def(self.current.as_ref().map_or(member, |(def, _)| *def));
-            (within.module, within.span)
-        });
+        let (module, span) = self.reported_call(member);
         let (tr_name, name) = (self.program.def(tr).name.clone(), self.program.def(member).name.clone());
         let ty = self.ty_display(args[0]);
         let msg = format!("cannot decide which `{name}` of the trait `{tr_name}` to call for the type `{ty}`");

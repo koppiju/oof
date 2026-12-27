@@ -53,6 +53,7 @@ use crate::datastructures::library::LibraryFns;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::generics::GenericItems;
+use crate::datastructures::types::goals::Goals;
 use crate::datastructures::types::implements::{ImplIndex, ImplInstance};
 use crate::datastructures::types::sigs::{EnumSig, StructSig, Typed};
 use crate::datastructures::types::ty::{EnumSetTy, TyId};
@@ -144,8 +145,8 @@ struct Mono<'a> {
     chosen_impls: HashMap<(DefId, Vec<TyId>), Option<ImplInstance>>,
     /// the impls by trait and type
     impl_index: ImplIndex,
-    /// the `(type, trait)` goals being decided ([`trait_world`])
-    trait_goals: Vec<(TyId, DefId)>,
+    /// which types implement which traits, as far as it was asked ([`trait_world`])
+    trait_goals: Goals,
     /// the instance being created or rewritten, for diagnostics
     current: Option<Instance>,
     /// where the call is that a function is being chosen for ([`resolve`])
@@ -192,7 +193,7 @@ impl<'a> Mono<'a> {
             check_only: None,
             chosen_impls: HashMap::new(),
             impl_index,
-            trait_goals: Vec::new(),
+            trait_goals: Goals::lasting(),
             current: None,
             call_site: None,
             origins: HashMap::new(),
