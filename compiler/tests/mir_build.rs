@@ -1571,3 +1571,18 @@ fn a_link_into_a_viewed_struct_is_checked() {
     let none = build(&format!("{bump}u8 main() {{ mut u := U(0, 0)\n bump(&mut u.n)\n 0 }}"));
     assert_eq!(access_checks(&none, "bump"), 0);
 }
+
+/// A view is held on the root of its place: after `lock u.a`, a write through a `&mut T` to the whole struct is
+/// checked, and so is one through a link to any value that may store the root (`&mut W` with a `T` field) when the
+/// place is reached through a link; a view on an element of a growable array is held on its buffer.
+#[test]
+fn a_link_to_the_root_of_a_viewed_place_is_checked() {
+    let types = "struct A(i64 x)\nstruct T(A a, i64 b)\nstruct W(T t, i64 c)\n";
+    let whole = build(&format!("{types}u0 h(&mut T t) {{ t.b = 1 }}\nu8 main() {{ mut u := T(A(1), 2)\n lock u.a as x {{ h(&mut u) }}\n 0 }}"));
+    assert_eq!(access_checks(&whole, "h"), 1);
+    let outer = "u0 h(&mut W w) { w.c = 1 }\nu0 f(&mut T p) { lock p.a as x { } }\n";
+    let outer = build(&format!("{types}{outer}u8 main() {{ mut w := W(T(A(1), 2), 3)\n f(&mut w.t)\n h(&mut w)\n 0 }}"));
+    assert_eq!(access_checks(&outer, "h"), 1);
+    let buffer = "u0 h(&mut [A] a) { a[0] = A(9) }\nu8 main() { mut [A] v = [A(1)]\n lock v[0] as x { }\n h(&mut v)\n 0 }";
+    assert!(access_checks(&build(&format!("{types}{buffer}")), "h") > 0);
+}

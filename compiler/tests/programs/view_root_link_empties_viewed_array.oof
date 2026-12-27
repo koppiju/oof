@@ -1,0 +1,18 @@
+//@ panic: runtime check A0001 in h failed: access conflicts with a held view
+// A read view on an array field, a guard on its length, and a call that empties the array through a link to the
+// whole struct taken before the view: the write is checked against the view, so the guard cannot be invalidated.
+use std.io
+struct T([i64] v, i64 b)
+u0 h(&mut T t) { t.v = [] }
+u0 run(usize i) {
+    mut T u = T([1, 2, 3, 4, 5, 6, 7, 8], 2)
+    l := &mut u
+    lock u.v as x {
+        if i < x.len {
+            h(l)
+            io::println(f"{x[i]}")
+        }
+    }
+}
+u8 main() { run(5)
+ 0 }

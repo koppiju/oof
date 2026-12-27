@@ -86,8 +86,10 @@ pub(crate) use self::receiver_unpacking::unpacked_linked_receivers;
 /// Types of places on which views may be held or that are shared-mutable storage ("held-type sets").
 #[derive(Debug, Default)]
 pub(crate) struct HeldTypes {
-    /// the types of the targets of `lock` blocks (of shared-mutable targets: of their contents) and of the locals
-    /// contexts use by link for reading or writing: accesses to roots of these types get access checks
+    /// the types the storage roots of the targets of `lock` blocks may have ([`lock_roots`]; of shared-mutable
+    /// targets: of their contents) and of the locals contexts use by link for reading or writing: accesses to roots
+    /// of these types get access checks. A view is held on the root of its place, not only on the place: a link to
+    /// the whole struct taken before `lock u.a as mut x` writes `u.a` without passing the binding
     pub all: HashSet<TyId>,
     /// the types of the locals contexts use by link for reading or writing: links to (and owners in) roots of these
     /// types are checked when they are created or followed, since a context's view protects the whole subtree
@@ -96,9 +98,9 @@ pub(crate) struct HeldTypes {
     /// link to it, and also through the storage that holds it (the struct with the field, the array with the
     /// element): accesses to places of types that store one of these types get access checks
     pub matched: HashSet<TyId>,
-    /// the types stored inline (fields, payloads, elements of fixed arrays) in the targets of `lock` blocks and in
-    /// the locals contexts use by link, the types themselves among them: the types of the
-    /// targets of links that may point into a root on which such a view may be held. (A link into the payload of a
+    /// the types stored inline (fields, payloads, elements of fixed arrays and of buffers) in the roots of the targets of `lock`
+    /// blocks and in the locals contexts use by link, the types themselves among them: the types of the targets of
+    /// links that may point into a root on which such a view may be held. (A link into the payload of a
     /// value an arm matches in place is not followed: the view of the arm keeps the payload where it is, which
     /// only writes to the storage that holds the matched value can change, [`Self::matched`].)
     pub inline: HashSet<TyId>,
@@ -107,18 +109,18 @@ pub(crate) struct HeldTypes {
 /// The held-type sets of the program.
 pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
     let mut held = HeldTypes::default();
-    // the types of the targets of `lock` blocks and contexts that hold views
+    // the types of the roots `lock` blocks and contexts hold views on
     let mut viewed: Vec<TyId> = Vec::new();
+    let containers = Containers::new(tcx);
     let bodies = tcx.typed.bodies.values().chain(tcx.typed.statics.values().map(|(_, b)| b));
     for body in bodies {
         for e in &body.exprs {
             if let ExprKind::Lock { targets, .. } = &e.kind {
                 for t in targets {
-                    let ty = body.expr(t.place).ty;
-                    viewed.push(match tcx.kind(ty) {
+                    viewed.extend(lock_roots(tcx, &containers, body, t.place).into_iter().map(|ty| match tcx.kind(ty) {
                         TyKind::Sync { inner, .. } => *inner,
                         _ => ty,
-                    });
+                    }));
                 }
             }
             for c in concurrency::view_captures(&e.kind) {
@@ -136,9 +138,62 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
     while let Some(t) = stack.pop() {
         if held.inline.insert(t) {
             stack.extend(tcx.children(t, false));
+            // the root of a buffer stores its elements
+            if let TyKind::Buffer(elem) = tcx.kind(t) {
+                stack.push(*elem);
+            }
         }
     }
     held
+}
+
+/// The types that store a type inline (fields, payloads, elements of fixed arrays), transitively: the types of the
+/// storage roots a value of the type may lie in, the type itself among them.
+struct Containers(HashMap<TyId, Vec<TyId>>);
+
+impl Containers {
+    fn new(tcx: &TyCx) -> Containers {
+        let mut of: HashMap<TyId, Vec<TyId>> = HashMap::new();
+        for t in (0..tcx.typed.types.len()).map(|i| TyId(i as u32)) {
+            for c in tcx.children(t, false) {
+                of.entry(c).or_default().push(t);
+            }
+        }
+        Containers(of)
+    }
+
+    /// `t` and the types that store it inline.
+    fn of(&self, t: TyId) -> HashSet<TyId> {
+        let mut out = HashSet::new();
+        let mut stack = vec![t];
+        while let Some(t) = stack.pop() {
+            if out.insert(t) {
+                stack.extend(self.0.get(&t).into_iter().flatten().copied());
+            }
+        }
+        out
+    }
+}
+
+/// The types the storage root of the place `e` (a `lock` target) may have: the type of its base variable if it does
+/// not leave it, else of the object or buffer it lies in, or — behind a link — of any value that stores the place's
+/// type inline (the link may point into one).
+fn lock_roots(tcx: &TyCx, containers: &Containers, body: &hir::Body, e: ExprId) -> HashSet<TyId> {
+    let ty = body.expr(e).ty;
+    match &body.expr(e).kind {
+        ExprKind::Local(_) | ExprKind::Static(_) => HashSet::from([ty]),
+        ExprKind::Field { base, .. } => lock_roots(tcx, containers, body, *base),
+        ExprKind::Index { base, .. } => match tcx.kind(body.expr(*base).ty) {
+            TyKind::Array { .. } => lock_roots(tcx, containers, body, *base),
+            TyKind::Buffer(_) => HashSet::from([body.expr(*base).ty]),
+            _ => containers.of(ty),
+        },
+        ExprKind::Deref(inner) => match tcx.kind(body.expr(*inner).ty) {
+            TyKind::Owner { .. } => HashSet::from([ty]),
+            _ => containers.of(ty),
+        },
+        _ => containers.of(ty),
+    }
 }
 
 /// The types of the matched values that the arms with in-place bindings (D121) of `body` may hold views of: of every
