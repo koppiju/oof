@@ -41,12 +41,14 @@
 
 mod fields;
 mod interval;
+mod local_ranges;
 mod lookups;
 
 use std::collections::{BTreeSet, HashMap};
 
 use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
+use self::local_ranges::LocalRanges;
 use self::lookups::{Lookups, Reads};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
 use super::types::TypeRel;
@@ -335,13 +337,11 @@ impl Negation {
     }
 }
 
-/// Intervals of tracked locals; a local without an entry may hold any value of its type.
-type LocalRanges = FxHashMap<Local, Interval>;
-
 /// What is known at a program point.
 #[derive(Debug, Clone, Default)]
 struct State {
-    /// the intervals of the tracked locals known to be smaller than the range of their type
+    /// the intervals of the tracked locals known to be smaller than the range of their type (a local without an
+    /// entry may hold any value of its type)
     ranges: LocalRanges,
     /// the comparisons held by boolean locals
     cmps: FxHashMap<Local, Cmp>,
@@ -744,7 +744,7 @@ impl<'r> Ranges<'r> {
             return None;
         }
         let implied = s.implied.get(&(c, taken)).cloned().unwrap_or_default();
-        let feasible = implied.into_iter().all(|(l, r)| self.restrict(&mut s, Val::Local(l), r.lo, r.hi));
+        let feasible = implied.iter().all(|(l, r)| self.restrict(&mut s, Val::Local(l), r.lo, r.hi));
         feasible.then_some(s)
     }
 
@@ -785,23 +785,29 @@ impl<'r> Ranges<'r> {
     /// interval changed.
     fn join_ranges(&self, acc: &mut State, new: &State, widen: bool) -> bool {
         let exhausted = acc.growths >= WIDENING_STEPS;
-        let mut changed = false;
-        let locals: Vec<Local> = acc.ranges.keys().copied().collect();
-        for l in locals {
-            let int = self.int(l);
-            let (old, all) = (acc.ranges[&l], Interval::of(int));
-            let mut joined = old.hull(self.local(new, l, int));
-            if joined == old {
-                continue;
-            }
-            if widen && joined.lo < old.lo {
-                joined.lo = self.widened(joined.lo, all.lo, exhausted);
-            }
-            if widen && joined.hi > old.hi {
-                joined.hi = self.widened(joined.hi, all.hi, exhausted);
-            }
-            Self::narrow(acc, l, int, joined);
-            changed = true;
+        // (each interval is joined on its own: the new ones are computed first, then stored)
+        let joined: Vec<(Local, IntTy, Interval)> = acc
+            .ranges
+            .iter()
+            .filter_map(|(l, old)| {
+                let int = self.int(l);
+                let all = Interval::of(int);
+                let mut joined = old.hull(self.local(new, l, int));
+                if joined == old {
+                    return None;
+                }
+                if widen && joined.lo < old.lo {
+                    joined.lo = self.widened(joined.lo, all.lo, exhausted);
+                }
+                if widen && joined.hi > old.hi {
+                    joined.hi = self.widened(joined.hi, all.hi, exhausted);
+                }
+                Some((l, int, joined))
+            })
+            .collect();
+        let changed = !joined.is_empty();
+        for (l, int, range) in joined {
+            Self::narrow(acc, l, int, range);
         }
         changed
     }
@@ -817,7 +823,7 @@ impl<'r> Ranges<'r> {
         let when = |s: &State, (c, v): (Local, bool)| self.branch(s, c, v).map(|s| s.ranges);
         let joined = conditions.into_iter().filter_map(|condition| {
             let ranges = match (when(acc, condition), when(new, condition)) {
-                (Some(a), Some(n)) => a.iter().filter_map(|(l, r)| Some((*l, r.hull(*n.get(l)?)))).collect(),
+                (Some(a), Some(n)) => a.iter().filter_map(|(l, r)| Some((l, r.hull(*n.get(&l)?)))).collect(),
                 (Some(r), None) | (None, Some(r)) => r,
                 (None, None) => return None,
             };
