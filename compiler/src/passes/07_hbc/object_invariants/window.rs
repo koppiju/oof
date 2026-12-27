@@ -21,7 +21,7 @@ mod index;
 mod keyed;
 mod places;
 
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::state::{Buf, Kind, Slot, StartPart, State, Sym, V, When, Within};
 use super::through::Through;
@@ -39,6 +39,7 @@ use crate::passes::hbc::facts::is_transparent;
 use crate::passes::hbc::summaries::{destroyed_places, runs_destructors};
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::PTy;
+use crate::utils::fx_hash::FxHashSet;
 
 /// The statements (with repetitions after case splits) one body may take; a body that needs more is given up. (The
 /// bodies of the test programs that are not given up take 7 000 at most.)
@@ -321,7 +322,7 @@ impl Window<'_> {
         let body = self.body;
         let (heads, quiet) = (self.heads, self.quiet);
         // the states without objects that have entered each block
-        let mut seen: HashSet<(usize, Blank)> = HashSet::new();
+        let mut seen: FxHashSet<(usize, Blank)> = FxHashSet::default();
         let params = (1..=body.arg_count).map(|i| Local(i as u32)).collect();
         let mut entry = State::start(params, BTreeSet::new());
         entry.pending.assume = self.inv.contracts.at_entry(body.owner);
