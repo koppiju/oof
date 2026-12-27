@@ -1,0 +1,28 @@
+//@ run
+//@ report: 4 checks (2 bounds, 1 isolation, 1 stack)
+// Generic and recursive context functions are bounded by their join like any other: the instances have the
+// summaries of ordinary functions. After the joins, the arrays are changed without checks.
+use std.io
+use std.thread
+
+T first_of[T](&[T] v) {
+    s := v[..]
+    s[0]
+}
+
+i64 sum(&[i64] v, usize from) {
+    if from >= v.len { return 0 }
+    s := v[from..]
+    s[0] + sum(v, from + 1)
+}
+
+u8 main() {
+    mut hits := new [5i64, 6, 7]
+    a := thread::spawn first_of(&hits)
+    b := thread::spawn sum(&hits, 1)
+    x := a->join() + b->join()
+    hits.push(8)
+    hits[0] = 10
+    io::println(f"{x} {hits.len} {hits[0]}")
+    0
+}

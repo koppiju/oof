@@ -1,0 +1,28 @@
+//@ run
+//@ report: 1 check (1 isolation)
+// Readers that are cancelled instead of joined: a cancel returns only after the context has returned, so their
+// links into the name have ended, and overwriting the name needs no check.
+use std.io
+use std.thread
+
+struct Site([char] name, usize n)
+struct Part([]char text)
+
+usize parts(&Site s) {
+    mut [Part] ps = new [Part]
+    ps.push(Part(s.name[..]))
+    ps.len
+}
+
+u0 run(Site site0) {
+    mut site := site0
+    workers := for _ in 0..4 { thread::spawn parts(&site) }
+    for w in workers { w->cancel() }
+    site.name = "xyz".to_str()
+    io::println(f"{site.name.len}")
+}
+
+u8 main() {
+    run(Site("abc".to_str(), 1))
+    0
+}

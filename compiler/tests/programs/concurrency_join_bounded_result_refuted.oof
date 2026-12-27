@@ -1,0 +1,18 @@
+//@ compile-fail: overwriting `site.name` destroys its old value, but `r` may still link into it and is used afterwards
+// The value a context returns may link into what it was lent: the result of the join carries the links, and
+// destroying the name while it is used is an error.
+use std.io
+use std.thread
+
+struct Site([char] name, usize n)
+
+[]char first(&Site s) { s.name[..1] }
+
+u8 main() {
+    mut site := Site("abc".to_str(), 1)
+    f := thread::spawn first(&site)
+    r := f->join()
+    site.name = "xyz".to_str()
+    io::println(f"{r.len}")
+    0
+}
