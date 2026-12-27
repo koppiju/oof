@@ -228,7 +228,18 @@ void oofrt_trace_fmt(void *sink, const uint32_t *sites, uint32_t len, uint8_t st
  * - in a header in front of every heap root and next to every variable that is a root (`OOFRT_HEADERS`, below).
  *
  * Both provide the same operations: `oofrt_header_at`, the link count (`oofrt_count*`), `oofrt_views_of`,
- * `oofrt_owner_of` / `oofrt_set_owner`, and the allocation functions of the next section. */
+ * `oofrt_owner_of` / `oofrt_set_owner`, and the allocation functions of the next section.
+ *
+ * Metadata shared between threads. The owner of a `sync` object may move or destroy it while other threads hold
+ * counted links to it and use them in `lock` blocks, which the owner does not take. Two rules keep that free of data
+ * races:
+ * - the ownership word is read and written with relaxed atomics: a thread locking the object reads it (the
+ *   storage parent of a growing array, `oofrt_storage_parent_of`) while the owner's thread rewrites it (moving the
+ *   owner into a task or another object). Every value a reader may see leads it to the same root, since moving an
+ *   object never turns it into a frame root or element storage.
+ * - atomic link counts are released with release and checked with acquire order: a lifetime check that finds the
+ *   count zero happens after every access made through the links released before, and the destruction glue checks
+ *   a root before it reads the root's fields (book: `hbc/runtime-checks.md`). */
 #ifdef OOFRT_HEADERS
 
 /* A header is a sequence of words; `oofrt_header *` points to its first word. A heap root may carry only the first
@@ -254,9 +265,13 @@ enum {
 #define OOFRT_PARENT_WORDS (OOFRT_OWNER + 1)
 
 static inline int64_t *oofrt_views_of(oofrt_header *h) { return (int64_t *)&h[OOFRT_VIEWS]; }
-/* the ownership parent or root label (stored as an integer word) */
-static inline oofrt_header *oofrt_owner_of(const oofrt_header *h) { return (oofrt_header *)(uintptr_t)h[OOFRT_OWNER]; }
-static inline void oofrt_set_owner(oofrt_header *h, oofrt_header *owner) { h[OOFRT_OWNER] = (uintptr_t)owner; }
+/* the ownership parent or root label (stored as an integer word; atomic, see "Metadata shared between threads") */
+static inline oofrt_header *oofrt_owner_of(const oofrt_header *h) {
+    return (oofrt_header *)(uintptr_t)__atomic_load_n(&h[OOFRT_OWNER], __ATOMIC_RELAXED);
+}
+static inline void oofrt_set_owner(oofrt_header *h, oofrt_header *owner) {
+    __atomic_store_n(&h[OOFRT_OWNER], (uintptr_t)owner, __ATOMIC_RELAXED);
+}
 
 /* the link count: one link more or less, and its value; the atomic forms are for roots that several threads may
  * access */
@@ -273,8 +288,9 @@ static inline void oofrt_count_up_atomic(oofrt_header *h) {
         oofrt_panic("link count overflow", "<runtime>", 0, 0);
     }
 }
-static inline void oofrt_count_down_atomic(oofrt_header *h) { __atomic_sub_fetch(&h[OOFRT_LINKS], 1, __ATOMIC_RELAXED); }
-static inline uint64_t oofrt_count_atomic(oofrt_header *h) { return __atomic_load_n(&h[OOFRT_LINKS], __ATOMIC_RELAXED); }
+/* release / acquire order, see "Metadata shared between threads" */
+static inline void oofrt_count_down_atomic(oofrt_header *h) { __atomic_sub_fetch(&h[OOFRT_LINKS], 1, __ATOMIC_RELEASE); }
+static inline uint64_t oofrt_count_atomic(oofrt_header *h) { return __atomic_load_n(&h[OOFRT_LINKS], __ATOMIC_ACQUIRE); }
 
 /* a full header as an object of its own: the header of a local or global variable */
 typedef struct oofrt_frame_header {

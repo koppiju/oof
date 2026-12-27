@@ -235,14 +235,15 @@ static inline int64_t *oofrt_views_of(oofrt_header *h) {
     return (int64_t *)oofrt_column_cell(h, &oofrt_leaf_of(h)->views);
 }
 
-/* the ownership parent or root label (see OOFRT_OWNER in the header layout) */
+/* the ownership parent or root label (see OOFRT_OWNER in the header layout; atomic, see "Metadata shared between
+ * threads" in oofrt.h) */
 static inline oofrt_header *oofrt_owner_of(const oofrt_header *h) {
     uint64_t *owners = oofrt_column(&oofrt_leaf_of(h)->owners);
-    return owners ? (oofrt_header *)(uintptr_t)owners[oofrt_granule_of(h)] : NULL;
+    return owners ? (oofrt_header *)(uintptr_t)__atomic_load_n(&owners[oofrt_granule_of(h)], __ATOMIC_RELAXED) : NULL;
 }
 
 static inline void oofrt_set_owner(oofrt_header *h, oofrt_header *owner) {
-    *oofrt_column_cell(h, &oofrt_leaf_of(h)->owners) = (uintptr_t)owner;
+    __atomic_store_n(oofrt_column_cell(h, &oofrt_leaf_of(h)->owners), (uintptr_t)owner, __ATOMIC_RELAXED);
 }
 
 /* Link counts. The low seven bits of the root's byte are its count while that is below OOFRT_COUNT_WIDE. A count
@@ -450,7 +451,7 @@ static inline uint64_t oofrt_count(oofrt_header *h) {
 
 static inline uint64_t oofrt_count_atomic(oofrt_header *h) {
     uint8_t count = __atomic_load_n(oofrt_count_cell(h), __ATOMIC_ACQUIRE) & OOFRT_COUNT_WIDE;
-    return count != OOFRT_COUNT_WIDE ? count : __atomic_load_n(oofrt_wide_count(h), __ATOMIC_RELAXED);
+    return count != OOFRT_COUNT_WIDE ? count : __atomic_load_n(oofrt_wide_count(h), __ATOMIC_ACQUIRE);
 }
 
 #endif

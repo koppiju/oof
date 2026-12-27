@@ -1,0 +1,23 @@
+//@ run
+//@ panic: runtime check L0001 in drop_box failed: the object is destroyed or relocated while links to it still exist
+// A task destroys a `sync` object while the main thread still links to it and grows an array in it under the lock.
+// The lifetime check of the task fails (`l` lives until after the join), and it is free of data races: it reads
+// the count of the object before the array's storage (which the main thread reallocates), and the main thread reads
+// the object's ownership word (growing the array) while the task rewrites it (taking the owner) with atomics.
+use std.thread
+struct Box([i64] items)
+u0 drop_box(*mut sync Box p) { for _ in 0..20000 { } }
+u0 fill(&mut sync Box l) {
+    lock *l as mut x {
+        for i in 0..100000 { x.items.push(i) }
+    }
+}
+u8 main() {
+    *mut sync Box p = new Box(new [i64])
+    &mut sync Box l = &mut *p
+    t := thread::spawn drop_box(p)
+    fill(l)
+    t->join()
+    fill(l)
+    0
+}

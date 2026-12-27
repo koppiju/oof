@@ -220,9 +220,7 @@ impl Ll<'_, '_> {
     fn check_unlinked(&mut self, f: &mut FnLl, place: &Place, site: &Value, path: u64) -> Gen<()> {
         let p = self.place(f, place)?;
         let Some(ty) = p.sized() else { return Ok(()) };
-        if let Some(g) = self.cx.phase_glue(Phase::Check, ty) {
-            self.call_glue(&mut f.b, &g, &[p.addr.clone(), site.clone()]);
-        }
+        // the root before its parts (see `Phase::Check`)
         if !p.root.is_null() && place.is_whole_root() {
             let sfx = self.cx.atomic_suffix(ty);
             let root = self.root_value(&mut f.b, &p.root);
@@ -233,6 +231,9 @@ impl Ll<'_, '_> {
                     self.rt(&mut f.b, &format!("oofrt_check_linked_at_most{sfx}"), &args)
                 }
             };
+        }
+        if let Some(g) = self.cx.phase_glue(Phase::Check, ty) {
+            self.call_glue(&mut f.b, &g, &[p.addr.clone(), site.clone()]);
         }
         Ok(())
     }
@@ -437,6 +438,13 @@ impl Ll<'_, '_> {
                 continue;
             }
             for (p, ty, member) in &members {
+                // a destructor member destroys no storage: the storage of its remaining parts is checked by their
+                // own members; the root is checked before its parts (see `Phase::Check`)
+                if phase == Phase::Check && !p.root.is_null() && !matches!(member, Member::Destructor(_)) {
+                    let check = format!("oofrt_check_unlinked{}", self.cx.atomic_suffix(*ty));
+                    let root = self.root_value(&mut f.b, &p.root);
+                    self.rt(&mut f.b, &check, &[root, site_arg.clone()]);
+                }
                 match member {
                     Member::Shell => {
                         let target = match self.cx.kind(*ty) {
@@ -460,13 +468,6 @@ impl Ll<'_, '_> {
                             self.call_glue(&mut f.b, &g, &[p.addr.clone(), site_arg.clone()]);
                         }
                     }
-                }
-                // a destructor member destroys no storage: the storage of its remaining parts is checked by their
-                // own members
-                if phase == Phase::Check && !p.root.is_null() && !matches!(member, Member::Destructor(_)) {
-                    let check = format!("oofrt_check_unlinked{}", self.cx.atomic_suffix(*ty));
-                    let root = self.root_value(&mut f.b, &p.root);
-                    self.rt(&mut f.b, &check, &[root, site_arg.clone()]);
                 }
             }
         }
