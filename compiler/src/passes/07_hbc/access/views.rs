@@ -24,13 +24,14 @@ use super::place_roots;
 use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::hir::CaptureMode;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Place, RtOpKind, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Place, RtOpKind, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::lifetime::Location;
 use crate::passes::hbc::futures::{Futures, Step};
+use crate::passes::hbc::local_map::LocalMap;
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::types::{TySet, TypeRel};
@@ -64,8 +65,9 @@ impl View {
 pub(crate) struct Held {
     /// lexical views with the number of their open registrations
     lexical: BTreeMap<usize, u8>,
-    /// the views of the contexts whose futures are in these locals
-    promised: BTreeMap<Local, BTreeSet<usize>>,
+    /// the views of the contexts whose futures are in these locals (a body may have many futures: clones share the
+    /// map, [`LocalMap`])
+    promised: LocalMap<BTreeSet<usize>>,
     /// the views of contexts whose futures left the locals of the body
     loose: BTreeSet<usize>,
 }
@@ -84,8 +86,8 @@ impl Held {
             let e = self.lexical.entry(*v).or_insert(0);
             *e = (*e).max(*n);
         }
-        for (p, vs) in &other.promised {
-            self.promised.entry(*p).or_default().extend(vs.iter().copied());
+        for (p, vs) in other.promised.iter() {
+            self.promised.entry_or_default(p).extend(vs.iter().copied());
         }
         self.loose.extend(other.loose.iter().copied());
         *self != before
@@ -97,7 +99,7 @@ impl Held {
             Step::Move { from, to, keep } => {
                 let vs = if keep { self.promised.get(&from).cloned() } else { self.promised.remove(&from) };
                 if let Some(vs) = vs {
-                    self.promised.entry(to).or_default().extend(vs);
+                    self.promised.entry_or_default(to).extend(vs);
                 }
             }
             Step::End(l) => {
@@ -203,7 +205,7 @@ impl<'b> BodyViews<'b> {
             && let Some(views) = self.started.get(&b)
         {
             match destination.whole_local().filter(|p| self.futures.holder(*p)) {
-                Some(p) => s.promised.entry(p).or_default().extend(views.iter().copied()),
+                Some(p) => s.promised.entry_or_default(p).extend(views.iter().copied()),
                 None => s.loose.extend(views.iter().copied()),
             }
         }
