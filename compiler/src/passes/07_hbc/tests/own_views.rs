@@ -91,3 +91,32 @@ fn accesses_through_stored_links_under_no_view_at_the_start_are_proven() {
     assert!(o.errors().is_empty(), "{:?}", o.errors());
     assert!(o.all_proven("bump", RtKind::AccessCheck));
 }
+
+const PUT: &str = "struct W([char] s, i64 b)\n\
+                   u0 put(&mut [char] out, &mut W v) { lock v.b as mut x { out.push('x')\n x += 1 } }\n";
+
+/// The root of a parameter's target is one its arguments point into: a link to a local of type `[char]` cannot
+/// point into the `W` the callee locks, although a `[char]` may lie in a `W`.
+#[test]
+fn a_parameter_whose_arguments_are_other_locals_is_not_under_the_view() {
+    let o = run(&format!("{PUT}u8 main() {{ mut w := W(\"ab\".to_str(), 1)\n mut out := new [char]\n \
+                          put(&mut out, &mut w)\n 0 }}"));
+    assert!(o.all_proven("put", RtKind::AccessCheck));
+}
+
+/// One argument that may point into a `W` (a field of one, a link of unknown source, a function pointer's
+/// unknown callers) keeps the check.
+#[test]
+fn a_parameter_that_may_point_into_the_viewed_type_keeps_the_check() {
+    let field = "l := &mut w.s\n m := &mut w\n put(l, m)";
+    let returned = "m := &mut w\n put(name(m), m)";
+    let pointer = "f := put\n l := &mut w.s\n m := &mut w\n f(l, m)";
+    for second in [field, returned, pointer] {
+        let o = run(&format!(
+            "{PUT}&mut [char] name(&mut W w) {{ &mut w.s }}\n\
+             u8 main() {{ mut w := W(\"ab\".to_str(), 1)\n mut out := new [char]\n put(&mut out, &mut w)\n \
+             {second}\n 0 }}"
+        ));
+        assert!(!o.all_proven("put", RtKind::AccessCheck), "{second}");
+    }
+}

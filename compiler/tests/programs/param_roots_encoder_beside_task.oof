@@ -1,0 +1,39 @@
+//@ run
+//@ report: 1 check (1 stack), 0 bookkeeping operations, 0 unsafe contexts, in 1 function
+// The JSON encoder shape of the web examples (D243 parameter roots): a worker task reads a configuration that
+// stores text, and an encoder writes text through `&mut [char] out` while a match arm binds a value in place. Every
+// call passes a link to a fresh `[char]` local of the caller, so the root of `*out` is such a local: neither the
+// task's view nor the arm's lies on it, and the writes need no checks.
+use std.io
+use std.thread
+enum J(S([char] s), L([]J items), N(i64 n))
+struct Cfg([char] name, i64 workers)
+u0 write_string(&mut [char] out, []char s) {
+    out.push('"')
+    out.append(s)
+    out.push('"')
+}
+u0 start(&mut [char] out, &J v) {
+    match *v {
+        J::S(s) => write_string(out, s[..]),
+        J::L(items) => { out.push('[')
+            for i in 0..items.len { start(out, &items[i]) }
+            out.push(']') },
+        J::N(n) => out.append(f"{n}".to_str()[..]),
+    }
+}
+[char] encode(&J v) {
+    mut out := new [char]
+    start(&mut out, v)
+    out
+}
+u0 serve(&Cfg c) {
+    j := J::S(c.name.clone())
+    io::println(encode(&j)[..])
+}
+u8 main() {
+    c := Cfg("site".to_str(), 2)
+    t := thread::spawn serve(&c)
+    t->join()
+    0
+}

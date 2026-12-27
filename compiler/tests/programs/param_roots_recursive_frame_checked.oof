@@ -1,0 +1,21 @@
+//@ panic: runtime check A0002 in rec failed: access conflicts with a held view
+// D243 parameter roots: a recursive call passes a link into a local struct of its own frame that it also locks.
+use std.io
+struct W([char] s, i64 b)
+u0 rec(&mut [char] out, &mut W v, i64 n) {
+    if n > 0 {
+        mut W w2 = W("r".to_str(), 0)
+        l := &mut w2.s
+        m := &mut w2
+        rec(l, m, n - 1)
+    }
+    lock v.b as mut x {
+        out.push('x')
+        x += 1
+    }
+}
+u8 main() { mut w := W("ab".to_str(), 1)
+ mut out := new [char]
+ rec(&mut out, &mut w, 2)
+ io::println(out[..])
+ 0 }
