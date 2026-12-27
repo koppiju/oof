@@ -57,6 +57,7 @@ fn inner_destructors_run_inside_the_value() {
     assert_eq!(rel.inner_destructors(ty("Node")), [dtor("Leaf"), dtor("Node")].into());
     assert_eq!(rel.destructors(ty("Pair")), [dtor("Leaf"), dtor("Pair")].into());
     // what a destructor may reach outside the value it is given
-    assert!(rel.reaches_outside(ty("Ptr")) && rel.reaches_outside(ty("Link")));
+    assert!(rel.reaches_outside(ty("Link")));
     assert!(!rel.reaches_outside(ty("Pair")) && !rel.reaches_outside(ty("Shared")), "owned or shared storage only");
+    assert!(!rel.reaches_outside(ty("Ptr")), "a raw pointer was made from a link, which escaped");
 }

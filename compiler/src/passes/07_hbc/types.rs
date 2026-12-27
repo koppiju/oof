@@ -665,12 +665,14 @@ impl<'a> TypeRel<'a> {
         self.tcx.has_link(t)
     }
 
-    /// Whether a value of the type may give access to storage outside itself: it stores (inline or in heap storage
-    /// it owns) a link or slice to storage that is not shared-mutable, a raw pointer, or a value of a type parameter.
+    /// Whether a value of the type may hold a link to storage outside itself: it stores (inline or in heap storage it
+    /// owns) a link or slice to storage that is not shared-mutable, or a value of a type parameter. Raw pointers do
+    /// not count: one that points into storage of the program was made from a link (or `&raw`), which escapes where
+    /// the pointer is made and so leaves that storage without parameter facts.
     pub fn reaches_outside(&self, t: TyId) -> bool {
         self.tcx.reaches(t, true, &|k| match k {
             TyKind::Link { target, .. } => !matches!(self.kind(*target), TyKind::Sync { .. }),
-            TyKind::Slice { .. } | TyKind::Raw { .. } | TyKind::Param { .. } => true,
+            TyKind::Slice { .. } | TyKind::Param { .. } => true,
             _ => false,
         })
     }
