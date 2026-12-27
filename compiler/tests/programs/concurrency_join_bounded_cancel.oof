@@ -1,5 +1,5 @@
 //@ run
-//@ report: 1 check (1 isolation)
+//@ report: 0 checks
 // Readers that are cancelled instead of joined: a cancel returns only after the context has returned, so their
 // links into the name have ended, and overwriting the name needs no check.
 use std.io

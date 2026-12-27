@@ -1,0 +1,27 @@
+//@ panic: runtime check T0001 in run failed: the value is not isolated: a link from outside points into it
+// The function keeps a link of its own into the site's name while it starts readers: that link is no reader's, so
+// the isolation check stays, and it fails.
+use std.io
+use std.thread
+
+struct Site([char] name, usize n)
+struct Part([]char text)
+
+usize parts(&Site s) {
+    mut [Part] ps = new [Part]
+    ps.push(Part(s.name[..]))
+    ps.len
+}
+
+u0 run(Site site) {
+    p := site.name[..1]
+    workers := for _ in 0..3 { thread::spawn parts(&site) }
+    mut usize total = 0
+    for w in workers { total += w->join() }
+    io::println(f"{total} {p.len}")
+}
+
+u8 main() {
+    run(Site("abc".to_str(), 1))
+    0
+}

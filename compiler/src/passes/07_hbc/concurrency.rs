@@ -8,6 +8,7 @@
 //!   owns no heap objects of a type that any link of the program may point into (`lifetime::linkable_roots`): then
 //!   no link can connect the value with other storage. It is also proven for a whole local that is *sealed* where
 //!   it is moved into the context (`lifetime::regions::sealed`): all its links stay inside it.
+//!   A value lent for reading is proven if only other readers of it may link into what it owns ([`readers`]).
 //! - **Lock acquisitions** (`K`) wait while another thread holds a conflicting lock. They are classified after the
 //!   checks ([`locks`]): a lock that no other thread can contend for is erased, a block that is one access to a
 //!   machine word becomes an atomic access.
@@ -28,6 +29,7 @@ pub(crate) mod distinct;
 pub(crate) mod locks;
 pub(crate) mod order;
 mod passed;
+mod readers;
 mod shared;
 mod sites;
 mod waits;
@@ -70,6 +72,7 @@ pub(crate) fn classify(
     for d in sorted_defs(bodies) {
         let body = &bodies[&d];
         let cyclic = in_cycle(body);
+        let writers = readers::Writers::of(rel, body);
         for (b, bb) in body.blocks.iter().enumerate() {
             if let TerminatorKind::Call { callee: Callee::Spawn(s), args, .. } = &bb.terminator.kind {
                 for (a, op) in s.args.iter().zip(args) {
@@ -79,9 +82,11 @@ pub(crate) fn classify(
                             let linking = Linking { check: id, holders, in_loop: cyclic[b] };
                             held_links(rel, body, &linking, INTO_CHECKED_STORAGE)
                         };
+                        let readers = a.mode == CaptureMode::Read
+                            && regions.only_lent(id).is_some_and(|x| !writers.may_precede(x, b));
                         let v = match regions.isolated(id) {
                             true => Verdict::Proven,
-                            false => isolation(rel, body, a.mode, op, &linkable, tracking, &held),
+                            false => isolation(rel, body, a.mode, op, &linkable, (tracking, readers), &held),
                         };
                         verdicts.insert(id, v);
                     }
@@ -108,14 +113,15 @@ pub(crate) fn classify(
 }
 
 /// The verdict of the isolation check of a context argument. `tracking`: what the region analysis knows about the
-/// value (`held` turns the holders that may link into it into a reason).
+/// value (`held` turns the holders that may link into it into a reason), and whether only contexts that read the
+/// value may hold links into what it owns ([`readers`]): then those links are not counted by the check.
 fn isolation(
     rel: &TypeRel,
     body: &Body,
     mode: CaptureMode,
     op: &Operand,
     linkable: &TySet,
-    tracking: &Tracking,
+    (tracking, readers): (&Tracking, bool),
     held: &dyn Fn(&[Local]) -> Vec<Reason>,
 ) -> Verdict {
     let Some(ty) = isolated_ty(rel, body, mode, op) else {
@@ -130,6 +136,7 @@ fn isolation(
     if isolation_roots(rel, body, mode, op).intersects(linkable) {
         match tracking {
             // every link into the objects the value owns is held by one of these holders
+            Tracking::Tracked(_) if readers => {}
             Tracking::Tracked(holders) => reasons.extend(held(holders)),
             Tracking::Untracked => {
                 let what = format!("objects owned by a `{}` may be linked from elsewhere", rel.name(ty));

@@ -66,7 +66,9 @@
 //! (`Summaries::join_bounded_context`). Its future holder takes the links lent to it together with the labels of the
 //! heap storage behind them (`LinkFlow::lend`, `Lending::UntilJoin`): while the future may be live, the holder links
 //! into the region, and the region stays closed. Where the futures end (a join or cancel, which returns only after
-//! the context has returned), so do the links of the context.
+//! the context has returned), so do the links of the context. The isolation check of a context start that reads a
+//! local into which only such holders link, for the local's own region, is decided in `concurrency::readers`
+//! ([`Regions::only_lent`]).
 //!
 //! # Summaries
 //!
@@ -230,12 +232,22 @@ pub(crate) struct Regions {
     /// the ownership checks of installations whose destination lies outside what the installed value owns
     /// ([`Point::installs_apart`])
     apart: HashSet<InstrId>,
+    /// the checks of a place in the region of one local that only future holders may link into, and only with the
+    /// label of that region, with the local ([`Point::only_lent`])
+    only_lent: HashMap<InstrId, Local>,
 }
 
 impl Regions {
     /// The tracking of the `i`-th place inspected by `check` (untracked if the analysis did not see the check).
     pub(crate) fn tracking(&self, check: InstrId, i: usize) -> &Tracking {
         self.checks.get(&check).and_then(|v| v.get(i)).unwrap_or(&Tracking::Untracked)
+    }
+
+    /// The local whose region holds the storage the check `check` inspects, if every holder that may link into that
+    /// storage is a future holder, which holds links lent to contexts until they are joined, with the label of that
+    /// region itself ([`Point::only_lent`]), in every body that judges the check.
+    pub(crate) fn only_lent(&self, check: InstrId) -> Option<Local> {
+        self.only_lent.get(&check).copied()
     }
 
     /// Whether the isolation check `check` moves a sealed local that nothing else links into ([`sealed`]): the
@@ -471,6 +483,8 @@ struct FnRegions {
     lock_ends: Vec<(Location, Local, BTreeSet<Root>)>,
     /// the regions of the storage that the bindings of the body's `lock` blocks on `sync` storage link to
     lock_targets: BTreeSet<Root>,
+    /// the future holders of the body (`futures`)
+    future_holders: HashSet<Local>,
 }
 
 /// The region state at one program point of a body, with the parameter regions not known to be closed on entry.
@@ -510,6 +524,26 @@ impl Point {
         let mut out: Vec<Local> = holders.iter().filter(|x| links(x)).map(|(h, _)| *h).collect();
         out.dedup();
         out
+    }
+
+    /// The local whose tracked region the place inspected by the check `c` lies in, if only future holders
+    /// (`futures`) link into its class, each with the label of that region itself: every link into its heap storage
+    /// is held by a context lent the local, or derived there, until the context's future is joined.
+    fn only_lent(
+        &self,
+        place: &Reach,
+        c: &RegionCheck,
+        harmless: &BTreeSet<Local>,
+        futures: &HashSet<Local>,
+    ) -> Option<Local> {
+        let [Root::Local(x)] = place.roots.iter().collect::<Vec<_>>()[..] else { return None };
+        if place.foreign || !self.all_tracked(&place.roots) {
+            return None;
+        }
+        let class = self.state.classes.rep(Root::Local(*x));
+        let mut linking =
+            c.holders.iter().filter(|(h, r)| !harmless.contains(h) && self.state.classes.rep(*r) == class);
+        linking.all(|(h, r)| futures.contains(h) && *r == Root::Local(*x)).then_some(*x)
     }
 
     /// The tracking of a place inspected by the check `c`.
@@ -727,6 +761,7 @@ impl FnRegions {
             installs,
             lock_ends,
             lock_targets,
+            future_holders: (0..body.locals.len() as u32).map(Local).filter(|l| flow.future_holder(*l)).collect(),
         }
     }
 
@@ -925,6 +960,8 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &
     let judged = Judged { plain: &analyses, owning: &owning };
     let mut checks = HashMap::new();
     let mut apart = HashSet::new();
+    // a check counts as only lent if it is, with the same local, in every body that judges it
+    let mut lent: HashMap<InstrId, Option<Local>> = HashMap::new();
     // the owning body of a function decides only where the body does not track the inspected storage (the locked
     // storage, values taken out of it): elsewhere a lock value is no holder of the real locked place, so the body,
     // which sees the binding link to that place, is the one to trust
@@ -934,6 +971,14 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &
         for (at, c, harmless) in &regions.checks {
             let point = regions.point(*at, c.after_effects, closed);
             let tracking: Vec<Tracking> = c.places.iter().map(|p| point.tracking(p, c, harmless)).collect();
+            let only = match &c.places[..] {
+                [p] => point.only_lent(p, c, harmless, &regions.future_holders),
+                _ => None,
+            };
+            let known = lent.entry(c.check).or_insert(only);
+            if *known != only {
+                *known = None;
+            }
             let known = checks.entry(c.check).or_insert_with(|| vec![Tracking::Untracked; tracking.len()]);
             for (old, new) in known.iter_mut().zip(tracking) {
                 let unlinked = |t: &Tracking| matches!(t, Tracking::Tracked(holders) if holders.is_empty());
@@ -948,7 +993,8 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &
         apart.extend(judged.map(|(_, i, _)| i.check));
     }
     let isolated = sealed::analyze(rel, bodies, summaries, &analyses);
-    Regions { checks, bodies: analyses, isolated, apart }
+    let only_lent = lent.into_iter().filter_map(|(c, only)| Some((c, only?))).collect();
+    Regions { checks, bodies: analyses, isolated, apart, only_lent }
 }
 
 /// The region analyses that judge the calls of the functions: of the owning body of a function that has one

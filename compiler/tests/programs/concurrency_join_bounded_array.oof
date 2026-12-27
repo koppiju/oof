@@ -1,5 +1,5 @@
 //@ run
-//@ report: 2 checks (1 bounds, 1 isolation)
+//@ report: 1 check (1 bounds)
 // Readers that take slices of the array they are lent (they link into its heap storage, so they are not quiet) are
 // bounded by their join: their futures, kept in an array, hold the links until the join loop has joined every one.
 // The pushes after the loop relocate the array and need no check.

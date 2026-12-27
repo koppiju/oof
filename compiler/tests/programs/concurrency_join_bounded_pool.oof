@@ -1,7 +1,8 @@
 //@ run
-//@ report: 1 check (1 isolation)
-// More readers than the pool has threads: queued readers start while others run, each bounded by its join. After
-// the joins, overwriting the name needs no check.
+//@ report: 0 checks
+// More readers than the pool has threads: queued readers start while others run. Each start lends the site for
+// reading while only other readers link into it, so its isolation check is proven; after the joins, overwriting the
+// name needs no check either.
 use std.io
 use std.thread
 
