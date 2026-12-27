@@ -12,6 +12,7 @@
 //! own. Its calls are no sync points, and its destruction checks are judged in its copies, each in the state of its
 //! caller ([`Through::copied_from`]; a check is proven if it is proven in every copy).
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::datastructures::ir::mir::{
@@ -42,12 +43,28 @@ pub(super) struct Through {
     /// for every block of a copy, the function it is a block of (the innermost callee); `None` for the body's own
     /// blocks
     pub copied_from: Vec<Option<DefId>>,
+    /// the loop heads, once they were asked for ([`Through::heads`])
+    heads: OnceCell<Vec<bool>>,
+    /// the quiet loops, once they were asked for ([`Through::quiet_loops`])
+    quiet: OnceCell<BTreeMap<usize, Vec<usize>>>,
 }
 
 impl Through {
     /// The loop heads of the body as it is executed: its own, and those of the copies, which a call that is executed
     /// through enters.
-    pub(super) fn heads(&self) -> Vec<bool> {
+    pub(super) fn heads(&self) -> &[bool] {
+        self.heads.get_or_init(|| self.find_heads())
+    }
+
+    /// The quiet loops of the body as it is executed, by their heads ([`quiet_loops`]).
+    pub(super) fn quiet_loops(&self, rel: &TypeRel) -> &BTreeMap<usize, Vec<usize>> {
+        self.quiet.get_or_init(|| {
+            let entries: Vec<usize> = self.calls.values().copied().collect();
+            quiet_loops(rel, &self.body, &entries, self.heads())
+        })
+    }
+
+    fn find_heads(&self) -> Vec<bool> {
         let body = &self.body;
         let n = body.blocks.len();
         let succ = |b: usize| -> Vec<usize> {
@@ -81,7 +98,13 @@ impl Through {
 
     /// The body as it is, with every call a window end.
     pub(super) fn plain(body: &Body) -> Through {
-        Through { body: body.clone(), calls: BTreeMap::new(), copied_from: vec![None; body.blocks.len()] }
+        Through {
+            body: body.clone(),
+            calls: BTreeMap::new(),
+            copied_from: vec![None; body.blocks.len()],
+            heads: OnceCell::new(),
+            quiet: OnceCell::new(),
+        }
     }
 
     /// The body with a copy of every callee that can be executed through ([`fits`]); the copies are those of the
@@ -147,6 +170,8 @@ impl Through {
     /// Appends a copy of `callee` that starts by taking the arguments and ends by storing the result and going on
     /// at `target`. Returns its first block.
     fn splice(&mut self, callee: &Through, args: &[Operand], destination: &Place, target: BlockId, call: &Terminator) -> usize {
+        // (the body has other loops now)
+        (self.heads, self.quiet) = (OnceCell::new(), OnceCell::new());
         let locals = self.body.locals.len() as u32;
         // the first block of the copy takes the arguments; the callee's blocks follow it
         let entry = self.body.blocks.len();
@@ -195,22 +220,22 @@ fn fits(rel: &TypeRel, callee: &Body) -> bool {
     };
     let known = |t: &TerminatorKind| !matches!(t, TerminatorKind::Call { callee: Callee::Spawn(_) | Callee::Indirect(_), .. });
     let heads = loop_heads(callee);
-    let quiet = quiet_heads(rel, callee, &[], &heads);
+    let quiet = quiet_loops(rel, callee, &[], &heads);
     callee.blocks.len() <= MAX_CALLEE_BLOCKS
         && callee.lenders.is_empty()
         && callee.lending_flags.is_empty()
-        && heads.iter().zip(&quiet).all(|(h, q)| !h || *q)
+        && heads.iter().enumerate().all(|(h, head)| !head || quiet.contains_key(&h))
         && callee.blocks.iter().all(|bb| bb.statements.iter().all(plain) && known(&bb.terminator.kind))
 }
 
-/// The *quiet* loop heads of the body: the heads of loops that change nothing but variables of the function (a
-/// search). Such a head is no sync point ([`super::window`]): the state behind it is that of the path when it enters
-/// the loop, with what the loop's statements assign forgotten and the facts of the head assumed, which the head
-/// must have on entering and on every way round. Every block of the loop ([`loop_blocks`], the loops inside it
-/// included) assigns only whole variables (no link to a variable is taken), calls nothing but intrinsics that
-/// change nothing, and destroys nothing that owns heap storage or has a destructor: a destructor is user code,
-/// which changes what it reaches. `entries` as for [`loop_blocks`].
-pub(super) fn quiet_heads(rel: &TypeRel, body: &Body, entries: &[usize], heads: &[bool]) -> Vec<bool> {
+/// The *quiet* loops of the body, by their heads, with their blocks ([`loop_blocks`]): the loops that change nothing
+/// but variables of the function (a search). Such a head is no sync point ([`super::window`]): the state behind it
+/// is that of the path when it enters the loop, with what the loop's statements assign forgotten and the facts of
+/// the head assumed, which the head must have on entering and on every way round. Every block of the loop (the
+/// loops inside it included) assigns only whole variables (no link to a variable is taken), calls nothing but
+/// intrinsics that change nothing, and destroys nothing that owns heap storage or has a destructor: a destructor is
+/// user code, which changes what it reaches. `entries` as for [`loop_blocks`].
+fn quiet_loops(rel: &TypeRel, body: &Body, entries: &[usize], heads: &[bool]) -> BTreeMap<usize, Vec<usize>> {
     let plain_local = |p: &Place| p.global.is_none() && p.projection.is_empty();
     let no_heap = |p: &Place| {
         plain_local(p) && {
@@ -257,19 +282,16 @@ pub(super) fn quiet_heads(rel: &TypeRel, body: &Body, entries: &[usize], heads: 
         }
         _ => false,
     };
-    (0..body.blocks.len())
-        .map(|h| {
-            if !heads[h] {
-                return false;
-            }
-            let blocks = loop_blocks(body, entries, h);
-            let assigned = assigned_in(body, &blocks);
-            closed_loop(body, &blocks, h) && blocks.iter().all(|b| {
-                let bb = &body.blocks[*b];
-                bb.statements.iter().all(|st| quiet_statement(st, &assigned)) && quiet_terminator(&bb.terminator.kind, &assigned)
-            })
-        })
-        .collect()
+    let quiet = |h: usize| {
+        let blocks = loop_blocks(body, entries, h);
+        let assigned = assigned_in(body, &blocks);
+        let all_quiet = closed_loop(body, &blocks, h) && blocks.iter().all(|b| {
+            let bb = &body.blocks[*b];
+            bb.statements.iter().all(|st| quiet_statement(st, &assigned)) && quiet_terminator(&bb.terminator.kind, &assigned)
+        });
+        all_quiet.then_some((h, blocks))
+    };
+    (0..body.blocks.len()).filter(|h| heads[*h]).filter_map(quiet).collect()
 }
 
 /// The blocks of the loop with head `h` (its natural loop): the blocks the head dominates from which it is reached

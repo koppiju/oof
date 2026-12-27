@@ -743,7 +743,7 @@ pub(super) struct State {
     /// start part as it is: [`StartPart`])
     pub feasible_start: Option<Rc<StartPart>>,
     /// the block the path came from when it arrived at the block it is in (a quiet loop head tells its entry from a
-    /// way round by it, [`super::through::quiet_heads`])
+    /// way round by it, [`super::through::Through::quiet_loops`])
     pub came_from: Option<usize>,
     /// a statement of the window has run: what is assumed now is no longer known of the start of the window
     pub started: bool,
