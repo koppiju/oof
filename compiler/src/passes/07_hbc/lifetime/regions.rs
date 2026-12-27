@@ -105,10 +105,12 @@
 //! the uncounted-holder analysis and the type-level filter (`lifetime`).
 
 mod sealed;
+mod steps;
 mod unclean;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+use self::steps::Steps;
 use super::derived::Derived;
 use super::lock_regions::LockRegions;
 use super::link_flow::{
@@ -403,10 +405,10 @@ impl State {
 }
 
 /// The states at the entry of every block (`None`: not reached), given all steps of the body.
-fn states_at_entries(body: &Body, steps: &[(Location, Step)]) -> Vec<Option<State>> {
+fn states_at_entries(body: &Body, steps: &Steps) -> Vec<Option<State>> {
     let transfer = |b: usize, s: &State| {
         let mut s = s.clone();
-        steps.iter().filter(|((sb, _), _)| *sb == b).for_each(|(_, step)| s.apply(step));
+        steps.in_block(b).for_each(|(_, step)| s.apply(step));
         same_on_all_edges(body, b, Some(s))
     };
     forward(body, State::default(), &|acc: &mut State, new: &State| acc.join(new), &transfer)
@@ -414,10 +416,10 @@ fn states_at_entries(body: &Body, steps: &[(Location, Step)]) -> Vec<Option<Stat
 
 /// The state before the statement (or terminator) at `at`, or `after` its steps, from the states at the entries of
 /// the blocks.
-fn state_at(steps: &[(Location, Step)], ins: &[Option<State>], at: Location, after: bool) -> State {
+fn state_at(steps: &Steps, ins: &[Option<State>], at: Location, after: bool) -> State {
     let mut state = ins[at.0].clone().unwrap_or_default();
-    let earlier = |(b, k): Location| b == at.0 && (k < at.1 || (after && k == at.1));
-    steps.iter().filter(|(l, _)| earlier(*l)).for_each(|(_, step)| state.apply(step));
+    let earlier = |(_, k): Location| k < at.1 || (after && k == at.1);
+    steps.in_block(at.0).filter(|(l, _)| earlier(*l)).for_each(|(_, step)| state.apply(step));
     state
 }
 
@@ -432,7 +434,7 @@ type JudgedCall = (Location, CallSite, Vec<BTreeSet<Local>>);
 struct FnRegions {
     /// the function
     owner: DefId,
-    steps: Vec<(Location, Step)>,
+    steps: Steps,
     /// the states at the entry of every block
     ins: Vec<Option<State>>,
     /// the regions of the parameters (see [`slots`])
@@ -665,10 +667,16 @@ impl FnRegions {
             | Event::OwnersOut(_)
             | Event::Result(_) => {}
         });
+        let steps = Steps::new(steps);
         let ins = states_at_entries(body, &steps);
-        // derived links: which holders cannot point into the storage a check inspects or a callee is given
+        // derived links: which holders cannot point into the storage a check inspects or a callee is given (at the
+        // first call of a block)
+        let mut first_call: Vec<Option<usize>> = vec![None; body.blocks.len()];
+        for (i, ((b, _), _)) in calls.iter().enumerate().rev() {
+            first_call[*b] = Some(i);
+        }
         let survivor = |b: usize| {
-            let (at, call) = calls.iter().find(|(at, _)| at.0 == b)?;
+            let (at, call) = &calls[(*first_call.get(b)?)?];
             sole_access(&state_at(&steps, &ins, *at, false), call)
         };
         let derived = Derived::new(flow, &survivor);
@@ -753,7 +761,7 @@ impl FnRegions {
         // `opened`: the regions the body opens; `arrived`: those storage of the callers arrives in (open for the
         // callers as well, but no reason to open what lies behind the parameters)
         let (mut opened, mut arrived): (BTreeSet<Root>, BTreeSet<Root>) = Default::default();
-        for (_, step) in &self.steps {
+        for (_, step) in self.steps.iter() {
             match step {
                 Step::Merge(roots) => classes.merge(roots),
                 // for the callers the slots are connected either way
@@ -778,14 +786,14 @@ impl FnRegions {
         let mut shuffles: BTreeSet<usize> = BTreeSet::new();
         // per class of regions, the parameters behind which the storage was found that arrives in it
         let mut arrived_from: HashMap<Root, BTreeSet<u32>> = HashMap::new();
-        for (_, step) in &self.steps {
+        for (_, step) in self.steps.iter() {
             if let Step::Strays { from, behind, arrival: true, .. } = step {
                 for r in from {
                     arrived_from.entry(classes.rep(*r)).or_default().extend(behind);
                 }
             }
         }
-        for (_, step) in &self.steps {
+        for (_, step) in self.steps.iter() {
             let (from, by_callee, behind, arrival) = match step {
                 Step::Strays { from, opened, behind, arrival } => (from, opened, behind, arrival),
                 Step::Shuffles(behind) => {
