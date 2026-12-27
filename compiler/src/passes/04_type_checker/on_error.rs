@@ -16,7 +16,7 @@ use super::ctors::CTOR_NAME;
 use super::signatures::{ImplicitKind, is_word};
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::Destructor;
 use crate::passes::resolver::DROP;
 use crate::utils::diag::Diag;
@@ -71,6 +71,10 @@ impl Checker<'_> {
         }
         self.enter_fn(def);
         if self.implicit_kind(&item.attrs) != Some(ImplicitKind::OnError) {
+            return None;
+        }
+        if self.program.def(ty).kind == DefKind::Extension {
+            self.report_ext_destructor(ty, &f.sig.name);
             return None;
         }
         let span = on_error_attr(&item.attrs)?.span;

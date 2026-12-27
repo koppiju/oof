@@ -273,21 +273,22 @@ impl<'p> Checker<'p> {
         self.emit(d);
     }
 
-    /// Reports the destructor at `span` in an impl of the `ext` type `def`: a value of it is destroyed as the value of the
-    /// type that it is made from.
-    pub(super) fn report_ext_destructor(&mut self, def: DefId, span: Span) {
+    /// Reports the destructor or error-path destructor `dtor` in an impl of the `ext` type `def`: a value of it is destroyed as
+    /// the value of the type that it is made from.
+    pub(super) fn report_ext_destructor(&mut self, def: DefId, dtor: &ast::Ident) {
         let name = self.program.def(def).name.clone();
         let label = self.def_label(def, format!("`{name}` is declared here as an `ext` type"));
         let d = self
-            .err(span, format!("the `ext` type `{name}` cannot have a destructor of its own"))
+            .err(dtor.span, format!("the `ext` type `{name}` cannot have a destructor of its own"))
             .with_label(label)
             .note(format!(
                 "a value of `{name}` is a value of the type that `{name}` is made from and ends with the destructor of \
                  that type: this function would never run"
             ))
             .hint(format!(
-                "declare `drop` in an impl of the type that `{name}` is made from, or make `{name}` a struct that holds \
-                 the value"
+                "declare `{}` in an impl of the type that `{name}` is made from, or make `{name}` a struct that holds the \
+                 value",
+                dtor.name
             ));
         self.emit(d);
     }

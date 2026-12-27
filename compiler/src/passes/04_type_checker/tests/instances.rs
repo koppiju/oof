@@ -318,3 +318,14 @@ fn constructors_of_two_instances_replace_the_field_wise_one() {
     let t = ok(&format!("{decl}u8 main() {{ a := L[u8](5)\n b := L[u16](5)\n c := L[u32](5)\n 0 }}"));
     assert_eq!(["a", "b", "c"].map(|n| local_args(&t, n).concat()), ["u8", "u16", "u32"]);
 }
+
+/// An error-path destructor of an `ext` type is as pointless as a destructor: the type it is made from decides, also if that
+/// one is linear.
+#[test]
+fn ext_types_have_no_error_path_destructor() {
+    for decl in ["@linear struct Q(u8 x)", "struct Q(u8 x)"] {
+        let src = format!("{decl}\next Q as X\nimpl X {{ @implicit(on_error) u0 undo(Self self) {{ loop {{}} }} }}\nu8 main() {{ 0 }}");
+        let d = error_with(&src, "the `ext` type `X` cannot have a destructor of its own");
+        assert!(d.hints().iter().any(|h| h.contains("declare `undo` in an impl of the type")), "{d:#?}");
+    }
+}

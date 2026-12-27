@@ -30,6 +30,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   is an error now, as it already was for `Clone`, `Eq`, `Hash` and `Ord`.
 - A type with `never` as an argument, for example a `P[never]` of `@impl(Fmt) struct P[T](?T x)`, can be formatted and
   compared; the compiler stopped with an internal error.
+- The error for an `@implicit(on_error)` method of an `ext` type names the reason: a value of the type ends like a value of
+  the type it is made from. Before, it asked for `@linear`, which an `ext` type cannot be declared.
 - A read outside of an array in safe code is fixed: the compiler believed that a field holds only the values that the
   program itself stores in it. The operations `add_overflow`, `sub_overflow` and `mul_overflow` of `cix.arith` (also as
   `x.overflowing_add(y)` and so on) and `compare_exchange` of `cix.atomic` return a struct that they fill themselves. If
