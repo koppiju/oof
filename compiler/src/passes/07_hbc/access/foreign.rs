@@ -50,6 +50,7 @@ use crate::passes::hbc::lifetime::regions::{Regions, ViewRoot};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::types::{Crossing, TySet, TypeRel};
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// A parameter of a function.
 pub(crate) type Param = (DefId, Local);
@@ -68,17 +69,17 @@ pub(crate) enum LinkSource {
 /// written, with the value they are assigned. Parameters are never assigned.
 pub(crate) struct Definitions<'b> {
     body: &'b Body,
-    defs: HashMap<Local, (&'b Rvalue, Span)>,
+    defs: FxHashMap<Local, (&'b Rvalue, Span)>,
     /// locals written more than once, written in part, or whose address is taken
-    unstable: HashSet<Local>,
+    unstable: FxHashSet<Local>,
 }
 
 impl<'b> Definitions<'b> {
     pub(crate) fn new(body: &'b Body) -> Definitions<'b> {
-        let mut writes: HashMap<Local, usize> = HashMap::new();
-        let mut defs = HashMap::new();
-        let mut unstable: HashSet<Local> = body.addressed_locals();
-        let mut write = |p: &Place, unstable: &mut HashSet<Local>| {
+        let mut writes: FxHashMap<Local, usize> = FxHashMap::default();
+        let mut defs = FxHashMap::default();
+        let mut unstable: FxHashSet<Local> = body.addressed_locals().into_iter().collect();
+        let mut write = |p: &Place, unstable: &mut FxHashSet<Local>| {
             if p.global.is_none() && !p.has_deref() {
                 *writes.entry(p.local).or_insert(0) += 1;
                 if !p.projection.is_empty() {
