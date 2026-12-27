@@ -69,6 +69,9 @@ hint: check it at run time where the program knows it holds: insert `assume i < 
 The error says why the proof failed and offers both ways out: prove the condition, with a precondition or a test, or
 check it at run time. Editors offer the precondition and the `assume` as quick fixes.
 
+`--strict` and `--static` rely on what the declarations of [`extern` functions](../items/extern.md#noescape) promise:
+they do not find a false `@noescape`.
+
 Plain `@strict` does the same for the checks of memory safety. Their conditions are
 [memory predicates](assume.md#memory-predicates), such as `unlocked` (this thread holds no lock) or `unlinked(x)`
 (nothing links to `x`). In the following program, `add_one` may be called by code that already holds another lock, so

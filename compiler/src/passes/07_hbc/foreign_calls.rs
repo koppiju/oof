@@ -16,9 +16,11 @@
 use std::collections::HashSet;
 
 use super::types::TypeRel;
-use crate::datastructures::ir::mir::{BasicBlock, Body, Callee, TerminatorKind};
+use crate::datastructures::ir::mir::{BasicBlock, Body, Callee, Const, Operand, Rvalue, TerminatorKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyKind;
+use crate::passes::mir_build::SingleAssignments;
 use crate::passes::resolver::{Layer, Program};
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
@@ -27,6 +29,10 @@ use crate::utils::items::{def_module, item_path};
 /// The functions declared by the library that may call back: `exit` runs the handlers registered with `atexit`. (That
 /// the others do not is checked by hand; `library_externs_that_may_call_back` in `tests/liboof.rs` lists them.)
 const CALLING_BACK: [&str; 1] = ["exit"];
+
+/// The functions of the library that write only behind one argument, and nothing if that is null. (Others may write
+/// elsewhere, as C's `strtok` does to a position it keeps.)
+const READING_UNLESS_GIVEN_ROOM: [&str; 2] = ["strtod", "strtof"];
 
 /// What a call may run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -68,13 +74,9 @@ pub(crate) fn calls_back(rel: &TypeRel, f: DefId) -> Option<Run> {
 /// ([`TypeRel::gives_away_functions`]), and `f` does not promise with `@noescape` that it calls none (of those the
 /// library declares without this promise, only [`CALLING_BACK`] do).
 pub(crate) fn may_call_back(rel: &TypeRel, f: DefId) -> bool {
-    let quiet_in_library = || {
-        let def = rel.tcx.program.def(f);
-        rel.tcx.program.module(def.module).is_library() && !CALLING_BACK.contains(&def.name.as_str())
-    };
     rel.tcx.typed.fns.get(&f).is_some_and(|sig| sig.is_extern && !sig.noescape)
         && rel.gives_away_functions()
-        && !quiet_in_library()
+        && !is_quiet_in_library(rel, f)
 }
 
 /// The functions that the calls run which name none.
@@ -173,4 +175,44 @@ pub(crate) fn noescape_hint(program: &Program, f: DefId) -> Option<String> {
             def.name
         )
     })
+}
+
+/// Whether `f` is declared by the library and calls no function of the program.
+pub(crate) fn is_quiet_in_library(rel: &TypeRel, f: DefId) -> bool {
+    is_of_library(rel, f) && !CALLING_BACK.contains(&rel.tcx.program.def(f).name.as_str())
+}
+
+/// Whether `f` is declared by the library. What its foreign functions do with the pointers they are given is checked by
+/// hand: they store no address of the program where their declarations do not say so, and keep none.
+pub(crate) fn is_of_library(rel: &TypeRel, f: DefId) -> bool {
+    rel.tcx.program.module(rel.tcx.program.def(f).module).is_library()
+}
+
+/// Whether the call of the foreign function `f` with the arguments `args` in `body` only reads what it is given: it is
+/// declared `@readonly`, or it is one of [`READING_UNLESS_GIVEN_ROOM`] and given null for what it would write.
+pub(crate) fn only_reads(rel: &TypeRel, body: &Body, f: DefId, args: &[Operand]) -> bool {
+    let Some(sig) = rel.tcx.typed.fns.get(&f) else { return false };
+    let reads = |ty| !matches!(rel.kind(ty), TyKind::Raw { mutable: true, .. });
+    sig.readonly
+        || is_of_library(rel, f)
+            && READING_UNLESS_GIVEN_ROOM.contains(&rel.tcx.program.def(f).name.as_str())
+            && sig.params.iter().zip(args).all(|(p, a)| reads(p.ty) || is_null(body, a))
+}
+
+/// Whether the raw pointer `o` is the number 0, converted in this body (`strtol(s, 0usize as #mut #char, 10)`).
+pub(crate) fn is_null(body: &Body, o: &Operand) -> bool {
+    let assigned = SingleAssignments::new(body);
+    let mut value = o;
+    // (every step goes to a variable assigned before)
+    for _ in 0..body.locals.len() {
+        let local = match value {
+            Operand::Const(c) => return matches!(c, Const::Int { value: 0, .. }),
+            Operand::Copy(p) | Operand::Move(p) => p.whole_local(),
+        };
+        match local.and_then(|l| assigned.assignment(l)) {
+            Some((Rvalue::Cast(from, _) | Rvalue::Use(from), _)) => value = from,
+            _ => return false,
+        }
+    }
+    false
 }

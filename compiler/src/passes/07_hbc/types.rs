@@ -10,10 +10,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use std::sync::{OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use super::reinterpretation::Reinterpretations;
+use super::targets::ForeignCode;
 use crate::datastructures::ir::mir::{Body, Callee, Local, LocalDecl, Place, Projection, Rvalue, StatementKind};
 use crate::datastructures::types::conditions::Term;
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::sigs::{FnSig, ParamSig};
+use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::mir_build::{PTy, TyCx};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::memo::Memo;
@@ -188,6 +190,9 @@ pub(crate) struct TypeRel<'a> {
     param_roots: RwLock<FxHashMap<(DefId, Local), TySet>>,
     /// the types that the program uses storage of other types as (none for a relation that knows no bodies)
     reinterpreted: Reinterpretations,
+    /// whether the program has a function that foreign code may call with a pointer (not for a relation that knows no
+    /// bodies)
+    lends_to_callbacks: bool,
 }
 
 // The analyses may share the relation between threads: its memo tables and the summaries later passes record are
@@ -202,7 +207,13 @@ impl<'a> TypeRel<'a> {
     /// raw pointers reinterpret ([`super::reinterpretation`]).
     pub fn of_program(tcx: &'a TyCx<'a>, bodies: &FxHashMap<DefId, Body>) -> TypeRel<'a> {
         let mut rel = TypeRel::new(tcx);
-        rel.reinterpreted = Reinterpretations::of_program(&rel, bodies);
+        debug_assert!(rel.monomorphic(bodies), "the relations of a program are built after monomorphization");
+        let foreign = ForeignCode::of_program(&rel, bodies);
+        rel.lends_to_callbacks = foreign.called.iter().any(|f| {
+            let sig = tcx.typed.fns.get(f);
+            sig.is_none_or(|s| s.params.iter().any(|p| rel.may_receive_pointer(p.ty)))
+        });
+        rel.reinterpreted = Reinterpretations::of_program(&rel, bodies, &foreign);
         rel
     }
 
@@ -268,6 +279,7 @@ impl<'a> TypeRel<'a> {
             shared_writes: Default::default(),
             param_roots: Default::default(),
             reinterpreted: Default::default(),
+            lends_to_callbacks: false,
         }
     }
 
@@ -316,18 +328,88 @@ impl<'a> TypeRel<'a> {
         self.exchanged.get_or_init(|| super::targets::Exchanged::of(self, bodies));
     }
 
-    /// Whether the function `f` is foreign and passes on no raw pointer it is given: it is declared `@readonly`, or it is
-    /// declared `@noescape` and there is no function of the program that it could call with a pointer (as `qsort` does).
-    /// `result_used`: whether the program may get at the target of a raw pointer in the result, which may be made of one
-    /// that `f` is given (as by `strchr`).
-    pub fn uses_pointers_only_itself(&self, f: DefId, result_used: bool) -> bool {
-        let fns = &self.tcx.typed.fns;
-        let holds_pointer = |t: TyId| self.value_types(t).iter().any(|x| matches!(self.kind(*x), TyKind::Raw { .. }));
-        let takes_pointer = |g: &DefId| fns.get(g).is_none_or(|s| s.params.iter().any(|p| holds_pointer(p.ty)));
-        let Some(sig) = fns.get(&f) else { return false };
-        let handed_out = || result_used && holds_pointer(sig.ret);
-        let called_back = || read(&self.escaping).iter().flatten().any(takes_pointer);
-        sig.readonly || sig.noescape && !handed_out() && !called_back()
+    /// Whether the program has a function that foreign code may call with a pointer: one that takes a raw pointer, or
+    /// an integer in its place (foreign code passes a pointer all the same: the function pointer it is given has no
+    /// type).
+    pub fn lends_to_callbacks(&self) -> bool {
+        self.lends_to_callbacks
+    }
+
+    /// Whether a parameter of type `t` may receive a pointer from foreign code: it holds a raw pointer or an integer of the
+    /// size of an address inline.
+    fn may_receive_pointer(&self, t: TyId) -> bool {
+        self.holds_raw_pointer(t) || self.value_types(t).iter().any(|x| self.is_address_sized(*x))
+    }
+
+    /// Whether a value of type `t` holds a raw pointer inline.
+    fn holds_raw_pointer(&self, t: TyId) -> bool {
+        self.value_types(t).iter().any(|x| matches!(self.kind(*x), TyKind::Raw { .. }))
+    }
+
+    /// Whether `t` is an integer type that can hold an address.
+    pub fn is_address_sized(&self, t: TyId) -> bool {
+        matches!(self.kind(t), TyKind::Int(IntTy::Usize | IntTy::Isize | IntTy::U64 | IntTy::I64))
+    }
+
+    /// The types of the writable storage behind a parameter of type `t` of a foreign function that holds a raw
+    /// pointer: only there may the function leave a pointer (as `strtol` does behind `endptr`), if it is declared
+    /// `@noescape`.
+    fn pointer_places_behind(&self, t: TyId) -> BTreeSet<TyId> {
+        let (mut out, mut reached) = (BTreeSet::new(), BTreeSet::new());
+        let mut work = vec![t];
+        while let Some(value) = work.pop() {
+            for x in self.value_types(value) {
+                let (writable, target) = match self.kind(*x) {
+                    TyKind::Raw { mutable, target, .. } | TyKind::Link { mutable, target } => (*mutable, *target),
+                    TyKind::Slice { mutable, elem } => (*mutable, *elem),
+                    TyKind::Owner { target, .. } | TyKind::Buffer(target) => (true, *target),
+                    _ => continue,
+                };
+                if writable && self.holds_raw_pointer(target) {
+                    out.insert(target);
+                }
+                if reached.insert(target) {
+                    work.push(target);
+                }
+            }
+        }
+        out
+    }
+
+    /// Whether a parameter of type `t` of a foreign function leads to a place where the function may leave a pointer.
+    pub fn leads_to_pointer_place(&self, t: TyId) -> bool {
+        !self.pointer_places_behind(t).is_empty()
+    }
+
+    /// The types of the storage in which the foreign function with the signature `sig`, declared `@noescape`, may
+    /// leave a pointer it is given or finds behind its arguments. The declaration names them all: the function
+    /// promises to leave none behind an argument that the types of its parameters do not show as a place of a pointer
+    /// (`#mut u8` for `void *`).
+    pub fn pointer_places(&self, sig: &FnSig) -> BTreeSet<TyId> {
+        sig.params.iter().flat_map(|p| self.pointer_places_behind(p.ty)).collect()
+    }
+
+    /// Whether the foreign function `f` passes on no raw pointer it is given: it is declared `@readonly`, or it is
+    /// declared `@noescape`, can leave none behind its arguments ([`Self::pointer_places`]), and there is no function
+    /// of the program that it could call with one ([`Self::may_lend_to_callbacks`]). `result_used`: whether the
+    /// program may get at the target of a raw pointer in the result, which may be made of one that `f` is given (as by
+    /// `strchr`). `is_null`: whether an argument is null.
+    pub fn uses_pointers_only_itself(&self, f: DefId, result_used: bool, is_null: &dyn Fn(usize) -> bool) -> bool {
+        let Some(sig) = self.tcx.typed.fns.get(&f) else { return false };
+        let handed_out = || result_used && self.holds_raw_pointer(sig.ret);
+        let left_behind = |(i, p): (usize, &ParamSig)| self.leads_to_pointer_place(p.ty) && !is_null(i);
+        sig.readonly
+            || sig.noescape
+                && !self.may_lend_to_callbacks(f)
+                && !handed_out()
+                && !sig.params.iter().enumerate().any(left_behind)
+    }
+
+    /// Whether the foreign function `f`, declared `@noescape`, may pass a pointer to a function of the program all the
+    /// same (as `qsort` does, if it is declared so). The library's own functions keep the promise, as for
+    /// [`super::foreign_calls::may_call_back`].
+    pub fn may_lend_to_callbacks(&self, f: DefId) -> bool {
+        self.lends_to_callbacks && !super::foreign_calls::is_quiet_in_library(self, f)
     }
 
     /// Records the functions calls through pointers that stayed may call ([`Self::called_indirectly`]).
@@ -621,13 +703,15 @@ impl<'a> TypeRel<'a> {
     }
 
     /// The root types a link to a value of type `u` may point into because the program uses their storage as a value of
-    /// another type: those that hold a type used as a root with a `u` in it, and so on. (Without the types with generic
-    /// contents, which no root has.)
+    /// another type: those that hold a type used as a root with a `u` in it, and so on. Without the types with generic
+    /// contents: no root has one, as every body is monomorphic ([`Self::monomorphic`]), and as [`Self::containers`] names
+    /// all of them for every `u`, a single one here would relate any two types.
     fn reinterpreted_roots(&self, u: TyId) -> TySet {
         let u = self.linked_storage(u);
         self.reinterpreted_roots.get(u, || {
             let inverse = self.inline_inverse();
-            let holders = |u: TyId| inverse.of.get(&u).into_iter().flatten().copied();
+            let concrete = |r: &TyId| !inverse.generic.contains(r);
+            let holders = |u: TyId| inverse.of.get(&u).into_iter().flatten().copied().filter(concrete);
             let mut set = BTreeSet::new();
             let mut work: Vec<TyId> = holders(u).collect();
             while let Some(root) = work.pop() {

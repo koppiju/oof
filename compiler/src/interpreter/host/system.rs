@@ -126,9 +126,9 @@ impl<'a> Machine<'a> {
             // standard input is all there from the start: input (or its end) is always ready
             "oofrt_term_wait_input" => Ok(Val::Scalar(1)),
             // the C library functions of the runtime's system table (`rt.sys`): `rt.decimal` passes a validated,
-            // zero-terminated number and no end pointer
-            "strtod" => self.c_string(Addr(arg(0))).map(|t| Val::Scalar(parse_float::<f64>(&t).to_bits())),
-            "strtof" => self.c_string(Addr(arg(0))).map(|t| Val::Scalar(u64::from(parse_float::<f32>(&t).to_bits()))),
+            // zero-terminated number and no end pointer (with one, they are foreign code like any other)
+            "strtod" if arg(1) == 0 => self.c_string(Addr(arg(0))).map(|t| Val::Scalar(parse_float::<f64>(&t).to_bits())),
+            "strtof" if arg(1) == 0 => self.c_string(Addr(arg(0))).map(|t| Val::Scalar(u64::from(parse_float::<f32>(&t).to_bits()))),
             "oofrt_parse_f64" => self.read_text(arg(0), arg(1)).map(|t| Val::Scalar(parse_float::<f64>(&t).to_bits())),
             "oofrt_parse_f32" => {
                 self.read_text(arg(0), arg(1)).map(|t| Val::Scalar(u64::from(parse_float::<f32>(&t).to_bits())))

@@ -1,0 +1,33 @@
+//@ panic: A0001 in clear failed: access conflicts with a held view
+// Foreign code passes the pointer it is given to a function of the program that takes it as an integer.
+use std.io
+use std.process
+struct Node(i64 v)
+struct W(*mut Node o, i64 pad)
+enum EA(Some(W w), Int(i64 k, i64 l))
+enum EB(Some(W w), Int(i64 k, i64 l))
+u0 clear(&mut EB o) { *o = EB::Int(4096, 4096) }
+u0 visit(&mut EB a, &mut EB b) {
+    match a {
+        Some(w) => {
+            clear(b)
+            io::println(f"{w.o.v}")
+        }
+        Int(_, _) => {}
+    }
+}
+extern "C" { @noescape u0 qsort(#mut EA base, usize n, usize size, usize compare) }
+struct Compare(fn i32 (usize, usize) f)
+i32 cmp(usize x, usize y) {
+    #mut EB p = x as #mut EB
+    unsafe { visit(&mut *p, &mut *p) }
+    0
+}
+u8 main() {
+    mut arr := [EA::Some(W(new Node(7), 0)), EA::Some(W(new Node(8), 0))]
+    c := Compare(cmp)
+    compare := unsafe *((&c as #Compare) as #usize)
+    unsafe qsort(&mut arr[0] as #mut EA, 2, sizeof(EA), compare)
+    io::println("done")
+    process::exit(0)
+}

@@ -1,0 +1,23 @@
+//@ panic: L0001 in eat failed
+// A foreign function that promises nothing may leave the address of the object behind its argument `end` (declared
+// like C's `void *`). The link made of it is one to another type; it counts against the object.
+use std.io
+struct Pair(i64 a, i64 b)
+struct First(i64 a)
+struct Keep(?&First l)
+extern "C" { i64 strtol(#mut Pair s, #mut u8 end, i32 base) }
+u0 eat(*mut Pair _p) { }
+u0 fill(&mut Keep k) {
+    g := new Pair(65, 7)
+    mut e := 0usize as #First
+    discard unsafe strtol(&mut *g as #mut Pair, &mut e as #mut #First as #mut u8, 10)
+    p := e as #First
+    unsafe { k.l = some(&*p) }
+    eat(g)
+}
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k)
+    if some(l) = k.l { io::println(f"{l.a}") }
+    0
+}

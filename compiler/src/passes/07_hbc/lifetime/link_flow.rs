@@ -108,13 +108,14 @@ use super::places::Pos;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    BasicBlock, BlockId, Body, Callee, InstrId, Local, Operand, Place, Projection, RETURN_PLACE,
-    RtOpKind, Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
+    BasicBlock, BlockId, Body, Callee, InstrId, Local, Operand, Place, Projection, RETURN_PLACE, RtOpKind,
+    Rvalue, Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::datastructures::types::sigs::FieldSig;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
+use crate::passes::hbc::foreign_calls::is_null;
 use crate::passes::hbc::futures::{Futures, Step};
 use crate::passes::hbc::local_map::{ChunkSummaries, LocalMap, SeenChunks};
 use crate::passes::hbc::summaries::{Kept, LodgeAt, Mix, Returned, Summaries, destroyed_values, ended_locals};
@@ -2337,8 +2338,9 @@ pub(super) fn addressed_locals(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
 ///
 /// - a whole operand of a comparison (D163), which yields only a truth value,
 /// - an argument of a call of a foreign function declared `@noescape`, which uses the pointer only during the
-///   call and does not keep it (the obligation its declaration takes on), if it has no function of the program to
-///   pass it to and returns no pointer or one that is contained itself ([`TypeRel::uses_pointers_only_itself`]),
+///   call and neither keeps it nor passes it on as a number (the obligation its declaration takes on), if it has no
+///   function of the program to pass it to, no place of a pointer behind its arguments to leave it in, and returns no
+///   pointer or one that is contained itself ([`TypeRel::uses_pointers_only_itself`]),
 /// - a pointer operand of an integer-only `cix` intrinsic (atomic and volatile accesses, `prefetch`), which reads
 ///   and writes the integer at the address and never makes a link from it,
 /// - an operand of the statement that defines another contained value as a whole: a conversion
@@ -2509,29 +2511,27 @@ fn escaping_terminator_uses(
     (contained, revealing): (&BTreeSet<Local>, &BTreeSet<Local>),
 ) -> Vec<Local> {
     let mut used = mentions_of_terminator(t);
-    // (a `@noescape` function promises not to keep the pointer or anything read through it)
-    let (contains, reads_bits) = match &t.kind {
-        TerminatorKind::Call { callee: Callee::Fn(f), destination, .. } => {
+    let TerminatorKind::Call { callee, args, destination, .. } = &t.kind else { return used };
+    let contains = |read: Local| match callee {
+        // (a `@noescape` function promises not to keep the pointer or anything read through it)
+        Callee::Fn(f) => {
             let result_used = destination.whole_local().is_none_or(|l| !contained.contains(&l));
-            (rel.uses_pointers_only_itself(*f, result_used), false)
+            rel.uses_pointers_only_itself(*f, result_used, &|i| is_null(body, &args[i]))
         }
-        TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Cix(call), .. }, .. } => {
-            (call.op.accesses_integers_only(), true)
+        Callee::Intrinsic { kind: Intrinsic::Cix(call), .. } => {
+            call.op.accesses_integers_only() && !revealing.contains(&read)
         }
-        _ => (false, false),
+        _ => false,
     };
     let passed_whole = |a: &Operand| {
         let ty = rel.tcx.place_ty_id(&body.locals, a.place()?)?;
-        let read = (matches!(rel.kind(ty), TyKind::Raw { .. }) || plain_number(rel, ty)).then(|| value_read(a))??;
-        (!reads_bits || !revealing.contains(&read)).then_some(read)
+        (matches!(rel.kind(ty), TyKind::Raw { .. }) || plain_number(rel, ty)).then(|| value_read(a))?
     };
-    if let TerminatorKind::Call { args, .. } = &t.kind
-        && contains
-    {
-        for read in args.iter().filter_map(passed_whole) {
-            if let Some(i) = used.iter().position(|l| *l == read) {
-                used.swap_remove(i);
-            }
+    for a in args {
+        if let Some(read) = passed_whole(a).filter(|l| contains(*l))
+            && let Some(k) = used.iter().position(|l| *l == read)
+        {
+            used.swap_remove(k);
         }
     }
     used

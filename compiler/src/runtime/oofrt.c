@@ -1,3 +1,5 @@
+/* Nothing checks what the library promises about these functions: one that keeps a pointer it is given must be declared
+ * without `@noescape` in liboof; tests/liboof.rs lists those and says what else the compiler assumes about them. */
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE 1
 #else

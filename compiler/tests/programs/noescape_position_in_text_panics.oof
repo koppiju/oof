@@ -1,0 +1,23 @@
+//@ panic: L0001 in fill failed
+//@ metadata: table
+// `strtok_r` leaves its position in the text where `save` points, although the program drops the result: the
+// link made of it counts against the text.
+use std.io
+struct Keep(?&u8 l)
+extern "C" { @noescape #mut u8 strtok_r(#mut u8 s, #u8 d, #mut #mut u8 save) }
+u0 fill(&mut Keep k) {
+    mut g := new [120u8, 44u8, 121u8, 0u8]
+    #mut u8 s = &mut g[0] as #mut u8
+    d := [44u8, 0u8]
+    mut #mut u8 e = 0usize as #mut u8
+    discard unsafe strtok_r(s, &d[0] as #u8, &mut e as #mut #mut u8)
+    p := e
+    unsafe { k.l = some(&*p) }
+}
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k)
+    f := new [65u8, 66u8, 67u8, 68u8]
+    if some(l) = k.l { io::println(f"{*l} {f[0]}") }
+    0
+}

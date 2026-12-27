@@ -1,0 +1,21 @@
+//@ panic: L0001 in parse failed
+// A `@noescape` function may leave a pointer into one argument where another one points, as `strtol` does: the link
+// made of `*end` counts against the text.
+use std.io
+struct Text([char; 16] t, i64 pad)
+struct Keep(?&char rest)
+extern "C" { @noescape i64 strtol(#char s, #mut #char end, i32 base) }
+i64 parse(&mut Keep k) {
+    g := new Text(['1', '2', 'x', 'y', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0', '\0'], 0)
+    mut #char end = 0usize as #char
+    n := unsafe strtol(&g.t as #char, &mut end as #mut #char, 10)
+    unsafe { k.rest = some(&*end) }
+    n
+}
+u8 main() {
+    mut k := Keep(none)
+    n := parse(&mut k)
+    _filler := new Text(['A'; 16], 0)
+    if some(c) = k.rest { io::println(f"{n} {*c}") }
+    0
+}

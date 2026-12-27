@@ -1,0 +1,23 @@
+//@ panic: L0001 in eat failed
+// As `raw_address_left_as_integer_viewed_panics`, with the foreign function called through a pointer.
+use std.io
+struct Pair(i64 a, i64 b)
+struct First(i64 a)
+struct Keep(?&First l)
+struct Parse(unsafe fn i64 (#mut Pair, #mut usize, i32) f)
+extern "C" { i64 strtol(#mut Pair s, #mut usize end, i32 base) }
+u0 eat(*mut Pair _p) { }
+u0 fill(&mut Keep k, &Parse parse) {
+    g := new Pair(65, 7)
+    mut e := 0usize
+    discard unsafe (parse.f)(&mut *g as #mut Pair, &mut e as #mut usize, 10)
+    p := e as #First
+    unsafe { k.l = some(&*p) }
+    eat(g)
+}
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k, &Parse(strtol))
+    if some(l) = k.l { io::println(f"{l.a}") }
+    0
+}

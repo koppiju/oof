@@ -1,0 +1,27 @@
+//@ panic: A0001 in clear failed: access conflicts with a held view
+// A `@noescape` function may leave a pointer where another argument points, here as a pointer to another type.
+use std.io
+use std.process
+struct Node(i64 v)
+struct W(*mut Node o, i64 pad)
+enum EA(Some(W w), Int(i64 k, i64 l))
+enum EB(Some(W w), Int(i64 k, i64 l))
+u0 clear(&mut EB o) { *o = EB::Int(4096, 4096) }
+u0 visit(&mut EB a, &mut EB b) {
+    match a {
+        Some(w) => {
+            clear(b)
+            io::println(f"{w.o.v}")
+        }
+        Int(_, _) => {}
+    }
+}
+extern "C" { @noescape i64 strtol(#mut EA s, #mut #mut EB end, i32 base) }
+u8 main() {
+    mut g := EA::Some(W(new Node(7), 0))
+    mut #mut EB p = 0usize as #mut EB
+    discard unsafe strtol(&mut g as #mut EA, &mut p as #mut #mut EB, 10)
+    unsafe { visit(&mut *p, &mut *p) }
+    io::println("done")
+    process::exit(0)
+}

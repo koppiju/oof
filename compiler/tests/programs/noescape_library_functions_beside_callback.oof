@@ -1,0 +1,28 @@
+//@ run
+//@ stdin: one\ntwo\n
+// The library reads files and the console without a check, also in a program with a function that C code calls back with
+// addresses: `read_text` and `read_line` promise not to panic.
+use std.fs::{ File, Path }
+use std.io
+extern "C" { u0 qsort(#mut i32 base, usize n, usize size, usize compare) }
+struct Compare(fn i32 (#i32, #i32) f)
+i32 ascending(#i32 a, #i32 b) { unsafe { *a - *b } }
+u0 sort(&mut [i32; 3] v) {
+    c := Compare(ascending)
+    compare := unsafe *(&c as #Compare as #usize)
+    unsafe qsort(&mut v[0] as #mut i32, 3, 4, compare)
+}
+u8 main() {
+    Path p = "numbers.txt"
+    mut w := File::create(p)!!
+    w.write_text("three")
+    w->close()
+    mut r := File::open(p)!!
+    io::println(r.read_text())
+    mut line := new [char]
+    if io::stdin().read_line(&mut line) { io::println(line) }
+    mut v := [3i32, 1, 2]
+    sort(&mut v)
+    io::println(f"{v[0]} {v[1]} {v[2]}")
+    0
+}

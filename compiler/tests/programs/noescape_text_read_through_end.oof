@@ -1,0 +1,19 @@
+//@ run
+// numbers of a list, read one after the other through `end`; the array goes afterwards
+use std.io
+extern "C" { @noescape i64 strtol(#char s, #mut #char end, i32 base) }
+i64 total() {
+    text := new ['1', ' ', '2', '0', ' ', '3', '\0']
+    mut i64 sum = 0
+    mut s := &text[0] as #char
+    for _ in 0..3 {
+        mut #char end = 0usize as #char
+        sum += unsafe strtol(s, &mut end as #mut #char, 10)
+        s = end
+    }
+    sum
+}
+u8 main() {
+    io::println(f"{total()}")
+    0
+}

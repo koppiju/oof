@@ -1,0 +1,22 @@
+//@ panic: L0001 in fill failed: the object is destroyed or relocated while links to it still exist
+// An address kept in the storage of an `f64`: the compiler doesn't follow it there, but the link made from it has
+// the type of the object it points into, so the check stays.
+use std.io
+
+struct Keep(?&u8 link)
+struct Slot(f64 bits)
+
+u0 fill(&mut Keep k) {
+    bytes := new [120u8, 44, 121, 0]
+    slot := new Slot(0.0)
+    unsafe { *(&mut slot.bits as #mut f64 as #mut #u8) = &bytes[0] as #u8 }
+    p := unsafe *(&slot.bits as #f64 as #usize) as #u8
+    unsafe { k.link = some(&*p) }
+}
+
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k)
+    if some(l) = k.link { io::println(f"{*l}") }
+    0
+}

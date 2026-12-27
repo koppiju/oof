@@ -82,35 +82,88 @@ u8 main() {
 true false
 ```
 
-`@noescape` is a promise that the compiler cannot check. The function must not
+`@noescape` is a promise that the compiler cannot check. It is about every address that the function is given, or finds
+behind its arguments:
 
-- keep a pointer argument, or a pointer made from it, after it returns,
-- store such a pointer in memory that another argument points to,
-- return its argument as a number,
-- copy an address out of the storage behind the argument to a place where the program can read it,
-- call a function of the program.
+- After the function returns, nothing reads, writes or frees memory through this address, or through one computed from
+  it, except through a pointer that the declaration shows. That is the result, or a place whose declared type is a
+  pointer, such as `end` in `strtol(#char s, #mut #char end, i32 base)`. `#mut u8` for `void *` shows none, and neither
+  does a number, a link or a `#T`.
+- The function never hands the address out as a number or as bytes, and never stores it at an address that it was given as
+  a number.
+- It calls no function of the program.
+
+The first point holds for the program and for C, also for later calls of other C functions. C may remember the address
+only to compare it with another one.
+
+The least obvious case are two functions of which one stores the address and the other one hands it out:
+
+```c
+static void *slot;
+void **get_slot(void) { return &slot; }
+void store(void *p, void **at) { *at = p; }
+```
+
+`@noescape u0 store(#u8 p, #mut u8 at)` is false, although `store` itself keeps nothing: after `store(p, get_slot())` the
+program finds `p` through a second call of `get_slot`. The declaration must show the place,
+`@noescape u0 store(#u8 p, #mut #u8 at)`, or do without `@noescape`. So ask for each C function: does it store my pointer
+behind this `void *`? In doubt, leave `@noescape` out: the check then stays, whatever the pointer types say.
+
+| What the C function does | Declaration | `@noescape`? |
+|---|---|---|
+| uses the memory during the call (`const void *` in `memcmp`) | `#u8 a` | yes |
+| fills a buffer with data (`void *` in `read`) | `#mut u8 buf` | yes, if the data holds no address |
+| fills in a number (`size_t *`) | `#mut usize count` | yes, if the number is no address |
+| returns a pointer into its argument (`strchr`) | result `#char` | yes |
+| leaves a pointer into its argument (`char **end` in `strtol`) | `#mut #char end` | yes |
+| leaves a pointer behind a `void *` | `#mut #u8 at` | yes, but not with `#mut u8 at` |
+| keeps the address in a handle (`curl_easy_setopt`) | `#mut u8 handle`, `#u8 value` | no |
+| calls a function of the program, also with user data (`qsort_r`) | `usize callback`, `#mut u8 data` | no |
+
+If the promise is false, the compiler may remove the check that would have found a dangling link, and the program uses
+freed memory. The [report](../hbc/report.md#unsafe-contexts) therefore names the promise at each call that relies on it:
+"`k_set` is declared `@noescape`: C is assumed not to keep `x`, nor to pass it on as a number". `--strict` and
+`--static` rely on it, too: they may accept a program with a false `@noescape` that uses freed memory.
 
 So `@noescape` is wrong for
 
+- a function that stores its argument in a handle, such as `pthread_setspecific`, `SSL_set_ex_data` or
+  `curl_easy_setopt`, even if the program never asks for the pointer again. The function that returns it later
+  (`pthread_getspecific`) may be `@noescape`: it keeps nothing itself,
 - `pthread_create`, which gives its argument to another thread,
-- `strtol(#char s, #mut #char end, i32 base)`, which stores a pointer into `s` where `end` points,
 - `memcpy`, if it copies storage that holds a link, an owner or another pointer: the program could make a second link
   from the copied bits, and nothing would count it,
-- `qsort`, which calls a function of the program.
+- `qsort`, which calls a function of the program,
+- a function that writes an address into an integer, such as a variant of `strtol` with a `uintptr_t *end`,
+- `getpwuid_r` and `getgrgid_r`: they put an array of pointers into the buffer of bytes they are given. A C function
+  around them may be `@noescape` if it clears the buffer before it returns.
+
+Without `@noescape` the address counts as kept, and the check stays.
+
+True declarations do not help if C returns a pointer *after* its object was destroyed. The object is gone when the
+link is made, so no check can find the error, not even with `--hbc=full`. The `unsafe` code that makes the link must
+rule it out ([Links created from raw pointers](../unsafe.md#obligations-towards-hybrid-borrow-checking)).
 
 On a function written in oof the attribute is an error.
 
-The function may return a pointer made from an argument, as `strchr` does (*preview*): if the result is or contains a raw
-pointer, the compiler assumes that it was made from the arguments.
+The function may hand back a pointer made from an argument in two ways (*preview*). The compiler assumes that it does
 
-The promise saves the check only if the program uses the pointer, and a result with raw pointers, for nothing else. They may
-be compared, converted to another raw pointer type, copied into a variable or put into a tuple, and a result may be
-discarded. If one of them is dereferenced or passed to an oof function, the link counts as kept.
+- if the result is or contains a raw pointer, as for `strchr`,
+- if the types of its parameters lead to a place of a pointer that C may write, as for `strtol`, which stores a pointer
+  into `s` where `end` points. A field counts, too: `#Context` with a field `#mut #u8`.
 
-A program may contain a function with raw pointer parameters that C code could call. The links passed to `@noescape`
-functions then count as kept too (*preview*). This is only a precaution: a function that calls back must still not be
-declared `@noescape`, because the compiler assumes that the call runs no code of the program and destroys none of its
-objects.
+`read(i32 fd, #mut u8 buf, usize len)` and `SSL_read_ex(#mut u8 ssl, #mut u8 buf, usize len, #mut usize read)` show no
+such place. An argument that is written as null, `0usize as #mut #char`, is none either.
+
+The promise saves the check only if the program uses the pointer, and a result with raw pointers, for nothing else. They
+may be compared, converted to another raw pointer type, copied into a variable or put into a tuple, and a result may be
+discarded. If one of them is dereferenced or passed to an oof function, the link counts as kept. It also does if the
+function can store the pointer behind another argument.
+
+A program may contain a function that C code could call, with a parameter that is a raw pointer or an integer of 64
+bits. The links passed to `@noescape` functions then count as kept too (*preview*), except for those of the standard
+library. This is only a precaution: a function that calls back must still not be declared `@noescape`, because the
+compiler assumes that the call runs no code of the program and destroys none of its objects.
 
 ## FFI-safe types
 

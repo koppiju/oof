@@ -1,0 +1,25 @@
+//@ panic: L0001 in fill failed: the object is destroyed or relocated while links to it still exist
+// The declaration of `strtod` names the place of a pointer, and the program gives it the storage of a number: the number
+// is an address afterwards.
+use std.io
+
+struct Keep(?&u8 link)
+
+extern "C" {
+    @noescape f64 strtod(#char s, #mut #char end)
+}
+
+u0 fill(&mut Keep k) {
+    text := new [0x783234usize]    // "42x"
+    mut ends := new [0usize]
+    discard unsafe strtod(&text[0] as #usize as #char, &mut ends[0] as #mut usize as #mut #char)
+    p := ends[0] as #u8
+    unsafe { k.link = some(&*p) }
+}
+
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k)
+    if some(l) = k.link { io::println(f"{*l}") }
+    0
+}

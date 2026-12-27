@@ -1,0 +1,23 @@
+//@ panic: L0001 in fill failed: the object is destroyed or relocated while links to it still exist
+// A pointer to a `u32` is stored in the field of type `usize`, read from there as a number and used as a pointer to a
+// `u8`: the link made of it still points into the array.
+use std.io
+
+struct Keep(?&u8 link)
+struct Number(usize bits)
+
+u0 fill(&mut Keep k) {
+    mut numbers := new [7u32, 0]
+    n := new Number(0)
+    place := &mut n.bits as #mut usize as #mut #u8
+    unsafe { *place = &mut numbers[0] as #mut u32 as #u8 }
+    p := n.bits as #u8
+    unsafe { k.link = some(&*p) }
+}
+
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k)
+    if some(l) = k.link { io::println(f"{*l}") }
+    0
+}

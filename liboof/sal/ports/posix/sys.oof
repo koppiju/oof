@@ -14,6 +14,8 @@
 // them). Writes are taken to return although a write to a full pipe waits for its reader: marking them would put
 // every `print` out of reach of `@halts`.
 
+// Nothing checks `@noescape`: a function that keeps a pointer it is given must be declared without it, and is then
+// listed in compiler/tests/liboof.rs with what the compiler assumes about such functions of the library.
 extern "C" {
     @nopanic @noalloc pub never exit(i32 status)
     @nowait @nopanic @noalloc pub i32 getpid()
@@ -36,7 +38,7 @@ extern "C" {
         #char path, usize len, u8 nofollow, #mut u64 size, #mut u8 kind, #mut u32 permissions, #mut i64 mtime_s,
         #mut u32 mtime_ns, #mut u32 uid, #mut u32 gid,
     )
-    @nopanic @noalloc @noescape
+    @readonly @nopanic @noalloc @noescape
     pub i64 oofsal_fstat(
         i32 fd, #mut u64 size, #mut u8 kind, #mut u32 permissions, #mut i64 mtime_s, #mut u32 mtime_ns, #mut u32 uid,
         #mut u32 gid,
@@ -59,7 +61,7 @@ extern "C" {
     @nopanic @noalloc @noescape pub i64 oofsal_close_dir(#mut u8 dir)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_open_dir_handle(#char path, usize len)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_open_dir_at(i32 dir, #char name, usize len)
-    @nopanic @noescape pub i64 oofsal_list_dir_at(i32 dir, #mut #mut u8 stream)
+    @readonly @nopanic @noescape pub i64 oofsal_list_dir_at(i32 dir, #mut #mut u8 stream)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_remove_file_at(i32 dir, #char name, usize len)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_remove_dir_at(i32 dir, #char name, usize len)
 
@@ -90,23 +92,23 @@ extern "C" {
     @readonly @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_bind(i32 fd, #u64 addr)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_bind_unix(i32 fd, #char path, usize len)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_listen(i32 fd, u32 backlog)
-    @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_net_accept(i32 fd, #mut u64 peer)
+    @halts(input) @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_accept(i32 fd, #mut u64 peer)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_connect(i32 fd, #u64 addr, i64 timeout_ns)
     @halts(input) @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_connect_unix(i32 fd, #char path, usize len)
     @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_net_recv(i32 fd, #mut u8 buf, usize len, u8 peek)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_send(i32 fd, #u8 bytes, usize len)
-    @halts(input) @nopanic @noalloc @noescape pub i64 oofsal_net_recv_from(i32 fd, #mut u8 buf, usize len, u8 peek, #mut u64 from)
+    @halts(input) @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_recv_from(i32 fd, #mut u8 buf, usize len, u8 peek, #mut u64 from)
     @readonly @nopanic @noalloc @noescape pub i64 oofsal_net_send_to(i32 fd, #u8 bytes, usize len, #u64 to)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_close(i32 fd)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_shutdown(i32 fd, u8 how)
-    @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_name(i32 fd, u8 peer, #mut u64 addr)
+    @readonly @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_name(i32 fd, u8 peer, #mut u64 addr)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_set_option(i32 fd, u8 opt, i64 value)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_option(i32 fd, u8 opt)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_take_error(i32 fd)
     @readonly @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_membership(i32 fd, u8 join, #u64 group, #u64 iface)
     @halts(input) @readonly @nopanic @noescape pub i64 oofsal_net_poll(#i32 fds, #u8 interest, #mut u8 ready, usize n, i64 timeout_ns)
     @readonly @nopanic @noescape pub i64 oofsal_net_resolve(#char host, usize len, u8 kind, #mut #mut u8 list)
-    @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_resolve_next(#mut #mut u8 cursor, u16 port, #mut u64 addr)
+    @readonly @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_resolve_next(#mut #mut u8 cursor, u16 port, #mut u64 addr)
     @nowait @nopanic @noalloc @noescape pub i64 oofsal_net_resolve_free(#mut u8 list)
 
     @readonly @nopanic @noescape pub i64 oofsal_spawn(#char argv, usize len, usize argc, u8 pipes, #mut i32 fds)

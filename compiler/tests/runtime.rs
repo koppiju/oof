@@ -6,6 +6,11 @@ mod common;
 /// Builds the runtime tests with the given additional compiler flags and runs them. A build with a sanitizer that
 /// the C compiler does not support (`sanitizer`: its name in reports) skips the tests; its reports fail them.
 fn run_c_tests(name: &str, flags: &[&str], sanitizer: Option<&str>) {
+    run_c_tests_of(&["src/runtime/tests/oofrt_test.c", "src/runtime/oofrt.c"], name, flags, sanitizer);
+}
+
+/// [`run_c_tests`] for the tests in the first of the C files `sources`.
+fn run_c_tests_of(sources: &[&str], name: &str, flags: &[&str], sanitizer: Option<&str>) {
     let cc = std::env::var("CC").unwrap_or_else(|_| "cc".to_string());
     let out_dir = std::env::temp_dir().join(format!("oofrt-test-{name}-{}", std::process::id()));
     std::fs::create_dir_all(&out_dir).unwrap();
@@ -16,7 +21,7 @@ fn run_c_tests(name: &str, flags: &[&str], sanitizer: Option<&str>) {
         .args(flags)
         .arg("-o")
         .arg(&exe)
-        .args(["src/runtime/tests/oofrt_test.c", "src/runtime/oofrt.c"])
+        .args(sources)
         .status();
     let Ok(status) = compiled else {
         eprintln!("skipping: no C compiler ({})", cc);
@@ -54,6 +59,13 @@ fn runtime_c_tests_with_asserts() {
 #[test]
 fn runtime_c_tests_with_headers() {
     run_c_tests("headers", &["-DOOFRT_HEADERS"], None);
+}
+
+/// The functions of the system layer that promise more than their results show.
+#[test]
+fn system_layer_c_tests() {
+    let sources = ["src/runtime/tests/sal_posix_test.c", "src/runtime/sal_posix.c", "src/runtime/oofrt.c"];
+    run_c_tests_of(&sources, "sal", &[], None);
 }
 
 /// The runtime is free of data races, also where storage of roots moves between threads (`handover_tests`): built

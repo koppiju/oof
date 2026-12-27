@@ -258,12 +258,17 @@ this tracking. Unsafe code must therefore maintain the following invariants:
 
    A link created from a pointer that a cast gave another target type (`p as #B` for a pointer to an `A`) breaks this
    obligation. As a safety net, the compiler follows such pointers through variables, memory, arithmetic, calls and
-   integers and lets the links count against the storage they point into (*preview*). It does **not** follow
+   integers and lets the links count against the storage they point into (*preview*). That includes a pointer that is
+   written to the storage of a `usize`, by the program or behind a parameter `#mut #T` of a foreign function, and read
+   from there as a number. It does **not** follow
    - an address read from the bytes of a link or pointer (`volatile::read(&mut l as #mut &T as #mut usize)`), even if
      it becomes a pointer to the same type again,
    - storage of foreign code (`malloc`, a memory map, an arena of a library) that is written as one type and read as
      another while links stored in it exist,
    - links and pointers copied byte by byte to storage of another type (`memcpy`),
+   - an address that is stored or passed on in parts, such as bytes or two `u32`, or in storage of another type than a
+     pointer or a 64-bit integer, such as `f64`,
+   - an address that a `@noescape` function leaves where its [declaration](items/extern.md#noescape) shows no pointer,
    - an address put together from the results of comparisons of pointers.
 
    Two more cases are not covered, not even with `--hbc=full`:

@@ -28,6 +28,8 @@ pub trait Fmt {
 /// The largest sink that stands for the console (`OOFRT_STDERR_TRY_SINK`); every other one is a text buffer.
 usize LAST_CONSOLE_SINK = 3
 
+// Nothing checks `@noescape`: a function that keeps a pointer it is given must be declared without it, and is then
+// listed in compiler/tests/liboof.rs with what the compiler assumes about such functions of the library.
 extern "C" {
     #mut u8 oofrt_text_new()
     usize oofrt_text_len(#mut u8 text)

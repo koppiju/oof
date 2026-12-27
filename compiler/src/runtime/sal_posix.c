@@ -12,6 +12,9 @@
  * failure and a non-negative result on success. Paths arrive as pointer and
  * length (oof slices are not zero-terminated) and are copied into a zero-terminated buffer here. */
 
+/* Nothing checks what the library promises about these functions: one that keeps a pointer it is given must be declared
+ * without `@noescape` in liboof; tests/liboof.rs lists those and says what else the compiler assumes about them. */
+
 #if defined(__APPLE__)
 #define _DARWIN_C_SOURCE 1
 #else
@@ -256,20 +259,24 @@ int64_t oofsal_fstat(int32_t fd, uint64_t *size, uint8_t *kind, uint32_t *permis
 }
 
 /* Moves `name`, which lies in the buffer `out` (`cap` bytes) or in memory of the C library, to the start of `out`;
- * returns its length. `error` is the result of the lookup, `ERANGE` for a buffer that is too small. */
+ * returns its length. `error` is the result of the lookup, `ERANGE` for a buffer that is too small. All but the name is
+ * cleared: the lookup leaves the rest of the entry in `out`, for a group an array of pointers into `out` itself, and
+ * its callers are declared `@noescape`. */
 static int64_t oofsal_account_name(int error, const char *name, uint8_t *out, size_t cap) {
+    int64_t length;
     if (error) {
-        return -(int64_t)(error == ERANGE ? OOFSAL_EINVALID : oofrt_error_code(error));
+        length = -(int64_t)(error == ERANGE ? OOFSAL_EINVALID : oofrt_error_code(error));
+    } else if (!name) {
+        length = -(int64_t)OOFSAL_ENOT_FOUND;
+    } else if (strlen(name) > cap) {
+        length = -(int64_t)OOFSAL_EINVALID;
+    } else {
+        length = (int64_t)strlen(name);
+        memmove(out, name, (size_t)length);
     }
-    if (!name) {
-        return -(int64_t)OOFSAL_ENOT_FOUND;
-    }
-    size_t n = strlen(name);
-    if (n > cap) {
-        return -(int64_t)OOFSAL_EINVALID;
-    }
-    memmove(out, name, n);
-    return (int64_t)n;
+    size_t kept = length > 0 ? (size_t)length : 0;
+    memset(out + kept, 0, cap - kept);
+    return length;
 }
 
 /* Copies the name of the user `uid` into `out` (`cap` bytes, which the lookup uses for the whole entry); returns its

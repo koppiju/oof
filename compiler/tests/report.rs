@@ -335,6 +335,23 @@ fn unsafe_contexts_are_reported() {
     assert_eq!(compiled.report.summary.unsafe_contexts, 1);
 }
 
+/// The promise of `@noescape` is named where the program relies on it, with the pointers it is about.
+#[test]
+fn the_promise_of_noescape_functions_is_reported() {
+    let file = common::target_tmp().join("noescape_report.oof");
+    let code = |attribute: &str| format!(
+        "extern \"C\" {{ {attribute} i32 memcmp(#u8 a, #u8 b, usize n) }}\n\
+         u8 main() {{ x := 1u8\n unsafe memcmp(&x as #u8, 0usize as #u8, 0) as u8 }}\n"
+    );
+    let report = |attribute: &str| {
+        std::fs::write(&file, code(attribute)).unwrap();
+        report::text::render(&compile(&file, None, snapshot_options()).expect("compiles").report)
+    };
+    let promise = "`memcmp` is declared `@noescape`: C is assumed not to keep `&x`, nor to pass it on as a number.";
+    assert!(report("@noescape").contains(promise), "{}", report("@noescape"));
+    assert!(!report("").contains("assumed not to keep"), "{}", report(""));
+}
+
 /// D141: an explicit `lock` is not an instrumentation entry, and the summary does not count it among the runtime
 /// operations either (it is listed and counted only with `--report=all`).
 #[test]

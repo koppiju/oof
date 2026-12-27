@@ -56,6 +56,7 @@
 //! The rule is per function, not per link: a writer counts every linked local as writable, also those whose links
 //! reach none of the exposures. Programs without exposures are unaffected; std's `Atomic` is the usual exposure.
 
+use super::foreign_calls::only_reads;
 use super::summaries::callees;
 use super::task_code::{around_tasks, task_code};
 use super::types::TypeRel;
@@ -179,8 +180,8 @@ fn raw_of_shared(rel: &TypeRel, body: &Body, rv: &Rvalue) -> bool {
 }
 
 /// Whether the `#T` pointer assigned to `dest` is only passed, possibly after casts to other `#T` pointers (`depth`
-/// counts them), to foreign functions of the library declared `@readonly` or to intrinsics, none of which returns
-/// a raw pointer: the passing of read-only data to the runtime (`oofrt_parse_f64(text as #char, text.len)`). The
+/// counts them), to foreign functions of the library that only read ([`only_reads`]) or to intrinsics, none of which
+/// returns a raw pointer: the passing of read-only data to the runtime (`oofrt_parse_f64(text as #char, text.len)`). The
 /// pointee must hold no pointer, at the origin and after every cast ([`TypeRel::holds_indirection`]): reading
 /// through the pointer would otherwise yield an address (`volatile::read(&l as #&u8 as #usize)` returns the bits of
 /// the link `l`, and `addr as #mut u8` writes its target; so could a `@readonly` function returning an integer).
@@ -216,7 +217,7 @@ fn confined(rel: &TypeRel, body: &Body, dest: &Place, depth: u32) -> bool {
         && body.blocks.iter().all(|bb| match &bb.terminator.kind {
             TerminatorKind::Call { callee, args, destination, .. } if passed(args) => {
                 let trusted = match callee {
-                    Callee::Fn(f) => rel.tcx.typed.fns.get(f).is_some_and(|sig| sig.readonly),
+                    Callee::Fn(f) => only_reads(rel, body, *f, args),
                     Callee::Intrinsic { .. } => true,
                     Callee::Indirect(_) | Callee::Spawn(_) => false,
                 };

@@ -2,6 +2,8 @@
 // `ts.spawn { .. }` and `tp.spawn f(x)` are forms of the language (`spawn` is a contextual keyword); they give a
 // `Future[T]`, which `f->join()` waits for and `f->cancel()` cancels (`docs/language-reference/src/concurrency.md`).
 
+// Nothing checks `@noescape`: a function that keeps a pointer it is given must be declared without it, and is then
+// listed in compiler/tests/liboof.rs with what the compiler assumes about such functions of the library.
 extern "C" {
     #mut u8 oofrt_executor_new(usize threads, u1 serial)
     @nowait @nopanic @noalloc u0 oofrt_executor_release(#mut u8 executor)

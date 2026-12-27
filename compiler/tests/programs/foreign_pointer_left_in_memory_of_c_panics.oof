@@ -1,0 +1,23 @@
+//@ panic: L0001 in fill failed
+// A C function without `@noescape` may leave the pointer in memory of C, where the program finds it by a second call:
+// the link made of it counts against the text.
+use std.io
+struct Keep(?&u8 l)
+extern "C" {
+    i64 strtol(#mut u8 s, #mut u8 end, i32 base)
+    @noescape #mut i32 __errno_location()
+}
+u0 fill(&mut Keep k) {
+    mut g := new [120u8, 44, 121, 0]
+    // (the memory of C beside `errno` is as good as any other)
+    discard unsafe strtol(&mut g[0] as #mut u8, __errno_location() as #mut u8 + 8, 10)
+    p := unsafe *((__errno_location() as #mut u8 + 8) as ##u8)
+    unsafe { k.l = some(&*p) }
+}
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k)
+    f := new [65u8, 66, 67, 68]
+    if some(l) = k.l { io::println(f"{*l} {f[0]}") }
+    0
+}

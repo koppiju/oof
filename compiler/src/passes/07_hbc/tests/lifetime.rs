@@ -493,6 +493,79 @@ fn addresses_that_noescape_functions_may_return_escape_with_the_result() {
     assert!(!proven("mut u8 b = 0\n mut kept := &mut b\n kept = unsafe &mut *r\n discard *kept"));
 }
 
+/// A `@noescape` function may leave a pointer where another argument points (`strtol`), or pass it to a function of the
+/// program that takes one (`qsort`): the link to `x` escapes. It promises to pass no address on as a number.
+#[test]
+fn addresses_that_noescape_functions_may_pass_on_escape() {
+    let proven = |parameter: &str, argument: &str, callback: &str| {
+        let o = run(&format!(
+            "extern \"C\" {{\n @noescape u0 find(#mut u8 p, {parameter} out)\n @noescape u0 sort(#mut u8 p, usize f)\n}}\n\
+             struct Callback(fn i32 ({callback}) f)\ni32 called({callback} _x) {{ 0 }}\n\
+             u0 sorted() {{\n c := Callback(called)\n \
+             unsafe sort(0usize as #mut u8, unsafe *(&c as #Callback as #usize))\n}}\n\
+             u8 main() {{\n mut i64 x = 0\n mut out := {argument}\n \
+             unsafe find((&mut x as #mut i64) as #mut u8, &mut out as {parameter})\n sorted()\n 0\n}}"
+        ));
+        o.all_proven("main", RtKind::LifetimeCheck)
+    };
+    assert!(proven("#mut u32", "0u32", "u32"));
+    assert!(proven("#mut usize", "0usize", "u32"));
+    assert!(!proven("#mut #mut u8", "0usize as #mut u8", "u32"));
+    assert!(!proven("#mut u32", "0u32", "#u8"));
+    // (it passes a pointer; that the function takes it as an integer is up to the program)
+    assert!(!proven("#mut u32", "0u32", "usize"));
+}
+
+/// The declaration of a `@noescape` function tells where it may leave a pointer: in a place that its types show as one
+/// of a pointer, at any depth, whatever memory it is in. Behind other arguments it promises to leave none, as an
+/// opaque handle or a number. The same calls without `@noescape` let the address escape.
+#[test]
+fn a_noescape_function_may_leave_a_pointer_where_its_declaration_names_a_place() {
+    let proven = |code: &str, attribute: &str| {
+        let o = run(&format!(
+            "extern \"C\" {{\n {attribute} u0 fill(#u8 p, #mut usize n)\n {attribute} u0 leave(#u8 p, #mut u8 at)\n \
+             {attribute} u0 leave_typed(#u8 p, #mut #u8 at)\n {attribute} u0 leave_deep(#u8 p, #mut #mut #u8 at)\n \
+             {attribute} u0 leave_slot(#u8 p, #Slot at)\n {attribute} u0 leave_out(#u8 p, #Out at)\n \
+             {attribute} u0 start(#mut Head h)\n @noescape #mut #u8 slot()\n}}\n\
+             struct Slot(#mut #u8 q)\nstruct Out(#mut u8 q)\nstruct Head(#mut Head next, i64 v)\n\
+             u8 main() {{\n x := 1u8\n p := &x as #u8\n mut n := 0usize\n {code}\n 0\n}}"
+        ));
+        o.all_proven("main", RtKind::LifetimeCheck)
+    };
+    for code in [
+        "unsafe fill(p, &mut n as #mut usize)",
+        "unsafe fill(p, &mut n as #mut usize)\n discard unsafe *(n as #u8)",
+        "unsafe leave(p, slot() as #mut u8)",
+        "s := Out(unsafe slot() as #mut u8)\n unsafe leave_out(p, &s as #Out)",
+        "unsafe leave_typed(p, 0usize as #mut #u8)",
+    ] {
+        assert!(proven(code, "@noescape") && !proven(code, ""), "{code}");
+    }
+    for code in [
+        "mut e := 0usize as #u8\n unsafe leave_typed(p, &mut e as #mut #u8)",
+        "unsafe leave_typed(p, slot())",
+        "mut s := unsafe slot()\n unsafe leave_deep(p, &mut s as #mut #mut #u8)",
+        "s := Slot(unsafe slot())\n unsafe leave_slot(p, &s as #Slot)",
+        "mut h := Head(0usize as #mut Head, 1)\n unsafe start(&mut h as #mut Head)",
+    ] {
+        assert!(!proven(code, "@noescape"), "{code}");
+    }
+}
+
+/// The library's own functions call no function of the program, whatever C code may call (`qsort`).
+#[test]
+fn library_functions_pass_no_address_to_callbacks() {
+    let o = run(
+        "use rt.sys\nextern \"C\" {\n u0 qsort(#mut u8 p, usize n, usize size, usize f)\n @noescape usize length(#char s)\n}\n\
+         struct Compare(fn i32 (#u8, #u8) f)\ni32 compare(#u8 _a, #u8 _b) { 0 }\n\
+         usize own() { x := '\\0'\n unsafe length(&x as #char) }\n\
+         f64 library() { x := '\\0'\n unsafe sys::strtod(&x as #char, 0usize as #mut #char) }\n\
+         u8 main() {\n c := Compare(compare)\n f := unsafe *(&c as #Compare as #usize)\n \
+         unsafe qsort(0usize as #mut u8, 0, 1, f)\n own() as u8 + library() as u8\n}",
+    );
+    assert!(o.all_proven("library", RtKind::LifetimeCheck) && !o.all_proven("own", RtKind::LifetimeCheck));
+}
+
 /// Without `@noescape` the foreign function may keep the pointer, so the link to `x` escapes and its check stays.
 #[test]
 fn addresses_passed_to_other_foreign_functions_escape() {

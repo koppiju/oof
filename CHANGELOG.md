@@ -47,6 +47,19 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   certainly there when the loop starts, also without a later use. Before, the check in front of the loop stopped the program.
 - `-fsanitize=thread` and `-fsanitize=address` in `OOFC_CFLAGS` check the program itself again. Since the C backend was
   removed, they only checked the runtime, so data races and wrong accesses in `unsafe` code were not reported.
+- Changed: the promise of `@noescape` is stricter. After the function returns, an address it was given is only used
+  through a pointer that its declaration shows: the result, or a place whose declared type is a pointer. The function
+  never hands it out as a number or as bytes. Remove the attribute from a function that does otherwise, such as one that
+  stores where it stopped through a `uintptr_t *` or a `void *`; its argument then counts as kept.
+- Fixed (memory safety, `unsafe` code): the compiler assumes that a `@noescape` function may store the pointer it is
+  given behind another argument, where the declaration names a place of a pointer (`strtol` and its `end`), or in
+  another field of the same struct, and that it may pass it to a function of the program that C code can call, even if
+  that function takes an integer. Before, a link made from such an address was not counted. The same holds for links
+  to another type made from an address that a foreign function without `@noescape` left as an integer, also when it is
+  called through a function pointer, and from a pointer that one function kept and another one returns, even if that
+  one is `@noescape` (`pthread_setspecific` and `pthread_getspecific`) (preview).
+- The report names the promise of `@noescape` at each call that relies on it: C is assumed not to keep these pointers,
+  nor to pass them on as numbers.
 - A wrong proof in safe code is fixed: taking the value of an optional leaves `none`, but the compiler still relied on the
   condition of the variable or field (`struct S(?K o: value(&o) > 0)`, then `if some(k) = s.o { .. }`). Checks were removed
   that then failed, such as the test for a division by zero. The condition must hold for `none` now, otherwise it is an error;

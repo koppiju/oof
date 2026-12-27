@@ -1,0 +1,20 @@
+//@ run
+// `strtok_r` cuts a text of the function into words
+use std.io
+extern "C" { @noescape #mut char strtok_r(#mut char s, #char delimiters, #mut #mut char save) }
+u32 words() {
+    mut text := new ['a', 'b', ',', 'c', ',', 'd', '\0']
+    comma := [',', '\0']
+    mut #mut char save = 0usize as #mut char
+    mut n := 0u32
+    mut word := unsafe strtok_r(&mut text[0] as #mut char, &comma[0] as #char, &mut save as #mut #mut char)
+    while word as usize != 0 {
+        n += 1
+        word = unsafe strtok_r(0usize as #mut char, &comma[0] as #char, &mut save as #mut #mut char)
+    }
+    n
+}
+u8 main() {
+    io::println(f"{words()}")
+    0
+}

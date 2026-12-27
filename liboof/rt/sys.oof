@@ -4,13 +4,15 @@
 // macOS, glibc and musl); an entry that differs between targets (the location of `errno`, constants, struct layouts)
 // goes into a module per target, selected like the SAL ports.
 
+// Nothing checks `@noescape`: a function that keeps a pointer it is given must be declared without it, and is then
+// listed in compiler/tests/liboof.rs with what the compiler assumes about such functions of the library.
 extern "C" {
     /// The double nearest to the decimal number in the zero-terminated `text`, ties to even (C99 `strtod`; glibc,
-    /// musl and macOS round correctly). The runtime passes a null `end` (C: `char **`, the address of the first byte
-    /// not read), so the function only reads `text`, during the call.
-    @readonly @nowait @nopanic @noalloc @noescape pub f64 strtod(#char text, #mut usize end)
+    /// musl and macOS round correctly). Unless `end` is null, as in the runtime, the function stores the address of the
+    /// first byte not read there.
+    @nowait @nopanic @noalloc @noescape pub f64 strtod(#char text, #mut #char end)
     /// The float nearest to the decimal number in `text`, rounded once (C99 `strtof`); `end` as for `strtod`.
-    @readonly @nowait @nopanic @noalloc @noescape pub f32 strtof(#char text, #mut usize end)
+    @nowait @nopanic @noalloc @noescape pub f32 strtof(#char text, #mut #char end)
     /// The number of bytes before the first zero byte of `text` (C `strlen`).
     @readonly @nowait @nopanic @noalloc @noescape pub usize strlen(#char text)
 }

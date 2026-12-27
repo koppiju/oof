@@ -1,0 +1,26 @@
+//@ panic: L0001 in fill failed
+// The address that a C function without `@noescape` leaves in a number becomes a pointer when the program copies it
+// byte by byte.
+use std.io
+struct Keep(?&u8 l)
+extern "C" {
+    i64 strtol(#mut u8 s, #mut u8 end, i32 base)
+}
+u0 fill(&mut Keep k) {
+    mut g := new [120u8, 44u8, 121u8, 0u8]
+    #mut u8 s = &mut g[0] as #mut u8
+    mut e := 0usize
+    discard unsafe strtol(s, &mut e as #mut usize as #mut u8, 10)
+    mut p := 0usize as #u8
+    from := &e as #usize as #u8
+    to := &mut p as #mut #u8 as #mut u8
+    for i in 0usize..8 { unsafe { *(to + i) = *(from + i) } }
+    unsafe { k.l = some(&*p) }
+}
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k)
+    f := new [65u8, 66u8, 67u8, 68u8]
+    if some(l) = k.l { io::println(f"{*l} {f[0]}") }
+    0
+}

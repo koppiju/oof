@@ -1,0 +1,28 @@
+//@ panic: L0001 in eat failed
+// `pthread_setspecific` keeps the pointer, so it is not `@noescape`. `pthread_getspecific` keeps nothing itself, but
+// returns the pointer as one to another type: the link made of it points into `g`.
+use std.io
+struct Pair(i64 a, i64 b)
+struct First(i64 a)
+struct Keep(?&First l)
+extern "C" {
+    @noescape i32 pthread_key_create(#mut u32 key, usize destructor)
+    i32 pthread_setspecific(u32 key, #Pair value)
+    @noescape #First pthread_getspecific(u32 key)
+}
+u0 eat(*Pair _p) { }
+u0 fill(&mut Keep k) {
+    mut u32 key = 0
+    discard unsafe pthread_key_create(&mut key as #mut u32, 0)
+    g := new Pair(65, 7)
+    discard unsafe pthread_setspecific(key, &*g as #Pair)
+    p := unsafe pthread_getspecific(key)
+    unsafe { k.l = some(&*p) }
+    eat(g)
+}
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k)
+    if some(l) = k.l { io::println(f"{l.a}") }
+    0
+}

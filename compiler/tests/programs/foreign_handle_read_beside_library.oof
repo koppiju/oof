@@ -1,0 +1,20 @@
+// The program reads the memory of C behind its handle as pointers. That says nothing about the `#mut u8` that the library
+// gives to its own foreign functions (the sink of a formatter): its proofs stay, or static mode would reject the library.
+use std.io
+struct Obj(u32 v)
+struct Handle(#mut u8 p)
+extern "C" {
+    #mut u8 malloc(usize n)
+    u0 free(#mut u8 p)
+    @noescape ##Obj memchr(##Obj p, i32 c, usize n)
+}
+u8 main() {
+    o := Obj(7)
+    h := new Handle(unsafe malloc(16))
+    unsafe { *(h.p as #mut #Obj) = &o as #Obj }
+    found := unsafe memchr(h.p as ##Obj, 0, 0)
+    q := unsafe *(h.p as ##Obj)
+    io::println(f"{unsafe (*q).v} {found as usize}")
+    unsafe free(h.p)
+    0
+}

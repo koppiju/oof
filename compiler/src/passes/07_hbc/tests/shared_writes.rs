@@ -105,6 +105,16 @@ fn shared_writes_not_for_read_only_library_functions() {
     assert!(writers(src).is_empty());
 }
 
+/// Null for all a function could write does not make it one that only reads: C's `strtok` continues at a position it has
+/// kept, and writes there.
+#[test]
+fn shared_writes_of_foreign_functions_given_null() {
+    let src = "extern \"C\" { @noescape #mut u8 strtok(#mut u8 text, #u8 separators) }\n\
+               u0 next(&u8 s) { discard unsafe strtok(0usize as #mut u8, s as #u8) }\n\
+               u8 main() { s := 1u8\n next(&s)\n s }";
+    assert!(writers(src).contains(&"next".to_string()));
+}
+
 /// Any other foreign function given a `#T` made of a shared link exposes it, whatever the types of the call: it may
 /// store the pointer through an address passed as plain data, or into a slot an earlier call registered, or keep it.
 #[test]

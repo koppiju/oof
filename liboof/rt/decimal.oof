@@ -126,7 +126,7 @@ pub f64 parse_f64([]char text) {
     if !normalize(text, &mut out) {
         return if text.len > 0 && text[0] == '-' { -0.0 } else { 0.0 }
     }
-    unsafe sys::strtod((&out.bytes as #u8) as #char, 0usize as #mut usize)
+    unsafe sys::strtod((&out.bytes as #u8) as #char, 0usize as #mut #char)
 }
 
 /// The float nearest to the decimal number `text`, like `parse_f64`; `strtof` rounds once, directly to float.
@@ -135,5 +135,5 @@ pub f32 parse_f32([]char text) {
     if !normalize(text, &mut out) {
         return if text.len > 0 && text[0] == '-' { -0.0 } else { 0.0 }
     }
-    unsafe sys::strtof((&out.bytes as #u8) as #char, 0usize as #mut usize)
+    unsafe sys::strtof((&out.bytes as #u8) as #char, 0usize as #mut #char)
 }

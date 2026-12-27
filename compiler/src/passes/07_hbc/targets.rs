@@ -680,6 +680,39 @@ fn rewrite_call(body: &mut Body, b: usize, targets: &[DefId], bool_ty: TyId) {
     body.blocks.extend(new_blocks);
 }
 
+/// The borders between the program and code the compiler does not see, as far as function pointers cross them.
+pub(crate) struct ForeignCode {
+    /// The functions of the program that foreign code may call with an address the program gave it: those whose address
+    /// is taken and whose type is foreign (see the module documentation). The exported functions of the runtime are
+    /// left out: only the runtime calls them, and what they are given or return is memory of the runtime or used
+    /// during the call only (`exported_functions_pass_on_no_address` in `tests/liboof.rs` lists them).
+    pub called: HashSet<DefId>,
+    /// the types of the pointers that may hold a foreign function
+    types: BTreeSet<Signature>,
+}
+
+impl ForeignCode {
+    pub fn of_program(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> ForeignCode {
+        let signature = |f: &DefId| rel.tcx.typed.fns.get(f).map(|s| Signature::of(&s.fn_ty()));
+        let mut called = address_taken(bodies);
+        let mut types = Exchanged::of(rel, bodies).signatures;
+        let bodiless = called.iter().filter(|f| rel.tcx.typed.fns.get(f).is_some_and(|s| s.is_extern));
+        types.extend(bodiless.filter_map(signature));
+        called.retain(|f| signature(f).is_none_or(|s| types.contains(&s)));
+        ForeignCode { called, types }
+    }
+
+    /// Whether a pointer of the function type `f` may hold a foreign function. Those only have plain numbers and raw
+    /// pointers as parameters and results (`extern.md`, "FFI-safe types").
+    pub fn may_be_in(&self, rel: &TypeRel, f: &FnTy) -> bool {
+        let is_ffi_safe = |t: &TyId| {
+            use TyKind::{Bool, Char, Float, Int, Never, Raw, Unit};
+            matches!(rel.kind(*t), Bool | Char | Float(_) | Int(_) | Never | Raw { .. } | Unit)
+        };
+        f.params.iter().chain([&f.ret]).all(is_ffi_safe) && self.types.contains(&Signature::of(f))
+    }
+}
+
 /// Functions whose address is taken (they may be called through function pointers).
 pub(crate) fn address_taken(bodies: &FxHashMap<DefId, Body>) -> HashSet<DefId> {
     let mut out = HashSet::new();

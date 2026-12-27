@@ -1,0 +1,25 @@
+//@ panic: L0001 in fill failed
+// A `@noescape` function may leave the pointer behind a link of the program that leads to memory of C.
+use std.io
+struct Keep(?&u8 l)
+extern "C" {
+    @noescape i64 strtol(#mut u8 s, #mut #u8 end, i32 base)
+    #mut u8 malloc(usize n)
+    @noescape #u8 strsep(#mut u8 text, #char separators)
+}
+i64 parse(&mut [u8] text, &mut #u8 end) { unsafe strtol(&mut text[0] as #mut u8, end as #mut #u8, 10) }
+u0 fill(&mut Keep k) {
+    mut g := new [120u8, 44, 121, 0]
+    b := unsafe malloc(8)
+    discard parse(&mut g, unsafe &mut *(b as #mut #u8))
+    separators := ",\0"
+    p := unsafe strsep(b, separators as #char)
+    unsafe { k.l = some(&*p) }
+}
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k)
+    f := new [65u8, 66, 67, 68]
+    if some(l) = k.l { io::println(f"{*l} {f[0]}") }
+    0
+}

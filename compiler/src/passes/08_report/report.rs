@@ -10,6 +10,7 @@
 mod attribution;
 pub mod capabilities;
 pub mod checked_operations;
+mod foreign_promises;
 pub mod groups;
 mod held_views;
 pub mod json;
@@ -24,6 +25,7 @@ pub mod text;
 pub mod wording;
 
 use std::collections::BTreeMap;
+use std::iter;
 
 use self::attribution::{Call, CallGraph};
 use self::held_views::Registrations;
@@ -99,6 +101,8 @@ pub(crate) struct SourceEntry {
     pub span: Span,
     /// what it is: `unsafe call to `f``, `unsafe block`
     pub operation: String,
+    /// what the program assumes there about foreign functions ([`foreign_promises`])
+    pub assumed: Vec<String>,
 }
 
 /// Builds the report of a program from what hybrid borrow checking found (`hbc`: the classified operations and the
@@ -724,7 +728,7 @@ fn add_source_entries(
             category: what.category.into(),
             location: format!("{file}:{line}:{col}"),
             message: wording::message(what.kind, None, &a.operation, &[]),
-            explanation: vec![what.why.into()],
+            explanation: iter::once(what.why.into()).chain(a.assumed).collect(),
             operation: a.operation,
             checks: None,
             reasons: vec![what.reason.into()],
@@ -804,7 +808,8 @@ fn unsafe_contexts_of(program: &Program, typed: &Typed, owner: BodyOwner) -> Vec
                 ExprKind::Deref(_) => "dereference of a raw pointer".to_string(),
                 _ => "unsafe block".to_string(),
             };
-            out.push(SourceEntry { item: *def, span: *span, operation });
+            let assumed = foreign_promises::assumed_in(program, typed, (*def, body), *span);
+            out.push(SourceEntry { item: *def, span: *span, operation, assumed });
         }
     }
     out

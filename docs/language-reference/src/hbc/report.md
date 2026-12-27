@@ -131,6 +131,9 @@ Every `unsafe` block or call is an entry with the letter `U`. It does nothing at
 programmer is responsible for memory safety ([Unsafe code](../unsafe.md)). If a program has no checks and no such entries,
 the compiler alone has proven its memory safety.
 
+If the code calls foreign functions declared [`@noescape`](../items/extern.md#noescape) and passes them pointers, the
+entry names what the compiler assumes: that C does not keep these pointers, nor pass them on as numbers.
+
 ## Arithmetic checks
 
 Integer operations [panic](../types/primitive.md) if their result does not fit, or on a division by zero. The report

@@ -1,0 +1,21 @@
+//@ panic: L0001 in fill failed
+// A C function without `@noescape` may leave the address of its argument as an integer behind another one: the link
+// made of it counts against the text.
+use std.io
+struct Keep(?&u8 l)
+extern "C" { i64 strtol(#mut u8 s, #mut usize end, i32 base) }
+u0 fill(&mut Keep k) {
+    mut g := new [120u8, 44u8, 121u8, 0u8]
+    #mut u8 s = &mut g[0] as #mut u8
+    mut usize e = 0
+    discard unsafe strtol(s, &mut e as #mut usize, 10)
+    p := e as #u8
+    unsafe { k.l = some(&*p) }
+}
+u8 main() {
+    mut k := Keep(none)
+    fill(&mut k)
+    f := new [65u8, 66u8, 67u8, 68u8]
+    if some(l) = k.l { io::println(f"{*l} {f[0]}") }
+    0
+}

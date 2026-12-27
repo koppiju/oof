@@ -24,6 +24,7 @@ use oof::datastructures::ir::mir::{Body, Const, Operand, Rvalue, StatementKind, 
 use oof::datastructures::span::Span;
 use oof::datastructures::symbols::{Symbol, SymbolKind, SymbolTable};
 use oof::datastructures::types::def::DefId;
+use oof::datastructures::types::sigs::FnSig;
 use oof::datastructures::types::ty::TyKind;
 use oof::driver::{Checked, Options, check, compile, front_end};
 use oof::passes::hbc::OUTSIDE_TARGET_SET;
@@ -242,7 +243,9 @@ fn every_public_library_item_has_a_doc_comment() {
 
 /// The foreign functions the library declares without `@noescape`, which promises that a function calls nothing of the
 /// program. The compiler takes for granted that these call nothing either, except `exit`, which runs the handlers of
-/// `atexit` (`CALLING_BACK` in `passes/07_hbc/foreign_calls.rs`): before a function is added here, check that.
+/// `atexit` (`CALLING_BACK` in `passes/07_hbc/foreign_calls.rs`), and that none keeps a pointer to storage of the
+/// program that another function hands out later (`passes/07_hbc/reinterpretation.rs`; `oofsal_set_args` keeps the
+/// arguments of the process): before a function is added here, check both.
 const EXTERNS_WITHOUT_NOESCAPE: &[&str] = &[
     "exit",
     "getpid",
@@ -269,18 +272,37 @@ const EXTERNS_WITHOUT_NOESCAPE: &[&str] = &[
     "oofsal_set_args",
 ];
 
-/// Every foreign function of the library that does not promise `@noescape` is one of those known not to call back.
-#[test]
-fn library_externs_that_may_call_back() {
-    let file = common::target_tmp().join("liboof-all-externs.oof");
+/// The names of the library's functions whose signature fulfills `select`, all modules included.
+fn library_functions(file: &str, select: impl Fn(&FnSig) -> bool) -> BTreeSet<String> {
+    let file = common::target_tmp().join(file);
     let uses: String = Library::embedded().module_names().map(|m| format!("use {m}\n")).collect();
     std::fs::write(&file, format!("{uses}u8 main() {{ 0 }}\n")).unwrap();
     let front = front_end(&file, &Default::default(), &DiskSources, LibraryFns::All, PreludeModules::Used);
     let program = &front.program;
-    let externs = front.typed.as_ref().unwrap().fns.iter().filter(|(_, sig)| sig.is_extern && !sig.noescape);
-    let names = externs.map(|(f, _)| program.def(*f)).filter(|d| program.module(d.module).is_library());
-    let found: BTreeSet<&str> = names.map(|d| d.name.as_str()).collect();
-    assert_eq!(found, EXTERNS_WITHOUT_NOESCAPE.iter().copied().collect());
+    let selected = front.typed.as_ref().unwrap().fns.iter().filter(|(_, sig)| select(sig));
+    let defs = selected.map(|(f, _)| program.def(*f)).filter(|d| program.module(d.module).is_library());
+    defs.map(|d| d.name.clone()).collect()
+}
+
+/// Every foreign function of the library that does not promise `@noescape` is one of those known not to call back.
+#[test]
+fn library_externs_that_may_call_back() {
+    let found = library_functions("liboof-all-externs.oof", |sig| sig.is_extern && !sig.noescape);
+    assert_eq!(found, EXTERNS_WITHOUT_NOESCAPE.iter().map(|n| n.to_string()).collect());
+}
+
+/// The functions the runtime exports to C, checked by hand: they read the value they are given, copy its bytes or write to
+/// the sink. The addresses that `create` and `data` return and that the others are given as the sink lead to memory of the
+/// runtime, which no variable or object of the program contains. `hbc::targets::ForeignCode` relies on it: check a new
+/// one before adding it here.
+const EXPORTED: [&str; 11] = [
+    "create", "data", "fmt_bool", "fmt_char", "fmt_cstr", "fmt_i64", "fmt_str", "fmt_u64", "free", "len", "write",
+];
+
+#[test]
+fn exported_functions_pass_on_no_address() {
+    let found = library_functions("liboof-all-exports.oof", |sig| sig.export.is_some());
+    assert_eq!(found, EXPORTED.iter().map(|n| n.to_string()).collect());
 }
 
 /// Whether the library symbol `s` is part of the public interface: a `pub` item or member, a member of a public
