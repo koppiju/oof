@@ -75,8 +75,12 @@ pub(crate) struct Held {
 impl Held {
     /// The indices of the views.
     pub(crate) fn views(&self) -> BTreeSet<usize> {
-        let lexical = self.lexical.iter().filter(|(_, n)| **n > 0).map(|(v, _)| *v);
-        lexical.chain(self.promised.values().flatten().copied()).chain(self.loose.iter().copied()).collect()
+        self.lexical_views().chain(self.promised.values().flatten().copied()).chain(self.loose.iter().copied()).collect()
+    }
+
+    /// The indices of the lexical views (those of `lock` blocks and match arms, [`View::is_lexical`]).
+    pub(crate) fn lexical_views(&self) -> impl Iterator<Item = usize> + '_ {
+        self.lexical.iter().filter(|(_, n)| **n > 0).map(|(v, _)| *v)
     }
 
     /// The union; returns whether `self` changed.
