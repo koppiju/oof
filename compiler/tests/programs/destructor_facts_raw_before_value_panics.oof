@@ -1,0 +1,47 @@
+//@ panic: R0001 in Holder::drop failed: the object is destroyed or relocated while links to it still exist
+// Destructor parameter facts (`hbc/lifetime.md`, "Links into owned storage"): every destruction is a call site of the
+// `@implicit` destructors it runs, and one runs the destructors of several values one after the other. The raw pointer
+// to `h` is made before `h` gets the value whose array `Guard::drop` then links into, so `Holder::drop` must keep its
+// check.
+use std.io
+struct View([]u8 bytes)
+struct Holder(?[u8] buf)
+
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf {
+            mut all := b
+            while some(x) = all.pop() { discard x }
+        }
+    }
+}
+
+u0 keep(&mut [View] vs, &[u8] b) { vs.push(View(b[..])) }
+
+Holder fresh() {
+    mut [u8] b = new [u8]
+    b.push(1)
+    b.push(2)
+    Holder(some(b))
+}
+struct Guard(#mut Holder hp, #mut [View] vp)
+impl Guard {
+    @implicit pub u0 drop(Self self) {
+        unsafe { if some(b) = &(*self.hp).buf { keep(&mut *self.vp, &b) } }
+    }
+}
+// (the guard is only there to be destroyed)
+@allow(unused_variable)
+u8 main() {
+    mut [View] vs = new [View]
+    {
+        mut h := Holder(none)
+        hp := &mut h as #mut Holder
+        h = fresh()
+        g := Guard(hp, &mut vs as #mut [View])
+    }
+    x := vs[0].bytes[0]
+    io::println(x)
+    discard vs
+    0
+}

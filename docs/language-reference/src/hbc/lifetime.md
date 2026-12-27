@@ -233,8 +233,61 @@ value it destroys, and a function whose effects are not known, open the regions 
 What a parameter gives access to was built by the callers. The region of an owner parameter, and the region a link
 parameter points into, are tracked only if every call passes a tracked region into which no link variable of the
 caller points during the call (other than the passed link itself and the links it was derived from) and that no
-other argument of the call reaches. Functions that are called through function pointers, run as tasks or are
-destructors never have tracked parameter regions.
+other argument of the call reaches. Functions that are called through function pointers or run as tasks never have
+tracked parameter regions.
+
+*Preview.* An `@implicit` destructor is called wherever a value of its type is destroyed: at the end of a scope, by
+an overwrite, by discarding what `replace` or `pop` gives back, in generic code. Each of these destructions counts
+as a call that passes the destroyed value, so the destructor's parameter region is tracked if every destruction in
+the program happens while no link points into the value:
+
+```oof
+struct Holder(?[u8] buf)
+
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf {
+            mut all := b
+            while some(x) = all.pop() { discard x }   // no check: nothing links into `all`
+        }
+    }                                                 // destroying `all`: no check either
+}
+```
+
+A value that owns objects with destructors of their own runs them one after the other, outer first, and the inner
+ones get what the outer ones left behind. So an outer destructor that may link into the storage it is given, or
+change it (store an owned value into it, give it to a function whose effects are not known), leaves the parameter
+regions of the destructors that run inside untracked; so does a destructor whose type may own values of its own
+type, for itself.
+
+One destruction also runs the destructors of values side by side: the variables that end together at the end of a
+scope, the fields of a value in their order, the elements of an array. A destructor whose value holds a link to
+other storage may use it to link into a value destroyed after it, which no variable accounts for:
+
+```oof
+struct Guard(&mut Holder h, &mut [View] vs)
+
+impl Guard {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = &self.h.buf { keep(self.vs, &b) }   // a slice of `h`'s array is kept in `vs`
+    }
+}
+
+{
+    mut h := fresh()
+    g := Guard(&mut h, &mut vs)
+}   // `g` is destroyed first, then `h`: `Holder::drop` must keep its checks
+```
+
+So if one of the destructors a destruction runs belongs to a type whose values may hold links, slices, raw pointers
+or values of a type parameter, none of the destructors it runs gets a tracked parameter region there.
+
+The globals are destroyed after `main` has returned. No task runs then (futures must be joined, and no global
+holds one) and no `lock` block is open, so nothing links into the heap storage of a `sync` global
+([values that move in are unlinked](../concurrency.md#lock-blocks)): destroying it passes a tracked region too.
+Any other global that owns heap storage, a `@tls` one included, may be linked from storage that outlives every
+function, and so may a `sync` global that owns `sync` objects (a link to such an object is not tied to a `lock`
+block). The destructors these may run never have a tracked parameter region.
 
 A link variable that may still point into a tracked region at a lifetime check is used afterwards (it would have
 ended otherwise), so the program is rejected (see [How long a link lives](#how-long-a-link-lives)). Other checks

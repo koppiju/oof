@@ -389,3 +389,85 @@ fn a_value_stored_by_a_callee_keeps_what_it_inherited() {
         assert!(!overwrite_kept(&stored_by_a_callee(items, by, false)), "{items}");
     }
 }
+
+/// A value whose destructor empties the growable array it owns (a relocation check `R` per `pop`) and destroys it (a
+/// lifetime check `L`), and a struct that keeps a slice of a `[u8]`: storing one keeps links into `[u8]` counted.
+const HOLDER: &str = "@copy struct View([]u8 bytes)\nstruct Holder(?[u8] buf)\n\
+                      impl Holder {\n @implicit pub u0 drop(Self self) {\n if some(b) = self.buf {\n \
+                      mut all := b\n while some(x) = all.pop() { discard x }\n }\n }\n}\n\
+                      u0 keep(&mut [View] vs, &[u8] b) { vs.push(View(b[..])) }\n\
+                      Holder fresh() { mut [u8] b = new [u8]\n b.push(1)\n Holder(some(b)) }\n";
+
+/// The checks of the destructor of [`HOLDER`] in the program with the items `items` and the body of `main`.
+fn holder_checks_proven(items: &str, main: &str) -> bool {
+    let o = run(&format!("{HOLDER}{items}u8 main() {{ mut [u8] raw = new [u8]\n raw.push(5)\n mut [View] vs = new [View]\n \
+                          keep(&mut vs, &raw)\n {main}\n x := vs[0].bytes[0]\n discard vs\n x }}"));
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
+    // (`Holder::drop` comes first among the functions named `drop`)
+    o.all_proven("drop", RtKind::RelocationCheck) && o.all_proven("drop", RtKind::LifetimeCheck)
+}
+
+/// Every destruction is a call site of the `@implicit` destructors it runs: if each passes a closed region, the
+/// destructor's parameter is closed on entry.
+#[test]
+fn destructions_pass_closed_regions_to_implicit_destructors() {
+    assert!(holder_checks_proven("", "{ h := fresh()\n discard h }"));
+    assert!(holder_checks_proven("", "mut [Holder] hs = new [Holder]\n hs.push(fresh())\n discard hs.pop()"));
+    assert!(holder_checks_proven("u0 eat(Holder h) { }\n", "eat(fresh())"));
+}
+
+/// A destruction of a value that a link points into refutes the fact, wherever the destruction happens: at the end
+/// of a scope, by an overwrite (also through a link in a callee), in generic code.
+#[test]
+fn destructions_of_linked_values_refute_the_destructor_fact() {
+    const LINKED: &str = "if some(b) = &h.buf { keep(&mut vs, &b) }";
+    assert!(!holder_checks_proven("", &format!("{{ h := fresh()\n {LINKED} }}")));
+    assert!(!holder_checks_proven("", &format!("mut h := fresh()\n {LINKED}\n h = fresh()")));
+    let reset = "u0 reset(&mut Holder h) { *h = fresh() }\n";
+    assert!(!holder_checks_proven(reset, &format!("mut h := fresh()\n {LINKED}\n reset(&mut h)")));
+    let gone = "u0 gone[T](T x) { discard x }\n";
+    assert!(!holder_checks_proven(gone, &format!("h := fresh()\n {LINKED}\n gone(h)")));
+    // the other field of the destroyed value holds a link into it
+    assert!(!holder_checks_proven("struct Pair(Holder h, ?View v)\n", "mut p := Pair(fresh(), none)\n \
+                                   if some(b) = &p.h.buf { p.v = some(View(b[..])) }\n discard p"));
+}
+
+/// A destruction runs the destructors of a value and of what it owns one after the other (parents first): a link
+/// that the outer destructor stores into a global points into the storage the inner one is given.
+#[test]
+fn destructors_run_later_by_a_destruction_see_what_earlier_ones_did() {
+    let outer = "@tls mut [View] KEPT = new [View]\nstruct Outer(Holder h)\n\
+                 impl Outer {\n @implicit pub u0 drop(Self self) {\n if some(b) = &self.h.buf { keep(&mut KEPT, &b) }\n }\n}\n";
+    assert!(!holder_checks_proven(outer, "{ o := Outer(fresh())\n discard o }"));
+    let quiet = "struct Outer(Holder h)\nimpl Outer {\n @implicit pub u0 drop(Self self) { }\n}\n";
+    assert!(holder_checks_proven(quiet, "{ o := Outer(fresh())\n discard o }"));
+}
+
+/// One destruction runs the destructors of several values one after the other (the members of a group, the fields
+/// of a value, the elements of an array): one whose receiver holds a link may link into a value destroyed after it.
+#[test]
+fn destructors_that_reach_other_storage_refute_the_whole_destruction() {
+    let guard = "struct Guard(&mut Holder h, &mut [View] vs)\nimpl Guard {\n @implicit pub u0 drop(Self self) {\n \
+                 if some(b) = &self.h.buf { keep(self.vs, &b) }\n }\n}\n";
+    // `g` and `h` end in one group, `g` first
+    assert!(!holder_checks_proven(guard, "{ mut h := fresh()\n g := Guard(&mut h, &mut vs) }"));
+    let fields = format!("{guard}struct Both(?Guard g, Holder h)\n");
+    assert!(!holder_checks_proven(&fields, "{ mut p := Both(none, fresh())\n p.g = some(Guard(&mut p.h, &mut vs)) }"));
+    // a destructor whose receiver holds no link cannot reach the other members
+    let quiet = "struct Count(i32 n)\nimpl Count {\n @implicit pub u0 drop(Self self) { }\n}\n";
+    assert!(holder_checks_proven(quiet, "{ h := fresh()\n c := Count(1) }"));
+}
+
+/// The globals are destroyed after `main`: a `sync` global's heap storage is unlinked then (no `lock` block is open
+/// and no task runs); that of other globals may be linked from storage that outlives the functions.
+#[test]
+fn globals_destroyed_at_the_exit_are_call_sites_too() {
+    let sync = "sync Holder S = fresh()\n";
+    assert!(holder_checks_proven(sync, "lock S as mut s { if some(b) = &mut s.buf { b.push(3) } }"));
+    // the only destruction of a `Holder` is that of the global
+    assert!(!holder_checks_proven("@tls mut Holder T = fresh()\n", "T.buf = none"));
+    assert!(!holder_checks_proven("Holder G = fresh()\n", "u8 n = if some(b) = &G.buf { b[0] } else { 0 }"));
+    // a link to a `sync` object the global owns is not tied to a `lock` block
+    let objects = "struct Cell(i32 v)\nstruct Both(Holder h, ?*mut sync Cell c)\nsync Both S = Both(fresh(), none)\n";
+    assert!(!holder_checks_proven(objects, "lock S as mut s { s.h.buf = none }"));
+}

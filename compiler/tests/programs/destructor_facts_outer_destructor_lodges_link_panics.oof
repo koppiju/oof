@@ -1,0 +1,42 @@
+//@ panic: L0002 in Inner::drop failed: the object is destroyed or relocated while links to it still exist
+// Destructor parameter facts (`hbc/lifetime.md`, "Links into owned storage"): every destruction is a call site of the
+// `@implicit` destructors it runs. Destroying an `Outer` runs `Outer::drop` and then `Inner::drop` on the object it
+// owns. `Outer::drop` stores a slice of the object's array in the object itself, so `Inner::drop` is given storage
+// that a link points into: replacing the array must keep its check (the link is read afterwards).
+use std.io
+struct View([]u8 bytes)
+struct Inner(?[u8] buf, ?View v)
+impl Inner {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf {
+            mut all := b
+            all = new [u8]
+            discard all
+        }
+        if some(v) = self.v { io::println(f"{v.bytes[0]}") }
+    }
+}
+struct Outer(*mut Inner ib)
+impl Outer {
+    @implicit pub u0 drop(Self self) {
+        mut ?View w = none
+        if some(b) = &self.ib.buf { w = some(View(b[..])) }
+        self.ib.v = w
+    }
+}
+u0 keep(&mut [View] vs, &[u8] b) { vs.push(View(b[..])) }
+u8 main() {
+    mut [u8] raw = new [u8]
+    raw.push(5)
+    mut [View] vs = new [View]
+    keep(&mut vs, &raw)
+    mut [u8] b = new [u8]
+    b.push(7)
+    {
+        o := Outer(new Inner(some(b), none))
+        discard o
+    }
+    x := vs[0].bytes[0]
+    discard vs
+    x
+}

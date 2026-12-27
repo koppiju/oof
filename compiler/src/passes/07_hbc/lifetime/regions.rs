@@ -49,8 +49,12 @@
 //! - **Parameters.** What a parameter gives access to was built by the callers: the region of an owner parameter and
 //!   the region a link parameter points into are closed on entry only if *every* call site passes a closed region
 //!   that no holder of the caller links into and that no other argument of the call reaches ([`ParamFacts`], a
-//!   greatest fixpoint over the call graph; functions whose address is taken, context functions and `@implicit`
-//!   destructors never have such facts).
+//!   greatest fixpoint over the call graph; functions whose address is taken and context functions never have such
+//!   facts). The destruction of a value is a call site of every `@implicit` destructor it may run, given the
+//!   destroyed value (or foreign storage, if a destructor that runs before it on storage containing its part may
+//!   disturb that storage, [`disturbed_before`]); so is the destruction of a global at the exit, which passes a
+//!   closed region only for a global that owns no heap storage or a `sync` global (no `lock` block is open then, so
+//!   nothing links into its heap storage, [`destroyed_at_exit`]).
 //!
 //! A region is **tracked** at a point if its class is not open there and contains no parameter region without
 //! such a fact.
@@ -112,6 +116,7 @@ use super::link_flow::{
 };
 use crate::datastructures::ir::mir::{Body, Callee, InstrId, Local, RETURN_PLACE, TerminatorKind};
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::{Summaries, fixpoint_by_reads};
@@ -438,6 +443,8 @@ struct FnRegions {
     heap_linked: BTreeSet<Root>,
     checks: Vec<JudgedCheck>,
     calls: Vec<JudgedCall>,
+    /// the destructions, as call sites of the `@implicit` destructors they may run (`Event::DestructorSite`)
+    destructions: Vec<(Location, CallSite)>,
     /// the installations guarded by ownership checks; `true`: a link to the frame storage of the local the value
     /// is taken from is created somewhere in the body
     installs: Vec<(Location, Install, bool)>,
@@ -589,6 +596,7 @@ impl FnRegions {
         let mut view_places = HashMap::new();
         let (mut checks, mut calls, mut installs) = (Vec::new(), Vec::new(), Vec::new());
         let (mut lock_ends, mut lock_targets) = (Vec::new(), BTreeSet::new());
+        let mut destructions = Vec::new();
         // shared-mutable storage is reachable from other threads
         for l in (0..body.locals.len() as u32).map(Local).filter(|l| body.local(*l).sync) {
             steps.extend([Opened::Region(Root::Local(l)), Opened::Frame(l)].map(|o| ((0, 0), Step::Open(o))));
@@ -642,6 +650,7 @@ impl FnRegions {
             Event::RegionCheck(c) => checks.push((at, c)),
             Event::Install(i) => installs.push((at, i)),
             Event::CallSite(c) => calls.push((at, c)),
+            Event::DestructorSite(c) => destructions.push((at, c)),
             Event::ViewPlace { op, targets } => {
                 view_places.insert(op, targets);
             }
@@ -690,6 +699,7 @@ impl FnRegions {
             heap_linked,
             checks,
             calls,
+            destructions,
             installs,
             lock_ends,
             lock_targets,
@@ -883,7 +893,7 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &
             summaries.set_region(d, summary)
         });
         let judged = Judged { plain: &analyses, owning: &owning };
-        let facts = param_facts(rel, bodies, &judged);
+        let facts = param_facts(rel, bodies, summaries, &judged);
         if locks.is_empty() || !unclean::restrict(rel, bodies, summaries, &mut locks, &judged, &facts) {
             break facts;
         }
@@ -930,12 +940,14 @@ impl Judged<'_> {
     }
 }
 
-/// The functions whose callers are not all known calls: their address is taken, they run as a context, or they are
-/// `@implicit` destructors (run by destruction glue). An explicit destructor, also an error-path one, runs only
-/// where a call names it (drop elaboration emits the calls of error-path destructors before this analysis).
-fn unknown_callers(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
+/// The functions whose callers are not all judged call sites: their address is taken, they run as a context, or
+/// they are `@implicit` destructors that the destruction of a global may run on linked storage
+/// ([`destroyed_at_exit`]). Otherwise an `@implicit` destructor runs where a body destroys a value, which is a call
+/// site of it (`FnRegions::destructions`). An explicit destructor, also an error-path one, runs only where a call
+/// names it (drop elaboration emits the calls of error-path destructors before this analysis).
+fn unknown_callers(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &Summaries) -> HashSet<DefId> {
     let mut out = rel.called_indirectly(bodies);
-    out.extend(rel.tcx.typed.destructors().filter(|(_, d)| d.implicit).map(|(_, d)| d.def));
+    out.extend(destroyed_at_exit(rel, summaries));
     for body in bodies.values() {
         for bb in &body.blocks {
             if let TerminatorKind::Call { callee: Callee::Spawn(s), .. } = &bb.terminator.kind {
@@ -946,11 +958,90 @@ fn unknown_callers(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<DefI
     out
 }
 
+/// The `@implicit` destructors that the destruction of the globals may run on heap storage a link may point into.
+/// The globals are destroyed when `main` has returned (`oof_drop_globals`, `codegen::globals`), the `@tls` ones of
+/// a thread when it ends. Such a destruction is a call site of the destructors the global's value may run, given
+/// that value, and it passes a closed region if no link into the value's heap storage exists (no holder of any
+/// function is left to account for one). That holds for
+///
+/// - a global that owns no heap storage, and
+/// - a `sync` global (not `@tls`) whose heap storage owns no `sync` objects (and no storage of unknown type).
+///
+/// *Why the `sync` globals are clean.* Links into heap storage owned by `sync` storage exist only inside the `lock`
+/// blocks on it (the invariant of `passes::hbc::sync_moves`: links derived from a binding end with their block,
+/// `lock_links`; a value that moves in is unlinked). When the globals are destroyed, no block is open: `main` has
+/// returned and no task runs. Futures are linear and held along the spawn tree only (no global and no `sync`
+/// storage holds one, `mir_build::contexts::storage`), so every task has been joined before `main` returns, as
+/// `linear_globals` argues for the end of `main` (the same holds for a `@test` function run instead of `main`);
+/// the threads of executors that remain run no task once all of them are joined. The `@tls` globals of the main
+/// thread and the globals destroyed before (in the reverse order of their initialization) run their destructors
+/// one after the other on the main thread, and every block those open is closed when they return. Unsafe code
+/// that loses a future (memory behind a raw pointer that is never released) breaks the linearity that this, like
+/// the end-of-`main` argument of `linear_globals`, relies on. A link to a `sync` object (`&sync T` from a
+/// `*sync T` owner) is not derived from a binding and may be held anywhere, so a global whose storage may own one
+/// is not clean.
+///
+/// Every other global may be linked from storage that outlives the functions (heap storage of other globals), so
+/// the destructors it may run get no parameter facts. Neither do the destructors of a global's value that an earlier
+/// one may disturb ([`disturbed_before`], [`reaches_across`]), as at a destruction in a body. The globals are
+/// destroyed one by one, and a destructor of another global cannot reach the heap storage of a `sync` one: `sync`
+/// storage holds no plain links, and a link derived from a binding ends with its block.
+fn destroyed_at_exit(rel: &TypeRel, summaries: &Summaries) -> HashSet<DefId> {
+    let typed = rel.tcx.typed;
+    let mut out = HashSet::new();
+    for (def, (ty, _)) in &typed.statics {
+        let destructors = rel.destructors(*ty);
+        if destructors.is_empty() {
+            continue;
+        }
+        let roots = rel.heap_roots_of_value(*ty);
+        let owns_nothing = !roots.all && roots.set.is_empty();
+        let owns_sync_objects = roots.all || roots.set.iter().any(|r| matches!(rel.kind(*r), TyKind::Sync { .. }));
+        let sync = typed.sync_statics.contains(def) && !typed.tls_statics.contains(def);
+        let linked = !owns_nothing && !(sync && !owns_sync_objects);
+        if linked || reaches_across(rel, &destructors) {
+            out.extend(destructors);
+        } else {
+            out.extend(destructors.iter().copied().filter(|d| disturbed_before(rel, summaries, *d, &destructors)));
+        }
+    }
+    out
+}
+
+/// Whether one of the `destructors` of a destruction may reach storage outside the value it is given: its receiver
+/// may hold a link (or slice, raw pointer, value of unknown type) to other storage ([`TypeRel::reaches_outside`]).
+/// One destruction runs its destructors one after the other — on the fields of a value in their order, on the
+/// members of a destruction group, on the elements of an array — and such a destructor may create a link into a
+/// value that is destroyed after it, which no holder accounts for (`Guard(&mut h)` and `h` in one scope).
+pub(super) fn reaches_across(rel: &TypeRel, destructors: &BTreeSet<DefId>) -> bool {
+    let receiver = |f: DefId| rel.tcx.typed.fns.get(&f).and_then(|sig| sig.params.first()).map(|p| p.ty);
+    destructors.iter().any(|e| receiver(*e).is_none_or(|t| rel.reaches_outside(t)))
+}
+
+/// Whether one of the `destructors` of a destruction runs on storage that may contain what the destructor `d` is
+/// given, before `d` (parents before children; `d` itself if its type may own values of its type), and may leave
+/// that storage changed or linked: its region summary does not leave its parameter untouched (it may create a link
+/// into the heap storage, open it, merge it with its result or move values through the links found in it).
+pub(super) fn disturbed_before(rel: &TypeRel, summaries: &Summaries, d: DefId, destructors: &BTreeSet<DefId>) -> bool {
+    let receiver = |f: DefId| rel.tcx.typed.fns.get(&f).and_then(|sig| sig.params.first()).map(|p| p.ty);
+    destructors.iter().any(|e| {
+        let contains = receiver(*e).is_none_or(|t| rel.inner_destructors(t).contains(&d));
+        contains && summaries.region(*e).is_none_or(|r| !r.untouched(0))
+    })
+}
+
 /// The parameter facts of all functions: the greatest fixpoint of "every call site passes a closed region" (judged
 /// in the state before the call: what the callee does is its own business).
-fn param_facts(rel: &TypeRel, bodies: &HashMap<DefId, Body>, analyses: &Judged) -> ParamFacts {
-    let unknown = unknown_callers(rel, bodies);
+///
+/// A destruction is judged in the state *after* the statement's own steps: it may run several destructors (those
+/// of the value and of the objects it owns, parents before children), and what an earlier one does to the
+/// destroyed storage (the regions the destruction opens because a destructor may open its parameter) is there
+/// when a later one runs. Its holders are those before the statement (`Event::DestructorSite`), and none is
+/// harmless.
+fn param_facts(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &Summaries, analyses: &Judged) -> ParamFacts {
+    let unknown = unknown_callers(rel, bodies, summaries);
     let mut facts: ParamFacts = bodies.iter().map(|(d, b)| (*d, vec![!unknown.contains(d); b.arg_count])).collect();
+    let no_harmless = [BTreeSet::new()];
     loop {
         let mut refuted: Vec<(DefId, usize)> = Vec::new();
         for d in sorted_defs(bodies) {
@@ -959,9 +1050,11 @@ fn param_facts(rel: &TypeRel, bodies: &HashMap<DefId, Body>, analyses: &Judged) 
             let judges = [(analyses.of(d), false)].into_iter();
             let plain = analyses.owning.contains_key(&d).then(|| (&analyses.plain[&d], true));
             for (regions, tracked_only) in judges.chain(plain) {
-                for (at, call, harmless) in &regions.calls {
-                    let Some(callee) = facts.get(&call.callee) else { continue };
-                    let point = regions.point(*at, false, &facts[&d]);
+                let calls = regions.calls.iter().map(|(at, call, harmless)| (*at, false, call, harmless.as_slice()));
+                let destructions = regions.destructions.iter().map(|(at, call)| (*at, true, call, &no_harmless[..]));
+                for (at, after, call, harmless) in calls.chain(destructions) {
+                    let Some(callee) = facts.get(&call.callee).filter(|f| f.contains(&true)) else { continue };
+                    let point = regions.point(at, after, &facts[&d]);
                     let judged = |i: usize| !tracked_only || point.tracks_arg(call, i);
                     let passes = |i: usize| harmless.get(i).is_some_and(|h| point.passes_closed(call, i, h));
                     let refutes = |i: &usize| callee[*i] && judged(*i) && !passes(*i);

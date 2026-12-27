@@ -167,6 +167,8 @@ pub(crate) struct TypeRel<'a> {
     heap_roots: Memo<TySet>,
     /// memo of [`TypeRel::destructors`]
     destructors: Memo<BTreeSet<DefId>>,
+    /// memo of [`TypeRel::inner_destructors`]
+    inner_destructors: Memo<BTreeSet<DefId>>,
     /// the inverse of [`TypeRel::inline_in`] over all types, built on first use ([`TypeRel::containers`])
     inline_inverse: std::cell::OnceCell<InlineInverse>,
     /// the inverse of [`TypeRel::owns_star`] over all types, built on first use ([`TypeRel::owning_roots`])
@@ -232,6 +234,7 @@ impl<'a> TypeRel<'a> {
             children: Default::default(),
             heap_roots: Default::default(),
             destructors: Default::default(),
+            inner_destructors: Default::default(),
             owners: Default::default(),
             inline_inverse: Default::default(),
             carries: Default::default(),
@@ -388,25 +391,43 @@ impl<'a> TypeRel<'a> {
         self.destructors.get(t, || self.compute_destructors(t))
     }
 
+    /// The user destructors that destruction glue may run: the `@implicit` destructors of all structs and enums
+    /// (what destroying a value of an unknown type may run).
+    pub fn implicit_destructors(&self) -> BTreeSet<DefId> {
+        self.tcx.typed.destructors().filter(|(_, d)| d.implicit).map(|(_, d)| d.def).collect()
+    }
+
     fn compute_destructors(&self, t: TyId) -> BTreeSet<DefId> {
         let mut roots = self.heap_roots_of_value(t);
         roots.set.insert(t);
-        let typed = self.tcx.typed;
         if roots.all || self.contents(t).1 {
             // generic code may destroy values of any type
-            return typed.destructors().filter(|(_, d)| d.implicit).map(|(_, d)| d.def).collect();
+            return self.implicit_destructors();
         }
-        let mut out = BTreeSet::new();
-        for r in roots.set {
-            for x in self.contents(r).0 {
-                if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } = self.kind(x)
-                    && let Some(d) = typed.implicit_destructor(*def)
-                {
-                    out.insert(d);
-                }
+        roots.set.into_iter().flat_map(|r| self.contents(r).0).filter_map(|x| self.implicit_destructor_of(x)).collect()
+    }
+
+    /// The user destructors that destroying a value of type `t` runs on storage *inside* the value, after the
+    /// destructor of `t` itself: those of its fields and of the objects it owns (transitively). The destructor of `t`
+    /// is one of them only if the value may own a value of type `t`.
+    pub fn inner_destructors(&self, t: TyId) -> BTreeSet<DefId> {
+        self.inner_destructors.get(t, || {
+            let roots = self.heap_roots_of_value(t);
+            let (inline, generic) = self.contents(t);
+            if roots.all || generic {
+                return self.implicit_destructors();
             }
+            let owned = roots.set.into_iter().flat_map(|r| self.contents(r).0);
+            inline.into_iter().filter(|x| *x != t).chain(owned).filter_map(|x| self.implicit_destructor_of(x)).collect()
+        })
+    }
+
+    /// The `@implicit` destructor of the struct or enum type `t`.
+    fn implicit_destructor_of(&self, t: TyId) -> Option<DefId> {
+        match self.kind(t) {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.tcx.typed.implicit_destructor(*def),
+            _ => None,
         }
-        out
     }
 
     /// Ownership reachability `T ≥ U`: the root types of all objects an object of root type `t` can own
@@ -642,6 +663,16 @@ impl<'a> TypeRel<'a> {
     /// Whether a value of the type contains links (inline).
     pub fn has_links(&self, t: TyId) -> bool {
         self.tcx.has_link(t)
+    }
+
+    /// Whether a value of the type may give access to storage outside itself: it stores (inline or in heap storage
+    /// it owns) a link or slice to storage that is not shared-mutable, a raw pointer, or a value of a type parameter.
+    pub fn reaches_outside(&self, t: TyId) -> bool {
+        self.tcx.reaches(t, true, &|k| match k {
+            TyKind::Link { target, .. } => !matches!(self.kind(*target), TyKind::Sync { .. }),
+            TyKind::Slice { .. } | TyKind::Raw { .. } | TyKind::Param { .. } => true,
+            _ => false,
+        })
     }
 
     /// Whether a value of the type contains links: inline, or in the heap storage it owns (through owners and

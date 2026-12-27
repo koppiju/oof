@@ -1,0 +1,33 @@
+//@ panic: R0001 in Holder::drop failed: the object is destroyed or relocated while links to it still exist
+// Destructor parameter facts (`hbc/lifetime.md`, "Links into owned storage"): every destruction is a call site of the
+// `@implicit` destructors it runs. `Holder::drop` empties the `[u8]` it owns (R0001) and destroys it (L0001);
+// links into `[u8]` are counted because `keep` stores a slice of one.
+// A popped, linked `Holder` is discarded.
+struct View([]u8 bytes)
+struct Holder(?[u8] buf)
+
+impl Holder {
+    @implicit pub u0 drop(Self self) {
+        if some(b) = self.buf {
+            mut all := b
+            while some(x) = all.pop() { discard x }
+        }
+    }
+}
+
+u0 keep(&mut [View] vs, &[u8] b) { vs.push(View(b[..])) }
+
+Holder fresh() {
+    mut [u8] b = new [u8]
+    b.push(1)
+    b.push(2)
+    Holder(some(b))
+}
+u8 main() {
+    mut [View] vs = new [View]
+    mut [Holder] hs = new [Holder]
+    hs.push(fresh())
+    if some(b) = &hs[0].buf { keep(&mut vs, &b) }
+    discard hs.pop()
+    vs[0].bytes[0]
+}
