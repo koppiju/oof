@@ -147,8 +147,8 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
     held
 }
 
-/// The types that store a type inline (fields, payloads, elements of fixed arrays), transitively: the types of the
-/// storage roots a value of the type may lie in, the type itself among them.
+/// The types that store a type inline (fields, payloads, elements of fixed arrays), or as the elements of a growable
+/// array: for each type, the types of the storage roots a value of it may lie in ([`Containers::of`]).
 struct Containers(HashMap<TyId, Vec<TyId>>);
 
 impl Containers {
@@ -158,16 +158,20 @@ impl Containers {
             for c in tcx.children(t, false) {
                 of.entry(c).or_default().push(t);
             }
+            if let TyKind::Buffer(elem) = tcx.kind(t) {
+                of.entry(*elem).or_default().push(t);
+            }
         }
         Containers(of)
     }
 
-    /// `t` and the types that store it inline.
-    fn of(&self, t: TyId) -> HashSet<TyId> {
+    /// `t` and the types of the roots that may store it: the types that store it inline, and the growable arrays
+    /// of any of them (whose elements are a root of their own: the closure does not go on to what stores the array).
+    fn of(&self, tcx: &TyCx, t: TyId) -> HashSet<TyId> {
         let mut out = HashSet::new();
         let mut stack = vec![t];
         while let Some(t) = stack.pop() {
-            if out.insert(t) {
+            if out.insert(t) && !matches!(tcx.kind(t), TyKind::Buffer(_)) {
                 stack.extend(self.0.get(&t).into_iter().flatten().copied());
             }
         }
@@ -186,13 +190,13 @@ fn lock_roots(tcx: &TyCx, containers: &Containers, body: &hir::Body, e: ExprId) 
         ExprKind::Index { base, .. } => match tcx.kind(body.expr(*base).ty) {
             TyKind::Array { .. } => lock_roots(tcx, containers, body, *base),
             TyKind::Buffer(_) => HashSet::from([body.expr(*base).ty]),
-            _ => containers.of(ty),
+            _ => containers.of(tcx, ty),
         },
         ExprKind::Deref(inner) => match tcx.kind(body.expr(*inner).ty) {
             TyKind::Owner { .. } => HashSet::from([ty]),
-            _ => containers.of(ty),
+            _ => containers.of(tcx, ty),
         },
-        _ => containers.of(ty),
+        _ => containers.of(tcx, ty),
     }
 }
 

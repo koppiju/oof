@@ -101,8 +101,13 @@ and has not joined) and those its callers hold at the call.
   its (transitive) callers may hold a conflicting view on a root of a matching type at that point. The root a link
   points into has the type of the link's target or of any value that stores the target inline: a `&mut i64` may
   point to a field of a struct that a `lock` block or a running task views, even if the link was taken before the
-  view was (*preview*; before, such an access was not checked unless some view was held on an `i64`). Functions that
-  are called through function pointers are assumed to run under every view of the program.
+  view was (*preview*; before, such an access was not checked unless some view was held on an `i64`). The view of a
+  `lock` block is held on the root of its place, so the matching types are those of the roots: after `lock u.a`, an
+  access through a `&mut T` to the whole struct is checked. The elements of a growable array are a root of their
+  own, the array's buffer: a view on `h.v[0]`, or on an element reached through a slice, is held on the buffer, and
+  writes to its elements through a link to the struct holding the array, or through a slice, are checked
+  (*preview*). Functions that are called through function pointers are assumed to run under every view of the
+  program.
 - *Preview.* A function run as a task runs under the views held where the task is started (and those the starting
   code runs under), like a called function, not under every view of the program. Another thread's `lock` block or
   match arm can only hold a view on storage that thread reaches: a task reaches its own storage, `sync` storage
