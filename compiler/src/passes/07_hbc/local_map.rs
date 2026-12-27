@@ -53,6 +53,11 @@ impl<V: Clone> LocalMap<V> {
         }
     }
 
+    /// Whether `l` has a value.
+    pub(crate) fn contains_key(&self, l: &Local) -> bool {
+        self.get(l).is_some()
+    }
+
     pub(crate) fn insert(&mut self, l: Local, value: V) {
         match &mut self.0 {
             Repr::Small(v) => match v.binary_search_by_key(&l, |(x, _)| *x) {
@@ -114,6 +119,45 @@ impl<V: Clone> LocalMap<V> {
         }
     }
 
+    /// Merges every entry of `other` into the value of its local here (inserted as `V::default()` if missing) with
+    /// `merge(value, other_value)`, which returns whether it changed the value; returns whether any value changed.
+    /// `merge` must change nothing when both values are equal (a union): equal values, and chunks shared with
+    /// `other`, are skipped (so that a chunk shared with a third map is not copied for nothing).
+    pub(crate) fn merge_from(&mut self, other: &LocalMap<V>, mut merge: impl FnMut(&mut V, &V) -> bool) -> bool
+    where
+        V: Default + PartialEq,
+    {
+        let mut merge_one = |map: &mut LocalMap<V>, l: Local, x: &V| {
+            if map.get(&l) == Some(x) { false } else { merge(map.entry_or_default(l), x) }
+        };
+        let mut changed = false;
+        match &other.0 {
+            Repr::Small(v) => {
+                for (l, x) in v {
+                    changed |= merge_one(self, *l, x);
+                }
+            }
+            Repr::Chunked(theirs) => {
+                for (c, chunk) in theirs.iter().enumerate() {
+                    let Some(chunk) = chunk else { continue };
+                    let mine = match &self.0 {
+                        Repr::Chunked(mine) => mine.get(c).and_then(Option::as_ref),
+                        Repr::Small(_) => None,
+                    };
+                    if mine.is_some_and(|m| Rc::ptr_eq(m, chunk)) {
+                        continue;
+                    }
+                    for (k, x) in chunk.iter().enumerate() {
+                        if let Some(x) = x {
+                            changed |= merge_one(self, Local((c * CHUNK + k) as u32), x);
+                        }
+                    }
+                }
+            }
+        }
+        changed
+    }
+
     /// Keeps the entries for which `keep` holds.
     pub(crate) fn retain(&mut self, mut keep: impl FnMut(&Local, &V) -> bool) {
         match &mut self.0 {
@@ -154,6 +198,11 @@ impl<V> LocalMap<V> {
     /// The values, by increasing local.
     pub(crate) fn values(&self) -> impl Iterator<Item = &V> + '_ {
         self.iter().map(|(_, x)| x)
+    }
+
+    /// The locals with a value, in increasing order.
+    pub(crate) fn keys(&self) -> impl Iterator<Item = Local> + '_ {
+        self.iter().map(|(l, _)| l)
     }
 }
 
@@ -255,6 +304,29 @@ mod tests {
         assert!(a.entry_or_default(Local(500)).is_empty());
         assert_eq!(a.get(&Local(0)), Some(&BTreeSet::from([0, 7])));
         assert_eq!(a.iter().count(), SMALL + 2);
+    }
+
+    #[test]
+    fn merging_unions_the_entries_and_tells_whether_any_changed() {
+        let union = |a: &mut BTreeSet<u32>, b: &BTreeSet<u32>| {
+            let before = a.len();
+            a.extend(b.iter().copied());
+            a.len() != before
+        };
+        let base: LocalMap<BTreeSet<u32>> = (0..=SMALL as u32).map(|i| (Local(i), BTreeSet::from([i]))).collect();
+        let mut a = base.clone();
+        let mut b = base.clone();
+        assert!(!a.merge_from(&b, union), "equal maps (sharing every chunk) change nothing");
+        b.entry_or_default(Local(3)).insert(100);
+        b.insert(Local(900), BTreeSet::from([9]));
+        assert!(a.merge_from(&b, union));
+        assert_eq!(a.get(&Local(3)), Some(&BTreeSet::from([3, 100])));
+        assert_eq!(a.get(&Local(900)), Some(&BTreeSet::from([9])));
+        assert!(!a.merge_from(&b, union), "merging again changes nothing");
+        let mut small: LocalMap<BTreeSet<u32>> = [(Local(1), BTreeSet::from([5]))].into_iter().collect();
+        assert!(small.merge_from(&base, union));
+        assert_eq!(small.get(&Local(1)), Some(&BTreeSet::from([1, 5])));
+        assert_eq!(small.iter().count(), SMALL + 1);
     }
 
     #[test]

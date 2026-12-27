@@ -56,8 +56,7 @@
 //! that escaped, or one into an opened region). The user destructors run by a destruction are calls given the
 //! destroyed value.
 
-use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 use std::ops::Deref;
 
 use super::places::Pos;
@@ -72,6 +71,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::datastructures::types::sigs::FieldSig;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::futures::{Futures, Step};
+use crate::passes::hbc::local_map::LocalMap;
 use crate::passes::hbc::summaries::{Returned, Summaries, destroyed_places};
 use crate::passes::hbc::types::{Crossing, TypeRel};
 use crate::passes::mir_build::{effect_of, mentions_of_terminator};
@@ -200,12 +200,14 @@ pub(crate) type Location = (usize, usize);
 
 /// The possible targets of the links in every holder and carrier (those without an entry contain no link).
 ///
-/// Reads go through the map ([`Deref`]); every write goes through a method of `Pts` itself, so that a state can
-/// record the holders written since the last [`take_written`](Pts::take_written) (see [`LinkFlow::all_targets`]). The
-/// transfer functions only write through these methods (none replaces the state as a whole).
+/// The map is a [`LocalMap`]: the solver clones the state for every block and edge, and a function with many
+/// holders (one per started task) would copy them all each time. Reads go through the map ([`Deref`]); every write
+/// goes through a method of `Pts` itself, so that a state can record the holders written since the last
+/// [`take_written`](Pts::take_written) (see [`LinkFlow::all_targets`]). The transfer functions only write through
+/// these methods (none replaces the state as a whole).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Pts {
-    map: BTreeMap<Local, BTreeSet<Tgt>>,
+    map: LocalMap<BTreeSet<Tgt>>,
     /// The holders written since recording started (with repetitions), if the state records them. Boxed: the
     /// states of the solvers, which never record, are moved and cloned often, and a pointer keeps them small (an
     /// unboxed `Vec` costs ~0.8 % more instructions on the large benchmarks).
@@ -222,19 +224,10 @@ impl PartialEq for Pts {
 impl Eq for Pts {}
 
 impl Deref for Pts {
-    type Target = BTreeMap<Local, BTreeSet<Tgt>>;
+    type Target = LocalMap<BTreeSet<Tgt>>;
 
     fn deref(&self) -> &Self::Target {
         &self.map
-    }
-}
-
-impl<'a> IntoIterator for &'a Pts {
-    type Item = (&'a Local, &'a BTreeSet<Tgt>);
-    type IntoIter = std::collections::btree_map::Iter<'a, Local, BTreeSet<Tgt>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.map.iter()
     }
 }
 
@@ -257,14 +250,14 @@ impl Pts {
         }
     }
 
-    /// The entry of holder `x`, for writing (recorded as written).
-    pub fn entry(&mut self, x: Local) -> Entry<'_, Local, BTreeSet<Tgt>> {
+    /// The targets of holder `x`, for writing (inserted empty if missing; recorded as written).
+    pub fn entry_or_default(&mut self, x: Local) -> &mut BTreeSet<Tgt> {
         self.note(x);
-        self.map.entry(x)
+        self.map.entry_or_default(x)
     }
 
     /// Replaces the targets of holder `x`.
-    pub fn insert(&mut self, x: Local, t: BTreeSet<Tgt>) -> Option<BTreeSet<Tgt>> {
+    pub fn insert(&mut self, x: Local, t: BTreeSet<Tgt>) {
         self.note(x);
         self.map.insert(x, t)
     }
@@ -726,7 +719,7 @@ impl<'r> LinkFlow<'r> {
     /// The holders and carriers that may contain a link into heap storage of a region, with that region.
     pub fn heap_holders(&self, s: &Pts) -> Vec<(Local, Root)> {
         let heap = |t: &Tgt| t.in_heap().then(|| t.root()).flatten();
-        s.iter().flat_map(|(h, ts)| ts.iter().filter_map(heap).map(|r| (*h, r))).collect()
+        s.iter().flat_map(|(h, ts)| ts.iter().filter_map(heap).map(move |r| (h, r))).collect()
     }
 
     /// The holder whose link the place reads: the holder itself, or its payload.
@@ -788,7 +781,7 @@ impl<'r> LinkFlow<'r> {
             _ => None,
         });
         let into_heap = reached.iter().any(|t| matches!(t, Tgt::Owned(_)) && self.may_store_links(*t));
-        linked.chain(s.keys().copied().filter(|x| into_heap && self.heap_carrier(*x))).collect()
+        linked.chain(s.keys().filter(|x| into_heap && self.heap_carrier(*x))).collect()
     }
 
     /// Whether the links in the function's result point only to values that carry no links (`?&mut Json` for a
@@ -811,14 +804,14 @@ impl<'r> LinkFlow<'r> {
             // carriers they lead to are written only by code the analysis sees
             let (lodged, rest): (BTreeSet<Tgt>, BTreeSet<Tgt>) = reached.iter().partition(|t| self.lodges(**t));
             for x in self.writable(s, &rest) {
-                s.entry(x).or_default().insert(Tgt::Exposed);
+                s.entry_or_default(x).insert(Tgt::Exposed);
             }
             if !lodged.is_empty() {
-                s.entry(RETURN_PLACE).or_default().extend(lodged);
+                s.entry_or_default(RETURN_PLACE).extend(lodged);
             }
         } else if kind != Escape::Returned {
             for x in self.writable(s, &reached) {
-                s.entry(x).or_default().insert(Tgt::Exposed);
+                s.entry_or_default(x).insert(Tgt::Exposed);
             }
         }
         if kind == (Escape::Context { quiet: true }) {
@@ -852,7 +845,7 @@ impl<'r> LinkFlow<'r> {
         // the context may write to what it reaches until it is joined
         let reached = self.reachable(s, targets);
         for x in self.writable(s, &reached) {
-            s.entry(x).or_default().insert(Tgt::Exposed);
+            s.entry_or_default(x).insert(Tgt::Exposed);
         }
         if !rest.is_empty() {
             ev(Event::Escape(rest, Escape::Context { quiet: how == Lending::Quiet }));
@@ -869,7 +862,7 @@ impl<'r> LinkFlow<'r> {
         if !heap.is_empty() {
             ev(Event::HeapLink(heap));
         }
-        s.entry(future).or_default().extend(lent);
+        s.entry_or_default(future).extend(lent);
     }
 
     /// The links a future holder holds for contexts move with its futures ([`Futures`]): to another holder; or
@@ -883,7 +876,7 @@ impl<'r> LinkFlow<'r> {
                 Step::Move { from, to, keep } => {
                     let lent = if keep { s.get(&from).cloned() } else { s.remove(&from) };
                     if let Some(lent) = lent.filter(|l| !l.is_empty()) {
-                        s.entry(to).or_default().extend(lent);
+                        s.entry_or_default(to).extend(lent);
                     }
                 }
                 Step::End(l) => ended.extend(s.remove(&l).unwrap_or_default()),
@@ -910,12 +903,12 @@ impl<'r> LinkFlow<'r> {
         }
         if s.get(&x).is_some_and(|t| t.contains(&Tgt::Exposed)) {
             self.escape(s, &tg, Escape::Stored(Sink::Readable(x)), ev);
-            s.entry(x).or_default().extend(tg);
+            s.entry_or_default(x).extend(tg);
         } else if whole {
             s.insert(x, tg);
         } else {
             // from its first assignment on the local has an entry, even while it contains no link
-            s.entry(x).or_default().extend(tg);
+            s.entry_or_default(x).extend(tg);
         }
     }
 
@@ -1009,7 +1002,7 @@ impl<'r> LinkFlow<'r> {
     /// Records that a value that owns heap storage may have left the regions of the function's locals, without an
     /// event for the summaries (see [`departed`](Self::departed)).
     fn mark_departed(s: &mut Pts) {
-        s.entry(RETURN_PLACE).or_default().insert(Tgt::Exposed);
+        s.entry_or_default(RETURN_PLACE).insert(Tgt::Exposed);
     }
 
     /// Records that a value that owns heap storage leaves the regions of the function's locals for storage that
@@ -1159,7 +1152,7 @@ impl<'r> LinkFlow<'r> {
         let mut reached = self.reachable(s, targets);
         reached.retain(|t| self.may_store_links(*t));
         for x in self.writable(s, &reached) {
-            s.entry(x).or_default().insert(Tgt::Other);
+            s.entry_or_default(x).insert(Tgt::Other);
         }
         ev(Event::StoresInto(reached));
     }
@@ -1184,7 +1177,7 @@ impl<'r> LinkFlow<'r> {
         let labels: BTreeSet<Tgt> = reached.iter().map(|t| t.owned()).chain(found).collect();
         let into: BTreeSet<Tgt> = reached.into_iter().filter(|t| self.may_store_links(*t)).collect();
         for x in self.writable(s, &into) {
-            s.entry(x).or_default().extend(labels.iter().copied());
+            s.entry_or_default(x).extend(labels.iter().copied());
         }
     }
 
@@ -1347,7 +1340,7 @@ impl<'r> LinkFlow<'r> {
     }
 
     fn holders_of(&self, s: &Pts, root: Local) -> Vec<Local> {
-        s.iter().filter(|(_, t)| t.contains(&Tgt::Local(root))).map(|(h, _)| *h).collect()
+        s.iter().filter(|(_, t)| t.contains(&Tgt::Local(root))).map(|(h, _)| h).collect()
     }
 
     /// The effects of an intrinsic on the links: `push`, `replace` and `swap` store the values they are given
@@ -1556,10 +1549,10 @@ impl<'r> LinkFlow<'r> {
     pub fn all_targets(&self) -> Pts {
         let mut out = self.entry();
         let mut written = Vec::new();
-        let mut add = |s: &Pts, holders: &mut dyn Iterator<Item = &Local>| {
+        let mut add = |s: &Pts, holders: &mut dyn Iterator<Item = Local>| {
             for h in holders {
-                if let Some(t) = s.get(h) {
-                    out.entry(*h).or_default().extend(t.iter().copied());
+                if let Some(t) = s.get(&h) {
+                    out.entry_or_default(h).extend(t.iter().copied());
                 }
             }
         };
@@ -1571,7 +1564,7 @@ impl<'r> LinkFlow<'r> {
                 s.take_written(&mut written);
                 match std::mem::take(&mut first) {
                     true => add(s, &mut s.keys()),
-                    false => add(s, &mut written.iter()),
+                    false => add(s, &mut written.iter().copied()),
                 }
             };
             s.record_writes();
@@ -1588,14 +1581,11 @@ impl<'r> LinkFlow<'r> {
     /// The in-state of every block.
     pub(super) fn solve(&self) -> Vec<Option<Pts>> {
         let join = |acc: &mut Pts, new: &Pts| {
-            let mut changed = false;
-            for (h, t) in new {
-                let e = acc.entry(*h).or_default();
-                for x in t {
-                    changed |= e.insert(*x);
-                }
-            }
-            changed
+            acc.map.merge_from(&new.map, |e, t| {
+                let before = e.len();
+                e.extend(t.iter().copied());
+                e.len() != before
+            })
         };
         let transfer = |b: usize, s: &Pts| {
             let mut s = s.clone();
@@ -1846,18 +1836,18 @@ mod tests {
     #[test]
     fn states_record_every_written_holder() {
         let mut s: Pts = [(Local(1), [Tgt::Param(0)].into()), (Local(2), [Tgt::Other].into())].into_iter().collect();
-        s.entry(Local(3)).or_default().insert(Tgt::Exposed);
+        s.entry_or_default(Local(3)).insert(Tgt::Exposed);
         let mut written = vec![Local(9)];
         s.take_written(&mut written);
         assert!(written.is_empty(), "nothing is recorded before recording starts");
         s.record_writes();
-        s.entry(Local(1)).or_default().insert(Tgt::Other);
+        s.entry_or_default(Local(1)).insert(Tgt::Other);
         s.insert(Local(4), [Tgt::Exposed].into());
         s.remove(&Local(2));
         s.take_written(&mut written);
         assert_eq!(written, vec![Local(1), Local(4), Local(2)]);
         s.take_written(&mut written);
         assert!(written.is_empty(), "taking the written holders resets them");
-        assert_eq!(s.keys().copied().collect::<Vec<_>>(), vec![Local(1), Local(3), Local(4)]);
+        assert_eq!(s.keys().collect::<Vec<_>>(), vec![Local(1), Local(3), Local(4)]);
     }
 }

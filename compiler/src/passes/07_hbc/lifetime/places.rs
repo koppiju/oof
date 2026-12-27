@@ -67,8 +67,8 @@ impl LinkFlow<'_> {
     /// storage that was owned by a local lies in the region of some carrier, until a value that owns heap storage
     /// may have left the regions of the locals ([`LinkFlow::departed`]): then it may lie anywhere.
     fn held_in_heap(&self, s: &Pts) -> BTreeSet<Tgt> {
-        let carriers = s.keys().filter(|x| self.heap_carrier(**x));
-        let mut out: BTreeSet<Tgt> = carriers.flat_map(|x| self.held(s, *x)).collect();
+        let carriers = s.keys().filter(|x| self.heap_carrier(*x));
+        let mut out: BTreeSet<Tgt> = carriers.flat_map(|x| self.held(s, x)).collect();
         if Self::departed(s) {
             out.insert(Tgt::Other);
         }

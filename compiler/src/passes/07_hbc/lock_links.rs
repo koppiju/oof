@@ -130,10 +130,10 @@ impl<'c> BodyCheck<'c> {
                     }
                 }
             }
-            for (h, ts) in after.iter().filter(|(h, _)| **h != RETURN_PLACE) {
-                let before = s.get(h).map(|b| self.tracked(b)).unwrap_or_default();
+            for (h, ts) in after.iter().filter(|(h, _)| *h != RETURN_PLACE) {
+                let before = s.get(&h).map(|b| self.tracked(b)).unwrap_or_default();
                 for binding in self.tracked(ts).difference(&before) {
-                    let entry = stores.entry((*binding, *h)).or_insert(span);
+                    let entry = stores.entry((*binding, h)).or_insert(span);
                     if span.lo < entry.lo {
                         *entry = span;
                     }
@@ -186,9 +186,9 @@ impl<'c> BodyCheck<'c> {
         let dying = self.dying_after(at);
         let span = self.body.blocks[at.0].statements[at.1].origin.span;
         let mut out = Vec::new();
-        for (h, ts) in s.iter().filter(|(h, _)| **h != RETURN_PLACE && !dying.contains(h)) {
-            for binding in self.tracked(ts).into_iter().filter(|b| released.contains(b) && b != h) {
-                out.push(Found { binding, span, leak: Leak::Held { holder: *h, release: at } });
+        for (h, ts) in s.iter().filter(|(h, _)| *h != RETURN_PLACE && !dying.contains(h)) {
+            for binding in self.tracked(ts).into_iter().filter(|b| released.contains(b) && *b != h) {
+                out.push(Found { binding, span, leak: Leak::Held { holder: h, release: at } });
             }
         }
         out
