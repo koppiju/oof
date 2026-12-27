@@ -1389,6 +1389,27 @@ fn context_lifting_rejects_unstructured_uses() {
     assert!(errs.iter().any(|e| e.contains("cannot use a copy of the link `l`")), "{errs:?}");
 }
 
+/// The context blocks of a body are lifted in source order and numbered by it, also around blocks that cannot be
+/// lifted; a body whose last block is lifted keeps only the expressions it still reaches.
+#[test]
+fn context_lifting_numbers_blocks_around_errors() {
+    let src = "u8 main() {\n mut n := 1\n a := thread::spawn { 1 }\n b := thread::spawn { n += 1\n n }\n \
+               c := thread::spawn { 2 }\n d := thread::spawn { n += 2\n n }\n e := thread::spawn { 3 }\n \
+               i32 r = Future::join(a) + Future::join(c) + Future::join(e)\n 0\n}";
+    let mut diags = Diags::default();
+    let mut program = load_source(&with_thread_import(src), &mut diags);
+    let mut typed = check_program(&program, &mut diags);
+    assert!(!diags.has_errors(), "{:?}", diags.list);
+    let errs = mir_build::lift(&mut program, &mut typed);
+    let written: Vec<&str> = errs.iter().map(|e| src[e.span.lo..e.span.hi].trim()).collect();
+    assert_eq!(written, ["n", "n"], "{errs:?}");
+    let mut lifted: Vec<&str> = typed.contexts.keys().map(|d| program.def(*d).name.as_str()).collect();
+    lifted.sort();
+    assert_eq!(lifted, ["task#1", "task#3", "task#5"]);
+    let main = typed.bodies.iter().find(|(d, _)| program.def(**d).name == "main").map(|(_, b)| b).expect("main");
+    assert_eq!(main.exprs.len(), main.extract(main.value).exprs.len(), "unreached expressions are left in `main`");
+}
+
 /// D95: a task captures the copy values it reads in place (printed, fields read, receivers) by value, so its
 /// future may leave the scope; writing such a copy is an error. Move types are still moved, and explicit links
 /// keep the structured rule (see `context_lifting_rejects_unstructured_uses`).

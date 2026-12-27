@@ -105,17 +105,24 @@ impl Body {
 
     /// The first expression (in source order) of kind `is_kind` that is not nested in another such expression.
     pub fn find_outermost(&self, is_kind: impl Fn(&ExprKind) -> bool) -> Option<ExprId> {
+        self.outermost(is_kind).next()
+    }
+
+    /// The expressions of kind `is_kind` that are not nested in another such expression, in source order.
+    pub fn outermost(&self, is_kind: impl Fn(&ExprKind) -> bool) -> impl Iterator<Item = ExprId> {
         let mut stack = vec![self.value];
-        while let Some(e) = stack.pop() {
-            let kind = &self.expr(e).kind;
-            if is_kind(kind) {
-                return Some(e);
+        std::iter::from_fn(move || {
+            while let Some(e) = stack.pop() {
+                let kind = &self.expr(e).kind;
+                if is_kind(kind) {
+                    return Some(e);
+                }
+                let (mut es, _) = kind.children();
+                es.reverse();
+                stack.extend(es);
             }
-            let (mut es, _) = kind.children();
-            es.reverse();
-            stack.extend(es);
-        }
-        None
+            None
+        })
     }
 }
 
