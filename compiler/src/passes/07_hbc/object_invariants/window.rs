@@ -148,6 +148,15 @@ pub(super) struct Outcome {
     pub rescuable: bool,
 }
 
+impl Outcome {
+    /// Whether one of the candidates or facts is among those the body fails.
+    pub(super) fn names(&self, candidates: &[Candidate], facts: &[Fact]) -> bool {
+        let failed = self.failed.iter().chain(&self.viewed.candidates).map(|(c, _)| c).chain(self.windowless.iter().map(|(c, _)| c));
+        let failed_facts = self.failed_facts.iter().chain(&self.viewed.facts).chain(&self.viewed.views);
+        failed.into_iter().any(|c| candidates.contains(c)) || failed_facts.into_iter().any(|f| facts.contains(f))
+    }
+}
+
 /// What a body does not establish at or behind a loop head that is seen through a [`View`]: the failure may be
 /// that of the view.
 #[derive(Default)]

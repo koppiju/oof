@@ -2263,7 +2263,10 @@ fn solve(rel: &TypeRel, bodies: &HashMap<DefId, Body>, through: bool, rescue: bo
             debug_assert!(false, "a round of the invariant inference dropped nothing");
             return None;
         }
-        outcomes.retain(|d, _| !dependencies.concerned(&executed[d].body, &dropped, &dropped_facts));
+        // (An outcome that names what is dropped goes in any case: a body can fail a candidate about structs its
+        // locals do not mention, by a write the check does not follow, and its outcome would name the candidate
+        // for good.)
+        outcomes.retain(|d, o| !o.names(&dropped, &dropped_facts) && !dependencies.concerned(&executed[d].body, &dropped, &dropped_facts));
     };
     proven.dropped = dropped_all;
     Some(Solved { proven, executed, exploded, rounds, windowless_wanted })
