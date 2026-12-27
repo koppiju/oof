@@ -597,13 +597,15 @@ Version(major: 1, minor: 10) true
    is checked for each type that is used: a `Box[T]` with `@impl(Fmt)` can be formatted if `T` can.
 2. `@impl(Clone)` is not possible if a field holds a link or a slice. The copy of a link would still lead to the original
    value. Write `impl Clone` by hand.
-3. `@impl(Fmt)` accepts links as well, and writes their type instead of the value.
-4. `Ord` does not include `Eq`. For `==` and `<`, name both.
-5. `Hash` must be imported from `std.hash`. Together with `Eq` it makes a type a key of the
+3. A type that names a trait in `@impl` cannot also have an `impl` block for this trait, not even for some of its instances
+   only (`impl Fmt for Box[T: int]`).
+4. `@impl(Fmt)` accepts links as well, and writes their type instead of the value.
+5. `Ord` does not include `Eq`. For `==` and `<`, name both.
+6. `Hash` must be imported from `std.hash`. Together with `Eq` it makes a type a key of the
    [collections](../../../stdlib-reference/book/hash.html).
-6. The compiler warns where `@impl` is not needed: `Clone` on a copy type, `Fmt` on a
+7. The compiler warns where `@impl` is not needed: `Clone` on a copy type, `Fmt` on a
    [C-like enum](enums.md#c-like-enums).
-7. A trait of a library can be named in `@impl` if the library brings a [generator](annotations.md#generators) for it. For
+8. A trait of a library can be named in `@impl` if the library brings a [generator](annotations.md#generators) for it. For
    all other traits, write an `impl` block.
 
 ## Comparison traits

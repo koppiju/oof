@@ -419,3 +419,26 @@ fn inherent_impls_of_other_modules_types() {
     let errors = errors_with_std_module(&ctor, "use std.probe\nu8 main() { 0 }");
     assert!(errors.contains(&"`init` of `File` must be declared in the module of the type".to_string()), "{errors:?}");
 }
+
+/// `@impl(Tr)` and an impl of `Tr` exclude each other for every trait that can be derived, also if the impl is only for some
+/// instances: it would run for the others too.
+#[test]
+fn derived_and_explicit_impls_exclude_each_other() {
+    for (tr, member) in [
+        ("Fmt", "u0 .fmt(&mut Formatter out) {}"),
+        ("Eq", "@pure u1 .eq(&Self other) { true }"),
+        ("Hash", "u0 .hash(&mut Hasher h) {}"),
+        ("Clone", "Self .clone() { loop {} }"),
+        ("Ord", "@pure Ordering .cmp(&Self other) { Ordering::Less }"),
+    ] {
+        for (decl, covered) in [("struct G[T](T x)", "G[T: Copy]"), ("struct G[T](T x)", "G[u8]"), ("enum G[T](A(T), B)", "G[T]")] {
+            err(
+                &format!(
+                    "use std.cmp::Ordering\nuse std.hash::{{ Hash, Hasher }}\n@impl({tr})\n{decl}\n\
+                     impl {tr} for {covered} {{ {member} }}\nu8 main() {{ 0 }}"
+                ),
+                &format!("is declared `@impl({tr})` and cannot implement `{tr}` explicitly too"),
+            );
+        }
+    }
+}

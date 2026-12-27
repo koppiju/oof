@@ -45,7 +45,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the struct or enum `def` is declared `@impl(tr)`.
-    fn derives(&mut self, def: DefId, tr: DefId) -> bool {
+    pub(super) fn derives(&mut self, def: DefId, tr: DefId) -> bool {
         self.derived_set_mut(tr).is_some_and(|set| set.contains(&def))
     }
 

@@ -1,0 +1,21 @@
+//@ compile-fail: is declared `@impl(Fmt)` and cannot implement `Fmt` explicitly too
+// The impl for integers ran for the owner: `z` became an owner with the address 7 and was destroyed.
+use std.io
+use cix.num::{int}
+
+@impl(Fmt) struct Token(i32 id)
+impl Token { @implicit pub u0 drop(Self self) { io::println(f"token {self.id}") } }
+
+@impl(Fmt) struct Box[T](T x)
+impl Fmt for Box[T: int] {
+    u0 .fmt(&mut Formatter out) {
+        T z = 7
+        out.write(f"number {z}")
+    }
+}
+
+u8 main() {
+    a := Box(new Token(1))
+    io::println(f"{a}")
+    0
+}

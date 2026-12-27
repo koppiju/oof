@@ -439,8 +439,8 @@ impl<'p> Checker<'p> {
     }
 
     /// Impls of the intrinsic traits that the language already provides: `Clone` of copy types, `Eq` of types with a
-    /// built-in `==`, `Clone` and `Eq` of the structs and enums declared `@impl(..)` with them, and `Clone`, `Eq` and
-    /// `Fmt` of tuples (D153), `Eq` and `Ord` of sequences.
+    /// built-in `==`, every trait of the structs and enums declared `@impl(..)` with it, and `Clone`, `Eq` and `Fmt` of
+    /// tuples (D153), `Eq` and `Ord` of sequences.
     fn check_intrinsic_conflict(&mut self, def: DefId, tr: DefId, self_ty: TyId) {
         let span = self.program.def(def).span;
         let ts = self.ty_str(self_ty);
@@ -467,26 +467,15 @@ impl<'p> Checker<'p> {
             self.emit(d);
             return;
         }
-        if Some(tr) == self.lang.clone {
-            if self.is_copy(self_ty) {
-                let d = self
-                    .err(span, format!("`{}` is a copy type and cannot implement `Clone` explicitly", ts))
-                    .note("copy types are cloned by copying")
-                    .hint("remove the impl");
-                self.emit(d);
-            } else {
-                self.report_derived_and_explicit(def, tr, self_ty, &self.derived_clone.clone());
-            }
+        if Some(tr) == self.lang.clone && self.is_copy(self_ty) {
+            let d = self
+                .err(span, format!("`{}` is a copy type and cannot implement `Clone` explicitly", ts))
+                .note("copy types are cloned by copying")
+                .hint("remove the impl");
+            self.emit(d);
+            return;
         }
-        if Some(tr) == self.lang.eq {
-            self.report_derived_and_explicit(def, tr, self_ty, &self.derived_eq.clone());
-        }
-        if Some(tr) == self.lang.hash {
-            self.report_derived_and_explicit(def, tr, self_ty, &self.derived_hash.clone());
-        }
-        if Some(tr) == self.lang.ord {
-            self.report_derived_and_explicit(def, tr, self_ty, &self.derived_ord.clone());
-        }
+        self.check_derived_and_explicit(def, tr, self_ty);
         if Some(tr) == self.lang.eq && self.supports_eq(self_ty) && !self.is_error_or_never(self_ty) {
             let d = self
                 .err(span, format!("`{}` implements `Eq` already (`==` is built in)", ts))
@@ -495,11 +484,12 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The impl `def` of the trait `tr` for a struct or enum `self_ty` that `@impl(..)` asks the compiler to
-    /// implement (`derived`): the type would implement it twice.
-    fn report_derived_and_explicit(&mut self, def: DefId, tr: DefId, self_ty: TyId, derived: &HashSet<DefId>) {
+    /// Reports the impl `def` of the trait `tr` for a struct or enum `self_ty` that `@impl(tr)` asks the compiler to
+    /// implement it for. This holds for every trait that can be derived, and also if the impl covers only some instances:
+    /// monomorphization prefers an impl to the derived functions and relies on the bounds that were checked for it here.
+    fn check_derived_and_explicit(&mut self, def: DefId, tr: DefId, self_ty: TyId) {
         let (TyKind::Struct { def: ty_def, .. } | TyKind::Enum { def: ty_def, .. }) = self.kind_of(self_ty) else { return };
-        if !derived.contains(&ty_def) {
+        if !self.derives(ty_def, tr) {
             return;
         }
         let (ts, tn) = (self.ty_str(self_ty), self.program.def(tr).name.clone());
