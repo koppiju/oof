@@ -7,6 +7,7 @@
 //! definitions (the table is built before monomorphization).
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use crate::datastructures::ir::hir::LocalId;
 use crate::datastructures::span::Span;
@@ -112,6 +113,9 @@ pub struct SymbolTable {
     references: Vec<Reference>,
     /// the locations of the references
     referenced: HashSet<(ModuleId, Span)>,
+    /// the positions in `references` of the uses of each symbol, in order (built on the first request after the
+    /// last reference was added: the lints and the language server ask for the uses of many symbols)
+    uses: OnceLock<Vec<Vec<usize>>>,
     defs: HashMap<DefId, SymbolId>,
     /// the locals of every function (and global initializer), by the definition owning them
     locals: HashMap<(DefId, LocalId), SymbolId>,
@@ -155,6 +159,7 @@ impl SymbolTable {
     pub fn add_reference(&mut self, module: ModuleId, span: Span, symbol: SymbolId) {
         if self.referenced.insert((module, span)) {
             self.references.push(Reference { module, span, symbol });
+            self.uses = OnceLock::new();
         }
     }
 
@@ -178,9 +183,20 @@ impl SymbolTable {
         &self.references
     }
 
-    /// The uses of `symbol`.
+    /// The uses of `symbol`, in the order of [`Self::references`].
     pub fn references_to(&self, symbol: SymbolId) -> impl Iterator<Item = &Reference> {
-        self.references.iter().filter(move |r| r.symbol == symbol)
+        let uses = self.uses.get_or_init(|| {
+            let mut uses: Vec<Vec<usize>> = vec![Vec::new(); self.symbols.len()];
+            for (i, r) in self.references.iter().enumerate() {
+                let s = r.symbol.0 as usize;
+                if uses.len() <= s {
+                    uses.resize_with(s + 1, Vec::new);
+                }
+                uses[s].push(i);
+            }
+            uses
+        });
+        uses.get(symbol.0 as usize).into_iter().flatten().map(|i| &self.references[*i])
     }
 
     /// The symbol named at the byte offset `offset` of `module` (by a use or by its declaration), with the span of

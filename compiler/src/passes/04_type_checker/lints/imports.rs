@@ -138,9 +138,8 @@ impl Lints<'_> {
         name: Option<&str>,
         use_spans: &[Span],
     ) -> bool {
-        self.symbols.references().iter().any(|r| {
+        symbols.iter().flat_map(|s| self.symbols.references_to(*s)).any(|r| {
             r.module == module
-                && symbols.contains(&r.symbol)
                 && !use_spans.iter().any(|s| contains(*s, r.span))
                 && name.is_none_or(|n| self.text(module, r.span) == n)
         })
