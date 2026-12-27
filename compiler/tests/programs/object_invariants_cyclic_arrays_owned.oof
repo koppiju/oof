@@ -1,0 +1,26 @@
+//@ run
+// Structs that contain each other through growable arrays: the test of the proofs (`--assert-proofs`, tests/interpreter.rs) finds the owned
+// objects in them. It overflowed its stack when it asked whether a value of such a struct can hold one.
+use std.io
+
+struct Leaf(u32 n)
+struct Branch([Twig] twigs, ?*mut Leaf leaf)
+struct Twig([Branch] branches, u32 n)
+
+u32 sum(&Twig t) {
+    mut s := t.n
+    for b in &t.branches {
+        if some(l) = &b.leaf { s += l.n }
+        for u in &b.twigs { s += sum(u) }
+    }
+    s
+}
+
+u8 main() {
+    root := new Leaf(1)
+    inner := Twig([Branch([], some(new Leaf(2)))], 3)
+    holder := (root, Twig([Branch([inner], some(new Leaf(4))), Branch([], none)], 5))
+    holder.0.n += 1
+    io::println(f"{holder.0.n} {sum(&holder.1)}")
+    0
+}

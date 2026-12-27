@@ -2121,14 +2121,12 @@ fn owns_by_fields(rel: &TypeRel, s: TyId, target: TyId) -> bool {
     structs_below(rel, s, false).contains(&target) && !below.contains(&s) && below.iter().chain([&s]).all(|t| plain(*t))
 }
 
-/// Whether `t` is a growable array whose elements own nothing but growable arrays of the same kind: an array of
-/// links or scalars (or of such arrays), whose storage holds no owner of an object.
+/// Whether `t` is a growable array whose elements own nothing but growable arrays of this kind: an array of links or scalars,
+/// of such arrays, or of structs that own only such arrays, also if they contain each other. Its storage holds no owner of
+/// an object: whatever is owned below it is the storage of an array.
 fn owns_no_objects(rel: &TypeRel, t: TyId) -> bool {
-    if !matches!(rel.kind(t), TyKind::Buffer(_)) {
-        return false;
-    }
-    let owned = rel.owned_children(t);
-    !owned.all && owned.set.iter().all(|c| *c == t || owns_no_objects(rel, *c))
+    let owned = rel.owns_star(t);
+    !owned.all && owned.set.iter().all(|x| matches!(rel.kind(*x), TyKind::Buffer(_)))
 }
 
 /// The locals into whose frame storage a link of the body may point: those a link creation names without crossing

@@ -1,0 +1,20 @@
+//@ compile-fail: overwriting `s.own` destroys its old value, but `s` may still link into it
+// As object_invariants_cyclic_arrays, but an element of the arrays owns an object: `cur` links into the field `own`, not
+// into the owner field beside it, and dangles after the assignment.
+use std.io
+
+struct T(u32 n)
+struct A([B] b)
+struct B([A] a, ?*mut T held)
+struct S(?*mut T t, ?&mut T cur, [A] own)
+
+u32 read(&S s) { if some(c) = s.cur { c.n } else { 0 } }
+
+u8 main() {
+    mut s := S(some(new T(1)), none, [A([B([], some(new T(5)))])])
+    if some(t) = &mut s.own[0].b[0].held { s.cur = some(&mut *t) }
+    io::println(f"{read(&s)}")
+    s.own = []
+    io::println(f"{read(&s)}")
+    0
+}

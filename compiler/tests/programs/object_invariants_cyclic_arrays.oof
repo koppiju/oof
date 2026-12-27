@@ -1,0 +1,47 @@
+//@ run
+// Structs that contain each other through growable arrays own no objects: the invariant of the link `cur` into the owner field
+// beside such an array is found, and the search for it ends (it overflowed the stack of the compiler).
+use std.io
+
+struct T(u32 n)
+
+struct TwoA([TwoB] b)
+struct TwoB([TwoA] a)
+struct Two(?*mut T t, ?&mut T cur, [TwoA] own)
+u32 sum_two(&Two s) { if some(t) = &s.t { t.n + s.own.len as u32 } else { 0 } }
+
+struct ThreeA([ThreeB] b)
+struct ThreeB([ThreeC] c)
+struct ThreeC([ThreeA] a, u32 n)
+struct Three(?*mut T t, ?&mut T cur, [ThreeA] own)
+u32 sum_three(&Three s) { if some(t) = &s.t { t.n + s.own.len as u32 } else { 0 } }
+
+struct OptA([?OptB] b)
+struct OptB([OptA] a)
+struct Opt(?*mut T t, ?&mut T cur, [OptA] own)
+u32 sum_opt(&Opt s) { if some(t) = &s.t { t.n + s.own.len as u32 } else { 0 } }
+
+enum EnumA(Leaf(u32), Node([EnumB]))
+struct EnumB([EnumA] a)
+struct Enum(?*mut T t, ?&mut T cur, [EnumA] own)
+u32 sum_enum(&Enum s) { if some(t) = &s.t { t.n + s.own.len as u32 } else { 0 } }
+
+u8 main() {
+    mut two := Two(some(new T(1)), none, [TwoA([TwoB([TwoA([])])])])
+    if some(t) = &mut two.t { two.cur = some(&mut *t) }
+    if some(c) = two.cur { c.n += 1 }
+    io::println(f"{sum_two(&two)}")
+    mut three := Three(some(new T(1)), none, [ThreeA([ThreeB([ThreeC([ThreeA([])], 3)])])])
+    if some(t) = &mut three.t { three.cur = some(&mut *t) }
+    if some(c) = three.cur { c.n += 1 }
+    io::println(f"{sum_three(&three)}")
+    mut opt := Opt(some(new T(1)), none, [OptA([some(OptB([OptA([])])), none])])
+    if some(t) = &mut opt.t { opt.cur = some(&mut *t) }
+    if some(c) = opt.cur { c.n += 1 }
+    io::println(f"{sum_opt(&opt)}")
+    mut tree := Enum(some(new T(1)), none, [EnumA::Node([EnumB([EnumA::Leaf(4)])])])
+    if some(t) = &mut tree.t { tree.cur = some(&mut *t) }
+    if some(c) = tree.cur { c.n += 1 }
+    io::println(f"{sum_enum(&tree)}")
+    0
+}

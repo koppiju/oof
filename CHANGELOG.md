@@ -25,6 +25,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   rejected or stop with a check. A destructor of a value in the block can't lock the same storage again or wait for a task:
   declare that value outside of the block. A link from a variable outside of the block to a value in it, or to the locked
   storage if a destructor runs after the release, is reported: declare the variable that holds the link in the block, too.
+- Structs that contain each other through growable arrays, for example `A([B] b)` and `B([A] a)`, no longer stop the compiler
+  with a stack overflow.
 - A `@linear` enum without payloads in a set of errors is never lost: with `u8 open() !Held | Busy`, `open() catch 0`
   dropped a `Held` silently. The union holds its value now, and it must be used up: `match e { Held h => h->drop(), .. }`. The
   destructor of an enum without payloads runs also for an error that `catch 0`, `catch { .. }` or `?.` drops.
