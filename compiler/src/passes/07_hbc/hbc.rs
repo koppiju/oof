@@ -87,6 +87,7 @@ pub(crate) mod feasibility;
 pub(crate) mod fusion;
 pub(crate) mod headers;
 pub(crate) mod in_place;
+pub(crate) mod known_results;
 pub(crate) mod global_writes;
 pub(crate) mod lengths;
 pub(crate) mod lifetime;

@@ -1,0 +1,9 @@
+//@ panic: integer overflow
+// `n = n.max(1)` relates the new `n` to the old one only through the constant: `n` is at least 1, not more
+usize f(usize n0, usize w) {
+    mut n := n0
+    n = n.max(1)
+    n - w
+}
+
+u8 main() { f(1, 2) as u8 }

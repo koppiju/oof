@@ -1,0 +1,10 @@
+//@ panic: division by zero
+// `max` with a negative bound is not positive: `x.max(-1)` of a negative `x` may be 0 only through `x`, here -1
+// is the result and 0 the divisor of the second call
+i32 per(i32 t, i32 x) { t / x.max(-1) }
+
+u8 main() {
+    a := per(6, -5)
+    b := per(6, 0)
+    (a + b) as u8
+}

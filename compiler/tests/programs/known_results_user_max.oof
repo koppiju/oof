@@ -1,0 +1,8 @@
+//@ panic: division by zero
+// a user's own generic `max` (wrong on purpose) is no known function, nor is an `Ord` type's `max` that is not an
+// integer
+T max[T: Ord + Copy](T a, T b) { if a < b { a } else { b } }
+
+u32 per(u32 t, u32 n) { t / max(n, 1) }
+
+u8 main() { per(5, 0) as u8 }

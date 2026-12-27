@@ -1,0 +1,9 @@
+//@ panic: division by zero
+// a foreign `abs` is no known function: its result proves nothing
+extern "C" {
+    @nowait @nopanic @noalloc i32 abs(i32 x)
+}
+
+i32 per(i32 t, i32 x) { t / unsafe abs(x) }
+
+u8 main() { per(5, 0) as u8 }

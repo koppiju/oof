@@ -1,0 +1,5 @@
+//@ panic: division by zero
+// `min` is at most each argument, which says nothing about zero: `n.min(m)` with `m = 0` divides by zero
+u32 per(u32 t, u32 n, u32 m) { t / n.min(m) }
+
+u8 main() { per(7, 5, 0) as u8 }
