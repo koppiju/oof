@@ -107,20 +107,20 @@ fn shared_writes_not_for_read_only_foreign_data() {
     assert_eq!(writers(&format!("{externs}{back}")), vec!["back", "main"]);
 }
 
-/// A foreign function also hands a `#T` pointer back if it is given a place to store a raw pointer in (`strtol`'s
-/// `endptr`), or if the program has a callback that foreign code may call with one; a plain data argument and an
-/// unrelated `#mut` buffer leave the pointer read-only.
+/// A foreign function also hands a `#T` pointer back if it is given any `#mut` pointer, whatever its declared
+/// target (`strtol`'s `endptr`; an address stored as an integer through a `#mut usize`), or if the program has a
+/// callback that foreign code may call with one; plain data and other `#T` arguments leave the pointer read-only.
 #[test]
 fn shared_writes_for_foreign_hand_backs() {
-    let externs = "extern \"C\" { i32 ex_endp(#u8 s, #mut #mut u8 end)\n i32 ex_fill(#u8 s, #mut u8 out, usize n) }\n";
-    let fill = "u0 copy(&u8 p) { mut b := 0u8\n unsafe { discard ex_fill(p as #u8, &mut b as #mut u8, 1) } }\n";
+    let externs = "extern \"C\" { i32 ex_cmp(#u8 a, #u8 b, usize n)\n i32 ex_endp(#u8 s, #mut usize end) }\n";
+    let cmp = "u0 copy(&u8 p) { b := 0u8\n unsafe { discard ex_cmp(p as #u8, &b as #u8, 1) } }\n";
     let main = "u8 main() { x := 1u8\n copy(&x)\n 0 }";
-    assert!(writers(&format!("{externs}{fill}{main}")).is_empty());
-    let out = "u0 copy(&u8 p) { mut e := 0usize as #mut u8\n unsafe { discard ex_endp(p as #u8, &mut e as #mut #mut u8) } }\n";
+    assert!(writers(&format!("{externs}{cmp}{main}")).is_empty());
+    let out = "u0 copy(&u8 p) { mut a := 0usize\n unsafe { discard ex_endp(p as #u8, &mut a as #mut usize) } }\n";
     assert_eq!(writers(&format!("{externs}{out}{main}")), vec!["copy", "main"]);
     let callback = "i32 cb(#u8 s) { 0 }\nu0 keep() { fn i32 (#u8) f = cb\n g := &f as #fn i32 (#u8) as #u8 }\n";
     let main = "u8 main() { x := 1u8\n copy(&x)\n keep()\n 0 }";
-    assert_eq!(writers(&format!("{externs}{fill}{callback}{main}")), vec!["cb", "copy", "keep", "main"]);
+    assert_eq!(writers(&format!("{externs}{cmp}{callback}{main}")), vec!["cb", "copy", "keep", "main"]);
 }
 
 /// A global that holds a raw pointer lets every function that uses it hold one of unknown origin.

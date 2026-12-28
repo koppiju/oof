@@ -71,10 +71,11 @@ global and not a string literal, which may lie in read-only memory. Making a raw
 it: casting a shared link or slice to a raw pointer, taking a raw address of a place reached through one, or making a
 raw pointer to storage that holds one. A `#T` pointer that is only handed to foreign functions for reading, like the
 C functions std prints and parses text with, is no exposure, provided the call cannot hand it back: it returns no raw
-pointer (`strchr`), it is given no other argument through which it may store one (an out-parameter like `strtol`'s
-`endptr`, of a type such as `#mut #u8`), and the program has no function that foreign code may call with a raw pointer
-(a function whose address is taken and that has a parameter holding one). Foreign code must not write through a
-pointer it was given as `#T`, nor keep it to hand it back from another call.
+pointer (`strchr`), all its other arguments are plain data or `#T` pointers (any `#mut` argument, whatever it is
+declared to point to, may receive the address: `strtol`'s `endptr`, or an integer the address is stored as), and the
+program has no function that foreign code may call with a raw pointer (a function whose address is taken and that
+has a parameter holding one). Foreign code must not write through a pointer it was given as `#T`, nor keep it to
+hand it back from another call.
 
 Once a program exposes a shared link anywhere, the compiler assumes that the targets of shared links may change
 (*preview*): in a function that exposes one, may hold a raw pointer (a variable, or a global it uses, holds or
@@ -123,8 +124,8 @@ about what it does, before or after that point. Undefined behavior can be caused
   storage of a string literal; writing through one derived from an immutable link `&T` is allowed only as described
   under [Raw pointers](#raw-pointers) (the compiler then assumes the target may change),
 - writing, in foreign code, through a pointer it was given as `#T`, or keeping such a pointer and handing it back as
-  a writable one from another call (handing it back from the same call, as its result, through an out-parameter or
-  to a callback, is allowed: the compiler then counts the pointer as exposed),
+  a writable one from another call (handing it back from the same call, as its result, through a `#mut` argument
+  or to a callback, is allowed: the compiler then counts the pointer as exposed),
 - reading a value that is not valid for its type: uninitialized memory; a `u1` other than 0 or 1; an enum
   discriminant that names no variant; a link, owner or function pointer that is null or does not point to a valid
   object of its type,
