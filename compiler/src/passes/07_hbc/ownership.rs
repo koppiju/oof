@@ -459,14 +459,15 @@ impl<'r> Ownership<'r> {
                 pure && (k == ka || k == kd || p.whole_local().is_some_and(harmless))
             }
             StatementKind::Rt(op) => {
-                // checks that only read, and the counting of the two links (it writes metadata words only)
+                // checks that only read (an access check reads the view state of the root; not the test form, which
+                // writes its result), and the counting of the two links (it writes metadata words only)
                 matches!(
                     op.kind,
                     RtOpKind::CheckBounds { .. }
                         | RtOpKind::CheckNotAncestor { .. }
                         | RtOpKind::Retain { .. }
                         | RtOpKind::Release { .. }
-                )
+                ) || matches!(op.kind, RtOpKind::CheckAccess { .. }) && op.test.is_none()
             }
             _ => false,
         })

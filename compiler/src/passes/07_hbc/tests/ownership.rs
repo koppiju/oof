@@ -444,3 +444,18 @@ fn ownership_put_back_after_replace() {
     ));
     assert!(!o.reasons("graft", RtKind::OwnershipCheck).is_empty());
 }
+
+/// An access check between the two links of a `swap` only reads the view state: the values still stay in the
+/// storage root they were in (the views of the match arms in `bump` make the checks stay in `drop_first`).
+#[test]
+fn ownership_swap_with_an_access_check_between_the_links() {
+    let o = run("struct Member(i64 key, Tree value)\nenum Tree(Leaf(i64), Obj([Member]))\n\
+         u0 bump(&mut Tree t) {\n match &mut *t {\n Obj(members) => { for m in &mut members { bump(&mut m.value) } },\n \
+         _ => {},\n }\n}\n\
+         u0 drop_first(&mut [Member] members) {\n last := members.len - 1\n \
+         swap(&mut members[0], &mut members[last])\n discard members.pop()\n}\n\
+         u8 main() {\n mut ms := new [Member]\n ms.push(Member(1, Tree::Leaf(1)))\n mut t := Tree::Obj(ms)\n \
+         bump(&mut t)\n match &mut t { Obj(members) => drop_first(&mut members), _ => {} }\n 0\n}");
+    assert!(!o.verdicts("drop_first", RtKind::AccessCheck).is_empty());
+    assert!(o.all_proven("drop_first", RtKind::OwnershipCheck), "{:?}", o.reasons("drop_first", RtKind::OwnershipCheck));
+}
