@@ -73,7 +73,7 @@ mod effects;
 use self::effects::Effects;
 use super::lifetime::regions::RegionSummary;
 use super::lifetime::{Event, LinkFlow, Tgt, buffer_roots, destruction_roots, owned_roots, unlinked_test_roots};
-use super::sorted_defs;
+use super::{callees_first, sorted_defs};
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, StatementKind, TerminatorKind};
@@ -388,14 +388,14 @@ fn local_destroys(rel: &TypeRel, body: &Body) -> TySet {
 /// The summaries of all functions with a body (least fixpoint, see the module documentation), except
 /// `uses_metadata` ([`compute_metadata_uses`]).
 ///
-/// The rounds visit the functions in a fixed order; a function is analysed again only when a summary its link flow
-/// reads has changed since its last analysis (those of its callees and of the functions its contexts run, or its
-/// own), since the same summaries give the same effects. One run of the link flow yields all its summaries
-/// ([`Effects`]); they are applied in a fixed order, and a later one is read from a new run when an earlier change
-/// may alter the flow: whether the function settles (which decides its lodged links), or any summary of a function
-/// that calls itself.
+/// The rounds visit the functions callees first ([`callees_first`]); a function is analysed again only when a
+/// summary its link flow reads has changed since its last analysis (those of its callees and of the functions its
+/// contexts run, or its own), since the same summaries give the same effects. One run of the link flow yields all
+/// its summaries ([`Effects`]); they are applied in a fixed order, and a later one is read from a new run when an
+/// earlier change may alter the flow: whether the function settles (which decides its lodged links), or any summary
+/// of a function that calls itself.
 pub(crate) fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries {
-    let defs = sorted_defs(bodies);
+    let defs = callees_first(bodies);
     let mut sums = Summaries {
         retains: no_params(bodies),
         leaks: no_params(bodies),
@@ -573,7 +573,7 @@ fn add_noescape_externs(rel: &TypeRel, sums: &mut Summaries) {
 
 /// Computes the `uses_metadata` summaries (least fixpoint) from the runtime operations remaining in `bodies`.
 pub(crate) fn compute_metadata_uses(rel: &TypeRel, bodies: &HashMap<DefId, Body>, sums: &mut Summaries) {
-    let defs = sorted_defs(bodies);
+    let defs = callees_first(bodies);
     sums.uses_metadata = no_params(bodies);
     fixpoint_by_reads(&defs, sums, |sums, d| {
         let used = marked_params(rel, &bodies[&d], sums, Tgt::param, &|e| match e {

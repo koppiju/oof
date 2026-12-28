@@ -145,7 +145,7 @@ use crate::datastructures::ir::mir::{Body, Callee, InstrId, Local, RETURN_PLACE,
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
-use crate::passes::hbc::sorted_defs;
+use crate::passes::hbc::{callees_first, sorted_defs};
 use crate::passes::hbc::summaries::{Summaries, fixpoint_by_reads};
 use crate::passes::hbc::types::TypeRel;
 
@@ -1004,6 +1004,7 @@ fn slots(flow: &LinkFlow) -> Vec<Root> {
 /// counts of heap storage.
 pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &mut Summaries) -> Regions {
     let defs = sorted_defs(bodies);
+    let order = callees_first(bodies);
     let mut locks = LockRegions::new(rel, bodies);
     let (mut analyses, mut owning): (HashMap<DefId, FnRegions>, HashMap<DefId, FnRegions>) = Default::default();
     // the lock values, the summaries and the parameter facts depend on each other: bindings only ever lose their
@@ -1016,8 +1017,8 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>, summaries: &
         analyses.clear();
         owning.clear();
         // least fixpoint of the summaries; the analyses of the last round use the final summaries (a function
-        // whose reads did not change keeps its analysis)
-        fixpoint_by_reads(&defs, summaries, |summaries, d| {
+        // whose reads did not change keeps its analysis). Callees first: most callers then read final summaries.
+        fixpoint_by_reads(&order, summaries, |summaries, d| {
             let flow = LinkFlow::new(rel, &bodies[&d], summaries);
             let clean_sync = |ty: TyId| locks.clean_sync(rel, ty);
             let regions = FnRegions::new(&flow, &clean_sync);
