@@ -1,0 +1,18 @@
+//@ panic: integer overflow
+// A `u8` counter below a `usize` loop counter: `i += 1` before `n += 1` gives the order fact `n < i`, which relates
+// values of two types. A strict bound of another type does not bound `n + 1` within `u8`, so the increment keeps
+// its check, and `n` overflows at 256 instead of wrapping.
+u8 g([]u32 a) {
+    mut i := 0usize
+    mut n := 0u8
+    while i < a.len {
+        i += 1
+        n += 1
+    }
+    n
+}
+
+u8 main() {
+    v := [7u32; 300]
+    g(v[..])
+}
