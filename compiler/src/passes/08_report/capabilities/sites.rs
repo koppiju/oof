@@ -32,12 +32,51 @@ pub(crate) struct Site {
     pub cap: Capability,
     pub span: Span,
     pub what: String,
-    /// for an integer operation that may panic: its position in the body (block, statement), for [`Sites::advice`]
-    pub operation: Option<(usize, usize)>,
+    /// for an integer operation or a slice that may panic: its check and its position in the body, for
+    /// [`Sites::advice`] and the notes of the language server (`report::checked_operations`)
+    pub checked: Option<CheckedOperation>,
+}
+
+/// An operation that panics when its check fails: the statement `statement` of the block `block`.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct CheckedOperation {
+    pub check: OperationCheck,
+    pub block: usize,
+    pub statement: usize,
+}
+
+/// What the check of an integer operation or a slice excludes. These checks are no instrumentation sites, so the
+/// instrumentation report does not list them: hybrid borrow checking turns the operations it proves into unchecked
+/// ones (`hbc::ranges`, `hbc::conditions`, `hbc::bounds`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) enum OperationCheck {
+    /// `+`, `-`, `*`: a result outside the range of the type
+    Overflow(BinOp),
+    /// `/`, `%`: the divisor 0, and `MIN / -1` of a signed type
+    Division(BinOp),
+    /// `<<`, `>>`: an amount that is negative or not smaller than the width of the type
+    ShiftAmount(BinOp),
+    /// `-x` of a signed type: `-MIN`
+    Negation,
+    /// `a[lo..hi]`: bounds with `lo > hi` or `hi > a.len`
+    SliceBounds,
+}
+
+impl OperationCheck {
+    /// The site text: "an integer overflow is not excluded".
+    fn what(self) -> &'static str {
+        match self {
+            OperationCheck::Overflow(_) => "an integer overflow is not excluded",
+            OperationCheck::Division(_) => "a division by zero (or an overflow) is not excluded",
+            OperationCheck::ShiftAmount(_) => "the shift amount may be out of range",
+            OperationCheck::Negation => "an integer overflow is not excluded (negation)",
+            OperationCheck::SliceBounds => "the bounds of the slice are not proven",
+        }
+    }
 }
 
 /// Finds the sites of bodies.
-pub(super) struct Sites<'a> {
+pub(crate) struct Sites<'a> {
     rel: &'a TypeRel<'a>,
     entries: FxHashMap<InstrId, &'a Classified>,
     /// the functions that check the stack when they are entered (heads of unbounded recursions)
@@ -70,8 +109,24 @@ impl<'a> Sites<'a> {
     /// For an integer operation that may panic, the precondition after which it cannot, with why it may panic
     /// without it (D242).
     pub fn advice(&self, body: &Body, site: &Site) -> Option<Advice> {
-        let (block, statement) = site.operation?;
-        self.arithmetic.get_or_init(|| Arithmetic::new(self.rel, self.bodies)).missing(body, block, statement)
+        let op = site.checked?;
+        self.arithmetic.get_or_init(|| Arithmetic::new(self.rel, self.bodies)).missing(body, op.block, op.statement)
+    }
+
+    /// The integer operations and slices of `body` whose checks remain (the sites of [`Sites::of`] with
+    /// [`Site::checked`]), in the order of its blocks.
+    pub fn checked_operations(&self, body: &Body) -> Vec<Site> {
+        let mut out = Vec::new();
+        for (b, bb) in body.blocks.iter().enumerate() {
+            for (i, st) in bb.statements.iter().enumerate() {
+                if let StatementKind::Assign(dest, rv) = &st.kind
+                    && let Some(check) = self.operation_check(body, dest, rv)
+                {
+                    out.push(checked_site(check, b, i, st.origin.span));
+                }
+            }
+        }
+        out
     }
 
     /// The sites of `body`, in the order of its blocks.
@@ -80,7 +135,7 @@ impl<'a> Sites<'a> {
         // an implicit allocation is one site, however many pushes fill its growable array
         let mut reported = FxHashSet::default();
         let out = RefCell::new(Vec::new());
-        let mut add = |cap, span, what: String| out.borrow_mut().push(Site { cap, span, what, operation: None });
+        let mut add = |cap, span, what: String| out.borrow_mut().push(Site { cap, span, what, checked: None });
         if self.stack_checks.contains(&body.owner) {
             let what = "checks the stack when it is entered: it is part of a recursion whose depth is not proven bounded";
             add(NoPanic, body.span, what.into());
@@ -89,13 +144,13 @@ impl<'a> Sites<'a> {
             for (i, st) in bb.statements.iter().enumerate() {
                 let span = st.origin.span;
                 match &st.kind {
-                    StatementKind::Assign(dest, rv) => {
-                        let before = out.borrow().len();
-                        self.rvalue(body, dest, rv, span, &mut add);
-                        if let (Rvalue::Binary(..), Some(site)) = (rv, out.borrow_mut().get_mut(before)) {
-                            site.operation = Some((b, i));
+                    StatementKind::Assign(dest, rv) => match self.operation_check(body, dest, rv) {
+                        Some(check) => out.borrow_mut().push(checked_site(check, b, i, span)),
+                        None if matches!(rv, Rvalue::New(_)) => {
+                            alloc(&mut add, span, "allocates a heap object (`new`)".into())
                         }
-                    }
+                        None => {}
+                    },
                     StatementKind::Rt(op) if op.test.is_none() => self.rt_op(op.id, &op.kind, span, &mut add),
                     StatementKind::DestroyGroup { check: Some(id), .. } => self.check(*id, span, &mut add),
                     _ => {}
@@ -171,27 +226,19 @@ impl<'a> Sites<'a> {
         }
     }
 
-    /// The sites of an assignment to `dest`: checked arithmetic, checked slicing, `new`.
-    fn rvalue(&self, body: &Body, dest: &Place, rv: &Rvalue, span: Span, add: &mut dyn FnMut(Capability, Span, String)) {
+    /// The check of the assignment of `rv` to `dest` if it is a checked integer operation or slice.
+    fn operation_check(&self, body: &Body, dest: &Place, rv: &Rvalue) -> Option<OperationCheck> {
         let int_dest = || self.rel.place_ty(&body.locals, dest).is_some_and(|t| self.rel.is_int(t));
         match rv {
-            Rvalue::Binary(op, ..) if int_dest() => {
-                let what = match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul => "an integer overflow is not excluded",
-                    BinOp::Div | BinOp::Rem => "a division by zero (or an overflow) is not excluded",
-                    BinOp::Shl | BinOp::Shr => "the shift amount may be out of range",
-                    _ => return,
-                };
-                add(NoPanic, span, what.into());
-            }
-            Rvalue::Unary(UnOp::Neg, _) if int_dest() && self.signed(body, dest) => {
-                add(NoPanic, span, "an integer overflow is not excluded (negation)".into())
-            }
-            Rvalue::SliceOf { checked: true, .. } => {
-                add(NoPanic, span, "the bounds of the slice are not proven".into())
-            }
-            Rvalue::New(_) => alloc(add, span, "allocates a heap object (`new`)".into()),
-            _ => {}
+            Rvalue::Binary(op, ..) if int_dest() => match op {
+                BinOp::Add | BinOp::Sub | BinOp::Mul => Some(OperationCheck::Overflow(*op)),
+                BinOp::Div | BinOp::Rem => Some(OperationCheck::Division(*op)),
+                BinOp::Shl | BinOp::Shr => Some(OperationCheck::ShiftAmount(*op)),
+                _ => None,
+            },
+            Rvalue::Unary(UnOp::Neg, _) if int_dest() && self.signed(body, dest) => Some(OperationCheck::Negation),
+            Rvalue::SliceOf { checked: true, .. } => Some(OperationCheck::SliceBounds),
+            _ => None,
         }
     }
 
@@ -322,6 +369,12 @@ impl<'a> Sites<'a> {
         self.work_list.borrow_mut().insert(t, found);
         found
     }
+}
+
+/// The site of the statement `statement` of the block `block`, an operation whose check `check` remains.
+fn checked_site(check: OperationCheck, block: usize, statement: usize, span: Span) -> Site {
+    let checked = Some(CheckedOperation { check, block, statement });
+    Site { cap: NoPanic, span, what: check.what().into(), checked }
 }
 
 /// An allocation site: it allocates, and panics when memory is exhausted.

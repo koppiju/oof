@@ -13,7 +13,10 @@ Language support for oof (`.oof`) files:
   colours them;
 - diagnostics from the oof language server `oofc lsp`: compiler errors and warnings while you type, and every
   runtime check that hybrid borrow checking could not remove, shown as an information diagnostic (source
-  `oof-hbc`) whose hover lists what is checked, why it can't be proven and how to remove it;
+  `oof-hbc`) whose hover lists what is checked, why it can't be proven and how to remove it; *(preview)* the
+  arithmetic checks that remain (overflow, division by zero, shift amount, negation) are shown as hints (faint dots,
+  diagnostic code `arithmetic`), since they rarely matter, and slices with unproven bounds as information like index
+  checks;
 - debugging with lldb-dap (see [Debugging](#debugging));
 - hover (types, signatures, doc comments and the runtime checks that remain at the cursor), go to definition, find
   references and the outline of a file (document symbols), also while the code is half-written.

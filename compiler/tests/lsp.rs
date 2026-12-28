@@ -264,6 +264,93 @@ fn remaining_runtime_checks_are_reported() {
     client.shutdown();
 }
 
+/// The kinds of notes of remaining runtime checks: those of the instrumentation report and the slices are shown as
+/// information, the arithmetic checks as hints with the code `arithmetic`.
+#[derive(Clone, Copy)]
+enum NoteKind {
+    Information,
+    Arithmetic,
+}
+
+/// The message of the only diagnostic of `text`, checked to be a note of a remaining runtime check of `kind` at
+/// `needle`.
+fn only_note(client: &mut Client, main: &str, text: &str, needle: &str, kind: NoteKind) -> String {
+    let diagnostics = client.diagnostics(main);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    let d = &diagnostics[0];
+    let (severity, code) = match kind {
+        NoteKind::Information => (json!(3), Value::Null),
+        NoteKind::Arithmetic => (json!(4), json!("arithmetic")),
+    };
+    assert_eq!((&d["severity"], &d["code"], &d["source"]), (&severity, &code, &json!("oof-hbc")), "{d}");
+    assert_eq!(d["range"]["start"], position(text, needle, 0), "{d}");
+    d["message"].as_str().unwrap().to_string()
+}
+
+/// An integer operation whose overflow is not proven gets a hint with the hover of a remaining runtime check; with
+/// a test that bounds its operands, it has none.
+#[test]
+fn unproven_overflow_checks_are_reported() {
+    let main = uri(&workspace("overflow_note").join("main.oof"));
+    let mut client = Client::start();
+    let text = "u32 sum([]u32 a) {\n    mut u32 s = 0\n    for x in a { s = s + x }\n    s\n}\n\
+                u8 main() {\n    _x := sum([1, 2])\n    0\n}\n";
+    client.open(&main, text);
+    let message = only_note(&mut client, &main, text, "s = s + x", NoteKind::Arithmetic);
+    let headline = "runtime check in `sum`: `s = s + x` may overflow, and the compiler cannot prove that the result fits in \
+                    `u32`";
+    assert_eq!(message, headline);
+    let hover = client.hover(&main, text, "s = s + x", 0).unwrap();
+    assert!(hover.contains("- What is checked: the program checks at run time that the result of `s = s + x` fits"), "{hover}");
+    assert!(hover.contains("- Why it can't be proven: the compiler follows the ranges"), "{hover}");
+    assert!(hover.contains("compute in a wider type (`a as u64 + b as u64`)"), "{hover}");
+    assert!(hover.contains("the wrapping `+%` or the saturating `+|`"), "{hover}");
+    let guarded = text.replace("s = s + x }", "if s <= 1000 && x <= 1000 { s = s + x } }");
+    client.change(&main, 2, &guarded);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    client.shutdown();
+}
+
+/// A division by a divisor that may be 0 gets a hint whose quick fix adds the precondition that proves it (D242).
+#[test]
+fn unproven_divisions_are_reported_with_their_precondition() {
+    let main = uri(&workspace("division_note").join("main.oof"));
+    let mut client = Client::start();
+    let text = "u32 ratio(u32 a, u32 b) {\n    a / b\n}\nu8 main() {\n    _x := ratio(6, 2)\n    0\n}\n";
+    client.open(&main, text);
+    let message = only_note(&mut client, &main, text, "a / b", NoteKind::Arithmetic);
+    assert!(message.starts_with("runtime check in `ratio`: `a / b` divides by a value that may be 0"), "{message}");
+    let hover = client.hover(&main, text, "a / b", 0).unwrap();
+    assert!(hover.contains("the divisor is not 0"), "{hover}");
+    assert!(hover.contains("excludes 0 for the parameter `b`"), "{hover}");
+    assert!(hover.contains("- How to remove it: add the precondition `b != 0`"), "{hover}");
+    let at = position(text, "a / b", 0);
+    let params = json!({ "textDocument": { "uri": main }, "range": { "start": at, "end": at }, "context": { "diagnostics": [] } });
+    let actions = client.request("textDocument/codeAction", params);
+    assert_eq!(actions[0]["title"], json!("Add the precondition `b != 0`"), "{actions:#}");
+    client.shutdown();
+}
+
+/// A slice whose bounds are not proven gets a note; an index check stays a single note of the instrumentation
+/// report, with no second note for the same operation.
+#[test]
+fn unproven_slices_are_reported_and_index_checks_not_duplicated() {
+    let main = uri(&workspace("slice_note").join("main.oof"));
+    let mut client = Client::start();
+    let text = "u32 first([]u32 a, usize lo, usize hi) {\n    s := a[lo..hi]\n    s.len as u32\n}\n\
+                u8 main() {\n    _x := first([1, 2, 3], 0, 2)\n    0\n}\n";
+    client.open(&main, text);
+    let message = only_note(&mut client, &main, text, "a[lo..hi]", NoteKind::Information);
+    assert!(message.starts_with("runtime check in `first`: slice of `a`, and the compiler cannot prove"), "{message}");
+    let hover = client.hover(&main, text, "a[lo..hi]", 0).unwrap();
+    assert!(hover.contains("`if lo <= hi && hi <= a.len`"), "{hover}");
+    let indexed = "u32 at([]u32 a, usize i) {\n    a[i]\n}\nu8 main() {\n    _x := at([1, 2, 3], 0)\n    0\n}\n";
+    client.change(&main, 2, indexed);
+    let message = only_note(&mut client, &main, indexed, "a[i]", NoteKind::Information);
+    assert!(message.starts_with("runtime check B0001 in `at`"), "{message}");
+    client.shutdown();
+}
+
 /// An error exit that gives values up by their error-path destructors gets an inlay hint after it and a hover
 /// section naming the destructors.
 #[test]
@@ -396,8 +483,8 @@ fn inferred_types_show_before_the_names() {
     let mut client = Client::start();
     let text = "struct Point(i32 x, i32 y)\nu8 main() {\n    x := 32\n    mut y := 2.5\n    p := Point(1, 2)\n    \
                 a, b := (1u8, true)\n    for i in 0..3 { if i > 1 { y += 1.0 } }\n    \
-                fn i32 (i32) twice = (n) => n * 2\n    \
-                (x + p.x + twice(a as i32) + b as i32) as u8\n}\n";
+                fn i32 (i32) twice = (n) => n *% 2\n    \
+                (x +% p.x +% twice(a as i32) +% b as i32) as u8\n}\n";
     client.open(&main, text);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
     let hints: Vec<_> = client.inlay_hints(&main, 10).iter().map(type_hint).collect();
@@ -425,7 +512,7 @@ fn inferred_type_arguments_show_after_the_type() {
     let mut client = Client::start();
     let text = "use std.collections::{Map, Set}\nu8 main() {\n    Map m = for i in 0..10usize { (i, f\"{i}\") }\n    \
                 Set s = [1, 2]\n    Map deep = for i in 0..2usize { (f\"{i}\", [[i]]) }\n    \
-                (m.len() + s.len() + deep.len()) as u8\n}\n";
+                (m.len() +% s.len() +% deep.len()) as u8\n}\n";
     client.open(&main, text);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
     let hints = client.inlay_hints(&main, 7);
@@ -467,7 +554,7 @@ fn long_type_hints_are_cut_off() {
 fn link_loop_variables_show_the_linked_type() {
     let main = uri(&workspace("type_hints_for_link").join("main.oof"));
     let mut client = Client::start();
-    let text = "u8 main() {\n    mut n := 0u8\n    for &e in [1u8, 2] { n += *e }\n    n\n}\n";
+    let text = "u8 main() {\n    mut n := 0u8\n    for &e in [1u8, 2] { n +%= *e }\n    n\n}\n";
     client.open(&main, text);
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
     let hints: Vec<_> = client.inlay_hints(&main, 5).iter().map(type_hint).collect();
@@ -707,7 +794,7 @@ fn hover_explains_the_operators_on_optionals() {
     let main = uri(&workspace("hover_optionals").join("main.oof"));
     let text = "struct Bag([u32] items)\nimpl Bag {\n    pub usize .count() { this.items.len }\n    \
                 pub [u32] into_items(Self self) { self.items }\n}\npub ?usize f(?usize k) {\n    ?Bag b = none\n    \
-                n := b?.count() else k else return none\n    m := b?->into_items() else new [u32]\n    some(n + m.len)\n}\n\
+                n := b?.count() else k else return none\n    m := b?->into_items() else new [u32]\n    some(n +% m.len)\n}\n\
                 u8 main() { 0 }\n";
     let mut client = Client::start();
     client.open(&main, text);
@@ -2378,7 +2465,7 @@ fn union_enums_have_hover_completion_definitions_and_tokens() {
 fn checked_program(n: usize) -> String {
     let mut text = String::from("u8 main() { 0 }\n");
     for k in 0..n {
-        text += &format!("@allow(unused_item)\nu32 f{k}([]u32 a, usize i) {{\n    mut u32 s = 0\n    for x in a {{\n        s = s + x\n    }}\n    s + a[i]\n}}\n");
+        text += &format!("@allow(unused_item)\nu32 f{k}([]u32 a, usize i) {{\n    mut u32 s = 0\n    for x in a {{\n        s = s +% x\n    }}\n    s +% a[i]\n}}\n");
     }
     text
 }

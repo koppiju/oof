@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- *(preview)* The arithmetic checks that remain (an overflow, a division by a divisor that may be 0, a shift amount
+  that may be out of range, a negation of the minimum) are shown as hints (faint dots, source `oof-hbc`, code
+  `arithmetic`) with a hover that explains them and names a way to remove them (a precondition as quick fix, a test,
+  a wider type, `+%`/`+|`); slices whose bounds are not proven are shown as information, like index checks.
 - Setting `oof.diagnostics.delay` (default 200 ms): how long the files must stay unchanged after an edit before the
   language server checks them for diagnostics.
 - The prefix `f` of an f-string (`f"x = {x}"`) is coloured like the modifier `mut`
