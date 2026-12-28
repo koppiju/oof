@@ -4,7 +4,7 @@
 
 - *(preview)* The arithmetic checks that remain get a green wavy underline over the whole operation (and a mark in
   the overview ruler), since VS Code draws a hint only as faint dots at its start: theme colour `oof.arithmeticCheck`
-  (default `#3fb950` dark, `#1a7f37` light), setting `oof.highlightArithmeticChecks` (default on) to turn it off.
+  (default: the comment green of the default themes, `#6A9955` dark, `#008000` light), setting `oof.highlightArithmeticChecks` (default on) to turn it off.
   Information notes (index, slice and the other runtime checks) are unchanged.
 - *(preview)* The arithmetic checks that remain (an overflow, a division by a divisor that may be 0, a shift amount
   that may be out of range, a negation of the minimum) are shown as hints (faint dots, source `oof-hbc`, code
