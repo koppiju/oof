@@ -6,12 +6,13 @@
 use std::cell::{OnceCell, RefCell};
 
 use super::super::operation_text;
+use super::super::wording::hints;
 use crate::datastructures::capabilities::Capability::{self, NoAlloc, NoPanic, NoWait};
 use crate::datastructures::instrumentation::{Classified, InstrTable, Verdict};
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::{Coercion, ExprKind, Intrinsic};
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Place, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Place, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind, UNWRAPPED_NONE,
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::stack::StackPlan;
@@ -32,9 +33,56 @@ pub(crate) struct Site {
     pub cap: Capability,
     pub span: Span,
     pub what: String,
+    /// what kind of site it is, for the remedy the error suggests ([`super::remedies`])
+    pub kind: SiteKind,
     /// for an integer operation or a slice that may panic: its check and its position in the body, for
     /// [`Sites::advice`] and the notes of the language server (`report::checked_operations`)
     pub checked: Option<CheckedOperation>,
+}
+
+/// What a [`Site`] does, as far as the remedy depends on it: one kind per way to remove the site.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum SiteKind {
+    /// the function checks the stack when it is entered (an unbounded recursion)
+    StackCheck,
+    /// an integer operation or a slice whose check remains
+    Operation(OperationCheck),
+    /// `new`
+    New,
+    /// a `push` that may grow its growable array
+    Push,
+    /// the fallible growth `try_push`, `try_reserve` (allocates, does not panic)
+    FallibleGrowth,
+    /// an implicit conversion to a growable array
+    ToGrowable,
+    /// a list literal passed to an implicit constructor
+    ListLiteral,
+    /// the destruction of a recursive structure, which may grow the runtime's work list
+    RecursiveDestruction,
+    /// the registration of an exposed address
+    Expose,
+    /// a contended `lock` block (also an inner lock of `sync` storage)
+    Lock,
+    /// a runtime check that the analysis kept, with the first hint of its report entry (`wording::hints`), if any
+    RuntimeCheck(Option<String>),
+    /// a join or cancel of a task
+    Join,
+    /// formatted output (`io::print`, `io::println`)
+    Print,
+    /// a task start (`context` block)
+    Spawn,
+    /// a call of a foreign function that does not declare the capability, by its name
+    Foreign(String),
+    /// a call through a function pointer whose type does not promise the capability
+    Indirect,
+    /// `x?!` on an optional that may be `none`
+    Unwrap,
+    /// another unconditional panic (a failed `assume`)
+    Panic,
+    /// `f()!!`: a panic if the call fails
+    UnhandledError,
+    /// `oof e!!`: a panic with an error
+    PanicWithError,
 }
 
 /// An operation that panics when its check fails: the statement `statement` of the block `block`.
@@ -136,10 +184,11 @@ impl<'a> Sites<'a> {
         // an implicit allocation is one site, however many pushes fill its growable array
         let mut reported = FxHashSet::default();
         let out = RefCell::new(Vec::new());
-        let mut add = |cap, span, what: String| out.borrow_mut().push(Site { cap, span, what, checked: None });
+        let mut add =
+            |cap, span, kind, what: String| out.borrow_mut().push(Site { cap, span, what, kind, checked: None });
         if self.stack_checks.contains(&body.owner) {
             let what = "checks the stack when it is entered: it is part of a recursion whose depth is not proven bounded";
-            add(NoPanic, body.span, what.into());
+            add(NoPanic, body.span, SiteKind::StackCheck, what.into());
         }
         for (b, bb) in body.blocks.iter().enumerate() {
             for (i, st) in bb.statements.iter().enumerate() {
@@ -148,7 +197,7 @@ impl<'a> Sites<'a> {
                     StatementKind::Assign(dest, rv) => match self.operation_check(body, dest, rv) {
                         Some(check) => out.borrow_mut().push(checked_site(check, b, i, operation_span(body, span, rv))),
                         None if matches!(rv, Rvalue::New(_)) => {
-                            alloc(&mut add, span, "allocates a heap object (`new`)".into())
+                            alloc(&mut add, span, SiteKind::New, "allocates a heap object (`new`)".into())
                         }
                         None => {}
                     },
@@ -163,7 +212,7 @@ impl<'a> Sites<'a> {
                              list on the heap",
                             self.rel.name(t)
                         );
-                        alloc(&mut add, span, what);
+                        alloc(&mut add, span, SiteKind::RecursiveDestruction, what);
                     }
                 }
             }
@@ -173,7 +222,8 @@ impl<'a> Sites<'a> {
                     if let Some(&(kind, ty)) = implicit.get(&span) =>
                 {
                     if reported.insert(span) {
-                        alloc(&mut add, span, self.implicit_allocation_text(kind, ty));
+                        let (site, what) = self.implicit_allocation(kind, ty);
+                        alloc(&mut add, span, site, what);
                     }
                 }
                 // a push onto an array with room neither allocates nor panics; its checks remain sites
@@ -183,9 +233,13 @@ impl<'a> Sites<'a> {
                     callee.sites().into_iter().for_each(|id| self.check(id, span, &mut add))
                 }
                 TerminatorKind::Call { callee, .. } => self.call(body, callee, span, &mut add),
-                TerminatorKind::Panic(msg) if msg != OUTSIDE_TARGET_SET => add(NoPanic, span, format!("panics: {msg}")),
-                TerminatorKind::PanicError { .. } => {
-                    add(NoPanic, span, "panics if the error is not handled (`!!`)".into())
+                TerminatorKind::Panic(msg) if msg != OUTSIDE_TARGET_SET => {
+                    let kind = if msg == UNWRAPPED_NONE { SiteKind::Unwrap } else { SiteKind::Panic };
+                    add(NoPanic, span, kind, format!("panics: {msg}"))
+                }
+                TerminatorKind::PanicError { call, .. } => {
+                    let kind = if call.is_some() { SiteKind::UnhandledError } else { SiteKind::PanicWithError };
+                    add(NoPanic, span, kind, "panics if the error is not handled (`!!`)".into())
                 }
                 _ => {}
             }
@@ -218,18 +272,19 @@ impl<'a> Sites<'a> {
         out
     }
 
-    /// What the implicit allocation `kind` producing a value of type `ty` does, with how to avoid it.
-    fn implicit_allocation_text(&self, kind: Coercion, ty: TyId) -> String {
+    /// The site of the implicit allocation `kind` producing a value of type `ty`, with what it does and how to
+    /// avoid it.
+    fn implicit_allocation(&self, kind: Coercion, ty: TyId) -> (SiteKind, String) {
         let name = self.rel.name(ty);
         match (kind, self.rel.kind(ty)) {
-            (Coercion::ToGrowable, TyKind::Buffer(elem)) => format!(
+            (Coercion::ToGrowable, TyKind::Buffer(elem)) => (SiteKind::ToGrowable, format!(
                 "the implicit conversion to a growable array `{name}` allocates a new buffer (a slice `[]{}` would \
                  take the value without a copy)",
                 self.rel.name(*elem)
-            ),
-            _ => format!(
+            )),
+            _ => (SiteKind::ListLiteral, format!(
                 "the list literal allocates a growable array with its elements for the implicit constructor of `{name}`"
-            ),
+            )),
         }
     }
 
@@ -255,18 +310,20 @@ impl<'a> Sites<'a> {
     }
 
     /// The sites of a runtime operation that the analysis kept.
-    fn rt_op(&self, id: InstrId, op: &RtOpKind, span: Span, add: &mut dyn FnMut(Capability, Span, String)) {
+    fn rt_op(&self, id: InstrId, op: &RtOpKind, span: Span, add: &mut dyn FnMut(Capability, Span, SiteKind, String)) {
         match op {
             RtOpKind::AcquireLocks { targets } if !targets.is_empty() => {
-                add(NoWait, span, "acquires a lock that another thread may hold (a contended `lock` block)".into())
+                let what = "acquires a lock that another thread may hold (a contended `lock` block)";
+                add(NoWait, span, SiteKind::Lock, what.into())
             }
             // erased with their frame lock when nothing contends (`hbc::concurrency::locks`)
             RtOpKind::InnerMark { .. } | RtOpKind::InnerLock { .. } => {
                 let why = "acquires an inner lock that another thread may hold (a `lock` block inside `sync` storage)";
-                add(NoWait, span, why.into())
+                add(NoWait, span, SiteKind::Lock, why.into())
             }
             RtOpKind::Expose { .. } => {
-                alloc(add, span, "registers an exposed address: the runtime's registry may grow on the heap".into())
+                let what = "registers an exposed address: the runtime's registry may grow on the heap";
+                alloc(add, span, SiteKind::Expose, what.into())
             }
             _ => self.check(id, span, add),
         }
@@ -274,60 +331,65 @@ impl<'a> Sites<'a> {
 
     /// The site of the instrumentation site `id` if it is a check (which panics when it fails), with the text and
     /// the first reason of its report entry.
-    fn check(&self, id: InstrId, span: Span, add: &mut dyn FnMut(Capability, Span, String)) {
+    fn check(&self, id: InstrId, span: Span, add: &mut dyn FnMut(Capability, Span, SiteKind, String)) {
         if matches!(id.kind, RtKind::LinkCount | RtKind::ViewRegistration | RtKind::ParentUpdate | RtKind::LockAcquire) {
             return;
         }
         let Some(e) = self.entries.get(&id) else {
-            return add(NoPanic, span, format!("the runtime check {id} may fail"));
+            return add(NoPanic, span, SiteKind::RuntimeCheck(None), format!("the runtime check {id} may fail"));
         };
-        let reason = match &e.verdict {
-            Verdict::Residual(reasons) => reasons.first().map(|r| format!(" ({})", r.detail)).unwrap_or_default(),
-            _ => String::new(),
+        let reasons = match &e.verdict {
+            Verdict::Residual(reasons) => reasons.as_slice(),
+            _ => &[],
         };
+        let reason = reasons.first().map(|r| format!(" ({})", r.detail)).unwrap_or_default();
+        let hint = hints(id.kind, &e.info.description, reasons, &[]).into_iter().next();
         let what = format!(
             "the runtime {} check {id} may fail: {}{reason}",
             e.info.category,
             operation_text(&e.info.description)
         );
-        add(NoPanic, e.info.origin.span, what);
+        add(NoPanic, e.info.origin.span, SiteKind::RuntimeCheck(hint), what);
     }
 
     /// The sites of a call: intrinsics that wait or allocate, the checks they perform, context starts, foreign
     /// functions and calls through pointers without the capability.
-    fn call(&self, body: &Body, callee: &Callee, span: Span, add: &mut dyn FnMut(Capability, Span, String)) {
+    fn call(&self, body: &Body, callee: &Callee, span: Span, add: &mut dyn FnMut(Capability, Span, SiteKind, String)) {
         for id in callee.sites() {
             self.check(id, span, add);
         }
         match callee {
             Callee::Intrinsic { kind: Intrinsic::Join, .. } => {
-                add(NoWait, span, "waits for a task to end (`Future::join`)".into())
+                add(NoWait, span, SiteKind::Join, "waits for a task to end (`Future::join`)".into())
             }
             Callee::Intrinsic { kind: Intrinsic::Cancel, .. } => {
-                add(NoWait, span, "waits for a task to end (`Future::cancel`)".into())
+                add(NoWait, span, SiteKind::Join, "waits for a task to end (`Future::cancel`)".into())
             }
             Callee::Intrinsic { kind: Intrinsic::Push, .. } => {
-                alloc(add, span, "may grow a growable array (`push`)".into())
+                alloc(add, span, SiteKind::Push, "may grow a growable array (`push`)".into())
             }
             // the fallible growth reports no memory left as its result: it allocates, but does not panic
             Callee::Intrinsic { kind: Intrinsic::Reserve, .. } => {
-                add(NoAlloc, span, "may grow a growable array (`try_push`, `try_reserve`)".into())
+                let what = "may grow a growable array (`try_push`, `try_reserve`)";
+                add(NoAlloc, span, SiteKind::FallibleGrowth, what.into())
             }
             // a text buffer that cannot grow drops the rest and makes `.to_str()` panic when it ends (`text_finish`),
             // and the console's write errors are ignored or kept for `finish_try_print`: writing never panics
             Callee::Intrinsic { kind: Intrinsic::Print | Intrinsic::Println, .. } => {
-                add(NoWait, span, "writes formatted text, which may block on the console".into());
-                add(NoAlloc, span, "writes formatted text, which may grow a text buffer".into());
+                add(NoWait, span, SiteKind::Print, "writes formatted text, which may block on the console".into());
+                add(NoAlloc, span, SiteKind::Print, "writes formatted text, which may grow a text buffer".into());
             }
             Callee::Spawn(_) => {
-                add(NoWait, span, "spawns a task: starting a thread is a system call that may block".into());
-                alloc(add, span, "spawns a task, which allocates its record".into());
+                let what = "spawns a task: starting a thread is a system call that may block";
+                add(NoWait, span, SiteKind::Spawn, what.into());
+                alloc(add, span, SiteKind::Spawn, "spawns a task, which allocates its record".into());
             }
             Callee::Fn(g) => {
                 let Some(sig) = self.rel.tcx.typed.fns.get(g).filter(|s| s.is_extern) else { return };
                 let name = item_path(self.rel.tcx.program, *g);
                 for cap in Capability::ALL.into_iter().filter(|c| !sig.caps.caps.contains(*c)) {
-                    add(cap, span, format!("calls `{name}`, a foreign function not declared `{cap}`"));
+                    let what = format!("calls `{name}`, a foreign function not declared `{cap}`");
+                    add(cap, span, SiteKind::Foreign(name.clone()), what);
                 }
             }
             Callee::Indirect(op) => {
@@ -338,7 +400,8 @@ impl<'a> Sites<'a> {
                 };
                 let name = ty.map(|t| self.rel.name(t)).unwrap_or_else(|| "fn".into());
                 for cap in Capability::ALL.into_iter().filter(|c| !caps.contains(*c)) {
-                    add(cap, span, format!("calls through a pointer of type `{name}`, which does not promise `{cap}`"));
+                    let what = format!("calls through a pointer of type `{name}`, which does not promise `{cap}`");
+                    add(cap, span, SiteKind::Indirect, what);
                 }
             }
             Callee::Intrinsic { .. } => {}
@@ -387,7 +450,7 @@ impl<'a> Sites<'a> {
 /// The site of the statement `statement` of the block `block`, an operation whose check `check` remains.
 fn checked_site(check: OperationCheck, block: usize, statement: usize, span: Span) -> Site {
     let checked = Some(CheckedOperation { check, block, statement });
-    Site { cap: NoPanic, span, what: check.what().into(), checked }
+    Site { cap: NoPanic, span, what: check.what().into(), kind: SiteKind::Operation(check), checked }
 }
 
 /// Where the operation `rv` of an assignment statement at `span` is: the operation itself for an arithmetic one
@@ -400,8 +463,8 @@ fn operation_span(body: &Body, span: Span, rv: &Rvalue) -> Span {
 }
 
 /// An allocation site: it allocates, and panics when memory is exhausted.
-fn alloc(add: &mut dyn FnMut(Capability, Span, String), span: Span, what: String) {
-    add(NoPanic, span, format!("{what}; an allocation panics when memory is exhausted"));
-    add(NoAlloc, span, what);
+fn alloc(add: &mut dyn FnMut(Capability, Span, SiteKind, String), span: Span, kind: SiteKind, what: String) {
+    add(NoPanic, span, kind.clone(), format!("{what}; an allocation panics when memory is exhausted"));
+    add(NoAlloc, span, kind, what);
 }
 

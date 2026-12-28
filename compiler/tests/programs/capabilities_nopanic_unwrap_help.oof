@@ -1,0 +1,10 @@
+//@ compile-fail: handle the error with `catch` or forward it with `!` instead of `!!`; or remove `@nopanic`
+// The help of `!!` in `@nopanic` code is to handle or forward the error.
+use std.num
+
+@nopanic
+i64 parse_or_panic([]char s) { i64::parse(s)!! }
+
+u8 main() {
+    parse_or_panic("12") as u8
+}

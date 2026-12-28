@@ -3,7 +3,7 @@
 use super::Builder;
 use crate::datastructures::ir::hir::{self, Coercion, ExprId, ExprKind, LocalId};
 use crate::datastructures::ir::mir::{
-    Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind,
+    Local, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind, UNWRAPPED_NONE,
 };
 use crate::datastructures::types::ty::TyKind;
 
@@ -97,7 +97,7 @@ impl Builder<'_, '_> {
         let bad = self.new_block();
         self.terminate(TerminatorKind::If { cond, then: ok, else_: bad });
         self.cur = bad;
-        self.terminate(TerminatorKind::Panic("unwrapped none".into()));
+        self.terminate(TerminatorKind::Panic(UNWRAPPED_NONE.into()));
         self.cur = ok;
         p.project(Projection::Payload)
     }

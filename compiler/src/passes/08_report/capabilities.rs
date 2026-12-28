@@ -17,6 +17,7 @@
 //! its sites; editors show its parts instead ([`Diag::parts`]): one error at every site and at every call that
 //! breaks the capability, so that each of them is marked where it is.
 
+mod remedies;
 pub(crate) mod sites;
 mod spare;
 
@@ -29,7 +30,7 @@ use crate::datastructures::instrumentation::InstrTable;
 use crate::datastructures::ir::mir::Body;
 use crate::datastructures::span::Span;
 use crate::datastructures::stack::StackPlan;
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::hbc::call_summaries::{self, Summary, Wording, calls_and_destructions, known_calls};
 use crate::passes::hbc::sorted_defs;
@@ -147,9 +148,11 @@ impl Check<'_> {
         let mut d = Diag::error(module, program.def(f).span, msg).with_label_opt(declared.clone());
         let own: Vec<&Site> = self.own(f).collect();
         let mut advice = Vec::new();
+        let mut remedies = Vec::new();
         for site in own.iter().take(MAX_LABELS) {
             d = d.label(module, site.span, site.what.clone());
             advice.extend(self.finder.advice(&self.bodies[&f], site));
+            remedies.push(self.site_remedy(module, site));
         }
         // each callee that breaks the capability once, with one chain down to a site
         let mut callees = BTreeMap::new();
@@ -163,13 +166,15 @@ impl Check<'_> {
             let callee = item_path(program, *g);
             d = d.label(module, *span, format!("`{name}` calls `{callee}` here, which {which}"));
             d = self.explain(*g, d);
+            remedies.push(self.call_remedy(*g));
         }
         let hidden = (own.len().saturating_sub(MAX_LABELS), callees.len().saturating_sub(MAX_LABELS));
-        if let Some((more, verb)) = more_text(hidden) {
+        let report = format!("--report={}", report_name(cap));
+        let more = more_text(hidden);
+        if let Some((more, verb)) = &more {
             d = d.note(format!(
-                "{more} of `{name}` {verb} not shown here: `--report={}` lists every site of the program, and the language \
-                 server marks each of them",
-                report_name(cap)
+                "{more} of `{name}` {verb} not shown here: `{report}` lists every site of the program, and the \
+                 language server marks each of them"
             ));
         }
         d = d.note(note(cap));
@@ -180,7 +185,8 @@ impl Check<'_> {
                 d = d.fix(Fix::replace(i.title.clone(), i.span(), i.text));
             }
         }
-        d.hint(hint(cap)).with_parts(self.parts(f, &subject, declared))
+        let help = remedies::help(cap, remedies, more.map(|_| report.as_str()));
+        d.hint(help).with_parts(self.parts(f, &subject, declared))
     }
 
     /// The errors an editor shows for the violation of `f` instead of the grouped one: one at each site of `f`
@@ -200,7 +206,7 @@ impl Check<'_> {
             let d = Diag::error(module, span, headline(&site.what)).with_label_opt(declared.clone());
             parts.push(match checked_operations::note(self.rel, self.finder, body, module, site) {
                 Some(note) => Diag { notes: note.notes, fixes: note.fixes, ..d },
-                None => d.hint(hint(cap)),
+                None => d.hint(remedies::help(cap, [self.site_remedy(module, site)], None)),
             });
         }
         let mut seen = FxHashSet::default();
@@ -214,7 +220,7 @@ impl Check<'_> {
                 false => format!("calls `{callee}`, which {}", cap.violation()),
             };
             let d = Diag::error(module, span, headline(&what)).with_label_opt(declared.clone());
-            parts.push(self.explain(g, d).hint(hint(cap)));
+            parts.push(self.explain(g, d).hint(remedies::help(cap, [self.call_remedy(g)], None)));
         }
         parts
     }
@@ -223,6 +229,26 @@ impl Check<'_> {
     /// that declares it is checked where it is declared).
     fn breaks(&self, g: DefId) -> bool {
         self.summary.contains_key(&g) && !self.typed.fns.get(&g).is_some_and(|s| s.caps.caps.contains(self.cap))
+    }
+
+    /// How to remove `site`, a site of a function of `module`.
+    fn site_remedy(&self, module: ModuleId, site: &Site) -> String {
+        let source = self.program.modules.get(module.0 as usize).map(|m| m.source.as_str()).unwrap_or_default();
+        let code = source.get(site.span.lo..site.span.hi).unwrap_or_default();
+        remedies::of_site(self.cap, &site.kind, code)
+    }
+
+    /// How to remove a call of `g`, which breaks the capability: with the `try_` form of `g` if it has one (a
+    /// function of the same name with the prefix `try_` next to it).
+    fn call_remedy(&self, g: DefId) -> String {
+        let defs = &self.program.defs;
+        let fallible = ((g.0 as usize) < defs.len()).then(|| defs.get(g)).and_then(|def| {
+            let name = format!("try_{}", def.name);
+            let next_to = |d: &Def| d.parent == def.parent && d.module == def.module && d.name == name;
+            defs.iter().find(|(_, d)| next_to(d) && matches!(d.kind, DefKind::Fn | DefKind::AssocFn))
+        });
+        let fallible = fallible.map(|(t, _)| item_path(self.program, t));
+        remedies::of_call(self.cap, &item_path(self.program, g), fallible.as_deref())
     }
 
     /// `d` with the chain of calls from `g` down to a site that breaks the capability, as labels.
@@ -278,24 +304,6 @@ fn note(cap: Capability) -> &'static str {
         }
         Capability::NoAlloc => {
             "`@noalloc` promises that the function never allocates heap memory, nor does anything it calls"
-        }
-    }
-}
-
-/// How to keep the capability.
-fn hint(cap: Capability) -> &'static str {
-    match cap {
-        Capability::NoWait => {
-            "move the waiting operation out of the function (or out of the functions it calls), or remove `@nowait`; \
-             a foreign function or a function pointer type that never blocks can be declared `@nowait`"
-        }
-        Capability::NoPanic => {
-            "prove the checks (the report, `--report`, says why each remains), use wrapping (`+%`) or saturating (`+|`) \
-             arithmetic where overflow is intended, handle errors instead of `!!`, or remove `@nopanic`"
-        }
-        Capability::NoAlloc => {
-            "allocate before the call and pass the storage in (a slice or a link), or remove `@noalloc`; a foreign \
-             function or a function pointer type that never allocates can be declared `@noalloc`"
         }
     }
 }

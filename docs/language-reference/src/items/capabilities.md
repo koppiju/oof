@@ -64,6 +64,24 @@ error: `on_event` is declared `@nowait`, but it may wait
 The terminal shows at most six sites and six called functions per error and counts the others ("1 more site of
 `f` is not shown here"); `--report=panics` (below) lists them all.
 
+The help of the error says how to remove what it labels (*preview*): every kind of site has its own remedy, and the
+help lists the remedies of the labelled sites and calls, each once, in order, with removing the attribute as the last
+option. When some sites are not labelled, it points to the report for them:
+
+```text
+error: `record` is declared `@nopanic`, but it may panic
+  5 │     log.push(x)
+    │     ─────────── may grow a growable array (`push`); an allocation panics when memory is exhausted
+    help: write `log.try_push(x)` instead: it fails with `HeapErr::OutOfMemory` (`std.mem`) instead of panicking
+          when no memory is left; handle the error with `catch` or forward it with `!`; or remove `@nopanic`
+```
+
+An integer overflow is answered with bounds on the operands of its operator, its wrapping and saturating forms and
+the `checked_` method of `std.num`; a division with a test of the divisor; `!!` with `catch` or `!`; a runtime check
+with the advice of its [report](../hbc/report.md) entry; a call of a library function that has a `try_` form with
+that form; `new`, a `lock` block or a join with moving it out of the function; a foreign function with declaring the
+capability in its `extern` block.
+
 *Preview.* In an editor, the error is split so that every location that breaks the promise is marked where it is:
 each site in the function gets an error of its own at its exact span, and each call of a function that breaks the
 capability gets one at the call, naming the callee and with the chain of calls down to a site as related locations.
@@ -75,8 +93,8 @@ main.oof:4:5: error: this may panic, but `next` is declared `@nopanic`: calls `a
 ```
 
 An integer operation or slice whose check remains carries the explanation of its runtime-check note (what is
-checked, why it is not proven, how to remove it) and its quick fix, instead of the note; the other sites carry the
-hint of the capability. The function name itself is not marked again in the editor.
+checked, why it is not proven, how to remove it) and its quick fix, instead of the note; the other sites and the
+calls carry their own remedy. The function name itself is not marked again in the editor.
 
 A generic function is checked for each instance the program uses, like static mode. The check runs on the optimized
 program; with `--hbc=full` (every check and every lock kept on purpose) it is not enforced.

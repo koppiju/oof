@@ -1,0 +1,16 @@
+//@ compile-fail: handle the error with `catch` or forward it with `!` instead of `!!`; write `v.try_push(n)` instead: it fails with `HeapErr::OutOfMemory` (`std.mem`) instead of panicking when no memory is left; handle the error with `catch` or forward it with `!`; or remove `@nopanic`
+// Two kinds of sites: the help gives the remedy of each kind once, in the order of the sites.
+use std.num
+
+@nopanic
+u0 parse_twice(&mut [i64] v, []char s) {
+    n := i64::parse(s)!!
+    v.push(n)
+    v.push(n)
+}
+
+u8 main() {
+    mut v := new [i64]
+    parse_twice(&mut v, "4")
+    v.len as u8
+}

@@ -29,6 +29,9 @@ pub struct BlockId(pub u32);
 /// it holds a success until a `Failure` is assigned to it, and the returned value is stored into its `Payload`.
 pub const RETURN_PLACE: Local = Local(0);
 
+/// The message of the [`TerminatorKind::Panic`] of `x?!` when `x` is `none`.
+pub const UNWRAPPED_NONE: &str = "unwrapped none";
+
 /// A value given up by the error-path destructor of its type (the method marked `@implicit(on_error)`, book:
 /// `errors.md`, "Error-path destructors") where an error exit (`!`, `oof`) leaves a function. Not a runtime check: the
 /// language server shows it as a hint at the exit, and `--report=json` lists it under `error_releases`.
