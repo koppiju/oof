@@ -1,0 +1,19 @@
+//@ run
+//@ warning: this `cancel` waits for the task to finish, like a `join`
+// A worker that never checks `thread::cancelled()` cannot stop early: cancelling it waits for all of its work,
+// exactly like a join, which the compiler warns about.
+use std.io
+use std.thread
+
+sync u64 counter = 0
+
+u0 work() {
+    for _ in 0..100000 { lock counter as mut c { c += 1 } }
+}
+
+u8 main() {
+    workers := for _ in 0..4 { thread::spawn work() }
+    for w in workers { w->cancel() }
+    lock counter as c { io::println(f"{c}") }
+    0
+}

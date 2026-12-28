@@ -21,9 +21,13 @@
 //!   So is a call that passes a link definitely pointing to such a local to a callee that accesses it through the
 //!   link in a conflicting way (D243, [`passed`]).
 //!
+//! - **Cancels without checks** ([`cancels`]): the warning about a `cancel` whose tasks never observe the
+//!   cancellation, so that it waits like a join.
+//!
 //! The errors name the `lock` blocks held at a wait and the context start an access conflicts with (`sites.rs`).
 
 mod alive;
+pub(crate) mod cancels;
 mod deadlocks;
 pub(crate) mod distinct;
 pub(crate) mod locks;

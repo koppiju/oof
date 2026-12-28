@@ -1,0 +1,14 @@
+//@ run
+// `@allow(cancel_without_check)` silences the warning about a `cancel` that waits like a join.
+use std.io
+use std.thread
+
+sync u64 counter = 0
+
+@allow(cancel_without_check)
+u8 main() {
+    f := thread::spawn { lock counter as mut c { c += 1 } }
+    f->cancel()
+    lock counter as c { io::println(f"{c}") }
+    0
+}

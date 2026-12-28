@@ -240,6 +240,8 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     let failure_free = timing::time("failure-free functions", || feasibility::failure_free(&rel, &mir.bodies));
     let mut diags = timing::time("emptiness", || emptiness::check(&rel, program, &mir.bodies, &failure_free));
     diags.extend(timing::time("linear globals", || linear_globals::check(&rel, program, &mir.bodies)));
+    // before devirtualization: a call through a function pointer counts as code that may observe a cancellation
+    diags.extend(timing::time("cancels without checks", || concurrency::cancels::check(&rel, program, &mir.bodies)));
     let mut sync_moves;
     {
         // all read the call summaries of the bodies as they are now

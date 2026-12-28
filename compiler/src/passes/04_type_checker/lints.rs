@@ -44,16 +44,20 @@ pub enum Lint {
     UnusedItem,
     UnreachableCode,
     DuplicateKey,
+    /// a `cancel` of a task that never observes the cancellation (reported by hybrid borrow checking, which knows
+    /// the spawned code after monomorphization: `hbc::concurrency::cancels`)
+    CancelWithoutCheck,
 }
 
 impl Lint {
-    pub const ALL: [Lint; 6] = [
+    pub const ALL: [Lint; 7] = [
         Lint::UnusedVariable,
         Lint::UnusedMut,
         Lint::UnusedImport,
         Lint::UnusedItem,
         Lint::UnreachableCode,
         Lint::DuplicateKey,
+        Lint::CancelWithoutCheck,
     ];
 
     /// The name of the lint in `@allow(..)`.
@@ -65,6 +69,7 @@ impl Lint {
             Lint::UnusedItem => "unused_item",
             Lint::UnreachableCode => "unreachable_code",
             Lint::DuplicateKey => "duplicate_key",
+            Lint::CancelWithoutCheck => "cancel_without_check",
         }
     }
 
@@ -73,7 +78,7 @@ impl Lint {
     }
 
     /// The note naming the lint and how to silence it in the code around (`@allow`).
-    fn allow_note(self) -> String {
+    pub fn allow_note(self) -> String {
         match self {
             Lint::UnusedImport => {
                 format!("`@!allow({})` at the start of the module silences this warning", self.name())
@@ -81,6 +86,24 @@ impl Lint {
             _ => format!("`@allow({})` on the enclosing function or item silences this warning", self.name()),
         }
     }
+}
+
+/// Whether `lint` is silenced at `span` of `module` by the `@allow` attributes of the items enclosing it (an
+/// `impl` block's apply to its functions) or `@!allow` of the module. For the warnings of later passes, whose code
+/// (instances, lifted `thread::spawn` blocks) is found by its location; unknown names were reported by the lints.
+pub fn allowed_at(program: &Program, module: ModuleId, span: Span, lint: Lint) -> bool {
+    let ast = &program.module(module).ast;
+    let mut attrs: Vec<&ast::Attribute> = ast.attrs.iter().collect();
+    let mut items = ast.items.as_slice();
+    while let Some(item) = items.iter().find(|i| i.span.lo <= span.lo && span.hi <= i.span.hi) {
+        attrs.extend(&item.attrs);
+        items = match &item.kind {
+            ast::ItemKind::Impl(imp) => &imp.items,
+            ast::ItemKind::Trait(t) => &t.items,
+            _ => &[],
+        };
+    }
+    attrs.iter().filter(|a| a.name.name == "allow").flat_map(|a| &a.args).any(|arg| arg_name(arg) == Some(lint.name()))
 }
 
 /// Checks the program's own modules of `program`, type-checked into `typed` without errors, and returns the

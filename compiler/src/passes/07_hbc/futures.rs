@@ -154,7 +154,7 @@ impl<'r> Futures<'r> {
 
 /// Whether values of the type hold futures and nothing else that the link analyses track: a future, or an
 /// optional, array or growable array of such values.
-fn holds_futures(rel: &TypeRel, ty: TyId) -> bool {
+pub(crate) fn holds_futures(rel: &TypeRel, ty: TyId) -> bool {
     match rel.kind(ty) {
         TyKind::Future(_) => true,
         TyKind::Optional(t) | TyKind::Array { elem: t, .. } | TyKind::Buffer(t) => holds_futures(rel, *t),
