@@ -128,6 +128,10 @@ and has not joined) and those its callers hold at the call.
   a task's accesses through its own link are what its view protects ([Views of
   tasks](../concurrency.md#views-of-tasks)). Functions called through pointers the compiler does not resolve, and
   destructors, have callers it does not see and keep their checks.
+- *Preview (D243).* The same holds for the views of `lock` blocks and match arms alone where every call passes such
+  a link *or* lends the binding of its own view's holder ([Lending the binding](#lending-the-binding)): `c.m()` on the in-place
+  binding of `if some(c) = &mut x.opt` and `d.m()` on a local `d` elsewhere leave no check against the arms and
+  locks of `m`'s callers in `m` and in the functions it passes `this` on to. The views of tasks still count.
 - *Preview (D243).* The root a place reached through a link parameter's target lies in (an access, or a view a
   `lock` block or a match arm holds on it) is also one the parameter's arguments point into. Where every call passes a link to a variable of the caller, or such a parameter of the caller passed on, the
   root has the type of one of those variables. `write(&mut out, v)` with `out` a local `[char]` at every call is

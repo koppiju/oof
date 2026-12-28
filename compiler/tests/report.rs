@@ -346,6 +346,14 @@ fn task_own_link_needs_no_check() {
     compare("concurrency_own_view_owner.report", &(report + &summary));
 }
 
+/// D243 lexically free parameters: a callee that every call either lends the binding of a match arm or gives a link
+/// to a fresh local is not checked against the arms and locks of its callers.
+#[test]
+fn lent_or_local_parameter_needs_no_check() {
+    let summary = default_report("lexically_free_lent_or_local.oof");
+    assert!(summary.starts_with("0 checks, "), "{summary}");
+}
+
 /// The advice of access checks speaks of tasks, never of contexts (the former name of tasks), except for unsafe
 /// contexts.
 #[test]

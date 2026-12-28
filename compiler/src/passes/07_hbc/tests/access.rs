@@ -176,14 +176,15 @@ fn a_binding_lent_through_a_derived_link_is_proven() {
 }
 
 /// D193: a parameter is always lent only if every call passes a lent link. If only some calls do (here the other
-/// passes a link to a value of the same type while the arm runs), the callee keeps its checks, but takes a lending
-/// flag: the checks skip the views of `lock` blocks and match arms when the caller lent the link.
+/// passes a link returned by a call, which may point anywhere, while the arm runs), the callee keeps its checks, but
+/// takes a lending flag: the checks skip the views of `lock` blocks and match arms when the caller lent the link.
 #[test]
 fn a_parameter_lent_at_some_calls_takes_a_lending_flag() {
     let o = run(&format!(
         "{TREE}struct Shelf([Tree] kids)\n\
+         &mut [Tree] kids_of(&mut Shelf s) {{ &mut s.kids }}\n\
          u8 main() {{ mut t := Tree::Branch(new [Tree::Leaf(1)])\n mut s := Shelf(new [Tree::Leaf(2)])\n \
-         if Branch(kids) = &mut t {{ grow(&mut kids)\n grow(&mut s.kids) }}\n 0 }}"
+         l := kids_of(&mut s)\n if Branch(kids) = &mut t {{ grow(&mut kids)\n grow(l) }}\n 0 }}"
     ));
     assert!(!o.reasons("grow", RtKind::AccessCheck).is_empty());
     let body = &o.mir.bodies[&o.def("grow")];
@@ -201,6 +202,18 @@ fn a_parameter_lent_at_some_calls_takes_a_lending_flag() {
         })
         .collect();
     assert_eq!(calls, [&vec![Lent::Yes], &vec![Lent::No]]);
+}
+
+/// D243 lexically free parameters: a callee that one call lends the arm's binding and the other gives a link to a
+/// variable no `lock` block or match arm of the caller holds a view on is not checked against the callers' arms.
+#[test]
+fn a_parameter_lent_or_given_an_unviewed_variable_is_proven() {
+    let o = run(&format!(
+        "{TREE}struct Shelf([Tree] kids)\n\
+         u8 main() {{ mut t := Tree::Branch(new [Tree::Leaf(1)])\n mut s := Shelf(new [Tree::Leaf(2)])\n \
+         if Branch(kids) = &mut t {{ grow(&mut kids)\n grow(&mut s.kids) }}\n 0 }}"
+    ));
+    assert!(o.all_proven("grow", RtKind::AccessCheck));
 }
 
 /// D193: a callee given a lent link may reach the matched value through another path; accesses through that path

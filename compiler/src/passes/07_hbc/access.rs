@@ -65,7 +65,7 @@ use std::cell::OnceCell;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::hash::BuildHasher;
 
-use self::foreign::{Definitions, Param, foreign_free, through_param};
+use self::foreign::{Definitions, Param, param_facts, through_param};
 use self::views::{
     BodyViews, CallUnderViews, CallerKind, Callers, Under, View, ViewSet, calls_under_views, under_views,
 };
@@ -178,7 +178,7 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &R
     let everything = all_views(rel, bodies);
     let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
     let under = under_views(rel, bodies, &views, &everything);
-    let free = foreign_free(rel, bodies, &views, regions);
+    let facts = param_facts(rel, bodies, &views, regions);
     let callers = Callers::new(rel, bodies);
     let monomorphic = rel.monomorphic(bodies);
     let mut out = HashMap::new();
@@ -196,10 +196,12 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, regions: &R
                 held.views().iter().map(|v| (&views.views[v], &anchors[v])).collect();
             // an access through the target of a foreign-free parameter runs under no view of the callers (D243)
             let own: Option<Param> = through_param(rel, &defs, place).map(|q| (d, q));
-            let under = if own.is_some_and(|p| free.contains(&p)) { &none } else { under };
+            let under = if own.is_some_and(|p| facts.free.contains(&p)) { &none } else { under };
+            // ... and under no foreign view of a `lock` block or match arm through a lexically free one
+            let callers_lent = own.is_some_and(|p| facts.lexically_free.contains(&p));
             let callers = callers.of(d);
             let (write, lent, through_param) = (*write, *lent, own.is_some());
-            let check = Access { id: op.id, at, place, write, lent, callers, through_param, monomorphic };
+            let check = Access { id: op.id, at, place, write, lent, callers_lent, callers, through_param, monomorphic };
             out.insert(op.id, check.verdict(rel, body, regions, &held, under));
         });
     }
@@ -220,6 +222,10 @@ struct Access<'b> {
     /// and match arms do not conflict with a lent access. One lent only if the caller lent the parameter
     /// (`Lent::IfLent`) is judged as not lent: the verdict must hold for both values of the flag
     lent: Lent,
+    /// it reaches its root through the target of a lexically free parameter
+    /// ([`foreign::ParamFacts::lexically_free`]): the views of `lock` blocks and match arms of the callers do not
+    /// conflict with it (those of the function itself still may)
+    callers_lent: bool,
     /// how the function is called (words the views of its callers)
     callers: CallerKind,
     /// it reaches its root through the target of a link parameter ([`foreign::through_param`])
@@ -271,7 +277,7 @@ impl Access<'_> {
         }
         // the views of the callers (the locks of shared-mutable storage need no check: see the module documentation)
         let (conflicts, holders) =
-            if shared { under.conflicts(&types, self.write, lent) } else { (TySet::default(), BTreeSet::new()) };
+            if shared { under.conflicts(&types, self.write, lent || self.callers_lent) } else { (TySet::default(), BTreeSet::new()) };
         if !conflicts.is_empty() {
             let param = self.place.global.is_none() && (1..=body.arg_count as u32).contains(&self.place.local.0);
             let kind = if param { ReasonKind::Parameter } else { ReasonKind::PathJoin };

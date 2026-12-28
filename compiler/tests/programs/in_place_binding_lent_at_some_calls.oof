@@ -1,8 +1,9 @@
 //@ run
-// D193: a helper called both with links lent by an arm and with other links keeps its checks, but takes a lending
-// flag: the calls from the arm set it, and the helper's accesses through the link then skip the arm's view. The flag
-// is passed on to helpers the parameter is passed to. (`Pair` stores the matched type, so accesses to it are checked
-// against views of arms.)
+// D193: a helper called both with links lent by an arm and with other links takes a lending flag: the calls from the
+// arm set it, and the helper's accesses through the link then skip the arm's view. The flag is passed on to helpers
+// the parameter is passed to. (`Pair` stores the matched type, so accesses to it are checked against views of arms.)
+// With full instrumentation the checks stay; otherwise they are proven (D243): the other calls pass `spare`, which
+// no arm holds a view on.
 use std.io
 struct Pair(?*Node next, i64 b)
 enum Node(Link(Pair), Nil)
