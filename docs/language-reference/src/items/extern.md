@@ -123,8 +123,10 @@ zero byte after it.
 
 ## Raw pointers across the boundary
 
-Calls to extern functions are opaque to the compiler. A raw pointer passed to C may be stored, read, or written by
-the foreign code at any time. It carries no ownership and keeps nothing alive. The program must ensure that the
+Calls to extern functions are opaque to the compiler. A raw pointer passed to C may be stored and read by the foreign
+code at any time; sequence handles, links, owners and pointers in the memory it reaches may be written only during
+calls of foreign functions ([obligation 11](../unsafe.md#obligations-towards-hybrid-borrow-checking)). It carries no
+ownership and keeps nothing alive. The program must ensure that the
 memory stays valid as long as the foreign code uses it. Converting a link to a raw pointer is safe. The obligations
 arise when the raw pointer is dereferenced, or handed to code that dereferences it. See
 [Unsafe code and FFI](../unsafe.md).

@@ -1,0 +1,26 @@
+//@ run
+//@ report: B0001
+// a write through a raw pointer may change the value the pointer was taken of, whatever type a cast gives the
+// pointer: `poke` writes the handle of `rows` as bytes, so the index after the call keeps its check
+use std.io
+
+struct Grid([[u8]] rows, u8 cell)
+
+u0 poke(&mut Grid g) {
+    p := &mut g.rows as #mut [[u8]] as #mut u8
+    unsafe { *p = *p }
+}
+
+u8 first(&mut Grid g, usize i) {
+    if i < g.rows.len {
+        poke(g)
+        g.rows[i].len as u8
+    } else { 0 }
+}
+
+u8 main() {
+    mut g := Grid(new [[u8]], 0)
+    g.rows.push(new [u8])
+    io::println(f"{first(&mut g, 0)}")
+    0
+}

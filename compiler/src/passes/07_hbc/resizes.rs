@@ -11,12 +11,18 @@
 //!   (or a field of one) resizes that array only, which is the function's own;
 //! - a write (assignment, `none`, move out of, destruction) through a dereference or into a global of a value that
 //!   contains arrays or slices replaces arrays and slices of those types (also those in the elements of a contained
-//!   array; the length of a slice is part of its value), and one of a value that contains links, owners or raw
-//!   pointers may *redirect* a place of the caller that is reached through them (`redirects`);
+//!   array; the length of a slice is part of its value), and one of a value that contains links, owners, raw
+//!   pointers or slices may *redirect* a place of the caller that is reached through one of their types
+//!   (`redirects`); a write through a raw pointer also has the effect of foreign code (below);
 //! - a call adds the summary of its callee (and of the destructors a destruction runs); a call through a function
-//!   pointer, a context start, a wait for a context, an `extern` function, an intrinsic that moves values behind
-//!   links (`swap`, `replace`, the `cix` intrinsics that access memory) or a function without a body makes the
-//!   summary unknown; a pure `cix` operation (arithmetic, `sqrt`, `max`, ..) changes nothing.
+//!   pointer, a context start, a wait for a context, an intrinsic that moves values behind links (`swap`,
+//!   `replace`, the `cix` intrinsics that access memory) or a function without a body that is not foreign makes the
+//!   summary unknown; a pure `cix` operation (arithmetic, `sqrt`, `max`, ..) changes nothing;
+//! - a foreign (`extern`) function writes the arrays, slices and pointers of the program only within the values
+//!   whose address the program hands to foreign code, and within what it reaches from them ([`foreign_effects`],
+//!   obligation 11 of unsafe code); it runs oof code only through function pointers it finds there, so it also
+//!   calls every function that may be called through a pointer the compiler does not see
+//!   ([`TypeRel::called_indirectly`]).
 //!
 //! Summaries are a fixpoint over the call graph, from "changes nothing": they only grow, and the set of array types
 //! of the program is finite. Generic functions are monomorphized before this pass, so every instance has its own
@@ -26,7 +32,11 @@
 //! (the handle), or by a write that makes a place of the caller name another array; the callee and everything it
 //! runs see the caller's arrays only through dereferences (the caller's locals are reachable only through links), so
 //! each such operation is one of the cases above, at the type of the array (an array of another type is another
-//! array). Slices are values: their length changes only by a write of the slice, which for a caller's slice is a write
+//! array). A place of the caller names another array only if a pointer (link, owner, raw pointer) on its path, or
+//! a slice it indexes, is overwritten: a value of that type, which is in `redirects` (or its type is unknown,
+//! `redirects_any`). Types are those of the values written, except through raw pointers, whose target type a cast
+//! may have changed: such a write, and every write of foreign code, is accounted for by the types of the values the
+//! program hands out as raw pointers (obligations 7 and 11 of unsafe code), which [`foreign_effects`] collects. Slices are values: their length changes only by a write of the slice, which for a caller's slice is a write
 //! through a dereference (a replacement of its type); a slice in a local no link points into cannot change by a call
 //! at all, which [`super::lengths::Lengths::volatile`] says.
 
@@ -36,7 +46,7 @@ use super::lengths::Lengths;
 use super::summaries::{callees, destroyed_places};
 use super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
-use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, StatementKind, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -45,21 +55,46 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 pub(crate) struct Resizes {
     /// the types of the arrays it may resize or replace, and of the slices it may overwrite
     pub types: BTreeSet<TyId>,
-    /// whether it may overwrite a link, owner or raw pointer reachable from its callers, so that a place of a caller
-    /// reached through a dereference may name another array afterwards
-    pub redirects: bool,
+    /// the types of the links, owners, raw pointers and slices reachable from its callers that it may overwrite, so
+    /// that a place of a caller reached through a dereference of one (or an element of the slice) may name another
+    /// array afterwards
+    pub redirects: BTreeSet<TyId>,
+    /// it may overwrite an indirection of a type it does not know (a type parameter): every place reached through a
+    /// dereference may be redirected
+    pub redirects_any: bool,
 }
 
 impl Resizes {
-    /// Whether the length of a caller's sequence of type `ty` survives a call with this summary; `through_pointer`:
-    /// the caller reaches the sequence through a pointer, which the call may redirect.
-    pub fn keeps(&self, through_pointer: bool, ty: Option<TyId>) -> bool {
-        ty.is_some_and(|t| !self.types.contains(&t)) && !(self.redirects && through_pointer)
+    /// Whether the length of the sequence at `q` (of type `ty`) in a caller survives a call with this summary;
+    /// `through_pointer`: the caller reaches the sequence through a pointer; `prefix_ty` gives the types of the places
+    /// `q` is reached through.
+    pub fn keeps(
+        &self,
+        q: &Place,
+        ty: Option<TyId>,
+        through_pointer: bool,
+        prefix_ty: &dyn Fn(&Place) -> Option<TyId>,
+    ) -> bool {
+        ty.is_some_and(|t| !self.types.contains(&t))
+            && !(self.redirects_any && through_pointer)
+            && (self.redirects.is_empty() || !self.redirected(q, prefix_ty))
+    }
+
+    /// Whether a place `q` is reached through a dereference of (or an index into) a value of a type this summary
+    /// may overwrite (or of an unknown type).
+    fn redirected(&self, q: &Place, prefix_ty: &dyn Fn(&Place) -> Option<TyId>) -> bool {
+        q.projection.iter().enumerate().any(|(k, step)| {
+            matches!(step, Projection::Deref | Projection::Index(_) | Projection::ConstIndex(_)) && {
+                let prefix = Place { projection: q.projection[..k].to_vec(), ..q.clone() };
+                prefix_ty(&prefix).is_none_or(|t| self.redirects.contains(&t))
+            }
+        })
     }
 
     fn join(&mut self, other: &Resizes) {
         self.types.extend(other.types.iter().copied());
-        self.redirects |= other.redirects;
+        self.redirects.extend(other.redirects.iter().copied());
+        self.redirects_any |= other.redirects_any;
     }
 }
 
@@ -68,8 +103,14 @@ pub(crate) type Summaries = HashMap<DefId, Option<Resizes>>;
 
 /// The summaries of all bodies: their own effects, joined with those of their callees until nothing changes.
 pub(crate) fn summaries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summaries {
-    let own: HashMap<DefId, (Option<Resizes>, Vec<Option<DefId>>)> =
-        bodies.iter().map(|(d, b)| (*d, (own_effects(rel, b), callees(rel, b)))).collect();
+    let foreign = foreign_effects(rel, bodies);
+    let mut own: HashMap<DefId, (Option<Resizes>, Vec<Option<DefId>>)> =
+        bodies.iter().map(|(d, b)| (*d, (own_effects(rel, b, &foreign), callees(rel, b)))).collect();
+    let mut callbacks: Vec<Option<DefId>> = rel.called_indirectly(bodies).into_iter().map(Some).collect();
+    callbacks.sort();
+    for (f, _) in rel.tcx.typed.fns.iter().filter(|(f, sig)| sig.is_extern && !bodies.contains_key(f)) {
+        own.insert(*f, (Some(foreign.clone()), callbacks.clone()));
+    }
     let mut out: Summaries = own.iter().map(|(d, (r, _))| (*d, r.clone())).collect();
     loop {
         let mut changed = false;
@@ -97,7 +138,7 @@ pub(crate) fn summaries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Summari
 }
 
 /// What a body itself (without its callees) may change of its callers' lengths.
-fn own_effects(rel: &TypeRel, body: &Body) -> Option<Resizes> {
+fn own_effects(rel: &TypeRel, body: &Body, foreign: &Resizes) -> Option<Resizes> {
     let lengths = Lengths::new(rel, body);
     let mut out = Resizes::default();
     for bb in &body.blocks {
@@ -114,12 +155,12 @@ fn own_effects(rel: &TypeRel, body: &Body) -> Option<Resizes> {
                 _ => destroyed_places(&st.kind).map(|(ps, _)| ps.iter().collect()).unwrap_or_default(),
             };
             for p in written.into_iter().filter(|p| lengths.through_pointer(p) || p.global.is_some()) {
-                written_through_link(rel, body, &lengths, p, &mut out)?;
+                written_through_link(rel, body, &lengths, foreign, p, &mut out)?;
             }
         }
         let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind else { continue };
         if lengths.through_pointer(destination) || destination.global.is_some() {
-            written_through_link(rel, body, &lengths, destination, &mut out)?;
+            written_through_link(rel, body, &lengths, foreign, destination, &mut out)?;
         }
         match callee {
             Callee::Fn(_) => {}
@@ -158,13 +199,118 @@ fn own_effects(rel: &TypeRel, body: &Body) -> Option<Resizes> {
     Some(out)
 }
 
+/// What a call of a foreign function may change of its callers' lengths itself (without the oof code it calls back).
+/// By obligation 11 of unsafe code, foreign code writes arrays, slices, links, owners and pointers of the program
+/// only during such a call, and only within the values whose address the program converts to a raw pointer
+/// (obligation 7: a pointer reaches only the value it was taken of, whatever type a cast gives it) or hands to it in
+/// a pointer of an `extern` signature, and within what it reaches from there through mutable pointers, mutable links,
+/// mutable slices, owners and the elements of growable arrays: each value there may be replaced ([`replaced`]).
+/// The values are known by type: those of the places a raw address is taken of, and the targets of the links,
+/// slices and pointers converted to or from raw pointers.
+fn foreign_effects(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Resizes {
+    let mut memory: Vec<TyId> = Vec::new();
+    let externs = rel.tcx.typed.fns.iter().filter(|(f, sig)| sig.is_extern && !bodies.contains_key(f));
+    for (_, sig) in externs {
+        for ty in sig.params.iter().map(|p| p.ty).chain([sig.result]) {
+            pointees(rel, ty, &mut memory);
+        }
+    }
+    for body in bodies.values() {
+        for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
+            match &st.kind {
+                StatementKind::Assign(_, Rvalue::RawAddr { place, .. }) => {
+                    memory.extend(rel.place_ty(&body.locals, place));
+                }
+                StatementKind::Assign(_, Rvalue::Cast(from, to)) if matches!(rel.kind(*to), TyKind::Raw { .. }) => {
+                    pointees(rel, *to, &mut memory);
+                    if let Some(from) = from.place().and_then(|p| rel.place_ty(&body.locals, p)) {
+                        pointees(rel, from, &mut memory);
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    let mut out = Resizes::default();
+    let mut seen = BTreeSet::new();
+    while let Some(m) = memory.pop() {
+        if seen.insert(m) {
+            replaced(rel, m, &mut out);
+            writable_behind(rel, m, &mut memory);
+        }
+    }
+    out
+}
+
+/// Adds to `memory` the targets of the links, owners, pointers, slices and growable arrays stored by value in a value
+/// of type `ty` (for one of these types: its target): the memory a copy of the value gives access to.
+fn pointees(rel: &TypeRel, ty: TyId, memory: &mut Vec<TyId>) {
+    let mut work = vec![ty];
+    let mut seen = BTreeSet::new();
+    while let Some(t) = work.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        match rel.kind(t) {
+            TyKind::Raw { target, .. }
+            | TyKind::Link { target, .. }
+            | TyKind::Owner { target, .. }
+            | TyKind::Slice { elem: target, .. }
+            | TyKind::Buffer(target) => memory.push(*target),
+            _ => work.extend(rel.tcx.children(t, false)),
+        }
+    }
+}
+
+/// Adds to `memory` the types of the memory that foreign code may write through the pointers stored in a value of
+/// type `ty` (see [`foreign_effects`]).
+fn writable_behind(rel: &TypeRel, ty: TyId, memory: &mut Vec<TyId>) {
+    let mut work = vec![ty];
+    let mut seen = BTreeSet::new();
+    while let Some(t) = work.pop() {
+        if !seen.insert(t) {
+            continue;
+        }
+        match rel.kind(t) {
+            TyKind::Raw { mutable: true, target, .. }
+            | TyKind::Link { mutable: true, target }
+            | TyKind::Owner { target, .. }
+            | TyKind::Slice { mutable: true, elem: target }
+            | TyKind::Buffer(target) => memory.push(*target),
+            _ => work.extend(rel.tcx.children(t, false)),
+        }
+    }
+}
+
 /// The effect of writing (or moving out of, or destroying) the place `p`, which is reached through a link or in a
 /// global: its value is replaced ([`replaced`]).
-fn written_through_link(rel: &TypeRel, body: &Body, lengths: &Lengths, p: &Place, out: &mut Resizes) -> Option<()> {
+fn written_through_link(
+    rel: &TypeRel,
+    body: &Body,
+    lengths: &Lengths,
+    foreign: &Resizes,
+    p: &Place,
+    out: &mut Resizes,
+) -> Option<()> {
     if lengths.write_may_resize(p) {
         replaced(rel, rel.place_ty(&body.locals, p)?, out);
     }
+    if through_raw_pointer(rel, body, p) {
+        out.join(foreign);
+    }
     Some(())
+}
+
+/// Whether the place `p` is reached through a dereference of a raw pointer. The type of such a place need not be
+/// the type of the value it lies in (a pointer cast reinterprets it, `p as #mut u8`): a write there may change
+/// every value whose address the program converts to a raw pointer, as foreign code may ([`foreign_effects`]).
+fn through_raw_pointer(rel: &TypeRel, body: &Body, p: &Place) -> bool {
+    p.projection.iter().enumerate().any(|(k, step)| {
+        *step == Projection::Deref && {
+            let prefix = Place { projection: p.projection[..k].to_vec(), ..p.clone() };
+            rel.place_ty(&body.locals, &prefix).is_none_or(|t| matches!(rel.kind(t), TyKind::Raw { .. }))
+        }
+    })
 }
 
 /// The effect of replacing a value of type `ty` that a caller may reach: the array types it contains are replaced,
@@ -187,10 +333,12 @@ fn replaced(rel: &TypeRel, ty: TyId, out: &mut Resizes) {
             // slice behind a link, `*s = (*s)[..1]`)
             TyKind::Slice { .. } => {
                 out.types.insert(t);
-                out.redirects = true;
+                out.redirects.insert(t);
             }
-            TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } => out.redirects = true,
-            TyKind::Param { .. } | TyKind::Error => out.redirects = true,
+            TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. } => {
+                out.redirects.insert(t);
+            }
+            TyKind::Param { .. } | TyKind::Error => out.redirects_any = true,
             _ => work.extend(rel.tcx.children(t, false)),
         }
     }

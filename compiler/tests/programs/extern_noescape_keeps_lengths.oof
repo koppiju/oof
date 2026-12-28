@@ -1,0 +1,26 @@
+//@ run
+//@ report: 0 checks
+// a `@noescape` foreign function writes only what its pointer arguments reach as well: reading into a byte field
+// keeps the length of the rows behind `g`
+use std.io
+
+extern "C" {
+    @noescape usize strlen(#char s)
+    @noescape #mut u8 memset(#mut u8 p, i32 c, usize n)
+}
+
+struct Grid([[u8]] rows, u8 cell)
+
+u8 first(&mut Grid g, usize i) {
+    if i < g.rows.len {
+        discard unsafe memset(&mut g.cell as #mut u8, 0, 1)
+        g.rows[i].len as u8 + unsafe strlen("ab" as #char) as u8
+    } else { 0 }
+}
+
+u8 main() {
+    mut g := Grid(new [[u8]], 0)
+    g.rows.push(new [u8])
+    io::println(f"{first(&mut g, 0)}")
+    0
+}

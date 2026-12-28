@@ -200,7 +200,47 @@ this tracking. Unsafe code must therefore maintain the following invariants:
     length and a small constant, or of two lengths, cannot overflow `usize`, so its check is removed in every mode
     except `--hbc=full`. A handle with a larger length is undefined behavior, and no mode checks for it.
 
-Code in [static mode](hbc/static-mode.md) has no runtime bookkeeping to protect, but obligations 1–7, 9 and 10 apply
+11. **What foreign code writes.** Foreign code writes a growable array or slice handle, a link, an owner or a raw
+    pointer stored in memory of the program only while a foreign function that the program called is running, and
+    only within the values whose address the program has handed out as a raw pointer (obligation 7: a pointer
+    reaches the value it was taken of, whatever type a cast gives it) and within what it reaches from there through
+    mutable pointers, mutable links, mutable slices, owners and the elements of growable arrays. It runs oof code
+    only on the thread that called it, only while a foreign function that the program called is running, and only
+    by calling function pointers that it reads from such memory: no signal handler and no thread of the foreign
+    code runs oof code between the program's own statements. Writing plain data at other times (a byte buffer
+    that the kernel fills in the background, the buffer of `setvbuf`) is not restricted by this obligation, but such
+    memory must not hold values that the program tests and relies on afterwards (a length it compared, a number
+    it checked): the compiler assumes that such values change only by the program's own writes and by calls as
+    described here. Keeping a pointer beyond the call is allowed (see
+    [`@noescape`](items/extern.md#noescape) for what that costs).
+
+    The compiler relies on this when it decides which facts about lengths survive a call of a foreign function: the
+    length of an array or slice that lies outside this memory, and is not reached through a pointer, link or owner
+    stored in it, is the same after the call (*preview*), unless an oof function that the foreign code may call back
+    changes it. The values are known by their types: those of the places whose address is taken as a raw pointer,
+    and the targets of the links, slices and pointers that are converted to raw pointers or appear in the parameters
+    and results of foreign functions.
+
+    ```oof
+    extern "C" {
+        #mut u8 memset(#mut u8 p, i32 c, usize n)
+    }
+
+    struct Grid([[u8]] rows, u8 cell)
+
+    u8 first(&mut Grid g, usize i) {
+        if i < g.rows.len {
+            discard unsafe memset(&mut g.cell as #mut u8, 0, 1)
+            g.rows[i].len as u8      // no bounds check: no `[[u8]]` is handed to foreign code
+        } else { 0 }
+    }
+    ```
+
+    Writes through raw pointers in oof code are treated the same way: a write through a pointer whose type a cast
+    has changed (`&mut g.rows as #mut [[u8]] as #mut u8`) may change any of the values above, not only one of
+    the pointer's type.
+
+Code in [static mode](hbc/static-mode.md) has no runtime bookkeeping to protect, but obligations 1–7 and 9–11 apply
 all the same: the compiler's static proofs assume them.
 
 ## Interfacing with C
