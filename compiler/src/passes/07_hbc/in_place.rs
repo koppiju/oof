@@ -357,11 +357,15 @@ fn written_by_call(program: &Program, flow: &LinkFlow, s: &Pts, t: &TerminatorKi
     for p in args.iter().filter_map(moved_part) {
         out.extend(Written::place(flow, s, p, format!("moving out of `{}`", flow.desc(p))));
     }
-    // what the callee can write through the links it is given (shared links and slices only read)
+    // what the callee can write through the links it is given (shared links and slices only read, unless unsafe code
+    // the call runs gains write access from them: `shared_writes`)
+    let shared_written = rel.call_may_write_shared(callee);
     for (a, p) in args.iter().filter_map(|a| Some((a, a.place()?))) {
         let Some(ty) = rel.place_ty(&flow.body.locals, p) else { continue };
         let types = match rel.kind(ty) {
-            TyKind::Link { mutable: true, target } | TyKind::Slice { mutable: true, elem: target } => {
+            TyKind::Link { mutable, target } | TyKind::Slice { mutable, elem: target }
+                if *mutable || shared_written =>
+            {
                 Some([*target].into())
             }
             TyKind::Link { .. } | TyKind::Slice { .. } => continue,
@@ -370,7 +374,8 @@ fn written_by_call(program: &Program, flow: &LinkFlow, s: &Pts, t: &TerminatorKi
         };
         let temporary = p.whole_local().is_some_and(|t| flow.body.local(t).name.is_none());
         let given = match link_source(flow.body, p) {
-            Some(src) => format!("`&mut {}`", flow.desc(src)),
+            Some((src, true)) => format!("`&mut {}`", flow.desc(src)),
+            Some((src, false)) => format!("`&{}`", flow.desc(src)),
             None if temporary => "a value that carries a mutable link".to_string(),
             None => flow.rel.tcx.place_ref_in(flow.body, p),
         };
@@ -385,11 +390,13 @@ fn written_by_call(program: &Program, flow: &LinkFlow, s: &Pts, t: &TerminatorKi
     out
 }
 
-/// The place a temporary link argument was created from (`&mut o` passed to a call).
-fn link_source<'b>(body: &'b Body, p: &Place) -> Option<&'b Place> {
+/// The place a temporary link argument was created from (`&mut o` passed to a call), and whether the link is `mut`.
+fn link_source<'b>(body: &'b Body, p: &Place) -> Option<(&'b Place, bool)> {
     let t = p.whole_local().filter(|t| body.local(*t).name.is_none())?;
     body.blocks.iter().flat_map(|b| &b.statements).find_map(|st| match &st.kind {
-        StatementKind::Assign(dest, Rvalue::Link { place, .. }) if dest.whole_local() == Some(t) => Some(place),
+        StatementKind::Assign(dest, Rvalue::Link { place, mutable }) if dest.whole_local() == Some(t) => {
+            Some((place, *mutable))
+        }
         _ => None,
     })
 }

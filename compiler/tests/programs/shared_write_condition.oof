@@ -1,0 +1,25 @@
+//@ compile-fail: the precondition `c.x < v.len` of `at` is not known to hold here
+// `poke` writes `c.x` through the shared link it is given, by casting it to a `#mut` pointer (unsafe, as std's
+// `Atomic` does): the test `c.x < v.len` before the call does not establish the precondition of `at` after it.
+use std.io
+
+struct C(usize x)
+
+u0 poke(&C c) {
+    unsafe {
+        p := &c.x as #usize as #mut usize
+        *p = 100000
+    }
+}
+
+i32 at(&[i32] v, usize i: i < v.len) { v[i] }
+
+u8 main() {
+    v := new [1 as i32, 2, 3]
+    c := C(0)
+    if c.x < v.len {
+        poke(&c)
+        io::println(f"{at(&v, c.x)}")
+    }
+    0
+}

@@ -65,6 +65,14 @@ target from destruction nor is it invalidated when its target is destroyed or re
 `*p` is a place of type `T`. Reading it, writing it and creating a link from it (`&*p`, `&mut *p`) are the ways in which
 raw pointers interact with safe code.
 
+A raw pointer made from a shared link may be converted to `#mut T` and written (`&c.x as #usize as #mut usize`):
+that is how std's `Atomic` stores into a value all threads reach by shared links. The compiler accounts for it
+(*preview*): in a function that may run such a conversion — itself, a function it calls, a context it starts, a
+destructor it runs, or, once a raw pointer made from a link escapes, any conversion in the program — a variable a
+shared link is taken of counts as changeable by the calls its links reach, like one a `mut` link is taken of. So
+facts about it (preconditions, integer ranges, recursion bounds) do not carry across such calls. Elsewhere shared
+links keep their targets as they are.
+
 *Since 0.0.7.* The memory behind a raw pointer is often uninitialized (fresh from `malloc`, the free capacity of a
 buffer), so the compiler cannot know whether `*p` holds a value. Therefore:
 

@@ -33,6 +33,7 @@
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
+use super::types::TypeRel;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
     Body, Callee, Const, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind,
@@ -44,7 +45,6 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
-use crate::passes::resolver::Program;
 
 /// The deepest recursion that counts as bounded: a larger bound exists, but no stack is sized for it.
 pub const MAX_PROVEN_DEPTH: u64 = 1 << 16;
@@ -68,12 +68,13 @@ impl Call {
 type Edges = BTreeMap<DefId, Call>;
 
 /// Decides the stack checks of the program with the bodies `bodies` (after devirtualization).
-pub fn plan(program: &Program, typed: &Typed, bodies: &HashMap<DefId, Body>) -> StackPlan {
+pub(crate) fn plan(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> StackPlan {
+    let (program, typed) = (rel.tcx.program, rel.tcx.typed);
     let mut out = StackPlan {
         pointer_targets: bodies.values().flat_map(named_functions).filter(|f| bodies.contains_key(f)).collect(),
         ..StackPlan::default()
     };
-    let tcx = TyCx::new(program, typed);
+    let tcx = rel.tcx;
     let mut graph: BTreeMap<DefId, Edges> = BTreeMap::new();
     for (def, body) in bodies {
         let edges = graph.entry(*def).or_default();
@@ -95,8 +96,8 @@ pub fn plan(program: &Program, typed: &Typed, bodies: &HashMap<DefId, Body>) -> 
                 Callee::Fn(_) | Callee::Intrinsic { .. } => {}
             }
         }
-        for (span, ty) in destructions(&tcx, body) {
-            for (owner, dtor) in destroyed(&tcx, ty).into_iter().filter(|(_, d)| bodies.contains_key(d)) {
+        for (span, ty) in destructions(tcx, body) {
+            for (owner, dtor) in destroyed(tcx, ty).into_iter().filter(|(_, d)| bodies.contains_key(d)) {
                 edges.entry(dtor).or_insert(Call { through_pointer: false, span, destroys: Some(owner) });
             }
         }
@@ -106,7 +107,7 @@ pub fn plan(program: &Program, typed: &Typed, bodies: &HashMap<DefId, Body>) -> 
         if graph[def].get(def).is_none_or(|call| call.through_pointer || call.destroys.is_some()) {
             continue;
         }
-        if let Some((param, depth)) = decreasing_parameter(typed, body) {
+        if let Some((param, depth)) = decreasing_parameter(rel, body) {
             graph.get_mut(def).expect("every body has a node").remove(def);
             out.bounded.push(BoundedRecursion { func: *def, param, depth });
         }
@@ -243,15 +244,16 @@ fn callees(graph: &BTreeMap<DefId, Edges>, func: DefId) -> Vec<(DefId, bool)> {
 }
 
 /// The parameter that bounds the recursion of the function `body`, with the largest number of nested activations:
-/// an unsigned integer parameter `p` that the body never writes (neither by an assignment nor through a `mut` link
-/// or raw address; a shared link cannot change it), of which every call of the function by itself
+/// an unsigned integer parameter `p` that the body never writes (neither by an assignment nor through a link or raw
+/// address: [`TypeRel::writable_through_links`]), of which every call of the function by itself
 /// passes `p - c` for a constant `c >= 1`, and whose value is at most `n` when the function is entered — by a
 /// precondition (`p <= n`, `p < n`) or by its type. A subtraction that would wrap panics (or is proven not to
 /// wrap), so the parameter of a nested activation is strictly smaller and at most `n + 1` activations are nested.
 /// `None` if there is no such parameter or more than [`MAX_PROVEN_DEPTH`] activations are possible.
-fn decreasing_parameter(typed: &Typed, body: &Body) -> Option<(String, u64)> {
+fn decreasing_parameter(rel: &TypeRel, body: &Body) -> Option<(String, u64)> {
+    let typed = rel.tcx.typed;
     let func = body.owner;
-    let changeable = body.writable_through_links();
+    let changeable = rel.writable_through_links(body);
     let self_calls: Vec<&Vec<Operand>> = body
         .blocks
         .iter()
@@ -291,7 +293,7 @@ fn writes(body: &Body, local: Local) -> usize {
 }
 
 /// Whether the argument `arg` is `param - c` with a constant `c >= 1`: a temporary written once, by that subtraction,
-/// and not changeable through a link (`changeable`, [`Body::writable_through_links`]).
+/// and not changeable through a link (`changeable`, [`TypeRel::writable_through_links`]).
 fn is_decrement(body: &Body, changeable: &HashSet<Local>, arg: &Operand, param: Local) -> bool {
     let Some(temp) = arg.place().filter(|p| p.projection.is_empty() && p.global.is_none()).map(|p| p.local) else {
         return false;

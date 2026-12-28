@@ -237,10 +237,11 @@ impl Body {
     }
 
     /// The locals that may change through a link, without an assignment naming them: those of
-    /// [`Self::addressed_locals`] that a `mut` link, a `mut` slice or a raw address is taken of. A shared link or
-    /// slice cannot write its target, so a local that only shared ones are taken of keeps its value (and the facts
-    /// about it) across the calls they are passed to. Raw addresses count whether `mut` or not: unsafe code may write
-    /// through either.
+    /// [`Self::addressed_locals`] that a `mut` link, a `mut` slice or a raw address is taken of. Safe code cannot
+    /// write through a shared link or slice, so a local that only shared ones are taken of keeps its value (and the
+    /// facts about it) across the calls they are passed to, unless unsafe code gains write access from them: the
+    /// analyses ask `TypeRel::writable_through_links` (pass 7, `shared_writes`), which counts those too. Raw
+    /// addresses count whether `mut` or not: unsafe code may write through either.
     pub fn writable_through_links(&self) -> std::collections::HashSet<Local> {
         self.locals_addressed_by(|rv| rv.mutably_linked_place().is_some() || matches!(rv, Rvalue::RawAddr { .. }))
     }
