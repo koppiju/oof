@@ -507,3 +507,27 @@ fn a_predicate_that_does_not_show_none_proves_nothing() {
     let written = owned.replace("if empty(&n.left) {", "e := empty(&n.left)\n graft(&mut *n, leaf(3))\n if e {");
     assert_eq!(slot_checks(&written, "n.left").0, 1, "{written}");
 }
+
+/// D132 across copies of the index: the element `buckets[slot]` is moved out (leaving `none`) into a new entry,
+/// and the slot is written again with an index copied from the same variable, so the write destroys nothing. Writing
+/// a slot whose index is a copy of another variable, or after the variable changed, stays checked (`main` keeps a
+/// link to an entry in a heap object, so links into entries are counted).
+#[test]
+fn an_element_moved_out_is_none_for_every_copy_of_its_index() {
+    let put = |write: &str| {
+        format!(
+            "struct Entry(i32 v, ?*mut Entry next)\nstruct Table([?*mut Entry] buckets)\nstruct Keep(?&Entry at)\n\
+             u0 put(&mut Table t, usize slot, usize other, i32 v) {{\n mut usize s = slot\n \
+             e := new Entry(v, t.buckets[s])\n {write}\n}}\n\
+             u8 main() {{\n mut b := new [?*mut Entry]\n b.push(some(new Entry(1, none)))\n b.push(none)\n \
+             mut t := Table(b)\n keep := new Keep(t.buckets[0])\n put(&mut t, 1, 1, 2)\n \
+             if some(e) = keep.at {{ discard e.v }}\n 0\n}}"
+        )
+    };
+    let o = run(&put("t.buckets[slot] = some(e)"));
+    assert!(o.all_proven("put", RtKind::LifetimeCheck), "{:?}", o.verdicts("put", RtKind::LifetimeCheck));
+    for write in ["t.buckets[other] = some(e)", "s = other\n t.buckets[s] = some(e)"] {
+        let o = run(&put(write));
+        assert!(!o.all_proven("put", RtKind::LifetimeCheck), "{write}");
+    }
+}

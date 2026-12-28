@@ -1,0 +1,23 @@
+//@ panic: runtime check L
+// The element `a[i]` is moved out, but the write goes to `a[j]`, whose index is a copy of another variable: the
+// slot written still holds an object, which `keep` links to.
+use std.io
+
+struct N(i32 v)
+
+struct Keep(?&N at)
+
+u8 main() {
+    mut a := new [?*mut N]
+    a.push(some(new N(1)))
+    a.push(some(new N(2)))
+    keep := new Keep(a[1])
+    usize i = 0
+    usize k = 1
+    x := a[i]
+    j := k
+    a[j] = some(new N(3))
+    if some(n) = x { io::println(f"{n.v}") }
+    if some(n) = keep.at { io::println(f"{n.v}") }
+    0
+}

@@ -1,0 +1,27 @@
+//@ panic: runtime check L
+// `a[i]` is moved out, but `refill` puts a new object into the slot and links to it from `keep`: writing the slot
+// again (with an index copied from `i`) destroys a linked object.
+use std.io
+
+struct N(i32 v)
+
+struct Keep(?&N at)
+
+u0 refill(&mut [?*mut N] a, usize i, &mut Keep keep) {
+    a[i] = some(new N(7))
+    keep.at = a[i]
+}
+
+u8 main() {
+    mut a := new [?*mut N]
+    a.push(some(new N(1)))
+    keep := new Keep(none)
+    usize i = 0
+    x := a[i]
+    refill(&mut a, i, &mut *keep)
+    j := i
+    a[j] = some(new N(8))
+    if some(n) = x { io::println(f"{n.v}") }
+    if some(n) = keep.at { io::println(f"{n.v}") }
+    0
+}
