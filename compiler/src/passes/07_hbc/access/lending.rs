@@ -37,7 +37,7 @@
 //! the view state (the views of contexts, the locks of shared-mutable storage) remains to check. Accesses through
 //! other paths to `R` stay checked against all views.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::views::BodyViews;
 use crate::datastructures::ir::mir::{
@@ -111,7 +111,7 @@ struct BodyLending<'b> {
     /// something else (`None`)
     derived: Vec<(Local, Option<Local>)>,
     /// the locals whose address is taken
-    addressed: HashSet<Local>,
+    addressed: FxHashSet<Local>,
 }
 
 impl<'b> BodyLending<'b> {
@@ -142,7 +142,7 @@ impl<'b> BodyLending<'b> {
 
     /// The parameters of link type that are never assigned and whose address is never taken.
     fn param_candidates(&self, rel: &TypeRel) -> BTreeSet<Local> {
-        let assigned: HashSet<Local> = self.derived.iter().map(|(d, _)| *d).collect();
+        let assigned: FxHashSet<Local> = self.derived.iter().map(|(d, _)| *d).collect();
         self.body
             .args()
             .filter(|p| !assigned.contains(p) && !self.addressed.contains(p))
@@ -151,7 +151,7 @@ impl<'b> BodyLending<'b> {
     }
 
     /// The lender of every local that holds a lent link, given the lent parameters `params` (always or sometimes).
-    fn lent_locals(&self, params: &BTreeSet<Local>) -> HashMap<Local, Lender> {
+    fn lent_locals(&self, params: &BTreeSet<Local>) -> FxHashMap<Local, Lender> {
         // what the locals whose content no assignment decides hold: bindings, parameters and addressed locals
         let fixed: Vec<Option<Stored>> = (0..self.body.locals.len() as u32)
             .map(Local)
@@ -185,7 +185,7 @@ impl<'b> BodyLending<'b> {
         }
         let decided = state.into_iter().enumerate().filter(|(l, _)| fixed[*l].is_none());
         let lent = decided.filter_map(|(l, s)| if let Stored::Lent(x) = s { Some((Local(l as u32), x)) } else { None });
-        let mut out: HashMap<Local, Lender> = lent.collect();
+        let mut out: FxHashMap<Local, Lender> = lent.collect();
         out.extend(self.body.lenders.iter().map(|(l, id)| (*l, Lender::View(*id))));
         out.extend(params.iter().map(|p| (*p, Lender::Param(*p))));
         out
@@ -194,7 +194,7 @@ impl<'b> BodyLending<'b> {
     /// Whether the link in `l` is lent at `at`, given the lent locals and the always-lent parameters `always`: by a
     /// binding whose view may be held there (a point that is never reached lends anything), by an always-lent
     /// parameter, or if the caller lent the parameter.
-    fn lent_at(&self, lent: &HashMap<Local, Lender>, always: &BTreeSet<Local>, l: Local, at: Location) -> Lent {
+    fn lent_at(&self, lent: &FxHashMap<Local, Lender>, always: &BTreeSet<Local>, l: Local, at: Location) -> Lent {
         match lent.get(&l) {
             None => Lent::No,
             Some(Lender::Param(p)) if always.contains(p) => Lent::Yes,
@@ -208,7 +208,7 @@ impl<'b> BodyLending<'b> {
 
     /// The calls of the body to functions in `params`, with the lending of each argument that may be passed to a
     /// lent parameter: `(block, callee, parameter, lending)`.
-    fn calls(&self, own: &Params, params: &HashMap<DefId, Params>) -> Vec<(usize, DefId, Local, Lent)> {
+    fn calls(&self, own: &Params, params: &FxHashMap<DefId, Params>) -> Vec<(usize, DefId, Local, Lent)> {
         let mine: BTreeSet<Local> = own.always.union(&own.flagged).copied().collect();
         let lent = self.lent_locals(&mine);
         let mut out = Vec::new();
@@ -253,10 +253,10 @@ fn held_registrations(rel: &TypeRel, body: &Body) -> FxHashMap<Location, BTreeSe
 /// The functions whose parameters cannot be lent: they may be called through pointers (their address is taken),
 /// run as contexts or run as destructors — callers the analysis does not see, or that do not pass lending flags —,
 /// or they are never called.
-fn unlendable(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
-    let mut out = rel.called_indirectly(bodies);
+fn unlendable(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> FxHashSet<DefId> {
+    let mut out: FxHashSet<DefId> = rel.called_indirectly(bodies).into_iter().collect();
     out.extend(address_taken(bodies));
-    let mut called = HashSet::new();
+    let mut called = FxHashSet::default();
     for body in bodies.values() {
         for bb in &body.blocks {
             for st in &bb.statements {
@@ -286,14 +286,14 @@ fn unlendable(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
 fn lent_params(
     rel: &TypeRel,
     analyses: &BTreeMap<DefId, BodyLending>,
-    unlendable: &HashSet<DefId>,
-) -> HashMap<DefId, Params> {
-    let candidates: HashMap<DefId, BTreeSet<Local>> = analyses
+    unlendable: &FxHashSet<DefId>,
+) -> FxHashMap<DefId, Params> {
+    let candidates: FxHashMap<DefId, BTreeSet<Local>> = analyses
         .iter()
         .map(|(d, a)| (*d, if unlendable.contains(d) { BTreeSet::new() } else { a.param_candidates(rel) }))
         .collect();
     // always lent: the greatest fixpoint, starting from every candidate
-    let mut params: HashMap<DefId, Params> =
+    let mut params: FxHashMap<DefId, Params> =
         candidates.iter().map(|(d, c)| (*d, Params { always: c.clone(), flagged: BTreeSet::new() })).collect();
     loop {
         let mut dropped = Vec::new();
@@ -312,8 +312,8 @@ fn lent_params(
         }
     }
     // sometimes lent: the least fixpoint, from the calls that pass a link that may be lent
-    let mut flags: HashMap<DefId, BTreeSet<Local>> = HashMap::new();
-    let probe: HashMap<DefId, Params> = params
+    let mut flags: FxHashMap<DefId, BTreeSet<Local>> = FxHashMap::default();
+    let probe: FxHashMap<DefId, Params> = params
         .iter()
         .map(|(d, p)| (*d, Params { always: p.always.clone(), flagged: &candidates[d] - &p.always }))
         .collect();
@@ -339,13 +339,13 @@ fn lent_params(
 
 /// Marks the access checks of all bodies that are made through lent links, gives the sometimes-lent parameters
 /// their lending flags and passes the flags at the calls (see the module documentation).
-pub(crate) fn mark_lent_accesses(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
+pub(crate) fn mark_lent_accesses(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) {
     let (params, checks, calls) = {
         let analyses: BTreeMap<DefId, BodyLending> =
             sorted_defs(bodies).into_iter().map(|d| (d, BodyLending::new(rel, &bodies[&d]))).collect();
         let params = lent_params(rel, &analyses, &unlendable(rel, bodies));
         // the calls pass flags for the flagged parameters only
-        let flagged: HashMap<DefId, Params> =
+        let flagged: FxHashMap<DefId, Params> =
             params.iter().map(|(f, p)| (*f, Params { always: BTreeSet::new(), flagged: p.flagged.clone() })).collect();
         let mut checks: Vec<(DefId, Location, Lent)> = Vec::new();
         let mut calls: Vec<(DefId, usize, DefId, Local, Lent)> = Vec::new();
@@ -383,7 +383,7 @@ pub(crate) fn mark_lent_accesses(rel: &TypeRel, bodies: &mut HashMap<DefId, Body
         }
     }
     // the flags of each call, in the order of the callee's flagged parameters
-    let mut flags: HashMap<(DefId, usize), BTreeMap<Local, Lent>> = HashMap::new();
+    let mut flags: FxHashMap<(DefId, usize), BTreeMap<Local, Lent>> = FxHashMap::default();
     for (d, b, _, p, how) in calls {
         flags.entry((d, b)).or_default().insert(p, how);
     }

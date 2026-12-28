@@ -13,7 +13,7 @@ use crate::datastructures::ir::mir::{Body, Callee, Local, LocalDecl, Place, Proj
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::{PTy, TyCx};
-use crate::utils::fx_hash::FxHashMap;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// A set of types, possibly "all types" (for generic code and raw pointers).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -253,7 +253,7 @@ impl<'a> TypeRel<'a> {
 
     /// The functions that may be called other than by a direct call the analyses see: after devirtualization
     /// (`targets::devirtualize`) those it lists as escaping, before every function whose address is taken.
-    pub fn called_indirectly(&self, bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
+    pub fn called_indirectly(&self, bodies: &FxHashMap<DefId, Body>) -> HashSet<DefId> {
         match &*self.escaping.borrow() {
             Some(set) => set.clone(),
             None => super::targets::address_taken(bodies),
@@ -284,7 +284,7 @@ impl<'a> TypeRel<'a> {
     /// The locals of `body` that may change through links without an assignment naming them
     /// ([`super::shared_writes::SharedWrites::writable`]); before the writers are known, every local a link, slice or
     /// raw address is taken of.
-    pub fn writable_through_links(&self, body: &Body) -> HashSet<Local> {
+    pub fn writable_through_links(&self, body: &Body) -> FxHashSet<Local> {
         match &*self.shared_writes.borrow() {
             Some(writes) => writes.writable(body),
             None => body.addressed_locals(),
@@ -767,7 +767,7 @@ impl<'a> TypeRel<'a> {
     /// local's type mentions a parameter) and no type was interned after the relation was built. The root-type sets
     /// of [`Self::containers`] then name the generic types only as "may hold anything" stand-ins that no root has
     /// ([`Self::concrete_roots`]).
-    pub fn monomorphic(&self, bodies: &HashMap<DefId, Body>) -> bool {
+    pub fn monomorphic(&self, bodies: &FxHashMap<DefId, Body>) -> bool {
         let types = &self.tcx.typed.types;
         types.len() == self.inline.len() && bodies.values().flat_map(|b| &b.locals).all(|l| !types.has_params(l.ty))
     }

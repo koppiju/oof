@@ -56,7 +56,7 @@
 //! and a callee's own links into what it stores die when it returns, or are returned or stored where the link flow
 //! of the caller sees them as links derived from the binding (lodged links, `lock_links`).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::lifetime::regions::RegionSummary;
 use super::lifetime::{LinkFlow, Location, Point, Pts, Tgt, moved_from_variable};
@@ -75,6 +75,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::MirOutput;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::{def_module, item_path};
 
 /// One isolation check to insert into a body.
@@ -101,7 +102,7 @@ pub(crate) struct Plan {
 pub(crate) fn plan(
     rel: &TypeRel,
     program: &Program,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     sums: &summaries::Shared,
 ) -> Plan {
     let mut plan = Plan { checks: BTreeMap::new(), diags: Vec::new() };

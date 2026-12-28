@@ -17,10 +17,11 @@ use crate::datastructures::types::def::DefId;
 use crate::passes::resolver::Program;
 use crate::datastructures::span::Span;
 use crate::utils::diag::{Diag, Edit, Fix, Severity};
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::def_module;
 
 /// The verdicts of the assumptions of all bodies, and a warning for every proven one.
-pub(crate) fn classify(program: &Program, bodies: &HashMap<DefId, Body>) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
+pub(crate) fn classify(program: &Program, bodies: &FxHashMap<DefId, Body>) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
     let mut verdicts = HashMap::new();
     let mut warnings = Vec::new();
     for d in super::sorted_defs(bodies) {

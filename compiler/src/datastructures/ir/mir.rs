@@ -15,6 +15,7 @@ use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyId;
 use crate::datastructures::ir::ast::{BinOp, NodeId, UnOp};
 use crate::datastructures::span::Span;
+use crate::utils::fx_hash::FxHashSet;
 
 /// A local of a MIR body (the return place, a parameter, a variable or a temporary): an index into [`Body::locals`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -232,7 +233,7 @@ impl Body {
     /// (`a[..]`) points into the local's own storage; a slice of a growable array points into its element storage
     /// (`(*v)[..]`). A link to a place reached through a dereference (`&(*l).f`) is not one to a part of `l`: it does
     /// not make `l` addressed.
-    pub fn addressed_locals(&self) -> std::collections::HashSet<Local> {
+    pub fn addressed_locals(&self) -> FxHashSet<Local> {
         self.locals_addressed_by(|_| true)
     }
 
@@ -242,13 +243,13 @@ impl Body {
     /// facts about it) across the calls they are passed to, unless unsafe code gains write access from them: the
     /// analyses ask `TypeRel::writable_through_links` (pass 7, `shared_writes`), which counts those too. Raw
     /// addresses count whether `mut` or not: unsafe code may write through either.
-    pub fn writable_through_links(&self) -> std::collections::HashSet<Local> {
+    pub fn writable_through_links(&self) -> FxHashSet<Local> {
         self.locals_addressed_by(|rv| rv.mutably_linked_place().is_some() || matches!(rv, Rvalue::RawAddr { .. }))
     }
 
     /// The locals (or parts of locals, but not places reached through a dereference) that a link, raw address or
     /// slice accepted by `taken` is taken of.
-    fn locals_addressed_by(&self, taken: impl Fn(&Rvalue) -> bool) -> std::collections::HashSet<Local> {
+    fn locals_addressed_by(&self, taken: impl Fn(&Rvalue) -> bool) -> FxHashSet<Local> {
         let statements = self.blocks.iter().flat_map(|bb| &bb.statements);
         statements
             .filter_map(|st| match &st.kind {

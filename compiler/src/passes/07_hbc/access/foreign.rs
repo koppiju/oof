@@ -210,7 +210,7 @@ fn writable(rel: &TypeRel, ty: TyId) -> bool {
 }
 
 /// The functions whose call sites are not all known: called through pointers or run as destructors.
-fn unknown_callers(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
+fn unknown_callers(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> HashSet<DefId> {
     let mut unknown: HashSet<DefId> = rel.called_indirectly(bodies);
     for body in bodies.values() {
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
@@ -235,10 +235,10 @@ fn unknown_callers(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<DefI
 /// *and* those of the parameter: `write(&mut out, v)` with `out` a local `[char]` of every caller writes no `Json`
 /// that a match arm on `*v` binds in place, although a `[char]` may lie in a `Json`; and a `lock` block on a
 /// field of `*v`, where every caller passes a local `Json`, holds no view on a `Config` that stores one.
-pub(crate) fn param_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> FxHashMap<Param, TySet> {
+pub(crate) fn param_roots(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> FxHashMap<Param, TySet> {
     let unknown = unknown_callers(rel, bodies);
     let mut args: Vec<(DefId, Param, LinkSource)> = Vec::new();
-    let mut fixed: HashSet<Param> = HashSet::new();
+    let mut fixed: FxHashSet<Param> = FxHashSet::default();
     for d in sorted_defs(bodies) {
         let body = &bodies[&d];
         let defs = Definitions::new(body);
@@ -256,8 +256,8 @@ pub(crate) fn param_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> FxHas
             }
         }
     }
-    let called: HashSet<DefId> = args.iter().map(|(_, (f, _), _)| *f).collect();
-    let mut roots: HashMap<Param, TySet> = bodies
+    let called: FxHashSet<DefId> = args.iter().map(|(_, (f, _), _)| *f).collect();
+    let mut roots: FxHashMap<Param, TySet> = bodies
         .iter()
         .flat_map(|(d, b)| b.args().map(move |a| (*d, a)))
         .map(|(d, a)| {
@@ -301,7 +301,7 @@ pub(crate) struct ParamFacts {
 /// fixpoints over the call graph.
 pub(crate) fn param_facts(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     views: &HashMap<DefId, BodyViews>,
     regions: &Regions,
 ) -> ParamFacts {
@@ -367,7 +367,7 @@ struct PassedLink {
 /// The arguments of the calls and task starts of a body.
 fn passed_links(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     def: DefId,
     views: &BodyViews,
     regions: &Regions,
@@ -445,7 +445,7 @@ pub(crate) type ParamAccess = (InstrId, bool);
 
 /// The access checks every parameter's target reaches, in the function and (transitively) in the callees it passes
 /// the target to, in a stable order.
-pub(crate) fn param_accesses(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<Param, Vec<ParamAccess>> {
+pub(crate) fn param_accesses(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> HashMap<Param, Vec<ParamAccess>> {
     let mut direct: BTreeMap<Param, BTreeSet<(InstrId, bool)>> = BTreeMap::new();
     let mut passes: Vec<(Param, Param)> = Vec::new();
     for d in sorted_defs(bodies) {

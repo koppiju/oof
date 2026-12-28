@@ -16,13 +16,14 @@ use crate::passes::hbc::access::foreign::{Definitions, LinkSource, Param, ParamA
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::def_module;
 
 /// The context of the search in one body.
 pub(super) struct PassedLinks<'a> {
     pub rel: &'a TypeRel<'a>,
     pub program: &'a Program,
-    pub bodies: &'a HashMap<DefId, Body>,
+    pub bodies: &'a FxHashMap<DefId, Body>,
     pub body: &'a Body,
     pub instrs: &'a [InstrInfo],
     /// the access checks the target of every parameter reaches (`access::foreign::param_accesses`)

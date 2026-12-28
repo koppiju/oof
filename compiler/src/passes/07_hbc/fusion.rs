@@ -113,11 +113,12 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::union_find::UnionFind;
 
 /// Removes the link-count updates of `bodies` that no check can observe (see the module documentation). Returns
 /// the retain sites of which nothing is left: they are proven.
-pub(crate) fn fuse(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) -> HashSet<InstrId> {
+pub(crate) fn fuse(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> HashSet<InstrId> {
     let retains = |body: &Body| retain_sites(body).next().is_some();
     if !bodies.values().any(retains) {
         return HashSet::new();
@@ -143,7 +144,7 @@ fn retain_sites(body: &Body) -> impl Iterator<Item = InstrId> + '_ {
 
 /// The parameters and results that may come without their count as far as their function is concerned: a link (or
 /// optional link) into roots that are not shared, of a function with a body that is only called directly.
-fn eligible(rel: &TypeRel, bodies: &HashMap<DefId, Body>, shared: &HashSet<TyId>) -> HashSet<Item> {
+fn eligible(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, shared: &HashSet<TyId>) -> HashSet<Item> {
     let mut called: HashSet<DefId> = HashSet::new();
     let mut excluded = rel.called_indirectly(bodies);
     excluded.extend(rel.tcx.typed.destructors().map(|(_, d)| d.def));
@@ -185,7 +186,7 @@ fn direct_callees(body: &Body) -> impl Iterator<Item = DefId> + '_ {
 
 /// The parameters and the result of the function `def` and of the functions it calls directly: the items through
 /// which the body of `def` takes part in the fusion of other bodies.
-fn interface(bodies: &HashMap<DefId, Body>, def: DefId) -> impl Iterator<Item = Item> + '_ {
+fn interface(bodies: &FxHashMap<DefId, Body>, def: DefId) -> impl Iterator<Item = Item> + '_ {
     let signature = move |f: DefId| {
         let params = bodies.get(&f).map_or(0, |b| b.arg_count as u32);
         (0..params).map(move |i| Item::Param(f, i)).chain([Item::Result(f)])
@@ -194,7 +195,7 @@ fn interface(bodies: &HashMap<DefId, Body>, def: DefId) -> impl Iterator<Item = 
 }
 
 /// The items whose count updates are left out: the greatest set in which no component is invalid.
-fn fused_items(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashSet<Item> {
+fn fused_items(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> HashSet<Item> {
     let observers = Observers::compute(rel, bodies);
     let shared = shared_types(rel.tcx, bodies);
     let eligible = eligible(rel, bodies, &shared);

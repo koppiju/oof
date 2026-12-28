@@ -86,6 +86,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::union_find::UnionFind;
 
 /// A holder of some function.
@@ -94,7 +95,7 @@ type Holder = (DefId, Local);
 /// The uncounted holders of every function.
 pub(crate) fn compute(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     summaries: &Summaries,
     regions: &Regions,
     links: &HashMap<DefId, LocalLinks>,
@@ -102,8 +103,8 @@ pub(crate) fn compute(
     let defs = sorted_defs(bodies);
     let address_taken = rel.called_indirectly(bodies);
     let mut classes: UnionFind<Holder> = UnionFind::default();
-    let mut candidates: HashSet<Holder> = HashSet::new();
-    let mut counted: HashSet<Holder> = HashSet::new();
+    let mut candidates: FxHashSet<Holder> = FxHashSet::default();
+    let mut counted: FxHashSet<Holder> = FxHashSet::default();
     for d in &defs {
         let body = &bodies[d];
         let flow = LinkFlow::new(rel, body, summaries);
@@ -131,7 +132,7 @@ pub(crate) fn compute(
         }
     }
     // a class is uncounted iff all members are candidates and none must be counted
-    let mut bad: HashSet<Holder> = HashSet::new();
+    let mut bad: FxHashSet<Holder> = FxHashSet::default();
     let members: Vec<Holder> = classes.keys().chain(candidates.iter().copied()).collect();
     for h in &members {
         if !candidates.contains(h) || counted.contains(h) {
@@ -290,10 +291,10 @@ fn constraints(
     flow: &LinkFlow,
     containers: &Containers,
     d: DefId,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     address_taken: &HashSet<DefId>,
     classes: &mut UnionFind<Holder>,
-    counted: &mut HashSet<Holder>,
+    counted: &mut FxHashSet<Holder>,
 ) -> BTreeMap<Local, BTreeSet<Local>> {
     let body = flow.body;
     let mut pushed: BTreeMap<Local, BTreeSet<Local>> = BTreeMap::new();

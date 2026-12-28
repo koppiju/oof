@@ -6,15 +6,16 @@
 //! is ordered by the start and join of the thread. The code generator updates the link counts and view states of
 //! the roots of shared types with atomic operations; count fusion (`hbc::fusion`) leaves their counts alone.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use crate::datastructures::ir::mir::{Body, Callee, TerminatorKind};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The shared types of the program (see the module documentation).
-pub(crate) fn shared_types(tcx: &TyCx, bodies: &HashMap<DefId, Body>) -> HashSet<TyId> {
+pub(crate) fn shared_types(tcx: &TyCx, bodies: &FxHashMap<DefId, Body>) -> HashSet<TyId> {
     let mut seeds: Vec<TyId> = Vec::new();
     for body in bodies.values() {
         seeds.extend(body.locals.iter().filter(|l| l.sync).map(|l| l.ty));

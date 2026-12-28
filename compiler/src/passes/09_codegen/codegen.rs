@@ -98,6 +98,7 @@ use crate::datastructures::types::ty::TyId;
 use crate::passes::hbc::concurrency::shared_types;
 use crate::passes::mir_build::{TyCx, viewed_globals};
 use crate::passes::resolver::Program;
+use crate::utils::fx_hash::FxHashMap;
 
 pub use self::c_compiler::{
     Foreign, ForeignBuild, OOFRT_C, OOFRT_H, build_executable, build_executable_with, build_with_foreign,
@@ -117,7 +118,7 @@ use self::units::DataDef;
 pub fn emit_c(
     program: &Program,
     typed: &Typed,
-    bodies: &HashMap<DefId, mir::Body>,
+    bodies: &FxHashMap<DefId, mir::Body>,
     ownership: &OwnershipPlan,
     headers: &RootHeaders,
     mirrors: &MirrorPlan,
@@ -140,7 +141,7 @@ pub struct Diagnostics<'s> {
 pub fn emit_program(
     program: &Program,
     typed: &Typed,
-    bodies: &HashMap<DefId, mir::Body>,
+    bodies: &FxHashMap<DefId, mir::Body>,
     ownership: &OwnershipPlan,
     headers: &RootHeaders,
     mirrors: &MirrorPlan,
@@ -156,7 +157,7 @@ pub fn emit_program(
 pub(crate) fn emit_program_with<'a, R>(
     program: &'a Program,
     typed: &'a Typed,
-    bodies: &'a HashMap<DefId, mir::Body>,
+    bodies: &'a FxHashMap<DefId, mir::Body>,
     ownership: &'a OwnershipPlan,
     headers: &'a RootHeaders,
     mirrors: &'a MirrorPlan,
@@ -195,7 +196,7 @@ pub(crate) struct Generated {
 pub(crate) struct Cx<'a> {
     pub(crate) program: &'a Program,
     pub(crate) typed: &'a Typed,
-    pub(crate) bodies: &'a HashMap<DefId, mir::Body>,
+    pub(crate) bodies: &'a FxHashMap<DefId, mir::Body>,
     /// the lowering of the ownership checks (`ownership.rs`, `descent.rs`)
     pub(crate) ownership: &'a OwnershipPlan,
     /// header layouts of the heap root types (`headers.rs`)
@@ -289,7 +290,7 @@ impl<'a> Cx<'a> {
     fn new(
         program: &'a Program,
         typed: &'a Typed,
-        bodies: &'a HashMap<DefId, mir::Body>,
+        bodies: &'a FxHashMap<DefId, mir::Body>,
         ownership: &'a OwnershipPlan,
         headers: &'a RootHeaders,
         mirrors: &'a MirrorPlan,

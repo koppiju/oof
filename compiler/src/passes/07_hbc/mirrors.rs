@@ -11,7 +11,7 @@
 //! generator clears them), so a link is never mirrored by an owner that is gone. A back link is followed only if
 //! every move out of its mirror fields is one the code generator clears ([`OwnerMoves`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::concurrency::shared_types;
 use super::sorted_defs;
@@ -22,6 +22,7 @@ use crate::datastructures::layout::{BackLink, Metadata, MirrorPlan, MirrorTier};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
+use crate::utils::fx_hash::FxHashMap;
 
 /// A field of a struct type.
 type Cell = (TyId, u32);
@@ -29,7 +30,7 @@ type Cell = (TyId, u32);
 /// The mirrors the compiled program uses (see the module documentation).
 pub(crate) fn plan(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     tier: MirrorTier,
     metadata: Metadata,
     repr: OwnershipRepr,
@@ -111,7 +112,7 @@ struct OwnerMoves {
 }
 
 impl OwnerMoves {
-    fn collect(rel: &TypeRel, bodies: &HashMap<DefId, Body>, links: &[BackLink]) -> OwnerMoves {
+    fn collect(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, links: &[BackLink]) -> OwnerMoves {
         let tcx = rel.tcx;
         let cells: HashSet<Cell> = links.iter().flat_map(|l| l.mirrors.iter().map(|g| (l.target, *g))).collect();
         let mut moves = OwnerMoves { cells, unsupported: HashSet::new() };

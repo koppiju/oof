@@ -31,6 +31,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::types::TypeRel;
+use crate::utils::fx_hash::FxHashMap;
 
 /// A `push` or `pop` that may relocate the array a parameter points to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,7 +66,7 @@ pub(crate) struct ArrayParams {
 }
 
 impl ArrayParams {
-    pub fn compute(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> ArrayParams {
+    pub fn compute(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> ArrayParams {
         let uses: HashMap<DefId, Vec<Option<ParamUse>>> =
             bodies.iter().map(|(d, body)| (*d, param_uses(rel, body))).collect();
         let defs = sorted_defs(bodies);

@@ -66,8 +66,6 @@ mod sites;
 mod ty_cx;
 mod viewed_globals;
 
-use std::collections::HashMap;
-
 use crate::datastructures::capabilities::CapDecl;
 use crate::datastructures::ir::hir;
 use crate::datastructures::ir::mir;
@@ -78,6 +76,7 @@ use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
 use crate::utils::cancel;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 
 pub use crate::datastructures::instrumentation::InstrInfo;
 pub(crate) use self::cfg::{predecessors, reachable, successors, successors_mut};
@@ -89,7 +88,7 @@ pub(crate) use self::viewed_globals::viewed_globals;
 /// The MIR of a program.
 #[derive(Debug, Default)]
 pub struct MirOutput {
-    pub bodies: HashMap<DefId, mir::Body>,
+    pub bodies: FxHashMap<DefId, mir::Body>,
     /// all instrumentation sites, sorted by id
     pub instrs: Vec<InstrInfo>,
     /// errors of the definite-initialization analysis

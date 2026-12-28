@@ -50,10 +50,11 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyKind};
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Edit, Fix};
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::def_module;
 
 /// The diagnostics of the unproven and refuted condition obligations of all bodies.
-pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Body>) -> Vec<Diag> {
+pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, Body>) -> Vec<Diag> {
     let mut diags = Vec::new();
     let entries = OnceCell::new();
     for d in super::sorted_defs(bodies) {
@@ -85,7 +86,7 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
 /// Turns every integer division and remainder whose divisor is known not to be zero (and, for signed integers, not
 /// `-1` or the dividend not the smallest value) into [`Rvalue::UncheckedBinary`]: the facts that prove
 /// preconditions also remove the checks of divisions (`b: b != 0` → `a / b` unchecked).
-pub(crate) fn elide_division_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
+pub(crate) fn elide_division_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) {
     let entries = OnceCell::new();
     let proven: Vec<(DefId, Vec<(usize, usize)>)> = bodies
         .iter()
@@ -191,7 +192,7 @@ fn division_int(cx: &Facts, x: &Operand, y: &Operand) -> Option<IntTy> {
 }
 
 /// Removes the obligations of all bodies (after [`check`]).
-pub(crate) fn remove_obligations(bodies: &mut HashMap<DefId, Body>) {
+pub(crate) fn remove_obligations(bodies: &mut FxHashMap<DefId, Body>) {
     for body in bodies.values_mut() {
         for bb in &mut body.blocks {
             bb.statements.retain(|st| !matches!(st.kind, StatementKind::CondObligation(_)));
@@ -204,7 +205,7 @@ fn has_obligations(body: &Body) -> bool {
 }
 
 /// The facts the body `d` starts with ([`context_entries`], computed on the first request).
-fn entry_of(entries: &OnceCell<HashMap<DefId, State>>, rel: &TypeRel, bodies: &HashMap<DefId, Body>, d: DefId) -> State {
+fn entry_of(entries: &OnceCell<HashMap<DefId, State>>, rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, d: DefId) -> State {
     entries.get_or_init(|| context_entries(rel, bodies)).get(&d).cloned().unwrap_or_default()
 }
 
@@ -212,7 +213,7 @@ fn entry_of(entries: &OnceCell<HashMap<DefId, State>>, rel: &TypeRel, bodies: &H
 /// values it captures by value (copies and moves keep the values they had; captures by link are left out, since
 /// the captured storage may change while the task runs). Bodies are visited in definition order, so a context
 /// is visited after the body that starts it (it is lifted from it) and gets the facts of its own captures.
-fn context_entries(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<DefId, State> {
+fn context_entries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> HashMap<DefId, State> {
     let mut entries: HashMap<DefId, State> = HashMap::new();
     for d in super::sorted_defs(bodies) {
         let body = &bodies[&d];
@@ -364,7 +365,7 @@ fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: Option<&Place>) -
 /// The facts of the state prepared for queries about `query`.
 fn known(cx: &Facts, s: &State, query: &[&Val], exclude: Option<&Place>) -> Known {
     let facts: Vec<facts::Fact> = s.iter().cloned().chain(axiom_facts(cx, s, query, exclude)).collect();
-    let mut nums = HashMap::new();
+    let mut nums = FxHashMap::default();
     let vals = facts.iter().flat_map(|f| match f {
         facts::Fact::Same(a, b) | facts::Fact::Le { a, b, .. } | facts::Fact::Ne(a, b) => vec![a, b],
         facts::Fact::Op { d, a, b, .. } => vec![d, a, b],

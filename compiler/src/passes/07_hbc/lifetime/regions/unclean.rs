@@ -1,8 +1,6 @@
 //! The installations into `sync` storage that decide which bindings keep their lock values (`lock_regions`, "Why
 //! the invariant holds").
 
-use std::collections::HashMap;
-
 use super::super::link_flow::{Location, Root};
 use super::super::lock_regions::{LockRegions, Owning};
 use super::{FnRegions, Judged, ParamFacts, Step};
@@ -12,13 +10,14 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::summaries::Summaries;
 use crate::passes::hbc::types::{TySet, TypeRel};
+use crate::utils::fx_hash::FxHashMap;
 
 /// Takes the lock values away from the bindings whose storage may own heap storage of a dirty root type, given the
 /// analyses and the parameter facts computed with the lock values of `locks`. Returns whether a binding lost its
 /// lock value: the summaries, analyses and facts are then to be computed again.
 pub(super) fn restrict(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     summaries: &Summaries,
     locks: &mut LockRegions,
     judged: &Judged,
@@ -81,7 +80,7 @@ struct Created {
 }
 
 impl Created {
-    fn new(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Created {
+    fn new(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Created {
         let typed = rel.tcx.typed;
         let owning = |t: TyId| !rel.heap_roots_of_value(t).is_empty();
         let (mut statements, mut results) = (Vec::new(), Vec::new());

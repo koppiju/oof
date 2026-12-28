@@ -19,14 +19,13 @@
 //! reordering; and between the first and the last statement of a run no observer of counts runs. Moving a release
 //! later only makes a count higher meanwhile. The step runs after all analyses, so it changes no verdict.
 
-use std::collections::HashMap;
-
 use crate::datastructures::ir::mir::{Body, RtOpKind, Statement, StatementKind};
 use crate::datastructures::types::def::DefId;
 use crate::passes::mir_build::TyCx;
+use crate::utils::fx_hash::FxHashMap;
 
 /// Orders the count updates of every block of `bodies` (see the module documentation).
-pub(crate) fn release_after_retains(tcx: &TyCx, bodies: &mut HashMap<DefId, Body>) {
+pub(crate) fn release_after_retains(tcx: &TyCx, bodies: &mut FxHashMap<DefId, Body>) {
     for body in bodies.values_mut() {
         let locals = &body.locals;
         // the destruction of locals that only hold links: it releases them and does nothing else

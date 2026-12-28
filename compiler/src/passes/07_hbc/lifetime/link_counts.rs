@@ -12,6 +12,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::types::{TySet, TypeRel};
+use crate::utils::fx_hash::FxHashMap;
 
 /// Root types whose link counts a destruction may read: for every destroyed place, the heap roots (and element
 /// buffers) owned by its value, whose checks the destruction glue runs; and, if the destruction is `checked`, the
@@ -168,7 +169,7 @@ pub(crate) struct Retains {
 
 impl Retains {
     /// Classifies the retains of all bodies (after `Body::uncounted_links` has been set).
-    pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, links: &HashMap<DefId, LocalLinks>) -> Retains {
+    pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, links: &HashMap<DefId, LocalLinks>) -> Retains {
         let mut out = Retains::default();
         for d in sorted_defs(bodies) {
             let body = &bodies[&d];

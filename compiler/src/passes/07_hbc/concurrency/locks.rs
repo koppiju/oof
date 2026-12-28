@@ -25,7 +25,7 @@
 //! *Soundness.* Mechanised for the erasure in `oof-cc-research` (lock erasure: the program without the erased
 //! acquisitions has the same steps in every reachable state as the program with them).
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::access::place_roots;
 use super::super::types::{TySet, TypeRel};
@@ -92,7 +92,7 @@ pub(crate) struct Options {
 #[derive(Debug, Default)]
 pub(crate) struct Lowered {
     /// the verdicts of the acquisitions: proven if the block acquires no lock (it never waits)
-    pub verdicts: HashMap<InstrId, Verdict>,
+    pub verdicts: FxHashMap<InstrId, Verdict>,
     pub summary: LockSummary,
     pub blocks: Vec<LockBlock>,
 }
@@ -101,12 +101,12 @@ pub(crate) struct Lowered {
 pub(crate) fn lower(
     rel: &TypeRel,
     program: &Program,
-    bodies: &mut HashMap<DefId, Body>,
+    bodies: &mut FxHashMap<DefId, Body>,
     instrs: &[InstrInfo],
     options: Options,
 ) -> Lowered {
     let alive = alive::analyze(rel, bodies);
-    let targets: HashMap<InstrId, Vec<Target>> =
+    let targets: FxHashMap<InstrId, Vec<Target>> =
         alive.sites.iter().map(|s| (s.id, site_targets(rel, &bodies[&s.id.item], s))).collect();
     let observed = lock_readers(rel, bodies);
     let locate = |id: InstrId| {
@@ -135,7 +135,7 @@ pub(crate) fn lower(
     // 2. atomic globals
     let atomic = match options.atomic {
         true => atomic_globals(rel, bodies, &alive, &targets, &plan),
-        false => HashMap::new(),
+        false => FxHashMap::default(),
     };
     for site in &alive.sites {
         if let [Target { root: Root::Global(g), .. }] = targets[&site.id].as_slice()
@@ -228,7 +228,7 @@ fn site_targets(rel: &TypeRel, body: &Body, site: &LockSite) -> Vec<Target> {
 }
 
 /// The root types whose locks the remaining access checks and view registrations may read.
-fn lock_readers(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> TySet {
+fn lock_readers(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> TySet {
     let mut out = TySet::default();
     for body in bodies.values() {
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
@@ -249,7 +249,7 @@ fn lock_readers(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> TySet {
 
 /// The blocks that contend with the target `t` of the block `site`: they may overlap with it and lock storage that
 /// may be the same, in a conflicting mode.
-fn contenders(alive: &Aliveness, targets: &HashMap<InstrId, Vec<Target>>, site: InstrId, t: &Target) -> Vec<InstrId> {
+fn contenders(alive: &Aliveness, targets: &FxHashMap<InstrId, Vec<Target>>, site: InstrId, t: &Target) -> Vec<InstrId> {
     let mut out: Vec<InstrId> = alive
         .sites
         .iter()
@@ -330,16 +330,16 @@ fn rewrite(body: &mut Body, site: &LockSite, kept: &[(Place, LockMode)]) {
 }
 
 /// The lock blocks of one global that become atomic accesses: per block, the link binding and its lowering.
-type AtomicBlocks = HashMap<InstrId, (Local, AtomicLock)>;
+type AtomicBlocks = FxHashMap<InstrId, (Local, AtomicLock)>;
 
 /// The shared-mutable globals that need no lock (see the module documentation), with their contended blocks.
 fn atomic_globals(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     alive: &Aliveness,
-    targets: &HashMap<InstrId, Vec<Target>>,
+    targets: &FxHashMap<InstrId, Vec<Target>>,
     plan: &BTreeMap<InstrId, Vec<Lowering>>,
-) -> HashMap<DefId, AtomicBlocks> {
+) -> FxHashMap<DefId, AtomicBlocks> {
     // the globals with a contended target
     let mut candidates: BTreeSet<DefId> = BTreeSet::new();
     for site in &alive.sites {
@@ -352,9 +352,9 @@ fn atomic_globals(
             }
         }
     }
-    let mut out = HashMap::new();
+    let mut out = FxHashMap::default();
     'globals: for g in candidates {
-        let mut blocks = AtomicBlocks::new();
+        let mut blocks = AtomicBlocks::default();
         for site in &alive.sites {
             let ts = &targets[&site.id];
             let named = |t: &Target| matches!(t.root, Root::Global(d) if d == g);

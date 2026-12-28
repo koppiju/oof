@@ -77,7 +77,7 @@
 //!
 //! So the observable behaviour (output, failing checks) is unchanged.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use super::lifetime::{buffer_roots, destruction_roots, owned_roots, unlinked_test_roots};
 use super::types::{TySet, TypeRel};
@@ -86,13 +86,14 @@ use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, RtOpKind, Sta
 use crate::datastructures::layout::{HeaderLayout, OwnershipPlan, RootHeaders};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::fx_hash::FxHashMap;
 
 /// The header layouts of the heap root types in the program consisting of `bodies` (the bodies after erasure, as
 /// code generation will translate them); `counted` are the counted heap root types of the lifetime analysis,
 /// `plan` says which ownership checks read the ownership parents. See the module documentation.
 pub(crate) fn root_headers(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     counted: &TySet,
     plan: &OwnershipPlan,
 ) -> RootHeaders {

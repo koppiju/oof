@@ -54,6 +54,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::sorted_defs;
 use crate::passes::hbc::types::TypeRel;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The message of the panic after the last comparison of a devirtualized call: unreachable if the target sets are
 /// sound (so the capability `@nopanic` does not count it).
@@ -432,7 +433,7 @@ impl<'r> Flow<'r> {
     }
 
     /// Solves the constraints, adding those of the targets of calls through pointers as they are found.
-    fn solve(&mut self, bodies: &HashMap<DefId, Body>) {
+    fn solve(&mut self, bodies: &FxHashMap<DefId, Body>) {
         let mut wired: HashSet<(usize, DefId)> = HashSet::new();
         loop {
             self.propagate();
@@ -464,7 +465,7 @@ fn key_of(f: &crate::datastructures::types::ty::FnTy) -> FnKey {
 
 /// Computes the target sets of all calls through function pointers and devirtualizes those with a known set of at
 /// most [`MAX_TARGETS`] functions with bodies whose type is not foreign (see the module documentation).
-pub(crate) fn devirtualize(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) -> Resolution {
+pub(crate) fn devirtualize(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> Resolution {
     let defs = sorted_defs(bodies);
     let mut flow = Flow::new(rel);
     for d in &defs {
@@ -574,7 +575,7 @@ fn rewrite_call(body: &mut Body, b: usize, targets: &[DefId], bool_ty: TyId) {
 }
 
 /// Functions whose address is taken (they may be called through function pointers).
-pub(crate) fn address_taken(bodies: &HashMap<DefId, Body>) -> HashSet<DefId> {
+pub(crate) fn address_taken(bodies: &FxHashMap<DefId, Body>) -> HashSet<DefId> {
     let mut out = HashSet::new();
     let mut operand = |o: &Operand| {
         if let Operand::Const(Const::Fn(f)) = o {

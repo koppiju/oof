@@ -14,12 +14,11 @@
 //! A place reached through a *fixed pointer* is named by the pointer's target: `p = &mut this.tail` makes `*p` the
 //! slot `(*this).tail` ([`fixed_pointers`]), so that a link read through `p` is known to be the link stored there.
 
-use std::collections::{HashMap, HashSet};
-
 use crate::datastructures::ir::mir::{Body, Local, Operand, Place, Projection, Rvalue, StatementKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::types::{TypeRel, part_at_fields};
 use crate::passes::mir_build::{PTy, effect_of, mentions_of_terminator};
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// A normalized place holding one link (see the module documentation).
 pub(crate) type Slot = Place;
@@ -45,17 +44,17 @@ pub(crate) struct Slots<'a> {
     pub rel: &'a TypeRel<'a>,
     pub body: &'a Body,
     /// the locals some link, slice or raw pointer of the body points into: they may change through memory
-    addressed: HashSet<Local>,
+    addressed: FxHashSet<Local>,
     /// the addressed locals whose address may be known outside the body's own statements: callees may change them
-    escaped: HashSet<Local>,
+    escaped: FxHashSet<Local>,
     /// the locals that hold one pointer for the whole body, with the place it points to ([`fixed_pointers`])
-    fixed: HashMap<Local, Place>,
+    fixed: FxHashMap<Local, Place>,
 }
 
 impl<'a> Slots<'a> {
     pub fn new(rel: &'a TypeRel<'a>, body: &'a Body) -> Slots<'a> {
         let pointers = pointers_into_locals(rel, body);
-        let addressed: HashSet<Local> = pointers.iter().map(|(_, target)| *target).collect();
+        let addressed: FxHashSet<Local> = pointers.iter().map(|(_, target)| *target).collect();
         let escaped = pointers.iter().filter(|(holder, _)| !confined(rel, body, *holder)).map(|(_, target)| *target);
         let fixed = fixed_pointers(rel, body, &addressed);
         Slots { rel, body, escaped: escaped.collect(), addressed, fixed }
@@ -314,11 +313,11 @@ impl<'a> Slots<'a> {
 /// once, by `p = &place`, where `place` is a field (of a field ..) of the target of a link parameter that the body
 /// never assigns. The address of such a place does not depend on anything the body can change, so every
 /// execution of the assignment stores the same pointer.
-fn fixed_pointers(rel: &TypeRel, body: &Body, addressed: &HashSet<Local>) -> HashMap<Local, Place> {
+fn fixed_pointers(rel: &TypeRel, body: &Body, addressed: &FxHashSet<Local>) -> FxHashMap<Local, Place> {
     let in_local = |place: &Place| place.global.is_none() && !rel.tcx.explicit_derefs(&body.locals, place).has_deref();
     // the locals whose value changes other than by one assignment of a link to a place
-    let mut varying: HashSet<Local> = addressed.clone();
-    let mut links: HashMap<Local, Vec<&Place>> = HashMap::new();
+    let mut varying: FxHashSet<Local> = addressed.clone();
+    let mut links: FxHashMap<Local, Vec<&Place>> = FxHashMap::default();
     for bb in &body.blocks {
         for st in &bb.statements {
             match &st.kind {
@@ -346,7 +345,7 @@ fn fixed_pointers(rel: &TypeRel, body: &Body, addressed: &HashSet<Local>) -> Has
             && !links.contains_key(&l)
             && matches!(rel.kind(body.local(l).ty), TyKind::Link { .. })
     };
-    let mut out = HashMap::new();
+    let mut out = FxHashMap::default();
     for (holder, places) in &links {
         let holder = *holder;
         let [place] = places.as_slice() else { continue };

@@ -6,7 +6,7 @@
 //! their variables hold at the calls on the way.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use super::link_target;
 use crate::datastructures::ir::mir::{Body, Callee, Local, Operand, Place, StatementKind, TerminatorKind};
@@ -22,7 +22,7 @@ type CallHolders = Vec<(Option<DefId>, BTreeSet<Local>)>;
 /// The callers of every function and the holders at the calls of every body, built on first use.
 pub(super) struct Callers<'a> {
     rel: &'a TypeRel<'a>,
-    bodies: &'a HashMap<DefId, Body>,
+    bodies: &'a FxHashMap<DefId, Body>,
     /// the bodies that call each function directly or run it as a destructor
     callers: OnceCell<FxHashMap<DefId, Vec<DefId>>>,
     /// the holders of every body, of any type
@@ -35,7 +35,7 @@ pub(super) struct Callers<'a> {
 }
 
 impl<'a> Callers<'a> {
-    pub(super) fn new(rel: &'a TypeRel<'a>, bodies: &'a HashMap<DefId, Body>, bags: &'a BTreeSet<TyId>) -> Callers<'a> {
+    pub(super) fn new(rel: &'a TypeRel<'a>, bodies: &'a FxHashMap<DefId, Body>, bags: &'a BTreeSet<TyId>) -> Callers<'a> {
         Callers { rel, bodies, callers: OnceCell::new(), held: OnceCell::new(), linked: OnceCell::new(), bags }
     }
 

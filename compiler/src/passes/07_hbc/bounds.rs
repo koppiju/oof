@@ -133,6 +133,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::fx_hash::FxHashMap;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Val {
@@ -1208,7 +1209,7 @@ fn rests_on_residual(
 /// Removes the overflow checks of the unsigned `a - b` with `b <= a`, of the `a + 1` with `a < y` and of the unsigned
 /// products and row-major sums below a product computed before (`i * n + j` below `n * n`) that the order facts prove
 /// (as `ranges::elide_overflow_checks` does for the ones its intervals prove).
-pub(crate) fn elide_ordered_overflow_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
+pub(crate) fn elide_ordered_overflow_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) {
     for body in bodies.values_mut() {
         for (block, statement) in Bounds::new(rel, body).proven_arithmetic() {
             let StatementKind::Assign(_, rv) = &mut body.blocks[block].statements[statement].kind else { continue };
@@ -1227,7 +1228,7 @@ pub(crate) fn proves_arithmetic(rel: &TypeRel, body: &Body, block: usize, statem
 
 /// Removes the bounds checks of the slices `p[lo..hi]` whose bounds the analysis proves (they become
 /// `checked: false`; not instrumentation sites: they have no verdicts and are not reported).
-pub(crate) fn elide_slice_checks(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>) {
+pub(crate) fn elide_slice_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) {
     for body in bodies.values_mut() {
         for (block, statement) in Bounds::new(rel, body).proven_slices() {
             let st = &mut body.blocks[block].statements[statement].kind;

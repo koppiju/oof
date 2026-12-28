@@ -45,6 +45,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::def_module;
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -158,7 +159,7 @@ fn join(a: &State, b: &State) -> State {
 }
 
 /// The errors of the unmet obligations of the linear globals of the program.
-pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Body>) -> Vec<Diag> {
+pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, Body>) -> Vec<Diag> {
     let typed = rel.tcx.typed;
     let globals: BTreeSet<DefId> = typed.linear_globals.iter().copied().collect();
     if globals.is_empty() {
@@ -217,7 +218,7 @@ fn refilled_by_destructors(
 struct Obligations<'a> {
     rel: &'a TypeRel<'a>,
     program: &'a Program,
-    bodies: &'a HashMap<DefId, Body>,
+    bodies: &'a FxHashMap<DefId, Body>,
     writes: &'a GlobalWrites,
     body: &'a Body,
     /// the locals of the body that may hold a mutable link into a global (`global_writes::mutable_links`)

@@ -35,7 +35,7 @@
 //! Everything outside of contexts runs on the main thread (`main`, the initializers and destructors of globals).
 
 use std::cell::RefCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::super::dataflow::{forward, same_on_all_edges};
 use super::super::futures::{Futures, Step};
@@ -46,6 +46,7 @@ use crate::datastructures::ir::mir::{
     Body, Callee, InstrId, Local, LockMode, Place, RtOpKind, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// A `lock` block on shared-mutable storage: its acquisition.
 #[derive(Debug, Clone)]
@@ -63,7 +64,7 @@ pub(crate) struct LockSite {
 #[derive(Debug, Default)]
 pub(crate) struct Aliveness {
     pub sites: Vec<LockSite>,
-    overlapping: HashSet<(InstrId, InstrId)>,
+    overlapping: FxHashSet<(InstrId, InstrId)>,
     /// the context starts whose future leaves the function that starts them
     pub unbounded: usize,
 }
@@ -99,9 +100,9 @@ struct BodyFacts {
     /// the calls of the body: the callee (`None`: through a pointer) and the lock blocks open around it
     calls: Vec<(Option<DefId>, Vec<InstrId>)>,
     /// per context start of the body: the lock blocks of the body in its surroundings
-    around: HashMap<Start, BTreeSet<InstrId>>,
+    around: FxHashMap<Start, BTreeSet<InstrId>>,
     /// per context start of the body: the functions called or started while it is live
-    during: HashMap<Start, BTreeSet<Option<DefId>>>,
+    during: FxHashMap<Start, BTreeSet<Option<DefId>>>,
     /// the context starts of the body whose future the analysis loses
     lost: BTreeSet<Start>,
     /// the functions the body starts as contexts
@@ -117,7 +118,7 @@ struct BodyAnalysis<'a> {
     body: &'a Body,
     futures: Futures<'a>,
     /// the index of the context start that ends each block
-    start_of: HashMap<usize, Start>,
+    start_of: FxHashMap<usize, Start>,
     /// whether to record the surroundings of the starts (`around`, `during`, `calls`): only a program with lock
     /// blocks needs them
     surroundings: bool,
@@ -271,18 +272,18 @@ impl BodyAnalysis<'_> {
 }
 
 /// The lock blocks of all bodies and the pairs that may overlap (see the module documentation).
-pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Aliveness {
+pub(crate) fn analyze(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Aliveness {
     let defs = sorted_defs(bodies);
     // the context starts: (starting function, started function)
     let mut starts: Vec<(DefId, DefId)> = Vec::new();
-    let mut facts: HashMap<DefId, BodyFacts> = HashMap::new();
+    let mut facts: FxHashMap<DefId, BodyFacts> = FxHashMap::default();
     // (without lock blocks no pair can overlap, and the surroundings of the starts are not needed)
     let surroundings = defs.iter().flat_map(|d| bodies[d].blocks.iter().flat_map(|bb| &bb.statements)).any(|st| {
         matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::AcquireLocks { .. }))
     });
     for d in &defs {
         let body = &bodies[d];
-        let mut start_of = HashMap::new();
+        let mut start_of = FxHashMap::default();
         for (b, bb) in body.blocks.iter().enumerate() {
             if let TerminatorKind::Call { callee: Callee::Spawn(s), .. } = &bb.terminator.kind {
                 start_of.insert(b, starts.len());
@@ -322,7 +323,7 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Aliveness
     let graph = Graph::new(rel, bodies, &facts);
     let thread_code = graph.thread_blocks(rel);
     // (the blocks reachable from each function, computed once)
-    let mut reached: HashMap<Option<DefId>, BTreeSet<InstrId>> = HashMap::new();
+    let mut reached: FxHashMap<Option<DefId>, BTreeSet<InstrId>> = FxHashMap::default();
     let mut blocks_from = |f: Option<DefId>| reached.entry(f).or_insert_with(|| graph.blocks_from(f)).clone();
     for (start, (spawner, started)) in starts.iter().enumerate() {
         let f = &facts[spawner];
@@ -345,18 +346,18 @@ pub(crate) fn analyze(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> Aliveness
 
 /// The call graph with context starts, and what it implies for lock blocks.
 struct Graph<'a> {
-    facts: &'a HashMap<DefId, BodyFacts>,
+    facts: &'a FxHashMap<DefId, BodyFacts>,
     /// the functions that calls through pointers may reach
     indirect: Vec<DefId>,
     /// the lock blocks a thread may hold when it enters the function
-    held_on_entry: HashMap<DefId, BTreeSet<InstrId>>,
+    held_on_entry: FxHashMap<DefId, BTreeSet<InstrId>>,
 }
 
 impl<'a> Graph<'a> {
-    fn new(rel: &TypeRel, bodies: &HashMap<DefId, Body>, facts: &'a HashMap<DefId, BodyFacts>) -> Graph<'a> {
+    fn new(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, facts: &'a FxHashMap<DefId, BodyFacts>) -> Graph<'a> {
         let mut indirect: Vec<DefId> = rel.called_indirectly(bodies).into_iter().collect();
         indirect.sort();
-        let mut graph = Graph { facts, indirect, held_on_entry: HashMap::new() };
+        let mut graph = Graph { facts, indirect, held_on_entry: FxHashMap::default() };
         let mut changed = true;
         while changed {
             changed = false;
@@ -395,7 +396,7 @@ impl<'a> Graph<'a> {
 
     /// The lock blocks in the functions reachable from `from` through calls and context starts.
     fn blocks_from(&self, from: Option<DefId>) -> BTreeSet<InstrId> {
-        let mut seen: HashSet<DefId> = HashSet::new();
+        let mut seen: FxHashSet<DefId> = FxHashSet::default();
         let mut stack = self.targets(from);
         let mut out = BTreeSet::new();
         while let Some(f) = stack.pop() {

@@ -8,7 +8,7 @@
 //! a lock, and the assumption checks it at run time. Calls through function pointers are not followed: the sites
 //! in the functions whose address is taken keep their runtime checks instead.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::super::call_summaries::{Summary, summarize};
 use super::super::types::TypeRel;
@@ -16,9 +16,10 @@ use super::order::{LockKey, target_key};
 use crate::datastructures::ir::mir::{Body, InstrId, LockOrder, RtOpKind, StatementKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The functions that may join or cancel a context, with why; `proven`: the deadlock checks proven by facts.
-pub(super) fn joins(rel: &TypeRel, bodies: &HashMap<DefId, Body>, proven: &HashSet<InstrId>) -> Summary<()> {
+pub(super) fn joins(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, proven: &HashSet<InstrId>) -> Summary<()> {
     let own = |body: &Body| {
         own_sites(body, proven)
             .filter(|(op, _)| matches!(op, RtOpKind::CheckNoLocksHeld))
@@ -31,7 +32,7 @@ pub(super) fn joins(rel: &TypeRel, bodies: &HashMap<DefId, Body>, proven: &HashS
 /// The keys of the storage every function may lock (`order`: for the keys of locks through links), with why.
 pub(super) fn locks(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     proven: &HashSet<InstrId>,
     order: &LockOrder,
 ) -> Summary<LockKey> {

@@ -27,9 +27,10 @@ use super::super::types::TypeRel;
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
 use crate::datastructures::ir::mir::{Body, InstrId, Place, RtOpKind, StatementKind};
 use crate::datastructures::types::def::DefId;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The verdicts of the checks that the targets of `lock` blocks are distinct, in all `bodies`.
-pub(crate) fn classify(rel: &TypeRel, bodies: &HashMap<DefId, Body>, sums: &Summaries) -> HashMap<InstrId, Verdict> {
+pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, sums: &Summaries) -> HashMap<InstrId, Verdict> {
     let mut verdicts = HashMap::new();
     for d in sorted_defs(bodies) {
         let body = &bodies[&d];

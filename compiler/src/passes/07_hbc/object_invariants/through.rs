@@ -13,7 +13,7 @@
 //! caller ([`Through::copied_from`]; a check is proven if it is proven in every copy).
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, Callee, Local, Operand, PartialMember, Place, Projection, RETURN_PLACE, RtOpKind, Rvalue,
@@ -24,6 +24,7 @@ use crate::passes::hbc::dataflow::loop_heads;
 use crate::passes::hbc::summaries::runs_destructors;
 use crate::passes::mir_build::successors;
 use crate::passes::hbc::types::TypeRel;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The blocks a callee may have to be executed through, and the blocks all copies in one body may add.
 const MAX_CALLEE_BLOCKS: usize = 24;
@@ -109,7 +110,7 @@ impl Through {
 
     /// The body with a copy of every callee that can be executed through ([`fits`]); the copies are those of the
     /// callees' bodies as they are executed themselves, a few calls deep.
-    pub(super) fn of(rel: &TypeRel, body: &Body, bodies: &HashMap<DefId, Body>) -> Through {
+    pub(super) fn of(rel: &TypeRel, body: &Body, bodies: &FxHashMap<DefId, Body>) -> Through {
         Through::nested(rel, body, bodies, &mut vec![body.owner], true)
     }
 
@@ -117,7 +118,7 @@ impl Through {
     /// copies of searches make too many paths). A search that the body calls directly is still executed through:
     /// one copy per call, where the nested ones multiply — and what a removal proves depends on the searches it
     /// calls itself.
-    pub(super) fn without_loops(rel: &TypeRel, body: &Body, bodies: &HashMap<DefId, Body>) -> Through {
+    pub(super) fn without_loops(rel: &TypeRel, body: &Body, bodies: &FxHashMap<DefId, Body>) -> Through {
         Through::nested(rel, body, bodies, &mut vec![body.owner], false)
     }
 
@@ -145,7 +146,7 @@ impl Through {
 
     /// [`Through::of`] for a body that is reached through the calls of `stack` (which ends with its function).
     /// `loops`: callees with quiet loops are executed through too.
-    fn nested(rel: &TypeRel, body: &Body, bodies: &HashMap<DefId, Body>, stack: &mut Vec<DefId>, loops: bool) -> Through {
+    fn nested(rel: &TypeRel, body: &Body, bodies: &FxHashMap<DefId, Body>, stack: &mut Vec<DefId>, loops: bool) -> Through {
         let mut out = Through::plain(body);
         let own_blocks = body.blocks.len();
         for b in 0..own_blocks {

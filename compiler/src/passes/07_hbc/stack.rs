@@ -45,6 +45,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// The deepest recursion that counts as bounded: a larger bound exists, but no stack is sized for it.
 pub const MAX_PROVEN_DEPTH: u64 = 1 << 16;
@@ -68,7 +69,7 @@ impl Call {
 type Edges = BTreeMap<DefId, Call>;
 
 /// Decides the stack checks of the program with the bodies `bodies` (after devirtualization).
-pub(crate) fn plan(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> StackPlan {
+pub(crate) fn plan(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> StackPlan {
     let (program, typed) = (rel.tcx.program, rel.tcx.typed);
     let mut out = StackPlan {
         pointer_targets: bodies.values().flat_map(named_functions).filter(|f| bodies.contains_key(f)).collect(),
@@ -294,7 +295,7 @@ fn writes(body: &Body, local: Local) -> usize {
 
 /// Whether the argument `arg` is `param - c` with a constant `c >= 1`: a temporary written once, by that subtraction,
 /// and not changeable through a link (`changeable`, [`TypeRel::writable_through_links`]).
-fn is_decrement(body: &Body, changeable: &HashSet<Local>, arg: &Operand, param: Local) -> bool {
+fn is_decrement(body: &Body, changeable: &FxHashSet<Local>, arg: &Operand, param: Local) -> bool {
     let Some(temp) = arg.place().filter(|p| p.projection.is_empty() && p.global.is_none()).map(|p| p.local) else {
         return false;
     };

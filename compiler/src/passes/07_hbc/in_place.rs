@@ -31,7 +31,7 @@
 //!
 //! Checked in every mode; not in the instrumentation table.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::datastructures::ir::mir::{
     Body, Callee, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
@@ -44,11 +44,12 @@ use crate::passes::hbc::summaries::{self, Summaries};
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::{def_module, item_path};
 
 /// The errors of links into in-place bindings kept where their variant cannot be guarded, and of writes that
 /// break the frozen-variant duty, in all `bodies`.
-pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Body>, sums: &summaries::Shared) -> Vec<Diag> {
+pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, Body>, sums: &summaries::Shared) -> Vec<Diag> {
     if bodies.values().all(|b| b.in_place.is_empty()) {
         return Vec::new();
     }
@@ -92,7 +93,7 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Bo
 
 /// The [`PinnedResults`] summary of all bodies (least fixpoint: a result pins if the function returns a link of a
 /// pin source whose frozen region lies behind its parameters).
-fn pinned_results(rel: &TypeRel, bodies: &HashMap<DefId, Body>, sums: &Summaries) -> PinnedResults {
+fn pinned_results(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, sums: &Summaries) -> PinnedResults {
     let mut defs: Vec<&DefId> = bodies.keys().collect();
     defs.sort();
     let mut pinned: PinnedResults = bodies.iter().map(|(d, b)| (*d, vec![BTreeSet::new(); b.arg_count])).collect();

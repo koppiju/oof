@@ -8,7 +8,7 @@
 //! storage behind parameters, so it cannot tell whether the link is still there when the function returns (it is
 //! often cleared before); the lifetime check of the local stays and fails at run time if it is.
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::BTreeMap;
 
 use crate::datastructures::ir::mir::{Body, Local, RETURN_PLACE, StatementKind};
 use crate::datastructures::span::Span;
@@ -18,10 +18,11 @@ use crate::passes::hbc::summaries;
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::{def_module, item_path};
 
 /// The errors of links into the frames of `bodies` that reach their return values.
-pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &HashMap<DefId, Body>, sums: &summaries::Shared) -> Vec<Diag> {
+pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, Body>, sums: &summaries::Shared) -> Vec<Diag> {
     let candidates: Vec<DefId> = {
         let mut defs: Vec<DefId> = bodies.keys().copied().filter(|d| may_leak_frame(rel, &bodies[d])).collect();
         defs.sort();

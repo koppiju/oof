@@ -24,7 +24,7 @@
 //! them at loop heads (a search over such an array, the element at a position a variable points to) and about single
 //! objects (a key equal to a variable, an empty index) are generated here too.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::BTreeSet;
 
 use super::{FieldRef, Written, field_count, field_ty, struct_behind, written};
 use crate::datastructures::ir::hir::Intrinsic;
@@ -35,6 +35,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::types::TypeRel;
 use crate::passes::mir_build::PTy;
+use crate::utils::fx_hash::FxHashMap;
 
 /// A field of a struct whose value is a growable array of links to objects of a struct (or of such arrays).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -81,7 +82,7 @@ pub(crate) struct Indexes {
     pub buffers: BTreeSet<TyId>,
     /// the index fields (by position) a call of each function may store a link into, by itself and through the
     /// functions it reaches; `None`: any
-    growing: HashMap<DefId, Option<BTreeSet<usize>>>,
+    growing: FxHashMap<DefId, Option<BTreeSet<usize>>>,
 }
 
 impl Indexes {
@@ -126,7 +127,7 @@ impl Indexes {
     }
 
     /// Finds the index fields of the program that the window check can follow (see the module documentation).
-    pub(crate) fn of(rel: &TypeRel, bodies: &HashMap<DefId, Body>, entries: Option<&BTreeSet<DefId>>) -> Indexes {
+    pub(crate) fn of(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, entries: Option<&BTreeSet<DefId>>) -> Indexes {
         let swap_remove = swap_remove_instances(rel, bodies);
         let mut fields = Vec::new();
         for strukt in super::scan::structs(rel, bodies) {
@@ -143,7 +144,7 @@ impl Indexes {
         let mut kept = Vec::new();
         for target in targets {
             let mut group: Vec<IndexField> = fields.iter().filter(|f| f.target == target).cloned().collect();
-            let mut check = Check { rel, bodies, swap_remove: &swap_remove, fields: &mut group, entries, bucket_params: HashMap::new(), ok: true };
+            let mut check = Check { rel, bodies, swap_remove: &swap_remove, fields: &mut group, entries, bucket_params: FxHashMap::default(), ok: true };
             check.program();
             if check.ok {
                 kept.extend(group);
@@ -157,7 +158,7 @@ impl Indexes {
                 }
             }
         }
-        let mut out = Indexes { fields: kept, arrays, stable: BTreeSet::new(), swap_remove, buffers: BTreeSet::new(), growing: HashMap::new() };
+        let mut out = Indexes { fields: kept, arrays, stable: BTreeSet::new(), swap_remove, buffers: BTreeSet::new(), growing: FxHashMap::default() };
         for f in &out.fields {
             let ty = field_ty(rel, f.field.strukt, f.field.field).expect("an index field has a type");
             out.buffers.insert(ty);
@@ -182,7 +183,7 @@ impl Indexes {
     }
 
     /// [`Indexes::growing`]: the pushes of each body, closed over the calls (an unknown callee may push anywhere).
-    fn growing(&self, rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> HashMap<DefId, Option<BTreeSet<usize>>> {
+    fn growing(&self, rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> FxHashMap<DefId, Option<BTreeSet<usize>>> {
         let own = |body: &Body| -> BTreeSet<usize> {
             let pushes = body.blocks.iter().filter_map(|bb| match &bb.terminator.kind {
                 TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Push, .. }, args, .. } => match args.first() {
@@ -221,8 +222,8 @@ impl Indexes {
             }
             pushes.chain(whole).collect()
         };
-        let mut out: HashMap<DefId, Option<BTreeSet<usize>>> = bodies.iter().map(|(d, b)| (*d, Some(own(b)))).collect();
-        let reached: HashMap<DefId, Vec<Option<DefId>>> =
+        let mut out: FxHashMap<DefId, Option<BTreeSet<usize>>> = bodies.iter().map(|(d, b)| (*d, Some(own(b)))).collect();
+        let reached: FxHashMap<DefId, Vec<Option<DefId>>> =
             bodies.iter().map(|(d, b)| (*d, crate::passes::hbc::summaries::callees(rel, b))).collect();
         let mut changed = true;
         while changed {
@@ -252,7 +253,7 @@ impl Indexes {
     /// The element invariants that may hold of the index fields ([`super::Candidate`]): `ElemOwned` where the
     /// holder's struct owns the target through owner fields only, `ElemPlaced` for every key and placement
     /// function, `ElemDistinct` for every key.
-    pub(crate) fn candidates(&self, rel: &TypeRel, _bodies: &HashMap<DefId, Body>) -> Vec<super::Candidate> {
+    pub(crate) fn candidates(&self, rel: &TypeRel, _bodies: &FxHashMap<DefId, Body>) -> Vec<super::Candidate> {
         let mut out = Vec::new();
         for f in &self.fields {
             if super::owns_by_fields(rel, f.field.strukt, f.target) {
@@ -321,7 +322,7 @@ impl Indexes {
             return out;
         }
         let root = copy_roots(body);
-        let slices: HashMap<Local, (Local, usize, Option<Local>)> = body
+        let slices: FxHashMap<Local, (Local, usize, Option<Local>)> = body
             .blocks
             .iter()
             .flat_map(|bb| &bb.statements)
@@ -589,7 +590,7 @@ impl Indexes {
 
     /// The stable functions that may place a key of the index field `k` into a bucket: a link parameter to the
     /// holder's struct and an integer parameter of the type of a key; the result is a `usize`.
-    fn placements(&self, rel: &TypeRel, bodies: &HashMap<DefId, Body>, k: usize) -> Vec<(DefId, usize, usize)> {
+    fn placements(&self, rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, k: usize) -> Vec<(DefId, usize, usize)> {
         let f = &self.fields[k];
         if !f.nested || !f.outer_fixed || f.keys.is_empty() {
             return Vec::new();
@@ -625,7 +626,7 @@ fn bucket_local(place: &Place) -> Option<Local> {
 /// For every local, the local it stands for: following assignments `x = copy y` of locals that are assigned only
 /// so (once).
 fn copy_roots(body: &Body) -> impl Fn(Local) -> Local + '_ {
-    let mut assigned: HashMap<Local, Vec<Option<Local>>> = HashMap::new();
+    let mut assigned: FxHashMap<Local, Vec<Option<Local>>> = FxHashMap::default();
     for bb in &body.blocks {
         for st in &bb.statements {
             if let StatementKind::Assign(dest, rv) = &st.kind
@@ -671,7 +672,7 @@ pub(super) fn index_shape(rel: &TypeRel, ty: TyId) -> Option<(TyId, bool)> {
 }
 
 /// The instances of `std.prelude::buffer_swap_remove` among the bodies.
-fn swap_remove_instances(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> BTreeSet<DefId> {
+fn swap_remove_instances(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTreeSet<DefId> {
     let program = rel.tcx.program;
     let is_it = |g: DefId| program.def(g).name == "buffer_swap_remove" && Some(program.def(g).module) == program.prelude;
     bodies.keys().copied().filter(|d| rel.tcx.typed.generic_of.get(d).is_some_and(|g| is_it(*g))).collect()
@@ -680,7 +681,7 @@ fn swap_remove_instances(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> BTreeS
 /// The integer fields of `target` that only the construction of an object writes: no statement assigns, moves out
 /// of or takes a mutable link of them, no write through a pointer or to an element may reach them, and no raw
 /// pointer reaches a `target`.
-fn keys(rel: &TypeRel, bodies: &HashMap<DefId, Body>, target: TyId) -> Vec<u32> {
+fn keys(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, target: TyId) -> Vec<u32> {
     let ty_of = |g: u32| field_ty(rel, target, g);
     let integer = |g: &u32| ty_of(*g).is_some_and(|t| matches!(rel.kind(t), TyKind::Int(_) | TyKind::Char));
     let mut keys: Vec<u32> = (0..field_count(rel, target)).filter(integer).collect();
@@ -816,13 +817,13 @@ fn reach_array(rel: &TypeRel, arrays: &[ArrayField], body: &Body, place: &Place)
 /// The check of one target's index fields over the program ([`Indexes::of`]).
 struct Check<'a, 'r> {
     rel: &'r TypeRel<'r>,
-    bodies: &'a HashMap<DefId, Body>,
+    bodies: &'a FxHashMap<DefId, Body>,
     swap_remove: &'a BTreeSet<DefId>,
     fields: &'a mut Vec<IndexField>,
     /// the functions that are called from outside the bodies ([`super::entries`]; `None`: any may be)
     entries: Option<&'a BTreeSet<DefId>>,
     /// the positions (from 1) of the bucket parameters of each function ([`Check::bucket_params`])
-    bucket_params: HashMap<DefId, BTreeSet<usize>>,
+    bucket_params: FxHashMap<DefId, BTreeSet<usize>>,
     ok: bool,
 }
 
@@ -846,8 +847,8 @@ impl Check<'_, '_> {
     }
 
     /// The bucket parameters of every body (by position, from 1), if the function is called by the bodies only.
-    fn bucket_params(&self) -> HashMap<DefId, BTreeSet<usize>> {
-        let mut out = HashMap::new();
+    fn bucket_params(&self) -> FxHashMap<DefId, BTreeSet<usize>> {
+        let mut out = FxHashMap::default();
         for (d, body) in self.bodies {
             let params: BTreeSet<usize> = (1..=body.arg_count).filter(|i| self.is_bucket_link(body.locals[*i].ty)).collect();
             if !params.is_empty() {
@@ -981,10 +982,10 @@ impl Check<'_, '_> {
             return self.reject("a function with a bucket parameter may be called from outside the program", Some(body));
         }
         // what each special local is, from its assignments
-        let mut kinds: HashMap<Local, LocalKind> = params.iter().map(|i| (Local(*i as u32), LocalKind::Taken)).collect();
+        let mut kinds: FxHashMap<Local, LocalKind> = params.iter().map(|i| (Local(*i as u32), LocalKind::Taken)).collect();
         // (a flat array in a variable that links are pushed into is a bag)
         let bags = self.bags(body, &special);
-        let note = |kinds: &mut HashMap<Local, LocalKind>, l: Local, k: LocalKind, ok: &mut bool| match kinds.insert(l, k) {
+        let note = |kinds: &mut FxHashMap<Local, LocalKind>, l: Local, k: LocalKind, ok: &mut bool| match kinds.insert(l, k) {
             Some(old) if old != k => *ok = false,
             _ => {}
         };
@@ -1082,7 +1083,7 @@ impl Check<'_, '_> {
 
     /// Whether an operand that is read (not as part of a recognised form) is allowed: a copy of an element, a place
     /// through an element, or no index storage at all.
-    fn read(&self, body: &Body, kinds: &HashMap<Local, LocalKind>, o: &Operand) -> bool {
+    fn read(&self, body: &Body, kinds: &FxHashMap<Local, LocalKind>, o: &Operand) -> bool {
         let (Operand::Copy(p) | Operand::Move(p)) = o else { return true };
         let moved = matches!(o, Operand::Move(_));
         match self.reach(body, p) {
@@ -1107,7 +1108,7 @@ impl Check<'_, '_> {
     }
 
     /// Whether an assignment is one of the recognised forms, or does not touch index storage.
-    fn assignment(&self, body: &Body, kinds: &HashMap<Local, LocalKind>, dest: &Place, rv: &Rvalue) -> bool {
+    fn assignment(&self, body: &Body, kinds: &FxHashMap<Local, LocalKind>, dest: &Place, rv: &Rvalue) -> bool {
         let dest_reach = self.reach(body, dest);
         let special_dest = dest.whole_local().is_some_and(|l| kinds.contains_key(&l));
         // (a write through a local that holds a slice or a link of index storage)
@@ -1194,7 +1195,7 @@ impl Check<'_, '_> {
     }
 
     /// Whether a call is one of the recognised forms, or does not touch index storage.
-    fn call(&self, body: &Body, kinds: &HashMap<Local, LocalKind>, callee: &Callee, args: &[Operand], destination: &Place) -> bool {
+    fn call(&self, body: &Body, kinds: &FxHashMap<Local, LocalKind>, callee: &Callee, args: &[Operand], destination: &Place) -> bool {
         if self.reach(body, destination).is_some_and(|(_, r)| r != Reach::Through) {
             return false;
         }

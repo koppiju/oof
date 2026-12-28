@@ -4,7 +4,6 @@
 //! `lock` block that it erased or lowered to an atomic access is no site.
 
 use std::cell::{OnceCell, RefCell};
-use std::collections::{HashMap, HashSet};
 
 use super::super::operation_text;
 use crate::datastructures::capabilities::Capability::{self, NoAlloc, NoPanic, NoWait};
@@ -23,6 +22,7 @@ use crate::passes::hbc::preconditions::arithmetic::Arithmetic;
 use crate::passes::hbc::summaries::destroyed_places;
 use crate::passes::hbc::targets::OUTSIDE_TARGET_SET;
 use crate::passes::hbc::types::TypeRel;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items::item_path;
 
 /// Something a function does itself that the capability `cap` forbids, with what it is (a label text: "acquires a
@@ -39,13 +39,13 @@ pub(crate) struct Site {
 /// Finds the sites of bodies.
 pub(super) struct Sites<'a> {
     rel: &'a TypeRel<'a>,
-    entries: HashMap<InstrId, &'a Classified>,
+    entries: FxHashMap<InstrId, &'a Classified>,
     /// the functions that check the stack when they are entered (heads of unbounded recursions)
-    stack_checks: HashSet<DefId>,
+    stack_checks: FxHashSet<DefId>,
     /// whether destroying a value of a type may use the runtime's work list (cache of [`Sites::uses_work_list`])
-    work_list: RefCell<HashMap<TyId, bool>>,
+    work_list: RefCell<FxHashMap<TyId, bool>>,
     /// the bodies of the program, for the search of missing preconditions (D242)
-    bodies: &'a HashMap<DefId, Body>,
+    bodies: &'a FxHashMap<DefId, Body>,
     /// the search, created when the first advice is asked for
     arithmetic: OnceCell<Arithmetic<'a, 'a>>,
 }
@@ -55,13 +55,13 @@ impl<'a> Sites<'a> {
         rel: &'a TypeRel<'a>,
         table: &'a InstrTable,
         stack: &StackPlan,
-        bodies: &'a HashMap<DefId, Body>,
+        bodies: &'a FxHashMap<DefId, Body>,
     ) -> Sites<'a> {
         Sites {
             rel,
             entries: table.entries.iter().map(|e| (e.info.id, e)).collect(),
             stack_checks: stack.checks.iter().map(|c| c.func).collect(),
-            work_list: RefCell::new(HashMap::new()),
+            work_list: RefCell::new(FxHashMap::default()),
             bodies,
             arithmetic: OnceCell::new(),
         }
@@ -78,7 +78,7 @@ impl<'a> Sites<'a> {
     pub fn of(&self, body: &Body) -> Vec<Site> {
         let implicit = self.implicit_allocations(body.owner);
         // an implicit allocation is one site, however many pushes fill its growable array
-        let mut reported = HashSet::new();
+        let mut reported = FxHashSet::default();
         let out = RefCell::new(Vec::new());
         let mut add = |cap, span, what: String| out.borrow_mut().push(Site { cap, span, what, operation: None });
         if self.stack_checks.contains(&body.owner) {
@@ -136,12 +136,12 @@ impl<'a> Sites<'a> {
     /// their span, with the kind and the type they produce. The pushes that fill their new growable arrays have the
     /// same span; where both share a span (a string literal converted to the `[char]` of an implicit constructor),
     /// the conversion to the growable array is the allocation.
-    fn implicit_allocations(&self, f: DefId) -> HashMap<Span, (Coercion, TyId)> {
+    fn implicit_allocations(&self, f: DefId) -> FxHashMap<Span, (Coercion, TyId)> {
         let typed = self.rel.tcx.typed;
         let Some(hir) = typed.bodies.get(&f).or_else(|| typed.statics.get(&f).map(|(_, b)| b)) else {
-            return HashMap::new();
+            return FxHashMap::default();
         };
-        let mut out = HashMap::new();
+        let mut out = FxHashMap::default();
         for e in &hir.exprs {
             match e.kind {
                 ExprKind::Coerce { kind: Coercion::ToGrowable, .. } => {
@@ -294,7 +294,7 @@ impl<'a> Sites<'a> {
         }
         let tcx = self.rel.tcx;
         let reaches = |from: TyId, to: TyId| {
-            let mut seen = HashSet::new();
+            let mut seen = FxHashSet::default();
             let mut pending = tcx.children(from, true);
             while let Some(u) = pending.pop() {
                 if u == to {
@@ -306,7 +306,7 @@ impl<'a> Sites<'a> {
             }
             false
         };
-        let mut seen = HashSet::new();
+        let mut seen = FxHashSet::default();
         let mut pending = vec![t];
         let mut found = false;
         while let Some(u) = pending.pop() {

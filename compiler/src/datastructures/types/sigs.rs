@@ -16,6 +16,7 @@ use crate::datastructures::capabilities::CapDecl;
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::hir;
 use crate::datastructures::span::Span;
+use crate::utils::fx_hash::FxHashMap;
 
 /// A field of a struct as the type checker resolved it.
 #[derive(Debug, Clone)]
@@ -200,7 +201,7 @@ pub struct Typed {
     pub aliases: TypeAliases,
     pub types: Types,
     pub common: Common,
-    pub structs: HashMap<DefId, StructSig>,
+    pub structs: FxHashMap<DefId, StructSig>,
     pub enums: HashMap<DefId, EnumSig>,
     /// the types created by `ext` (erased by monomorphization)
     pub exts: HashMap<DefId, ExtSig>,

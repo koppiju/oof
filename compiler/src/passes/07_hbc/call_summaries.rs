@@ -6,7 +6,7 @@
 //! held (`concurrency::waits`) and the capabilities `@nowait`, `@nopanic`, `@noalloc` (`passes::report::capabilities`).
 //! Calls through function pointers and context starts are not followed: callers handle them as sites of their own.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::BTreeMap;
 
 use super::sorted_defs;
 use super::summaries::destroyed_places;
@@ -16,6 +16,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items::{def_module, item_path};
 
 /// Why a function may do something: the first site found in it.
@@ -28,19 +29,19 @@ pub(crate) enum Cause {
 }
 
 /// Per function, what it may do (`K`) and why.
-pub(crate) type Summary<K> = HashMap<DefId, BTreeMap<K, Cause>>;
+pub(crate) type Summary<K> = FxHashMap<DefId, BTreeMap<K, Cause>>;
 
 /// The least fixpoint of "`f` does `k` itself (`own`) or calls a function that may do `k`". The summaries of the
 /// functions for which `opaque` holds are not passed on to their callers (their own sites are still summarized):
 /// what they do is checked where they are declared.
 pub(crate) fn summarize<K: Ord + Copy>(
     rel: &TypeRel,
-    bodies: &HashMap<DefId, Body>,
+    bodies: &FxHashMap<DefId, Body>,
     own: &dyn Fn(&Body) -> Vec<(K, Span)>,
     opaque: &dyn Fn(DefId) -> bool,
 ) -> Summary<K> {
     let defs = sorted_defs(bodies);
-    let mut out: Summary<K> = HashMap::new();
+    let mut out: Summary<K> = FxHashMap::default();
     for d in &defs {
         let mut found = BTreeMap::new();
         for (k, span) in own(&bodies[d]) {
@@ -50,7 +51,7 @@ pub(crate) fn summarize<K: Ord + Copy>(
             out.insert(*d, found);
         }
     }
-    let calls: HashMap<DefId, Vec<(Span, DefId)>> = defs
+    let calls: FxHashMap<DefId, Vec<(Span, DefId)>> = defs
         .iter()
         .map(|d| (*d, known_calls(rel, &bodies[d]).into_iter().filter(|(_, g)| !opaque(*g)).collect()))
         .collect();
@@ -113,7 +114,7 @@ pub(crate) fn explain<K: Ord>(
     d: Diag,
 ) -> Diag {
     let mut d = d;
-    let mut seen = HashSet::new();
+    let mut seen = FxHashSet::default();
     let mut at = f;
     while seen.insert(at) {
         let module = def_module(program, at);

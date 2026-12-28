@@ -13,10 +13,9 @@
 //!
 //! *Contradictions.* A negative cycle (`a < a`) means that no execution reaches the point: everything holds there.
 
-use std::collections::HashMap;
-
 use super::facts::{Fact, Val};
 use crate::datastructures::types::conditions::CmpOp;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The answer to a query.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -78,22 +77,22 @@ impl Num {
 /// What is known about the values at a program point, prepared for queries.
 pub(crate) struct Known {
     /// the class representative of every value that is the same as another one
-    same: HashMap<Val, Val>,
+    same: FxHashMap<Val, Val>,
     /// order constraints `a <= b + k` between representatives (integers are normalized: no strict weights)
     edges: Vec<(Val, Val, Weight)>,
     /// differences between representatives
     differ: Vec<(Val, Val)>,
     /// the kind of number of the representatives (by their types)
-    nums: HashMap<Val, Num>,
+    nums: FxHashMap<Val, Num>,
     /// two different constants are the same value, or a value differs from itself: the point is unreachable
     contradictory: bool,
 }
 
 impl Known {
     /// Prepares the facts for queries; `nums` gives the kind of number of the values.
-    pub fn new<'f>(facts: impl IntoIterator<Item = &'f Fact>, nums: HashMap<Val, Num>) -> Known {
+    pub fn new<'f>(facts: impl IntoIterator<Item = &'f Fact>, nums: FxHashMap<Val, Num>) -> Known {
         let facts: Vec<&Fact> = facts.into_iter().collect();
-        let mut parent: HashMap<Val, Val> = HashMap::new();
+        let mut parent: FxHashMap<Val, Val> = FxHashMap::default();
         let mut contradictory = false;
         for f in &facts {
             if let Fact::Same(a, b) = f {
@@ -106,10 +105,10 @@ impl Known {
                 }
             }
         }
-        let same: HashMap<Val, Val> = parent.keys().map(|v| (v.clone(), find(&parent, v))).collect();
+        let same: FxHashMap<Val, Val> = parent.keys().map(|v| (v.clone(), find(&parent, v))).collect();
         let rep = |v: &Val| same.get(v).cloned().unwrap_or_else(|| v.clone());
         let mut known =
-            Known { edges: Vec::new(), differ: Vec::new(), nums: HashMap::new(), same: same.clone(), contradictory };
+            Known { edges: Vec::new(), differ: Vec::new(), nums: FxHashMap::default(), same: same.clone(), contradictory };
         for f in facts {
             match f {
                 Fact::Le { a, b, k, strict } => known.edges.push((rep(a), rep(b), Weight { k: *k, strict: *strict })),
@@ -202,7 +201,7 @@ impl Known {
 }
 
 /// The representative of `v` among the values that are the same.
-fn find(parent: &HashMap<Val, Val>, v: &Val) -> Val {
+fn find(parent: &FxHashMap<Val, Val>, v: &Val) -> Val {
     let mut r = v.clone();
     while let Some(p) = parent.get(&r) {
         r = p.clone();
@@ -239,7 +238,7 @@ impl Graph {
             }
         }
         let n = nodes.len();
-        let index: HashMap<&Val, usize> = nodes.iter().enumerate().map(|(i, v)| (v, i)).collect();
+        let index: FxHashMap<&Val, usize> = nodes.iter().enumerate().map(|(i, v)| (v, i)).collect();
         let mut dist = vec![vec![None; n]; n];
         let relax = |d: &mut Vec<Vec<Option<Weight>>>, i: usize, j: usize, w: Weight| {
             if d[i][j].is_none_or(|old: Weight| w.implies(old) && w != old) {

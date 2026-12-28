@@ -35,7 +35,7 @@
 //! Windows are only planned where they can pay: chains of at least two calls of functions with a body that receive
 //! the same link (copies of one local), with metadata in the table (`count_at` finds the count from the address).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashSet;
 
 use super::concurrency::shared_types;
 use super::fusion::Observers;
@@ -51,9 +51,10 @@ use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::predecessors;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// Plans the pinned windows of every body (see the module documentation) and stores them in `Body::pinned`.
-pub(crate) fn plan(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>, metadata: Metadata) {
+pub(crate) fn plan(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, metadata: Metadata) {
     if metadata != Metadata::Table {
         return;
     }
@@ -67,7 +68,7 @@ pub(crate) fn plan(rel: &TypeRel, bodies: &mut HashMap<DefId, Body>, metadata: M
         shared: shared_types(rel.tcx, bodies),
         counted,
     };
-    let mut windows = HashMap::new();
+    let mut windows = FxHashMap::default();
     for d in sorted_defs(bodies) {
         let body = &bodies[&d];
         let planner =
@@ -84,7 +85,7 @@ struct Program {
     /// the root types whose counts each function may read
     observers: Observers,
     /// the root types each function with a body may destroy or relocate (`Summaries::destroys`)
-    destroys: crate::utils::fx_hash::FxHashMap<DefId, TySet>,
+    destroys: FxHashMap<DefId, TySet>,
     /// the types of roots that several threads may reach
     shared: HashSet<TyId>,
     /// the root types whose counts some remaining update changes: windows on other roots would net nothing
@@ -99,7 +100,7 @@ impl Program {
 }
 
 /// The root types whose counts some remaining update (retain, release, replace) of the bodies changes.
-fn counted_roots(rel: &TypeRel, bodies: &HashMap<DefId, Body>) -> TySet {
+fn counted_roots(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> TySet {
     let mut counted = TySet::default();
     for body in bodies.values() {
         for st in body.blocks.iter().flat_map(|b| &b.statements) {
@@ -123,9 +124,9 @@ struct Planner<'p, 'r> {
     body: &'p Body,
     program: &'p Program,
     /// the local each link local is a copy of ([`copy_origins`])
-    origins: HashMap<Local, Local>,
+    origins: FxHashMap<Local, Local>,
     /// the locals that links may point into: their storage starting or ending resets their count
-    addressed: HashSet<Local>,
+    addressed: FxHashSet<Local>,
 }
 
 impl Planner<'_, '_> {
@@ -267,8 +268,8 @@ fn pin_candidates(block: &BasicBlock) -> impl Iterator<Item = Local> + '_ {
 
 /// For every local assigned once, by a copy or move of another local (`l = copy m`): the local at the end of the
 /// chain of such assignments. Parameters are assigned when the body starts.
-fn copy_origins(body: &Body) -> HashMap<Local, Local> {
-    let mut sources: HashMap<Local, Option<Local>> = HashMap::new();
+fn copy_origins(body: &Body) -> FxHashMap<Local, Local> {
+    let mut sources: FxHashMap<Local, Option<Local>> = FxHashMap::default();
     for st in body.blocks.iter().flat_map(|b| &b.statements) {
         if let StatementKind::Assign(dest, rv) = &st.kind
             && let Some(d) = dest.whole_local()
@@ -281,8 +282,8 @@ fn copy_origins(body: &Body) -> HashMap<Local, Local> {
             sources.entry(d).and_modify(|s| *s = None).or_insert(source);
         }
     }
-    let params: HashSet<Local> = body.args().collect();
-    let mut out = HashMap::new();
+    let params: FxHashSet<Local> = body.args().collect();
+    let mut out = FxHashMap::default();
     for &l in sources.keys() {
         let mut cur = l;
         for _ in 0..body.locals.len() {

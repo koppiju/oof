@@ -24,13 +24,12 @@
 //! Types tell storage apart only for typed writes: a write through a raw pointer or a dereference of unknown type
 //! may change any seat, and so may code without a summary ([`super::writes`]).
 
-use std::collections::HashSet;
-
 use super::super::types::{Crossing, TypeRel};
 use super::writes::Part;
 use crate::datastructures::ir::mir::{
     Body, Local, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
 };
+use crate::utils::fx_hash::FxHashSet;
 
 /// Where the place of a fact lies, for the writes that may change it by type (see the module documentation).
 #[derive(Debug, PartialEq)]
@@ -46,9 +45,9 @@ pub(super) struct Aliasing<'r> {
     rel: &'r TypeRel<'r>,
     body: &'r Body,
     /// locals whose frame storage a link may point into (see [`slot_linked`])
-    slot_linked: HashSet<Local>,
+    slot_linked: FxHashSet<Local>,
     /// locals whose value the body copies while it holds owners (see [`copied_owners`])
-    copied_owners: HashSet<Local>,
+    copied_owners: FxHashSet<Local>,
 }
 
 impl<'r> Aliasing<'r> {
@@ -85,7 +84,7 @@ impl<'r> Aliasing<'r> {
 
     /// Whether only the local itself reaches the place `q` (see the module documentation), given the locals whose
     /// owner targets are fresh.
-    pub(super) fn protected(&self, fresh: &HashSet<Local>, q: &Place) -> bool {
+    pub(super) fn protected(&self, fresh: &FxHashSet<Local>, q: &Place) -> bool {
         if q.global.is_some() || self.slot_linked(q.local) || self.aliased_binding(q.local) {
             return false;
         }
@@ -98,7 +97,7 @@ impl<'r> Aliasing<'r> {
 
     /// Whether writing (or moving out of) `dest` leaves the value at `q` unchanged, given the fresh locals: the
     /// places do not overlap syntactically, and either both are owned paths or only `q`'s local reaches `q`.
-    pub(super) fn independent(&self, fresh: &HashSet<Local>, dest: &Place, q: &Place) -> bool {
+    pub(super) fn independent(&self, fresh: &FxHashSet<Local>, dest: &Place, q: &Place) -> bool {
         diverge(dest, q) && ((self.owned_path(dest) && self.owned_path(q)) || self.protected(fresh, q))
     }
 
@@ -183,8 +182,8 @@ fn diverge(a: &Place, b: &Place) -> bool {
 /// The locals whose frame storage a link may point into: those a link creation of the body names without crossing
 /// a pointer (`&x`, `&x.f`, a slice of `x`; not `&*x` or `&x.f[i]` through an owner, link or growable array, which
 /// links into its target), and the bindings that denote linked storage.
-fn slot_linked(rel: &TypeRel, body: &Body) -> HashSet<Local> {
-    let mut out: HashSet<Local> = body.in_place.iter().chain(body.lenders.keys()).copied().collect();
+fn slot_linked(rel: &TypeRel, body: &Body) -> FxHashSet<Local> {
+    let mut out: FxHashSet<Local> = body.in_place.iter().chain(body.lenders.keys()).copied().collect();
     let linked = body.blocks.iter().flat_map(|b| &b.statements).filter_map(|st| match &st.kind {
         StatementKind::Assign(_, rv) => link_creation(rv),
         _ => None,
@@ -200,7 +199,7 @@ fn slot_linked(rel: &TypeRel, body: &Body) -> HashSet<Local> {
 /// The locals from which, or into which, the body copies a value that holds owners. Safe code never copies an owner; where a copy
 /// is made, a second owner of the same object may exist, and the object is no longer known to be reached through
 /// its local only.
-fn copied_owners(rel: &TypeRel, body: &Body) -> HashSet<Local> {
+fn copied_owners(rel: &TypeRel, body: &Body) -> FxHashSet<Local> {
     let copied = |o: &Operand| match o {
         Operand::Copy(p) if rel.place_ty(&body.locals, p).is_none_or(|t| rel.has_owners(t)) => Some(p.clone()),
         _ => None,
