@@ -26,9 +26,11 @@ fn provided_destructors_need_affine_fields() {
         "the provided destructor of `Outer` cannot destroy field `a` [`Outer` is linear: the compiler provides the \
          explicit destructor `Outer::drop`, which destroys every member implicitly; hint: write `u0 drop(Self self) \
          { .. }` in an `impl Outer` that consumes field `a`, unpacking it: `a, .. := self`]",
-        &["field `a` has type `Inner`, which is linear"],
+        &["`a` is a `@linear` `Inner`: it must be consumed explicitly"],
     );
     err("@linear struct P(Future[i32] p)\nu8 main() { 0 }", "the provided destructor of `P` cannot destroy field `p`");
+    // the fields are unpacked by position
+    err("@linear struct L(i32 v)\n@linear struct P(i32 x, L l)\nu8 main() { 0 }", "unpacking it: `_, l := self`");
     err("@linear enum E(A(Future[i32]))\nu8 main() { 0 }", "the provided destructor of `E` cannot destroy payload 1 of variant `A`");
     // fields affine in the module (a private `@implicit` destructor) are fine
     ok("@linear struct Inner(i32 v)\nimpl Inner { @implicit u0 drop(Self self) {} }\n@linear struct Outer(Inner a)\nu8 main() { 0 }");
@@ -40,35 +42,76 @@ fn provided_destructors_need_affine_fields() {
         u8 main() { Outer::drop(Outer(Inner(1))); 0 }");
 }
 
-/// An affine type (no modifier) without a written destructor: every field (payload) must be affine everywhere; the
-/// fix declares the type `@linear`.
+/// An affine type (no modifier) without a written destructor: every field (payload) must be affine everywhere. The
+/// error says what each member needs, shows a destructor that does it and offers `@linear` as the fix.
 #[test]
 fn affine_types_without_destructor_need_affine_fields() {
     ok("struct N(i32 v, ?*N next, [*N] kids, &N l)\nenum T(Leaf, Node(*T, *T))\nu8 main() { 0 }");
+    // a field of a `@linear` type: its destructor consumes it
     err_labeled(
-        "@linear struct L(i32 v)\nstruct A(i32 x, L l, ?Future[u8] p)\nu8 main() { 0 }",
-        "the values of `A` cannot be destroyed implicitly: field `l`, field `p` cannot [`A` is declared without \
-         `@linear`, so it is affine: the compiler destroys its values implicitly, field by field, which needs every \
-         member to be affine; hint: declare `A` `@linear` so that its values are consumed explicitly; hint: or keep \
-         `A` affine with an `@implicit pub u0 drop(Self self) { .. }` in an `impl A` that consumes field `l`, field `p`",
-        &["field `l` has type `L`, which is linear", "field `p` has type `?Future[u8]`, which is linear"],
+        "@linear struct L(i32 v)\nimpl L { u0 drop(Self self) {} }\nstruct A(i32 x, L l)\nu8 main() { 0 }",
+        "`A` cannot be destroyed implicitly: its field `l` (a `@linear` `L`) must be consumed by code you write \
+         [hint: give `A` a destructor that consumes `l`: `impl A { @implicit pub u0 drop(Self self) { _, l := self; \
+         L::drop(l) } }`; hint: or declare `A` `@linear`: then every `A` must be consumed explicitly and is never \
+         destroyed implicitly; types without `@linear` are destroyed implicitly when their values go out of scope; that \
+         only works if every field can be destroyed implicitly too]",
+        &["an `A` that goes out of scope is destroyed field by field", "`l` is a `@linear` `L`: it must be consumed explicitly"],
     );
     assert_eq!(
         fixed("@linear struct L(i32 v)\nstruct A(L l)\nu8 main() { 0 }", "cannot be destroyed implicitly"),
         "@linear struct L(i32 v)\n@linear\nstruct A(L l)\nu8 main() { 0 }"
     );
-    // D128: an owning raw pointer must be consumed by code the programmer writes
+    // D128: an owning raw pointer is freed by code the programmer writes, with a function visible here
+    err_labeled(
+        "struct Buf(#own u8 data, usize len)\nu8 main() { 0 }",
+        "`Buf` cannot be destroyed implicitly: its field `data` must be freed by code you write",
+        &["`data` is an owning raw pointer (`#own u8`): the compiler never frees it on its own"],
+    );
     err(
-        "struct Buf(#own u8 data)\nu8 main() { 0 }",
-        "an owning raw pointer `#own T` must be freed, passed on or given up with `ignore(p)` explicitly",
+        "u0 release(#own u8 p) { ignore(p) }\nstruct Buf(usize len, #own u8 data)\nu8 main() { 0 }",
+        "hint: give `Buf` a destructor that frees `data`: `impl Buf { @implicit pub u0 drop(Self self) { _, data := \
+         self; release(data) } }`",
     );
     ok("@linear struct Buf(#own u8 data)\nimpl Buf { u0 drop(Self self) { ignore(self.data) } }\nu8 main() { 0 }");
+    // several fields of different kinds; `..` where the destructor's code is the programmer's
+    err_labeled(
+        "@linear struct L(i32 v)\nstruct A(i32 x, L l, ?Future[u8] p, #own u8 b, i32 y)\nu8 main() { 0 }",
+        "`A` cannot be destroyed implicitly: its fields `l`, `p` and `b` must be freed or consumed by code you write \
+         [hint: give `A` a destructor that frees or consumes `l`, `p` and `b`: `impl A { @implicit pub u0 drop(Self \
+         self) { _, l, p, b, .. := self;",
+        &["`p` has type `?Future[u8]`, which is linear", "`b` is an owning raw pointer (`#own u8`)"],
+    );
     err_labeled(
         "@linear struct L(i32 v)\nimpl L { @implicit u0 drop(Self self) {} }\nstruct A(*L l)\nu8 main() { 0 }",
-        "the values of `A` cannot be destroyed implicitly: field `l` cannot",
-        &["field `l` has type `*L`, which is affine only inside module `main`"],
+        "`A` cannot be destroyed implicitly: its field `l` must be consumed by code you write",
+        &["`l` has type `*L`, which is affine only inside module `main`"],
     );
-    err("@linear struct L(i32 v)\nenum E(A(L), B)\nu8 main() { 0 }", "cannot be destroyed implicitly: payload 1 of variant `A` cannot");
+    // enum payloads
+    err_labeled(
+        "@linear struct L(i32 v)\nenum E(A(L), B(#own u8), C)\nu8 main() { 0 }",
+        "`E` cannot be destroyed implicitly: its payload 1 of variant `A` and payload 1 of variant `B` must be freed or \
+         consumed by code you write [hint: give `E` a destructor that frees or consumes payload 1 of variant `A` and \
+         payload 1 of variant `B`: `impl E { @implicit pub u0 drop(Self self) { .. } }`",
+        &["an `E` that goes out of scope is destroyed with its payload", "payload 1 of variant `A` is a `@linear` `L`"],
+    );
+    err("@linear struct L(i32 v)\nenum E(A(L), B)\nu8 main() { 0 }", "its payload 1 of variant `A` (a `@linear` `L`) must be consumed");
+}
+
+/// The destructor the error shows for a generic type has its type parameters, and the one it shows for the owner's
+/// `Vector` compiles.
+#[test]
+fn the_destructor_shown_for_a_generic_type_compiles() {
+    let vector = "use sal.heap\npub struct Vector[T](#own T buf, usize cap, usize len)\n";
+    let dtor = "impl Vector[T] { @implicit pub u0 drop(Self self) { buf, .. := self; unsafe heap::dealloc(buf) } }";
+    err(
+        &format!("{vector}u8 main() {{ 0 }}"),
+        &format!("`Vector` cannot be destroyed implicitly: its field `buf` must be freed by code you write [hint: give \
+                  `Vector` a destructor that frees `buf`: `{dtor}`"),
+    );
+    ok(&format!("{vector}{dtor}\nu8 main() {{ v := Vector[u8](unsafe 0usize as #own u8, 0, 0); 0 }}"));
+    // a single field is unpacked with `..` (`x := self` would bind `self`)
+    err("struct P[K, V](K k, #own V v)\nu8 main() { 0 }", "`impl P[K, V] { @implicit pub u0 drop(Self self) { _, v := self;");
+    err("struct S(#own u8 one)\nu8 main() { 0 }", "{ one, .. := self;");
 }
 
 /// An affine type with a written destructor: it must be `@implicit pub`; a linear type's implicit destructor must be

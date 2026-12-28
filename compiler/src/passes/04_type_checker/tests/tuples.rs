@@ -75,7 +75,7 @@ fn the_kind_of_a_tuple_follows_its_elements() {
     // linear if an element is linear: a struct of it cannot be destroyed implicitly
     err(
         "@linear\nstruct Tok(u8 v)\nstruct Holder((Tok, u8) t)\nu8 main() { 0 }",
-        "the values of `Holder` cannot be destroyed implicitly",
+        "`Holder` cannot be destroyed implicitly",
     );
     ok("struct Holder((*u8, u8) t)\nu8 main() { 0 }");
     // copy if every element is copy

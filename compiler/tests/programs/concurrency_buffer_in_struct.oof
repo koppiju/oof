@@ -1,4 +1,4 @@
-//@ compile-fail: the values of `Pool` cannot be destroyed implicitly: field `ps` cannot
+//@ compile-fail: `Pool` cannot be destroyed implicitly: its field `ps`
 // Only a growable array of linear elements destroyed on its own has an emptiness obligation; an affine type whose
 // field-wise destructor would destroy one implicitly is rejected where it is declared.
 struct Pool([Future[i32]] ps)
