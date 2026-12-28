@@ -68,9 +68,9 @@
 //!
 //! **Files:** one module per analysis (table above, `lifetime/` has sub-modules per sub-analysis), plus `types.rs`
 //! (type-level relations: root types, containment, ownership reachability, crossings of places), `dataflow.rs` (the
-//! forward dataflow solver), `local_map.rs` (maps of locals that clones share, for dataflow states), `feasibility.rs`
-//! (blocks reachable only through failure edges of calls that cannot fail, where nothing is refuted), `erase.rs`
-//! (removal of erased operations) and `tests.rs`.
+//! forward dataflow solver), `local_map.rs` (maps and sets of locals that are cheap to clone, for dataflow states),
+//! `feasibility.rs` (blocks reachable only through failure edges of calls that cannot fail, where nothing is
+//! refuted), `erase.rs` (removal of erased operations) and `tests.rs`.
 
 pub(crate) mod access;
 pub(crate) mod assumable;

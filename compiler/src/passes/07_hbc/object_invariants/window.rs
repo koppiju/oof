@@ -66,8 +66,8 @@ type Blank = (Vec<(Local, V)>, Vec<Local>, Vec<Local>, Vec<(Local, Local)>, Vec<
 fn blank(st: &State) -> Blank {
     let pending = &st.pending;
     (
-        st.locals.iter().map(|(l, v)| (*l, *v)).collect(),
-        st.holding.iter().copied().collect(),
+        st.locals.iter().map(|(l, v)| (l, *v)).collect(),
+        st.holding.iter().collect(),
         st.linked.iter().copied().collect(),
         st.linker.iter().map(|(h, l)| (*h, *l)).collect(),
         st.exposed.iter().copied().collect(),

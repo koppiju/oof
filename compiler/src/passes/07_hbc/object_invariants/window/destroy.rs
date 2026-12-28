@@ -157,7 +157,7 @@ impl<'r> Exec<'_, 'r> {
         }
         let group = Group { roots, members, open, moved };
         // the links held by the locals of this function
-        for &l in &st.holding {
+        for l in st.holding.iter() {
             let ty = self.w.body.locals[l.0 as usize].ty;
             // (an array of index links in a variable — a bag — holds links too)
             if !rel.is_linkish(ty) && !inv.indexes.buffers.contains(&ty) {
@@ -426,7 +426,7 @@ impl<'r> Exec<'_, 'r> {
             None => Vec::new(),
         };
         // the variables of this function that may hold an object no object holds
-        for &l in st.holding.iter().filter(|l| !detached && !self.is_cell(**l)) {
+        for l in st.holding.iter().filter(|l| !detached && !self.is_cell(*l)) {
             let ty = self.w.body.locals[l.0 as usize].ty;
             if !super::super::may_hold_free(rel, ty, t) {
                 continue;
