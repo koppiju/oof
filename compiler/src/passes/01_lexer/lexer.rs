@@ -683,39 +683,18 @@ impl<'a> Lexer<'a> {
     /// Skips whitespace and comments (block comments nest).
     fn skip_trivia(&mut self) {
         loop {
-            match (self.peek(0), self.peek(1)) {
-                (Some(b' ' | b'\t' | b'\r' | b'\n'), _) => self.pos += 1,
-                (Some(b'/'), Some(b'/')) => {
-                    while let Some(c) = self.peek(0) {
-                        if c == b'\n' {
-                            break;
-                        }
-                        self.pos += 1;
+            match self.peek(0) {
+                Some(b' ' | b'\t' | b'\r' | b'\n') => self.pos += 1,
+                _ => match comment_len(&self.src[self.pos..]) {
+                    None => return,
+                    Some(Ok(len)) => self.pos += len,
+                    Some(Err(_)) => {
+                        let lo = self.pos;
+                        self.pos = self.src.len();
+                        self.error("unterminated block comment", lo, lo + 2, "close the comment with `*/`");
+                        return;
                     }
-                }
-                (Some(b'/'), Some(b'*')) => {
-                    let lo = self.pos;
-                    self.pos += 2;
-                    let mut depth = 1;
-                    while depth > 0 {
-                        match (self.peek(0), self.peek(1)) {
-                            (Some(b'/'), Some(b'*')) => {
-                                depth += 1;
-                                self.pos += 2;
-                            }
-                            (Some(b'*'), Some(b'/')) => {
-                                depth -= 1;
-                                self.pos += 2;
-                            }
-                            (Some(_), _) => self.pos += 1,
-                            (None, _) => {
-                                self.error("unterminated block comment", lo, lo + 2, "close the comment with `*/`");
-                                return;
-                            }
-                        }
-                    }
-                }
-                _ => return,
+                },
             }
         }
     }
@@ -1056,6 +1035,29 @@ fn int_suffix(s: &str) -> Option<IntSuffix> {
         "isize" => IntSuffix::Isize,
         _ => return None,
     })
+}
+
+/// The length of the comment at the start of `rest`: a line comment `//` up to (not including) the line break, or a
+/// block comment `/* */`, which nests. `None` if `rest` starts with no comment; `Err(len)` for a block comment that is
+/// not closed and runs to the end (`len` is then `rest.len()`). Shared by the lexer and the formatter
+/// ([`crate::utils::formatter::trivia`]), which scans the comments between tokens.
+pub fn comment_len(rest: &[u8]) -> Option<Result<usize, usize>> {
+    match rest {
+        [b'/', b'/', ..] => Some(Ok(rest.iter().position(|c| *c == b'\n').unwrap_or(rest.len()))),
+        [b'/', b'*', ..] => {
+            let (mut pos, mut depth) = (2, 1);
+            while depth > 0 {
+                match (rest.get(pos), rest.get(pos + 1)) {
+                    (Some(b'/'), Some(b'*')) => (depth, pos) = (depth + 1, pos + 2),
+                    (Some(b'*'), Some(b'/')) => (depth, pos) = (depth - 1, pos + 2),
+                    (Some(_), _) => pos += 1,
+                    (None, _) => return Some(Err(rest.len())),
+                }
+            }
+            Some(Ok(pos))
+        }
+        _ => None,
+    }
 }
 
 fn utf8_len(first_byte: u8) -> usize {

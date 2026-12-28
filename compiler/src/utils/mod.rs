@@ -3,6 +3,7 @@ pub mod core_dumps;
 pub mod debug_support;
 pub mod diag;
 pub mod format_spec;
+pub mod formatter;
 pub mod fx_hash;
 pub mod items;
 pub mod suggest;
