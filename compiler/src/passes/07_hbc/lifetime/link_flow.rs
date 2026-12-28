@@ -533,6 +533,8 @@ pub(crate) struct LinkFlow<'r> {
     sealing: Option<&'r Sealing>,
     /// the lock values of an owning body (`lock_regions`): locals that stand for `sync` storage locked for writing
     pub(super) lock_values: BTreeSet<Local>,
+    /// the locals a link or raw pointer is taken of ([`addressed_locals`]), computed when first needed
+    addressed: std::cell::OnceCell<BTreeSet<Local>>,
 }
 
 /// What the analysis of sealed regions (`sealed`) knows about the functions of the program.
@@ -599,7 +601,13 @@ impl<'r> LinkFlow<'r> {
             lodging,
             sealing,
             lock_values,
+            addressed: std::cell::OnceCell::new(),
         }
+    }
+
+    /// The locals of the body a link or raw pointer is taken of: they may change by writes through it.
+    pub(super) fn addressed(&self) -> &BTreeSet<Local> {
+        self.addressed.get_or_init(|| addressed_locals(self.rel, self.body))
     }
 
     /// The analysis of an owning body with the given lock values (`lock_regions`). A lock value starts with what

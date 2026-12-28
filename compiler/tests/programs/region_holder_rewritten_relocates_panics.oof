@@ -1,0 +1,20 @@
+//@ panic: runtime check R0001 in Node::grow failed
+// the holder is redirected into the elements the callee grows after the receiver was reborrowed from it: the
+// relocation check of the push stays and fails
+use std.io
+
+struct Node(u32 v, [Node] kids)
+
+impl Node {
+    u0 mut.grow(u32 d) { for _ in 0..64 { this.kids.push(Node(d, new [Node])) } }
+}
+
+u8 main() {
+    mut root := Node(0, new [Node])
+    root.kids.push(Node(1, new [Node]))
+    mut h := &mut root
+    pp := &mut h
+    h.grow({ *pp = &mut root.kids[0]; 7 })
+    io::println(f"{h.v}")
+    0
+}
