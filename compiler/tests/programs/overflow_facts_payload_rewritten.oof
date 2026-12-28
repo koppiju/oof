@@ -1,0 +1,12 @@
+//@ panic: integer overflow
+// the payload of `find_char` is below a length, but the optional is assigned another one before it is read
+?usize pick(usize x) { some(x) }
+
+usize next([]char t, usize x) {
+    mut o := t.find_char(':')
+    o = pick(x)
+    c := o else return 0
+    c + 1
+}
+
+u8 main() { next("a:b", 18446744073709551615) as u8 }

@@ -184,8 +184,16 @@ this tracking. Unsafe code must therefore maintain the following invariants:
    binding of a `lock` block, which is why the compiler inserts no check for the lock in any mode (not even with
    `--hbc=full`): a raw access outside the block, or a raw pointer kept past it, is a data race that nothing detects.
 
-Code in [static mode](hbc/static-mode.md) has no runtime bookkeeping to protect, but obligations 1–7 and 9 apply all the
-same: the compiler's static proofs assume them.
+10. **Sequence handles describe memory.** A slice (`[]T`, `[]mut T`) or growable array (`[T]`) that unsafe code
+    creates or writes (through a raw pointer, in memory not created by oof, or in values that C code fills in) must
+    describe memory that exists: its elements lie in one allocation, it has at most `isize::MAX` elements, and they
+    take at most `isize::MAX` bytes (this is the rule of Rust's `slice::from_raw_parts`). The runtime keeps every
+    sequence that oof itself creates within these limits, and the overflow analysis relies on them: the sum of a
+    length and a small constant, or of two lengths, cannot overflow `usize`, so its check is removed in every mode
+    except `--hbc=full`. A handle with a larger length is undefined behavior, and no mode checks for it.
+
+Code in [static mode](hbc/static-mode.md) has no runtime bookkeeping to protect, but obligations 1–7, 9 and 10 apply
+all the same: the compiler's static proofs assume them.
 
 ## Interfacing with C
 

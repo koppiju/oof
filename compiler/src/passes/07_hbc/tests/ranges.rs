@@ -434,3 +434,46 @@ fn ranges_results_of_known_functions_keep_what_they_cannot_prove() {
     // a function of the program is no known function
     assert_eq!(checked("usize min(usize a, usize b) { b }\nusize f(usize m, usize w) { m - min(w, m) }"), vec![Sub]);
 }
+
+/// Characters are bytes: comparisons with character constants bound the byte (`b - 'A' as u8` after `b >= 'A'`).
+#[test]
+fn ranges_characters_are_bytes() {
+    assert!(proven("u8 f(u8 b) { if b >= 'A' as u8 && b <= 'Z' as u8 { return b - 'A' as u8 + 26 }\n 0 }"));
+    assert!(proven("char f(char c) { if c >= 'A' && c <= 'Z' { return (c as u8 + 32) as char }\n c }"));
+    assert!(proven("char f(u8 v) { if v < 10 { return ('0' as u8 + v) as char }\n 'x' }"));
+    // a byte of any value
+    assert_eq!(checked("u8 f(char c) { c as u8 + 1 }"), vec![Add]);
+    assert_eq!(checked("char f(char c) { if c <= 'z' { return (c as u8 + 200) as char }\n c }"), vec![Add]);
+}
+
+/// A sequence of elements that occupy memory has at most `isize::MAX` elements (`length_bound`): its length, and a
+/// value at most a length, has room for another length or a constant up to `2^63` in a `usize`.
+#[test]
+fn ranges_lengths_leave_room() {
+    assert!(proven("usize f([]char t) { t.len + 2 }"));
+    assert!(proven("usize f([]u8 a, []u64 b) { a.len + b.len }"));
+    assert!(proven("usize f([]char t) { mut i := 0usize\n mut n := 0usize\n while i < t.len { n = i + 1\n i += 3 }\n n }"));
+    assert!(proven("isize f([u32] v) { v.len as isize - 1 }"));
+    // `i + 1 < t.len` bounds `i`: the step after it is proven (the test itself is not: `i` may be anything there)
+    assert_eq!(checked("usize f([]char t) { mut i := 0usize\n while i + 1 < t.len { i += 2 }\n i }"), vec![Add]);
+    // the sum of two lengths fits, but has no room for more; a cast to a narrower type wraps
+    assert_eq!(checked("usize f([]u8 a, []u8 b) { a.len + b.len + 2 }"), vec![Add]);
+    assert_eq!(checked("u32 f([]u8 a) { a.len as u32 + 1 }"), vec![Add]);
+}
+
+/// The payload of an optional integer local: `find_char` returns an index below a length.
+#[test]
+fn ranges_payloads_of_optionals() {
+    assert!(proven("usize f([]char t) { c := t.find_char(':') else return 0\n c + 1 }"));
+    assert!(proven("usize f([]char t) { c := t.rfind_char('/') else 0\n c + 1 }"));
+    assert!(proven("?usize g(u8 x) { if x > 3 { return none }\n some(x as usize) }\nusize f(u8 x) { c := g(x) else 0\n c + 1 }"));
+    // a payload that may be anything
+    let any_payload = "?usize g(usize x) { some(x) }\n";
+    assert_eq!(checked(&format!("{any_payload}usize f(usize x) {{ c := g(x) else return 0\n c + 1 }}")), vec![Add]);
+    assert_eq!(
+        checked(&format!(
+            "{any_payload}usize f([]char t, usize x) {{ mut o := t.find_char(':')\n o = g(x)\n c := o else return 0\n c + 1 }}"
+        )),
+        vec![Add]
+    );
+}

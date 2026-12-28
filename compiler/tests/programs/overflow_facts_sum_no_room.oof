@@ -1,0 +1,8 @@
+//@ panic: integer overflow
+// two lengths fit in a `usize`, but their sum leaves no room for a value that is not a small constant
+usize total([]u8 a, []u8 b, usize extra) { a.len + b.len + extra }
+
+u8 main() {
+    a := [1u8, 2, 3]
+    total(a[..], a[..], 18446744073709551614) as u8
+}

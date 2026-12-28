@@ -1,0 +1,9 @@
+//@ panic: integer overflow
+// a counter that is not compared with a length has no bound from the lengths
+usize count([]char t, usize start) {
+    mut n := start
+    for c in t { if c == 'a' { n += 1 } }
+    n
+}
+
+u8 main() { count("aa", 18446744073709551615) as u8 }
