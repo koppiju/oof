@@ -356,8 +356,9 @@ i32 op_of(char c) {
 ```
 
 The compiler tries to **prove** the claim with the analysis that removes overflow checks: the intervals of the integer,
-character and boolean variables of the function, refined by every `if`, `match` and `while` on them. A proven
-`unreachable` generates no code and is not reported. Examples the compiler
+character and boolean variables of the function, refined by every `if`, `match` and `while` on them, and a search of
+the paths into the point that keeps what the tests on each path say (above, the `_` arm needs a `c` that is `'+'` or
+`'-'` and neither of them). A proven `unreachable` generates no code and is not reported. Examples the compiler
 proves: `if x < 10 { if x >= 10 { unreachable } }`, the arm `_` of `match x { 0..5 => .., _ => unreachable }` after
 `if x >= 5 { return .. }`, and the `else` of `if x == 0` after returns for `x > 0` and `x < 0`. It compares variables
 with constants; facts about fields, array elements, the results of calls and relations between two variables are not

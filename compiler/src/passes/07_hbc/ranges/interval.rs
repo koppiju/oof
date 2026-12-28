@@ -7,7 +7,7 @@ use crate::datastructures::types::ty::IntTy;
 ///
 /// **Invariant:** the bounds lie in the range of some integer type of the language (at most 64 bits), so sums and
 /// differences of bounds cannot overflow `i128`; products can and are computed with overflow detection.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) struct Interval {
     pub lo: i128,
     pub hi: i128,
