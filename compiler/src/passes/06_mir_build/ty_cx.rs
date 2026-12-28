@@ -17,6 +17,8 @@ pub(crate) struct TyCx<'a> {
     pub typed: &'a Typed,
     /// the owners of the destructors, built on the first request (`typed` cannot change while it is borrowed)
     destructor_owners: OnceLock<DestructorOwners>,
+    /// whether type parameters count as copy types (see [`Self::assuming_copy_params`])
+    copy_params: bool,
 }
 
 /// Type of a place.
@@ -36,7 +38,13 @@ fn is_pointer(k: &TyKind) -> bool {
 
 impl<'a> TyCx<'a> {
     pub fn new(program: &'a Program, typed: &'a Typed) -> TyCx<'a> {
-        TyCx { program, typed, destructor_owners: OnceLock::new() }
+        TyCx { program, typed, destructor_owners: OnceLock::new(), copy_params: false }
+    }
+
+    /// The same context, but type parameters (left in the check instances of generic items) count as copy types
+    /// rather than move types: the most permissive assumption about transfers (`generic_check`).
+    pub fn assuming_copy_params(self) -> TyCx<'a> {
+        TyCx { copy_params: true, ..self }
     }
 
     /// The structs and enums by their destructors (for questions about many functions: [`Typed::destructor_owner`]
@@ -69,7 +77,7 @@ impl<'a> TyCx<'a> {
 
     /// Whether values of the type are copied (rather than moved) on transfer.
     pub fn is_copy(&self, ty: TyId) -> bool {
-        self.typed.is_copy(ty)
+        self.typed.is_copy_assuming(ty, self.copy_params)
     }
 
     /// Types of the fields of a struct type (empty for other types).

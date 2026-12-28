@@ -1,0 +1,19 @@
+//@ run
+// A generic destructor that unpacks `self` and frees the owning raw pointer it took out is accepted at its
+// definition and in every instance.
+use sal.heap
+pub struct Vector[T](#own T buf, usize cap, usize len)
+impl Vector[T] {
+    pub Self empty() { Self(unsafe 0usize as #own T, 0, 0) }
+    @implicit
+    pub u0 drop(Self self) {
+        buf, .. := self
+        unsafe heap::dealloc(buf)
+    }
+}
+
+u8 main() {
+    _v := Vector[u32]::empty()
+    _w := Vector[i64]::empty()
+    0
+}

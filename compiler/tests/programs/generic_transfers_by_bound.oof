@@ -1,0 +1,13 @@
+//@ run
+// Whether a value of type `T` may be used twice depends on its bound or on the type argument: a generic body is
+// only rejected at its definition for errors that hold for every type argument, so these are accepted.
+[T; 2] pair[T: Copy](T value) { [value, value] }
+
+// valid for copy type arguments only: checked per instance
+[T; 2] twice[T](T value) { [value, value] }
+
+u8 main() {
+    a := pair(1u8)
+    b := twice(2u8)
+    a[0] + b[1] - 3
+}
