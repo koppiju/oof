@@ -30,6 +30,17 @@ pub trait Fmt {
 | `u0 .fmt(&mut Formatter out)` | Writes the value to `out`, usually with one `out.write(f"..")`. `this` is only borrowed. |
 | `[char] .to_str()` | The formatted value as a new string, owned by the caller: `Point(1, 2).to_str()`. |
 
+**Writing never panics** (*preview*, D-2026-12-12d). `out.write(..)` does not fail and does not panic: the
+formatter is a sink with a sticky error. The first failure (no memory left to grow the text of `.to_str()`, a failed
+write of `io::try_print` and friends) is recorded, and every later write does nothing. When the value is written,
+the caller looks at the recorded failure: `io::try_print` and friends fail with it (`!IoErr`), `.to_str()` panics with
+"out of memory" (it cannot return an incomplete string), and `io::print` and friends ignore it as they ignore every
+write error. Because the text is streamed, a failure after some pieces were written leaves those pieces written
+(partial output). So the built-in implementations and those of `@impl(Fmt)` are free of panics, and `Fmt` stays
+`u0 .fmt(&mut Formatter out)` without an error clause: a `fmt` written by hand panics only through its own code
+(arithmetic, indexing, its own allocations such as a `.to_str()`), which the capability analysis reports at the call
+in `@nopanic` code (`main` calls `Loud::fmt` here, which may panic).
+
 **Who implements `Fmt`.** The numbers, `u1`, `char` and the strings `[]char`, `[N]char` and `[char]`; every enum
 without payloads that is not generic and every enum set (written as the variant, `NotFound`; with `{e:#}` as
 `IoErr::NotFound`; *since 0.0.9-preview*, before for error sets); every optional `?T` and owner `*T`

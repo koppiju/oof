@@ -1,0 +1,20 @@
+//@ compile-fail: `main` calls `Loud::fmt` here, which may panic
+// `io::try_println` never panics itself, but it calls the `Fmt` of the values it writes: one that may panic (here by
+// allocating a new string) is reported in `@nopanic` code.
+
+use std.io
+
+struct Loud(u32 n)
+
+impl Fmt for Loud {
+    u0 .fmt(&mut Formatter out) {
+        text := f"loud {this.n}".to_str()
+        out.write(text)
+    }
+}
+
+@nopanic
+u8 main() {
+    io::try_println(Loud(1)) catch { return 1 }
+    0
+}

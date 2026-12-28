@@ -313,9 +313,11 @@ impl<'a> Sites<'a> {
             Callee::Intrinsic { kind: Intrinsic::Reserve, .. } => {
                 add(NoAlloc, span, "may grow a growable array (`try_push`, `try_reserve`)".into())
             }
+            // a text buffer that cannot grow drops the rest and makes `.to_str()` panic when it ends (`text_finish`),
+            // and the console's write errors are ignored or kept for `finish_try_print`: writing never panics
             Callee::Intrinsic { kind: Intrinsic::Print | Intrinsic::Println, .. } => {
                 add(NoWait, span, "writes formatted text, which may block on the console".into());
-                alloc(add, span, "writes formatted text, which may grow a text buffer".into());
+                add(NoAlloc, span, "writes formatted text, which may grow a text buffer".into());
             }
             Callee::Spawn(_) => {
                 add(NoWait, span, "spawns a task: starting a thread is a system call that may block".into());

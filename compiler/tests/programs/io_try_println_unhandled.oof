@@ -1,0 +1,9 @@
+//@ compile-fail: unhandled errors of `IoErr`
+// `io::try_println` fails with `IoErr`: like every call of a fallible function it must be handled.
+
+use std.io
+
+u8 main() {
+    io::try_println("hi")
+    0
+}

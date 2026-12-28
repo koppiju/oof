@@ -15,7 +15,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::generics::{IterItems, LangItems, OpaqueRet, TraitImpl, TraitSig};
 use crate::datastructures::types::numeric::NumMarkers;
-use crate::passes::resolver::NUM_MODULE;
+use crate::passes::resolver::{FINISH_TRY_PRINT, NUM_MODULE};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::utils::diag::Diag;
@@ -142,6 +142,7 @@ impl<'p> Checker<'p> {
             text_formatter: find("std.fmt", "text_formatter"),
             text_finish: find("std.fmt", "text_finish"),
             error_trace: find("std.fmt", "error_trace"),
+            finish_try_print: find(FINISH_TRY_PRINT.0, FINISH_TRY_PRINT.1),
             num: NumMarkers {
                 num: find(NUM_MODULE, "num"),
                 int: find(NUM_MODULE, "int"),

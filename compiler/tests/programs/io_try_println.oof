@@ -1,0 +1,22 @@
+//@ run
+//@ stderr: to standard error 42
+// `io::try_println` and its friends write what `io::println` writes and never panic (D-2026-12-12d): `main` is
+// `@nopanic`, and the formatting of numbers, `u1`, `char`, text and a derived `Fmt` is proven free of panics.
+
+use std.io
+
+@impl(Fmt)
+struct Point(i32 x, i32 y)
+
+@nopanic
+u8 main() {
+    n := 42
+    io::try_println("hi") catch { return 1 }
+    io::try_println(f"n = {n}") catch { return 1 }
+    io::try_print(f"{-7} {3.25} {1.5f32:.2} {'c'} {"text"} {true} {n:>5}|{n:<4}|{255:#x} ") catch { return 1 }
+    io::try_println(Point(1, -2)) catch { return 1 }
+    io::try_print("") catch { return 1 }
+    io::try_println(f"{Point(3, 4):#}") catch { return 1 }
+    io::try_eprintln(f"to standard error {n}") catch { return 1 }
+    0
+}

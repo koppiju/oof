@@ -2,7 +2,9 @@
 //
 // `print` and `println` are implemented by the compiler: they write one value or an f-string
 // (`io::println(f"x = {x}")`) to standard output, `eprint` and `eprintln` to standard error; output errors are
-// ignored. The other console functions are built on `sal.console`.
+// ignored. Their `try_` forms (`try_println`, `try_print`, `try_eprintln`, `try_eprint`) write the same, never panic
+// and fail with the first write error (`!IoErr`, see `finish_try_print`). The other console functions are built on
+// `sal.console`.
 //
 // Standard output is buffered (in the C library's buffer, shared with `print`): it is flushed when the program
 // ends normally, by `Writer::flush`, and before input is read. Standard error is unbuffered. A panic aborts
@@ -34,6 +36,12 @@ pub enum EndErr(
 /// (`Interrupted`, `Invalid`, `Other`, ...) are written through their own enum: `FsErr::Interrupted`; the others bare:
 /// `UnexpectedEnd`, `OutOfMemory`.
 pub enum IoErr = FsErr | NetErr | ConsoleErr | EndErr | HeapErr
+
+/// Ends `io::try_print(x)` and its friends, which the compiler implements: the print fails with the first error of
+/// its writes. The pieces of the text are written one by one as they are formatted, so the text before the failed
+/// write is out already; nothing after it is written.
+@nopanic
+u0 finish_try_print() !IoErr { console::print_result()! }
 
 /// A source of bytes: a file, standard input, a socket. An implementation defines `read`; the other methods are built
 /// on it.

@@ -73,6 +73,14 @@ pub u0 flush() !ConsoleErr {
     if n < 0 { oof error(0 -% n) }
 }
 
+/// The first write error of the `try_` prints of this thread (`io::try_println` and its friends) since the last call,
+/// which forgets it. The compiler ends every `try_` print with it.
+@nopanic
+pub u0 print_result() !ConsoleErr {
+    n := unsafe sys::oofrt_console_print_error()
+    if n < 0 { oof error(0 -% n) }
+}
+
 /// Reads from standard input into the start of `buf`, after flushing standard output. Returns the number of bytes read
 /// (at most `buf.len`), 0 at the end of the input; it may return fewer bytes than are available.
 pub usize read([]mut u8 buf) !ConsoleErr { count(unsafe sys::oofrt_console_read(buf as #mut u8, buf.len))! }

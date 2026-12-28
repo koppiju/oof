@@ -9,8 +9,9 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, OnceLock};
 
 use crate::datastructures::ir::hir::Intrinsic;
+use crate::datastructures::types::def::DefId;
 
-use super::PRELUDE;
+use super::{PRELUDE, Program};
 use super::layers::{DEFAULT_PORT, interface_module_name, module_name};
 use super::prelude_index::PreludeIndex;
 
@@ -96,13 +97,17 @@ pub fn embedded_files() -> &'static [(&'static str, &'static str)] {
 /// The functions of the library module `name` that the compiler implements directly.
 pub fn intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
     match name {
-        // `eprint` and `eprintln` are `print` and `println` whose formatter writes to standard error
-        // ([`is_stderr_print`])
+        // `eprint` and `eprintln` are `print` and `println` whose formatter writes to standard error, the `try_`
+        // forms report write errors instead of ignoring them ([`print_stream`])
         "std.io" => &[
             ("println", Intrinsic::Println),
             ("print", Intrinsic::Print),
             ("eprintln", Intrinsic::Println),
             ("eprint", Intrinsic::Print),
+            ("try_println", Intrinsic::Println),
+            ("try_print", Intrinsic::Print),
+            ("try_eprintln", Intrinsic::Println),
+            ("try_eprint", Intrinsic::Print),
         ],
         PRELUDE => &[
             ("replace", Intrinsic::Replace),
@@ -119,15 +124,53 @@ pub fn intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
     }
 }
 
-/// Whether the printing intrinsic named `name` writes to standard error (`io::eprint`, `io::eprintln`).
-pub fn is_stderr_print(name: &str) -> bool {
-    matches!(name, "eprint" | "eprintln")
+/// Where a printing intrinsic of `std.io` writes, and whether it reports write errors.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct PrintStream {
+    /// standard error (`io::eprint`, `io::eprintln`, `io::try_eprint`, `io::try_eprintln`), else standard output
+    pub stderr: bool,
+    /// the `try_` forms: write errors are reported as the error `IoErr` of the call (else they are ignored)
+    pub fallible: bool,
+}
+
+/// The stream of the printing intrinsic named `name` (`println`, `try_eprint`, ...).
+pub fn print_stream(name: &str) -> PrintStream {
+    let (fallible, rest) = match name.strip_prefix("try_") {
+        Some(rest) => (true, rest),
+        None => (false, name),
+    };
+    PrintStream { stderr: rest.starts_with('e'), fallible }
+}
+
+/// The module and name of the library function ending every `try_` print (`std.io::finish_try_print`): the print
+/// fails with the error of its call, the first write error.
+pub const FINISH_TRY_PRINT: (&str, &str) = ("std.io", "finish_try_print");
+
+/// Whether `def` is [`FINISH_TRY_PRINT`]: its call stands for the `try_` print that ends with it, which diagnostics
+/// and panics name instead ([`written_callee`]).
+pub fn is_finish_try_print(program: &Program, def: DefId) -> bool {
+    let d = program.def(def);
+    d.name == FINISH_TRY_PRINT.1 && program.module(d.module).name == FINISH_TRY_PRINT.0
+}
+
+/// The callee as written in the source `call` of a call: `io::try_println` of `io::try_println(f"{x}")`.
+pub fn written_callee(call: &str) -> &str {
+    call.split('(').next().unwrap_or_default().trim()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::passes::resolver::layers::module_file;
+
+    #[test]
+    fn print_streams_follow_the_names() {
+        assert_eq!(print_stream("println"), PrintStream { stderr: false, fallible: false });
+        assert_eq!(print_stream("eprint"), PrintStream { stderr: true, fallible: false });
+        assert_eq!(print_stream("try_println"), PrintStream { stderr: false, fallible: true });
+        assert_eq!(print_stream("try_eprintln"), PrintStream { stderr: true, fallible: true });
+        assert_eq!(written_callee("io::try_println(f\"{x}\")"), "io::try_println");
+    }
 
     #[test]
     fn module_files_invert_module_names() {

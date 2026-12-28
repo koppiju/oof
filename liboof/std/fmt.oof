@@ -3,7 +3,8 @@
 // `Fmt` writes its value with `out.write(f"..")`.
 
 /// Where formatted text goes: standard output or standard error (`io::print` and friends) or a text buffer
-/// (`.to_str()`). Made by the compiler and passed to `Fmt::fmt`; its methods are `out.write(x)`, which writes a value
+/// (`.to_str()`). Writing to it never panics: the first failure (a failed write of `io::try_print`, no memory left
+/// for the text) is kept and later writes are dropped; the caller reports it when the value is written. Made by the compiler and passed to `Fmt::fmt`; its methods are `out.write(x)`, which writes a value
 /// or an f-string, and `out.alternate()`, whether the value is written in its alternate form (`{v:#}`).
 @copy
 pub struct Formatter(#mut u8 sink, u1 alt)
@@ -32,7 +33,8 @@ extern "C" {
 Formatter text_formatter[C]() { Formatter(unsafe oofrt_text_new(), false) }
 
 /// The text collected by `f` (made by `text_formatter`) as a growable array; frees the buffer. Called by the compiler
-/// with `C = char`.
+/// with `C = char`. Writing to the buffer never panics: when no memory was left for it, the writes after the failure
+/// were dropped and this panics (`oofrt_text_len`), so the incomplete text is never seen.
 [C] text_finish[C](Formatter f) {
     mut [C] s = new [C]
     n := unsafe oofrt_text_len(f.sink)

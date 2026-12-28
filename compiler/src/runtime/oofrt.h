@@ -1113,8 +1113,12 @@ enum { OOFRT_ALIGN_AUTO, OOFRT_ALIGN_LEFT, OOFRT_ALIGN_RIGHT, OOFRT_ALIGN_CENTER
 enum { OOFRT_RADIX_DECIMAL, OOFRT_RADIX_HEX, OOFRT_RADIX_HEX_UPPER, OOFRT_RADIX_OCTAL, OOFRT_RADIX_BINARY };
 
 /* The sink of formatted output: NULL writes to standard output, OOFRT_STDERR_SINK to standard error (`io::eprint`),
- * anything else is a text buffer (`oofrt_text_new`). */
+ * both ignoring write errors; OOFRT_STDOUT_TRY_SINK and OOFRT_STDERR_TRY_SINK write to them for the `try_` prints
+ * (`io::try_println`), which keep the first write error for `oofrt_console_print_error`; anything else is a text
+ * buffer (`oofrt_text_new`). Writing never panics. */
 #define OOFRT_STDERR_SINK ((void *)1)
+#define OOFRT_STDOUT_TRY_SINK ((void *)2)
+#define OOFRT_STDERR_TRY_SINK ((void *)3)
 void oofrt_out(void *sink, const char *bytes, size_t len);
 void oofrt_fmt_i64(void *sink, int64_t v, const oofrt_spec *spec);
 void oofrt_fmt_u64(void *sink, uint64_t v, const oofrt_spec *spec);
@@ -1126,7 +1130,7 @@ void oofrt_fmt_str(void *sink, const uint8_t *bytes, size_t len, const oofrt_spe
 /* a NUL-terminated name, e.g. of a variant */
 void oofrt_fmt_cstr(void *sink, const char *s, const oofrt_spec *spec);
 
-/* text buffers (`.to_str()`, used by `std.fmt`) */
+/* text buffers (`.to_str()`, used by `std.fmt`); `oofrt_text_len` panics if memory ran out while writing */
 void *oofrt_text_new(void);
 size_t oofrt_text_len(void *text);
 const char *oofrt_text_data(void *text);
@@ -1175,6 +1179,8 @@ int32_t oofrt_error_code(int e);
  * the console keep their order. */
 int64_t oofrt_console_write(int32_t fd, const uint8_t *bytes, size_t len);
 int64_t oofrt_console_flush(void);
+/* The first write error of the `try_` prints of this thread since the last call (`-code`), or 0; forgets it. */
+int64_t oofrt_console_print_error(void);
 int64_t oofrt_console_read(uint8_t *buf, size_t len);
 
 /* Terminal control (`sal.console`, D233): whether standard input and output are terminals; the size of the terminal
