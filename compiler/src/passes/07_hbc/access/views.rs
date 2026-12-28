@@ -63,7 +63,9 @@ impl View {
 
 /// A set of views of a body (indices into [`BodyViews::views`]) as a bit set: built without sorting or allocating per
 /// view, and iterated in increasing order (a body with many tasks holds about as many views at most points).
-#[derive(Debug, Clone, Default)]
+/// Views are only ever added, and the words grow only up to the highest view, so the last word is never 0 and equal
+/// sets have equal words (the derived equality is the equality of the sets).
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct ViewSet(Vec<u64>);
 
 impl ViewSet {
@@ -114,8 +116,8 @@ pub(crate) struct Held {
     /// lexical views with the number of their open registrations
     lexical: BTreeMap<usize, u8>,
     /// the views of the contexts whose futures are in these locals (a body may have many futures: clones share the
-    /// map, [`LocalMap`])
-    promised: LocalMap<BTreeSet<usize>>,
+    /// map, [`LocalMap`]; [`Self::views`] joins one bit set per future)
+    promised: LocalMap<ViewSet>,
     /// the views of contexts whose futures left the locals of the body
     loose: BTreeSet<usize>,
 }
@@ -123,7 +125,9 @@ pub(crate) struct Held {
 impl Held {
     /// The indices of the views.
     pub(crate) fn views(&self) -> ViewSet {
-        self.lexical_views().chain(self.promised.values().flatten().copied()).chain(self.loose.iter().copied()).collect()
+        let mut out: ViewSet = self.lexical_views().chain(self.loose.iter().copied()).collect();
+        self.promised.values().for_each(|vs| out.union_with(vs));
+        out
     }
 
     /// The indices of the lexical views (those of `lock` blocks and match arms, [`View::is_lexical`]).
@@ -139,7 +143,7 @@ impl Held {
             *e = (*e).max(*n);
         }
         for (p, vs) in other.promised.iter() {
-            self.promised.entry_or_default(p).extend(vs.iter().copied());
+            self.promised.entry_or_default(p).union_with(vs);
         }
         self.loose.extend(other.loose.iter().copied());
         *self != before
@@ -151,13 +155,13 @@ impl Held {
             Step::Move { from, to, keep } => {
                 let vs = if keep { self.promised.get(&from).cloned() } else { self.promised.remove(&from) };
                 if let Some(vs) = vs {
-                    self.promised.entry_or_default(to).extend(vs);
+                    self.promised.entry_or_default(to).union_with(&vs);
                 }
             }
             Step::End(l) => {
                 self.promised.remove(&l);
             }
-            Step::Lost(l) => self.loose.extend(self.promised.remove(&l).unwrap_or_default()),
+            Step::Lost(l) => self.loose.extend(self.promised.remove(&l).iter().flat_map(ViewSet::iter)),
         }
     }
 }
@@ -257,7 +261,10 @@ impl<'b> BodyViews<'b> {
             && let Some(views) = self.started.get(&b)
         {
             match destination.whole_local().filter(|p| self.futures.holder(*p)) {
-                Some(p) => s.promised.entry_or_default(p).extend(views.iter().copied()),
+                Some(p) => {
+                    let promised = s.promised.entry_or_default(p);
+                    views.iter().for_each(|v| promised.insert(*v));
+                }
                 None => s.loose.extend(views.iter().copied()),
             }
         }
