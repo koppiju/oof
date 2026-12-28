@@ -411,6 +411,66 @@ fn facts_through_link_parameters_reach_calls_that_pass_them_on() {
     rejected(&f("if ts.pointer < ts.tokens.len { t := ts\nt.pointer += 1\ndiscard next(ts) }"), unproven);
 }
 
+/// Facts about places behind links survive the calls whose write summaries (`writes`) cannot write them: a call
+/// that writes no value of an overlapping type keeps `ts.pointer < ts.tokens.len` (a lookup in a map and a clone of
+/// its value, as a parser's operator loop does).
+#[test]
+fn facts_behind_links_survive_calls_that_cannot_write_them() {
+    let ts = "use std.collections::Map\nstruct Ts([u32] tokens, usize pointer)\n\
+              u32 parse_operator(&mut Ts ts, [char] op: ts.pointer < ts.tokens.len) { ts.pointer += 1\n 0 }\n";
+    proven(&format!(
+        "{ts}u32 parse(&mut Ts ts, &Map[u32, [char]] precedence) {{\n mut n := 0u32\n \
+         while ts.pointer < ts.tokens.len {{\n op := parse_operator(ts, precedence.get(&n)?!.clone())\n \
+         n += op }}\n n }}\n\
+         u8 main() {{ 0 }}"
+    ));
+}
+
+/// The calls that may write a place behind a link end the facts about it: one given the link, one writing a value
+/// of the place's type through another link, through a link held by a `@tls` global, in a destructor it runs, or in
+/// a recursion; a call through a function pointer, whose callee is not known.
+#[test]
+fn facts_behind_links_end_at_calls_that_may_write_them() {
+    let ts = "struct Ts([u32] tokens, usize pointer)\nu32 next(&mut Ts ts: ts.pointer < ts.tokens.len) { 0 }\n\
+              @tls\nmut ?&mut Ts G = none\n\
+              struct Bumper(&mut usize p)\nimpl Bumper { @implicit pub u0 drop(Self self) { *self.p = 100 } }\n";
+    let callees = [
+        ("u0 c(&mut Ts t) { t.pointer += 1 }", "c(ts)"),
+        ("u0 c(&mut usize p) { *p = 0 }", "mut k := 0usize\n c(&mut k)"),
+        ("u0 c() { if some(t) = G { t.pointer = 9 } }", "c()"),
+        ("u0 c() { mut k := 0usize\n { b := Bumper(&mut k) } }", "c()"),
+        (
+            "u0 c(&mut Ts t, u32 k) { if k > 0 { d(t, k - 1) } }\nu0 d(&mut Ts t, u32 k) { t.pointer = 0\n c(t, k) }",
+            "c(ts, 3)",
+        ),
+        ("u0 c() { }", "fn u0 () p = c\n p()"),
+    ];
+    let unproven = "the precondition `ts.pointer < ts.tokens.len` of `next` is not known to hold here";
+    let program = |callee: &str, call: &str| {
+        format!(
+            "{ts}{callee}\nu32 f(&mut Ts ts) {{\n if ts.pointer < ts.tokens.len {{\n {call}\n discard next(ts) }}\n \
+             0 }}\nu8 main() {{ 0 }}"
+        )
+    };
+    for (callee, call) in callees {
+        rejected(&program(callee, call), unproven);
+    }
+    // the control: a call that writes nothing keeps the fact
+    proven(&program("u0 c(&Ts t) { }", "c(ts)"));
+}
+
+/// Printing runs user `fmt` code only through explicit calls of `Fmt::fmt`, which the f-string lowers to: a `fmt`
+/// that writes a `@tls` global ends the facts about it (by the `fmt`'s write summary); one that does not keeps them.
+#[test]
+fn printing_with_a_user_fmt_that_writes_a_global_ends_its_facts() {
+    let src = "use std.io\n@tls\nmut u32 N = 1\nstruct Loud(u32 v)\n\
+               impl Fmt for Loud { u0 .fmt(&mut Formatter out) { N = 0\n out.write(f\"{this.v}\") } }\n\
+               u32 d(u32 x: N != 0) { x / N }\n\
+               u32 f(Loud l) {\n if N != 0 { io::println(f\"{l}\")\n d(1) } else { 0 } }\nu8 main() { 0 }";
+    rejected(src, "the precondition `N != 0` of `d` is not known to hold here");
+    proven(&src.replace("N = 0\n ", ""));
+}
+
 /// The integer results of the compiler-known functions are known from their arguments (`known_results`): `n.max(1)`
 /// is at least 1, `n.clamp(2, 9)` at least 2, a power of 10 is positive. A result that may be 0 (`min`, a base
 /// that may be 0) or -1 (a negative base, a signed divisor) keeps the check.

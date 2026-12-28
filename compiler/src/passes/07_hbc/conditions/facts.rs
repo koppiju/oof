@@ -800,12 +800,12 @@ impl<'r> Facts<'r> {
         }
     }
 
-    /// The facts a call of `callee` may invalidate: those of [`Self::kill_volatile`], except the lengths the callee's
-    /// length summary keeps ([`Lengths::survives_call`]).
+    /// The facts a call of `callee` may invalidate: those of [`Self::kill_volatile`], except the lengths and values
+    /// the callee's write summary keeps ([`Lengths::survives_call`], [`Lengths::value_survives_call`]).
     fn kill_at_call(&self, s: &mut State, callee: &Callee) {
         let dead = |v: &Val| match v {
             Val::Len(q) => self.volatile_length(q) && !self.lengths.survives_call(callee, q),
-            v => v.place().is_some_and(|q| self.volatile(q)),
+            v => v.place().is_some_and(|q| self.volatile(q) && !self.lengths.value_survives_call(callee, q)),
         };
         kill(s, &dead, &|l| self.addressed.contains(&l));
     }

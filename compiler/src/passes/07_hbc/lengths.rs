@@ -117,19 +117,39 @@ impl<'r> Lengths<'r> {
         self.pointer_steps(p) > 0
     }
 
-    /// The number of steps of the place that follow a pointer: its dereferences, and its indices into slices. An
-    /// element of a slice (`s[i]`) is a place in the slice's target, but it is named without a dereference.
+    /// The number of steps of the place that follow a pointer ([`Self::pointer_step`]).
     fn pointer_steps(&self, p: &Place) -> usize {
-        let dereferences = p.projection.iter().filter(|x| matches!(x, Projection::Deref)).count();
-        let into_slice = |k: usize| {
-            let prefix = Place { projection: p.projection[..k].to_vec(), ..p.clone() };
-            matches!(self.place_kind(&prefix), Some(TyKind::Slice { .. }))
-        };
-        let indices = p.projection.iter().enumerate();
-        let slice_elements = indices
-            .filter(|(k, x)| matches!(x, Projection::Index(_) | Projection::ConstIndex(_)) && into_slice(*k))
-            .count();
-        dereferences + slice_elements
+        (0..p.projection.len()).filter(|k| self.pointer_step(p, *k)).count()
+    }
+
+    /// Whether the projection `k` of the place follows a pointer: a dereference, or an index into a slice. An
+    /// element of a slice (`s[i]`) is a place in the slice's target, but it is named without a dereference.
+    fn pointer_step(&self, p: &Place, k: usize) -> bool {
+        match p.projection[k] {
+            Projection::Deref => true,
+            Projection::Index(_) | Projection::ConstIndex(_) => {
+                let prefix = Place { projection: p.projection[..k].to_vec(), ..p.clone() };
+                matches!(self.place_kind(&prefix), Some(TyKind::Slice { .. }))
+            }
+            _ => false,
+        }
+    }
+
+    /// Whether the value at `q`, a place reached through a pointer or in a global, survives a call of `callee`: by
+    /// the write summary of a function ([`super::writes::Writes::keeps_value`]); printing, lengths and the pure
+    /// `cix` operations change no value; any other call (through a pointer, a context start, another intrinsic)
+    /// may change it. A place in (or reached through a link held by) a local whose storage is linked, or in a
+    /// shared-mutable local, never survives: the callee may write the local through a link, which the summary does
+    /// not tell apart from the caller's other storage of the same types.
+    pub fn value_survives_call(&self, callee: &Callee, q: &Place) -> bool {
+        let shared_mutable = || self.body.locals.get(q.local.0 as usize).is_none_or(|d| d.sync);
+        if q.global.is_none() && (self.addressed.contains(&q.local) || shared_mutable()) {
+            return false;
+        }
+        match callee {
+            Callee::Fn(f) => self.rel.call_keeps_value(*f, &self.body.locals, q, &|k| self.pointer_step(q, k)),
+            _ => callee.keeps_facts(),
+        }
     }
 
     /// The array a call of `callee` with `args` resizes, if it is `push` or `pop` (`None` for any other call; a

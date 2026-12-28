@@ -1,4 +1,5 @@
-//! Effect summaries for array lengths: which lengths of its callers' arrays a function may change.
+//! Write summaries: which lengths of its callers' arrays and which values of its callers' storage a function may
+//! change.
 //!
 //! A caller holds facts about the lengths of its arrays (`v.len == n`, in the bounds analysis and the conditions
 //! pass). A call may change such a length only through storage the callee reaches: an array behind a link it is
@@ -28,6 +29,14 @@
 //! of the program is finite. Generic functions are monomorphized before this pass, so every instance has its own
 //! summary.
 //!
+//! **Values.** The same summary also collects the types of the values a function may overwrite in its callers'
+//! storage (`values`): the type of every place it writes (assigns, sets to `none`, moves out of, destroys, or
+//! receives a call result in) through a dereference or in a global, the types of the arrays it pushes onto or pops
+//! from there (their handles change), the types of the values foreign code may replace, and every type at all
+//! (`values_any`) for a write of a value of unknown type. A fact about the value of a caller's place reached through
+//! a pointer or in a global survives the call if no written type can overlap the place or a pointer on the way to it
+//! ([`Writes::keeps_value`]).
+//!
 //! *Soundness.* A length of a caller's array changes only by a `push`/`pop` on it, by a write of a value containing it
 //! (the handle), or by a write that makes a place of the caller name another array; the callee and everything it
 //! runs see the caller's arrays only through dereferences (the caller's locals are reachable only through links), so
@@ -38,7 +47,12 @@
 //! may have changed: such a write, and every write of foreign code, is accounted for by the types of the values the
 //! program hands out as raw pointers (obligations 7 and 11 of unsafe code), which [`foreign_effects`] collects. Slices are values: their length changes only by a write of the slice, which for a caller's slice is a write
 //! through a dereference (a replacement of its type); a slice in a local no link points into cannot change by a call
-//! at all, which [`super::lengths::Lengths::volatile`] says.
+//! at all, which [`super::lengths::Lengths::volatile`] says. For values the argument is the same: the callee reaches
+//! a caller's storage only through dereferences and globals, every write it (or a function it runs) makes there is a
+//! write of a place of a known type (raw pointers aside, accounted for as above), and a write changes the value at a
+//! caller's place only if the two places overlap, which for places of well-typed storage means that the type of one
+//! is stored inline in the type of the other; and it makes the caller's place name other storage only if it
+//! overwrites a link, owner, raw pointer or slice on the way to it, which overlaps that pointer the same way.
 
 use std::collections::BTreeSet;
 
@@ -63,6 +77,11 @@ pub(crate) struct Writes {
     /// it may overwrite an indirection of a type it does not know (a type parameter): every place reached through a
     /// dereference may be redirected
     pub redirects_any: bool,
+    /// the types of the places reachable from its callers (through a dereference, or in a global) that it may
+    /// overwrite, set to `none`, move out of or destroy
+    pub values: BTreeSet<TyId>,
+    /// it may overwrite such a place of a type it does not know: every value of its callers' storage may change
+    pub values_any: bool,
 }
 
 impl Writes {
@@ -92,10 +111,48 @@ impl Writes {
         })
     }
 
+    /// Whether the value at the caller's place `q` survives a call with this summary, for a place reached through a
+    /// pointer (`pointer_step` tells the projections that follow one: a dereference, or an index into a slice) or in
+    /// a global. (A place in a local of the caller that no link points into does not change by a call; for one that
+    /// links may point into, the caller's analyses end the facts at every call.)
+    ///
+    /// The value changes if a written place overlaps `q` (a written type contains the type of `q`, or is part of
+    /// it), or overlaps a pointer on the way to `q` after the first one (a write that redirects the place). The
+    /// first pointer is held by a local of the caller, which the callee cannot write; in a global every part is
+    /// reachable.
+    pub fn keeps_value(
+        &self,
+        rel: &TypeRel,
+        q: &Place,
+        place_ty: &dyn Fn(&Place) -> Option<TyId>,
+        pointer_step: &dyn Fn(usize) -> bool,
+    ) -> bool {
+        if self.values_any {
+            return false;
+        }
+        if self.values.is_empty() {
+            return true;
+        }
+        let len = q.projection.len();
+        let start = match q.global {
+            Some(_) => 0,
+            None => match (0..len).find(|k| pointer_step(*k)) {
+                Some(first) => first + 1,
+                None => return false,
+            },
+        };
+        let overlaps = |t: TyId| self.values.iter().any(|w| *w == t || rel.inline_in(t, *w) || rel.inline_in(*w, t));
+        let part = |k: usize| Place { projection: q.projection[..k].to_vec(), ..q.clone() };
+        let mut parts = (start..=len).filter(|k| *k == len || pointer_step(*k));
+        parts.all(|k| place_ty(&part(k)).is_some_and(|t| !overlaps(t)))
+    }
+
     fn join(&mut self, other: &Writes) {
         self.types.extend(other.types.iter().copied());
         self.redirects.extend(other.redirects.iter().copied());
         self.redirects_any |= other.redirects_any;
+        self.values.extend(other.values.iter().copied());
+        self.values_any |= other.values_any;
     }
 }
 
@@ -170,12 +227,13 @@ fn own_effects(rel: &TypeRel, body: &Body, foreign: &Writes) -> Option<Writes> {
                 let buffer = resize.buffer()?;
                 if lengths.through_pointer(buffer) || buffer.global.is_some() {
                     let ty = rel.place_ty(&body.locals, buffer)?;
-                    // a push keeps the elements there are; after a pop, a push puts another element (with other
-                    // arrays and pointers in it) where the last one was
+                    // a push keeps the elements there are (but may move them: the array's handle changes); after
+                    // a pop, a push puts another element (with other arrays and pointers in it) where the last one was
                     match kind {
                         Intrinsic::Pop => replaced(rel, ty, &mut out),
                         _ => {
                             out.types.insert(ty);
+                            overwritten(rel, ty, &mut out);
                         }
                     }
                 }
@@ -293,8 +351,10 @@ fn written_through_link(
     p: &Place,
     out: &mut Writes,
 ) -> Option<()> {
+    let ty = rel.place_ty(&body.locals, p)?;
+    overwritten(rel, ty, out);
     if lengths.write_may_resize(p) {
-        replaced(rel, rel.place_ty(&body.locals, p)?, out);
+        replaced(rel, ty, out);
     }
     if through_raw_pointer(rel, body, p) {
         out.join(foreign);
@@ -318,6 +378,7 @@ fn through_raw_pointer(rel: &TypeRel, body: &Body, p: &Place) -> bool {
 /// also those inside the elements of a replaced array and inside fields stored by value (`t.rows = fresh` replaces
 /// the `[Cell]` arrays of the rows), and an indirection in it may redirect a caller's place.
 fn replaced(rel: &TypeRel, ty: TyId, out: &mut Writes) {
+    overwritten(rel, ty, out);
     let mut work = vec![ty];
     let mut seen = BTreeSet::new();
     while let Some(t) = work.pop() {
@@ -341,6 +402,17 @@ fn replaced(rel: &TypeRel, ty: TyId, out: &mut Writes) {
             }
             TyKind::Param { .. } | TyKind::Error => out.redirects_any = true,
             _ => work.extend(rel.tcx.children(t, false)),
+        }
+    }
+}
+
+/// Records that a value of type `ty` that a caller may reach is overwritten (or moved out of, or destroyed): its
+/// value and the values of its parts change.
+fn overwritten(rel: &TypeRel, ty: TyId, out: &mut Writes) {
+    match rel.kind(ty) {
+        TyKind::Param { .. } | TyKind::Error => out.values_any = true,
+        _ => {
+            out.values.insert(ty);
         }
     }
 }

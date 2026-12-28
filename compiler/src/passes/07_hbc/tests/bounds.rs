@@ -372,6 +372,21 @@ fn a_push_to_a_local_array_keeps_other_arrays_of_its_type() {
     assert!(o.all_proven("main", RtKind::BoundsCheck));
 }
 
+/// A fact about an index behind a link survives a call whose write summary cannot write it (`writes`), and ends at
+/// one that writes a value of its type.
+#[test]
+fn index_facts_behind_links_follow_write_summaries() {
+    let program = |callee: &str, call: &str| {
+        format!(
+            "struct S([u64] v, usize i)\n{callee}\n\
+             u64 f(&mut S s) {{ if s.i < s.v.len {{ {call}\n s.v[s.i] }} else {{ 0 }} }}\nu8 main() {{ 0 }}"
+        )
+    };
+    assert!(run(&program("u0 c(u64 x) { }", "c(1)")).all_proven("f", RtKind::BoundsCheck));
+    let writes = program("u0 c(&mut usize p) { *p = 7 }", "mut k := 0usize\n c(&mut k)");
+    assert!(!run(&writes).all_proven("f", RtKind::BoundsCheck));
+}
+
 /// A call given `&mut v` keeps the length of `v` where the callee's length summary says it resizes no array of that
 /// type (`writes`): also through further callees and through a function pointer whose target is known; a callee
 /// that pushes, pops or replaces such an array, directly, through a callee or in a recursion, ends it.
@@ -465,7 +480,9 @@ fn signed_counters_below_a_converted_length() {
 /// The function `f` of the method body `body` of a struct with a slice field `s` and an index field `at` (`P`), or
 /// with a growable array field (`V`).
 fn field_method(ty: &str, body: &str) -> Out {
-    let decls = "struct P([]char s, usize at)\nstruct V([char] s, usize at)\nu0 any() { }\n";
+    // (`any` may write a `usize` in storage that links reach: its write summary ends the facts about `at`)
+    let decls =
+        "struct P([]char s, usize at)\nstruct V([char] s, usize at)\n@tls mut usize Z = 0\nu0 any() { Z = 1 }\n";
     run(&format!("{decls}impl {ty} {{ {body} }}\nu8 main() {{ 0 }}"))
 }
 
@@ -484,8 +501,8 @@ fn bounds_of_fields_read_through_a_link() {
     assert!(field_method("P", element).all_proven("f", RtKind::BoundsCheck));
 }
 
-/// What is known about a field ends where it may change: a write to it, a call, a write through another link, or a
-/// `pop` and `push` of the array its element lies in.
+/// What is known about a field ends where it may change: a write to it, a call that may write it, a write through
+/// another link, or a `pop` and `push` of the array its element lies in.
 #[test]
 fn bounds_of_fields_that_may_change_stay() {
     let guarded = |between: &str| {

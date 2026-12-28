@@ -104,8 +104,26 @@ point of a function:
 - for a `context` block: the facts about the values it captures by value at its start.
 
 A fact holds until an action that *might* change a value it mentions: an assignment to (a part of) the variable, a
-write through a link that may reach it, a call that may write it (every call for globals and for variables whose
-address is taken), a lock operation for shared-mutable storage.
+write through a link that may reach it, a call that may write it, a lock operation for shared-mutable storage.
+
+Whether a call may write a value behind a link (`ts.pointer` for a parameter `&mut Ts ts`) or in a global, the
+compiler infers from the callee (since 0.0.9, in the preview): its *write summary* collects the types of the values
+it, the functions it calls and the destructors they run may write through links or in globals. The fact survives the
+call if no such type overlaps the value (is its type, contains it, or is part of it) or a link on the way to it. A
+lookup in a map, a `clone` or a function that only reads keeps `ts.pointer < ts.tokens.len`; a call given `ts`
+that writes `pointer`, or any function that writes some `usize` through a link or global, ends it. A call through a
+function pointer, a context start or foreign code without known effects ends every such fact, and so does every
+call for a variable whose address is taken. A user `fmt` that an f-string runs is an ordinary call with its own
+summary.
+
+```oof
+u32 parse(&mut Ts ts, &Map[u32, [char]] names, u32 key) {
+    while ts.pointer < ts.tokens.len {
+        op := parse_operator(ts, names.get(&key)?!.clone())   // `get` and `clone` write no `usize`
+        ..
+    }
+}
+```
 
 ```oof
 u32 countdown(u32 n: n > 0) {
