@@ -140,7 +140,7 @@ pub(super) fn analyze(
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
     summaries: &Summaries,
-    analyses: &HashMap<DefId, FnRegions>,
+    analyses: &FxHashMap<DefId, FnRegions>,
 ) -> HashSet<InstrId> {
     let defs = sorted_defs(bodies);
     let sealed = |d: DefId, sealing: &Sealing| {
@@ -249,7 +249,7 @@ fn sealed_params(
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
     summaries: &Summaries,
-    analyses: &HashMap<DefId, FnRegions>,
+    analyses: &FxHashMap<DefId, FnRegions>,
 ) -> HashMap<DefId, Vec<bool>> {
     let mut needs: HashMap<(DefId, usize), Vec<(DefId, usize)>> = HashMap::new();
     for d in sorted_defs(bodies) {
