@@ -1,0 +1,21 @@
+//@ panic: runtime check B0002 in main failed
+// The callee stores a link to an element of the array field into the struct it is given; the caller writes through it.
+use std.io
+
+struct Pair(?&mut u64 r, [u64] buf)
+
+u0 tie(&mut Pair p) { p.r = some(&mut p.buf[0]) }
+
+u8 main() {
+    mut l := Pair(none, new [u64])
+    l.buf.push(0)
+    tie(&mut l)
+    mut w := new [u64]
+    w.push(1)
+    w.push(2)
+    if (l.buf[0] as usize) < w.len {
+        if some(e) = l.r { *e = 100000 }
+        io::println(f"{w[l.buf[0] as usize]}")
+    }
+    0
+}

@@ -1,0 +1,25 @@
+//@ panic: runtime check B0001 in main failed
+// The `mut` receiver of a method is the transient link; the method keeps `this` in a global.
+use std.io
+
+@tls mut ?&mut Cell KEPT = none
+
+struct Cell(usize v)
+
+impl Cell { u0 mut.keep() { KEPT = some(this) } }
+
+u0 poke() { if some(c) = KEPT { c.v = 100000 } }
+
+u8 main() {
+    mut c := Cell(0)
+    c.keep()
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    if c.v < v.len {
+        poke()
+        io::println(f"{v[c.v]}")
+    }
+    0
+}

@@ -1,0 +1,24 @@
+//@ panic: runtime check B0001 in main failed
+// The callee stores a link into the parameter's own target behind the same parameter (self-reference); after the
+// call a link into `n.data` exists, read from `n.r`, and a later call clears through it.
+use std.io
+
+struct Node(?&mut [u64] r, [u64] data)
+
+u0 tie(&mut Node n) { n.r = some(&mut n.data) }
+
+u0 wipe(&mut [u64] d) { d.clear() }
+
+u8 main() {
+    mut n := Node(none, new [u64])
+    n.data.push(1)
+    n.data.push(2)
+    n.data.push(3)
+    k := n.data.len
+    tie(&mut n)
+    if some(r) = n.r { wipe(r) }
+    mut u64 s = 0
+    for i in 0..k { s += n.data[i] }
+    io::println(f"{s}")
+    0
+}

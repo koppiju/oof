@@ -1,0 +1,17 @@
+//@ panic: runtime check B0003 in main failed
+// A growable array of growable arrays, linked once transiently and sliced; the inner array is cleared through the
+// slice, then indexed with its old length.
+use std.io
+
+usize peek(&[[u64]] a) { a.len }
+
+u8 main() {
+    mut l := new [[u64]]
+    l.push(new [1 as u64, 2, 3])
+    k := peek(&l)
+    []mut [u64] s = l[..]
+    n := l[0].len
+    s[0].clear()
+    io::println(f"{l[0][n - 1]} {k}")
+    0
+}

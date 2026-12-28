@@ -1,0 +1,21 @@
+//@ panic: runtime check B0001 in main failed
+// The callee stores the link into an object it is given by value and returns that object.
+use std.io
+
+struct Holder(?&mut usize p)
+
+*mut Holder wrap(&mut usize x, *mut Holder h) { h.p = some(x); h }
+
+u8 main() {
+    mut usize i = 0
+    h := wrap(&mut i, new Holder(none))
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    if i < v.len {
+        if some(p) = h.p { *p = 100000 }
+        io::println(f"{v[i]}")
+    }
+    0
+}

@@ -1,0 +1,28 @@
+//@ panic: runtime check B0001 in main failed
+// A generic function calls a trait method on the link it is given; the impl keeps the link in a global.
+use std.io
+
+@tls mut ?&mut Cell KEPT = none
+
+struct Cell(usize v)
+
+trait Keeper { u0 mut.keep() }
+
+impl Keeper for Cell { u0 mut.keep() { KEPT = some(this) } }
+
+u0 run[T: Keeper](&mut T x) { x.keep() }
+u0 poke() { if some(c) = KEPT { c.v = 100000 } }
+
+u8 main() {
+    mut c := Cell(0)
+    run(&mut c)
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    if c.v < v.len {
+        poke()
+        io::println(f"{v[c.v]}")
+    }
+    0
+}

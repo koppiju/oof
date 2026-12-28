@@ -1,0 +1,23 @@
+//@ panic: runtime check B0001 in main failed
+// A callee given a read-only link shortens a slice in the local through a raw pointer derived from it (it stores an
+// empty slice there); the caller must not keep the old length.
+use std.io
+
+struct View([]u64 s, u64 pad)
+
+u0 shrink(&View w) { unsafe { p := &w.s as #[]u64 as #mut []u64
+ *p = w.s[0..0] } }
+
+u8 main() {
+    mut b := new [u64]
+    b.push(1)
+    b.push(2)
+    b.push(3)
+    w := View(b[..], 0)
+    n := w.s.len
+    shrink(&w)
+    mut u64 t = 0
+    for i in 0..n { t += w.s[i] }
+    io::println(f"{t}")
+    0
+}

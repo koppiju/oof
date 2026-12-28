@@ -1,0 +1,17 @@
+//@ panic: runtime check B0003 in main failed
+// Pre-existing? A named `[]mut` slice of a growable array; a write through it changes v[0] after `v[0] < w.len`.
+use std.io
+
+u8 main() {
+    mut v := new [u64]
+    v.push(0)
+    []mut u64 s = v[..]
+    mut w := new [u64]
+    w.push(1)
+    w.push(2)
+    if (v[0] as usize) < w.len {
+        s[0] = 100000
+        io::println(f"{w[v[0] as usize]}")
+    }
+    0
+}

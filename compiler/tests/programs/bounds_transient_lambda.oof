@@ -1,0 +1,15 @@
+//@ panic: runtime check B0001 in main failed
+// A link passed to a lambda is passed through a function pointer, which has no summary: `v` stays addressed, and its
+// length read before the call does not bound the index after it.
+use std.io
+
+u8 main() {
+    shrink := (&mut [i32] v) => { discard v.pop() }
+    mut [i32] v = new [i32]
+    v.push(1)
+    v.push(2)
+    n := v.len
+    shrink(&mut v)
+    io::println(f"{v[n - 1]}")
+    0
+}

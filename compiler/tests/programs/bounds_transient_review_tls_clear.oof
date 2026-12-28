@@ -1,0 +1,21 @@
+//@ panic: runtime check B0001 in main failed
+// The callee keeps the link to the buffer in a global; a later call clears it.
+use std.io
+
+@tls mut ?&mut [u64] KEPT = none
+u0 keep(&mut [u64] p) { KEPT = some(p) }
+u0 poke() { if some(s) = KEPT { s.clear() } }
+
+u8 main() {
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    keep(&mut v)
+    n := v.len
+    poke()
+    mut u64 s = 0
+    for i in 0..n { s += v[i] }
+    io::println(f"{s}")
+    0
+}

@@ -1,0 +1,27 @@
+//@ run
+//@ report: 0 checks
+// Calls given the only link to `v` on both sides of an early return. `add` resizes `[i32]` arrays behind its link,
+// but only the call given a link to `v` can reach `v`, and `bump` keeps lengths: `v.len == 2` holds after every call,
+// on the path that returns early and on the one that goes on.
+use std.io
+
+u0 bump(&mut [i32] v) { for i in 0..v.len { v[i] += 1 } }
+u0 add(&mut [i32] w, i32 x) { w.push(x) }
+
+i32 pick(u1 early) {
+    mut [i32] v = new [i32]
+    v.push(1)
+    v.push(2)
+    mut [i32] log = new [i32]
+    bump(&mut v)
+    add(&mut log, 1)
+    if early { return v[0] }
+    bump(&mut v)
+    add(&mut log, 2)
+    v[1]
+}
+
+u8 main() {
+    io::println(f"{pick(true)} {pick(false)}")
+    0
+}

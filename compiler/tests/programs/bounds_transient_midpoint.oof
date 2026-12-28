@@ -1,0 +1,36 @@
+//@ run
+//@ report: 0 checks
+// A binary search over `v` after a call given the only link to it. `sort` keeps the length of `[i32]` arrays, and
+// `note` resizes `[i32]` arrays behind its own link only, so `hi <= v.len` holds across the calls in the loop and the
+// midpoints `lo + (hi - lo) / 2` index `v` without checks.
+use std.io
+
+u0 sort(&mut [i32] v) {
+    for i in 1..v.len {
+        mut j := i
+        while j > 0 && v[j - 1] > v[j] {
+            t := v[j]
+            v[j] = v[j - 1]
+            v[j - 1] = t
+            j -= 1
+        }
+    }
+}
+
+u0 note(&mut [i32] log, i32 x) { log.push(x) }
+
+u8 main() {
+    mut [i32] v = new [i32]
+    for x in [5, 3, 9, 1, 7] { v.push(x) }
+    sort(&mut v)
+    mut [i32] log = new [i32]
+    mut usize lo = 0
+    mut usize hi = v.len
+    while lo < hi {
+        mid := lo + (hi - lo) / 2
+        note(&mut log, v[mid])
+        if v[mid] < 7 { lo = mid + 1 } else { hi = mid }
+    }
+    io::println(f"{lo} {log.len}")
+    0
+}

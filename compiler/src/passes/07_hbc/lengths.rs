@@ -36,9 +36,17 @@ impl<'r> Lengths<'r> {
         Lengths { rel, body, addressed: locals_linked_in_place(rel, body) }
     }
 
-    /// The locals whose own storage a link or raw pointer is taken to.
+    /// The locals whose own storage a link, raw pointer or slice is taken to ([`linked_in_place`]).
     pub fn addressed(&self) -> &HashSet<Local> {
         &self.addressed
+    }
+
+    /// The rules with the `transient` locals counted as locals whose storage no link points into: only statements
+    /// that name them change them. Sound only for an analysis that applies, at each call given one of their links,
+    /// what that call may change ([`super::transient_links`]).
+    pub fn without_transient(mut self, transient: &HashSet<Local>) -> Lengths<'r> {
+        self.addressed.retain(|l| !transient.contains(l));
+        self
     }
 
     /// Whether the length of the sequence at `p` may change through aliases (calls, writes through links). The
@@ -217,26 +225,25 @@ pub(crate) fn replaces(p: &Place, q: &Place) -> bool {
         && p.projection.iter().zip(&q.projection).all(|(x, y)| may_equal(x, y))
 }
 
-/// The locals whose own storage a link, raw pointer or slice is taken to: they may change through it. A slice of an
-/// array stored in the local (`a[..]` of `[u64; 4] a`) points into the local's own storage like a link; a slice of a
+/// The locals whose own storage a link, raw pointer or slice is taken to: they may change through it
+/// ([`linked_in_place`]).
+fn locals_linked_in_place(rel: &TypeRel, body: &Body) -> HashSet<Local> {
+    let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
+    statements.filter_map(|st| linked_in_place(rel, body, &st.kind)).collect()
+}
+
+/// The local whose own storage the statement takes a link, raw pointer or slice to, if any. A slice of an array
+/// stored in the local (`a[..]` of `[u64; 4] a`) points into the local's own storage like a link; a slice of a
 /// growable array, a slice or a link points into their target (`(*v)[..]`). A link through a dereference
 /// (`&(*p).f`) or to an element of a slice (`&s[i]`) points into a target, which leaves the local itself (the link,
 /// the slice and its length) unchanged.
-fn locals_linked_in_place(rel: &TypeRel, body: &Body) -> HashSet<Local> {
-    let is_slice = |l: Local| matches!(rel.kind(body.local(l).ty), TyKind::Slice { .. });
-    let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
-    statements
-        .filter_map(|st| match &st.kind {
-            StatementKind::Assign(
-                _,
-                Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. },
-            ) if place.global.is_none()
-                    && !place.has_deref()
-                    && (place.projection.is_empty() || !is_slice(place.local)) =>
-            {
-                Some(place.local)
-            }
-            _ => None,
-        })
-        .collect()
+pub(crate) fn linked_in_place(rel: &TypeRel, body: &Body, st: &StatementKind) -> Option<Local> {
+    let place = match st {
+        StatementKind::Assign(_, Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. }) => place,
+        StatementKind::Assign(_, Rvalue::SliceOf { place, .. }) => place,
+        _ => return None,
+    };
+    let is_slice = matches!(rel.kind(body.local(place.local).ty), TyKind::Slice { .. });
+    let own = place.global.is_none() && !place.has_deref() && (place.projection.is_empty() || !is_slice);
+    own.then_some(place.local)
 }

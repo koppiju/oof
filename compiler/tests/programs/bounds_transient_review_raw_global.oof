@@ -1,0 +1,23 @@
+//@ panic: runtime check B0001 in main failed
+// The callee turns its `mut` link into a raw pointer and keeps it in a global; a later call writes the local through
+// it (unsafe code, but the pointer is valid: the local is alive).
+use std.io
+
+@tls mut ?#mut usize KEPT = none
+
+u0 keep(&mut usize x) { unsafe { KEPT = some(x as #mut usize) } }
+u0 poke() { unsafe { if some(p) = KEPT { *p = 100000 } } }
+
+u8 main() {
+    mut usize i = 0
+    keep(&mut i)
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    if i < v.len {
+        poke()
+        io::println(f"{v[i]}")
+    }
+    0
+}

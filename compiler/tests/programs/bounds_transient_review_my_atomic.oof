@@ -1,0 +1,24 @@
+//@ panic: runtime check B0001 in main failed
+// A user atomic in the style of std `Atomic`: `.store` writes through a read-only link with a cix atomic store.
+use std.io
+use cix.atomic
+use cix.atomic::{Ordering}
+
+struct MyAtomic(u64 value)
+
+impl MyAtomic {
+    u0 .store(u64 v) { unsafe atomic::store(&this.value as #u64 as #mut u64, v, Ordering::SeqCst) }
+}
+
+u8 main() {
+    a := MyAtomic(0)
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    if (a.value as usize) < v.len {
+        a.store(100000)
+        io::println(f"{v[a.value as usize]}")
+    }
+    0
+}

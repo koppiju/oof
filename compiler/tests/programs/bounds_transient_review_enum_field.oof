@@ -1,0 +1,24 @@
+//@ panic: runtime check A0001 in renew failed
+// The callee replaces an enum field whose variant holds a growable array.
+use std.io
+
+enum Shape(Empty, Many([u64] xs))
+struct Bag(Shape s)
+
+u0 renew(&mut Bag b) { b.s = Shape::Many(new [u64]) }
+
+u8 main() {
+    mut b := Bag(Shape::Many(new [1 as u64, 2, 3]))
+    match &b.s {
+        Shape::Many(xs) => {
+            n := xs.len
+            renew(&mut b)
+            match &b.s {
+                Shape::Many(ys) => io::println(f"{ys[n - 1]}"),
+                _ => {},
+            }
+        },
+        _ => {},
+    }
+    0
+}

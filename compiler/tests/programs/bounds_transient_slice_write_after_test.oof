@@ -1,0 +1,16 @@
+//@ panic: runtime check B0001 in main failed
+// A slice of `a` passed to a single call is still a link into `a` for that call: the callee overwrites the element
+// the test read, so the index after the call is checked, and fails.
+use std.io
+
+u0 zap([]mut u64 s) { s[0] = 100000 }
+
+u8 main() {
+    mut a := [0 as u64, 0]
+    w := new [1 as u64, 2, 3]
+    if (a[0] as usize) < w.len {
+        zap(a[..])
+        io::println(f"{w[a[0] as usize]}")
+    }
+    0
+}

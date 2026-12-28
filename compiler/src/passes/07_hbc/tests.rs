@@ -35,6 +35,7 @@ mod subsumption;
 mod sync_moves;
 mod targets;
 mod thread_locals;
+mod transient_links;
 mod types;
 mod uncounted;
 mod versioning;

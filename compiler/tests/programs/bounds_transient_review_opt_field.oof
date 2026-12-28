@@ -1,0 +1,15 @@
+//@ panic: runtime check B0001 in main failed
+// The callee replaces an optional growable array field (payload) by `some(new)`.
+use std.io
+
+struct Bag(?[u64] items)
+
+u0 renew(&mut Bag b) { b.items = some(new [u64]) }
+
+u8 main() {
+    mut b := Bag(some(new [1 as u64, 2, 3]))
+    n := b.items?!.len
+    renew(&mut b)
+    io::println(f"{b.items?![n - 1]}")
+    0
+}

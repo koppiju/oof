@@ -1,0 +1,22 @@
+//@ panic: runtime check B0001 in main failed
+// The callee returns the link it is given inside a struct.
+use std.io
+
+struct Bumper(&mut usize p)
+
+Bumper wrap(&mut usize x) { Bumper(x) }
+u0 bump(Bumper b) { *b.p = 100000 }
+
+u8 main() {
+    mut usize i = 0
+    mut v := new [u64]
+    v.push(1)
+    v.push(2)
+    v.push(3)
+    b := wrap(&mut i)
+    if i < v.len {
+        bump(b)
+        io::println(f"{v[i]}")
+    }
+    0
+}

@@ -1,0 +1,24 @@
+//@ panic: runtime check B0001 in main failed
+// The link to `a` is stored in a struct argument, not passed as a whole argument: `a` stays reachable through
+// links, and the callee shrinks it.
+struct Holder(&mut [i32] r)
+
+u0 drain(Holder h) {
+    discard h.r.pop()
+    discard h.r.pop()
+}
+
+u8 main() {
+    mut [i32] a = new [i32]
+    a.push(1)
+    a.push(2)
+    n := a.len
+    drain(Holder(&mut a))
+    mut i32 s = 0
+    mut usize i = 0
+    while i < n {
+        s += a[i]
+        i += 1
+    }
+    s as u8
+}

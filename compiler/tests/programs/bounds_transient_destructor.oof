@@ -1,0 +1,23 @@
+//@ panic: runtime check B0001 in main failed
+// `i` is given to a single call (`peek(&i)`), but a link to it is also stored in `_b`, whose destructor writes
+// through it when the block ends: one lasting link keeps `i` addressed, so the write in the destructor ends what was
+// known about `i` (`i < a.len`), and the index after the block is checked, and fails.
+use std.io
+
+struct Bumper(&mut usize p)
+
+impl Bumper {
+    @implicit pub u0 drop(Self self) { *self.p = 100 }
+}
+
+usize peek(&usize p) { *p }
+
+u8 main() {
+    a := [1, 2, 3]
+    mut i := 0usize
+    if peek(&i) < a.len && i < a.len {
+        { _b := Bumper(&mut i) }
+        io::println(f"read {a[i]}")
+    }
+    0
+}
