@@ -186,14 +186,15 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, regions: 
     let everything = all_views(rel, bodies);
     let views: HashMap<DefId, BodyViews> = bodies.iter().map(|(d, b)| (*d, BodyViews::new(rel, b))).collect();
     let under = under_views(rel, bodies, &views, &everything);
-    let facts = param_facts(rel, bodies, &views, regions);
+    // (the single definitions of every body, for the parameter facts and the checks)
+    let defs: FxHashMap<DefId, Definitions> = bodies.iter().map(|(d, b)| (*d, Definitions::new(b))).collect();
+    let facts = param_facts(rel, bodies, &views, &defs, regions);
     let callers = Callers::new(rel, bodies);
     let monomorphic = rel.monomorphic(bodies);
     let mut out = HashMap::new();
     for d in sorted_defs(bodies) {
         let body = &bodies[&d];
-        let (views, under) = (&views[&d], &under[&d]);
-        let defs = Definitions::new(body);
+        let (views, under, defs) = (&views[&d], &under[&d], &defs[&d]);
         let none = Under::default();
         // (computed for the views a check needs them for)
         let anchors: Vec<OnceCell<PrivateAnchors>> = views.views.iter().map(|_| OnceCell::new()).collect();
@@ -203,7 +204,7 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, regions: 
             let held: Vec<(&View, &OnceCell<PrivateAnchors>)> =
                 held.views().iter().map(|v| (&views.views[v], &anchors[v])).collect();
             // an access through the target of a foreign-free parameter runs under no view of the callers (D243)
-            let own: Option<Param> = through_param(rel, &defs, place).map(|q| (d, q));
+            let own: Option<Param> = through_param(rel, defs, place).map(|q| (d, q));
             let under = if own.is_some_and(|p| facts.free.contains(&p)) { &none } else { under };
             // ... and under no foreign view of a `lock` block or match arm through a lexically free one
             let callers_lent = own.is_some_and(|p| facts.lexically_free.contains(&p));

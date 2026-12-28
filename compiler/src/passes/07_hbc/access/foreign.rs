@@ -298,11 +298,12 @@ pub(crate) struct ParamFacts {
 }
 
 /// The foreign-free and lexically free parameters of all functions (see the module documentation): greatest
-/// fixpoints over the call graph.
+/// fixpoints over the call graph. (`views` and `defs`: those of every body.)
 pub(crate) fn param_facts(
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
     views: &HashMap<DefId, BodyViews>,
+    defs: &FxHashMap<DefId, Definitions>,
     regions: &Regions,
 ) -> ParamFacts {
     let unknown = unknown_callers(rel, bodies);
@@ -313,7 +314,7 @@ pub(crate) fn param_facts(
         .collect();
     let sites: Vec<(DefId, Vec<PassedLink>)> = sorted_defs(bodies)
         .into_iter()
-        .map(|d| (d, passed_links(rel, bodies, d, &views[&d], regions)))
+        .map(|d| (d, passed_links(rel, bodies, d, &views[&d], &defs[&d], regions)))
         .collect();
     let free = greatest_fixpoint(&sites, all.clone(), &|link| link.foreign_lexical || link.foreign_context, &|_| false);
     let lexically_free = greatest_fixpoint(&sites, all, &|link| link.foreign_lexical, &|link| link.lent);
@@ -364,16 +365,16 @@ struct PassedLink {
     lent: bool,
 }
 
-/// The arguments of the calls and task starts of a body.
+/// The arguments of the calls and task starts of a body (with its views and single definitions).
 fn passed_links(
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
     def: DefId,
     views: &BodyViews,
+    defs: &Definitions,
     regions: &Regions,
 ) -> Vec<PassedLink> {
     let body = &bodies[&def];
-    let defs = Definitions::new(body);
     let mut out = Vec::new();
     views.for_each_point(&mut |at, held| {
         let bb = &body.blocks[at.0];
