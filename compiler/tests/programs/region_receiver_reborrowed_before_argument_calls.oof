@@ -1,0 +1,42 @@
+//@ run
+//@ report: 0 checks
+// a held `mut` link passed on to calls whose other arguments are computed by calls: the reborrow of the receiver
+// lies in an earlier block than the call, on a straight path to it, so it still counts as the holder's own link
+use std.io
+
+struct Text([[char]] versions)
+
+impl Text {
+    u0 mut.set([]char v) { this.versions.push(v.copy()) }
+}
+
+struct Chart(Text title, Text label)
+
+impl Chart {
+    u0 mut.retitle([]char v) { this.title.set(v) }
+}
+
+struct Figure([Chart] charts)
+
+struct Tick(&[char] name)
+
+// links into the elements of a `[[char]]` exist somewhere in the program
+usize ticks([[char]] names) {
+    mut out := new [Tick]
+    for i in 0..names.len { out.push(Tick(&names[i])) }
+    out.len
+}
+
+[char] numbered(usize i) { f"chart {i}".to_str() }
+
+u8 main() {
+    mut fig := Figure(new [Chart])
+    fig.charts.push(Chart(Text(new [[char]]), Text(new [[char]])))
+    ax := &mut fig.charts[0]
+    ax.retitle(numbered(1))
+    ax.retitle(numbered(2))
+    mut names := new [[char]]
+    names.push("x".copy())
+    io::println(f"{fig.charts[0].title.versions.len} {ticks(names)}")
+    0
+}

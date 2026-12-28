@@ -535,6 +535,8 @@ pub(crate) struct LinkFlow<'r> {
     pub(super) lock_values: BTreeSet<Local>,
     /// the locals a link or raw pointer is taken of ([`addressed_locals`]), computed when first needed
     addressed: std::cell::OnceCell<BTreeSet<Local>>,
+    /// the predecessors of every block, computed when first needed
+    predecessors: std::cell::OnceCell<Vec<Vec<usize>>>,
 }
 
 /// What the analysis of sealed regions (`sealed`) knows about the functions of the program.
@@ -602,7 +604,13 @@ impl<'r> LinkFlow<'r> {
             sealing,
             lock_values,
             addressed: std::cell::OnceCell::new(),
+            predecessors: std::cell::OnceCell::new(),
         }
+    }
+
+    /// The predecessors of every block of the body.
+    pub(super) fn predecessors(&self) -> &[Vec<usize>] {
+        self.predecessors.get_or_init(|| crate::passes::mir_build::predecessors(self.body))
     }
 
     /// The locals of the body a link or raw pointer is taken of: they may change by writes through it.
