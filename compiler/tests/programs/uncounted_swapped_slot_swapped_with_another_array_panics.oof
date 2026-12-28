@@ -1,0 +1,37 @@
+//@ panic: runtime check L
+// A pair of links to two elements of the worklist `q` is swapped, and then one of them with an element of another
+// array: the worklist takes in a link it did not hold before, and the object behind it is destroyed later.
+use std.io
+
+struct N(i32 v)
+
+struct Keep(?&N at)
+
+i32 f(&N m, &N n) {
+    mut q := new [&N]
+    q.push(m)
+    q.push(m)
+    mut p := new [&N]
+    p.push(n)
+    &mut &N a = &mut q[0]
+    &mut &N b = &mut q[1]
+    &mut &N c = &mut p[0]
+    swap(a, b)
+    swap(a, c)
+    p[0].v + q[0].v
+}
+
+u8 main() {
+    mut pool := new [?*mut N]
+    pool.push(some(new N(1)))
+    pool.push(some(new N(2)))
+    keep := new Keep(pool[0])
+    ?&N m0 = pool[0]
+    ?&N n0 = pool[1]
+    if some(m) = m0 {
+        if some(n) = n0 { io::println(f"{f(m, n)}") }
+    }
+    pool[0] = none
+    if some(k) = keep.at { io::println(f"{k.v}") }
+    0
+}

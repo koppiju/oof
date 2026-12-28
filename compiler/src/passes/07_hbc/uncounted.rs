@@ -47,7 +47,8 @@
 //! and out by `pop` (so does the holder receiving the result); a copy of an element (`b[i]`) is a fresh link like
 //! any other copy. Every other use of the container makes it counted: moving or copying it as a whole, a link or
 //! slice of it or of an element slot, a write to an element, passing it to anything but `push` and `pop`, a `drop`
-//! of it. So its values only come from holders of its class and only leave by `pop` into one, and the elements it
+//! of it. The one link to element slots that is no misuse is a pair given to `swap` and used for nothing else, which
+//! exchanges two values of the container ([`swaps`]). So its values only come from holders of its class and only leave by `pop` into one, and the elements it
 //! still holds when it is destroyed are the only other end of their contributions: destroying an uncounted
 //! container releases nothing (its storage is freed as before). The argument below applies unchanged.
 //!
@@ -67,6 +68,8 @@
 //! of that type — excluded for every possible target of the value by the candidate condition — or relocates a
 //! buffer that no link value points into, whose count no value contributes to. So every check observes the same
 //! count as in the fully instrumented program.
+
+mod swaps;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
@@ -429,6 +432,7 @@ fn container_call(containers: &Containers, callee: &Callee, args: &[Operand]) ->
 /// (copies of element links, places reached through them), and being destroyed as a whole (see the module
 /// documentation): they stay counted.
 fn misused_containers(body: &Body, containers: &Containers) -> BTreeSet<Local> {
+    let swapped = swaps::swapped_slots(body, containers);
     let mut out = BTreeSet::new();
     let mut misuse = |p: &Place| {
         if p.global.is_none() && containers.contains_key(&p.local) {
@@ -459,7 +463,9 @@ fn misused_containers(body: &Body, containers: &Containers) -> BTreeSet<Local> {
                         misuse(dest);
                     }
                     rv.operands().into_iter().for_each(|o| operand(o, &mut misuse));
+                    let swap_slot = dest.whole_local().is_some_and(|l| swapped.contains(&l));
                     match rv {
+                        Rvalue::Link { .. } if swap_slot => {}
                         Rvalue::Len(p) | Rvalue::IsSome(p) | Rvalue::Discriminant(p) if reads(p, true) => {}
                         Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. }
                             if through_element(place) => {}
