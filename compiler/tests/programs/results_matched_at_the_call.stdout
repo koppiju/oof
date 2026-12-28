@@ -1,0 +1,10 @@
+sum 6, stopped after 4 characters
+then 5
+at the end: End
+w1
+w2
+w3
+failed: TooLong(text: long9)
+no word
+word w2
+error TooLong(text: long8)

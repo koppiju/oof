@@ -57,7 +57,10 @@ impl<'p> Checker<'p> {
     /// - an optional place is matched by transfer, also if it is reached through a link (`*head`): a moved
     ///   payload leaves `none`, which requires a mutable place,
     /// - an enum place reached through a link binds owner payloads as links.
-    pub(super) fn check_scrutinee(&mut self, e: &ast::Expr) -> (ExprId, PatCtx, TyId) {
+    ///
+    /// A call of a fallible function matched by the `Result` patterns `pats` is stored as a result (D228).
+    pub(super) fn check_scrutinee(&mut self, e: &ast::Expr, pats: &[&ast::Pat]) -> (ExprId, PatCtx, TyId) {
+        self.b.outcome_use = Self::scrutinee_outcome_use(pats);
         let s = self.check_expr(e, Expect::None);
         self.scrutinee_of(s, e.span)
     }
@@ -657,7 +660,8 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        let (s, cx, ty) = self.check_scrutinee(scrutinee);
+        let pats: Vec<&ast::Pat> = arms.iter().map(|a| &a.pat).collect();
+        let (s, cx, ty) = self.check_scrutinee(scrutinee, &pats);
         let mut out = Vec::new();
         for arm in arms {
             self.b.push_scope();
@@ -670,7 +674,10 @@ impl<'p> Checker<'p> {
             self.b.pop_scope();
             out.push(hir::Arm { pat, guard, body });
         }
-        self.check_arms_coverage(&out, arms, ty, scrutinee.span);
+        // a scrutinee that was reported already has no values to cover
+        if !matches!(self.kind_of(ty), TyKind::Error) {
+            self.check_arms_coverage(&out, arms, ty, scrutinee.span);
+        }
         let mut bodies: Vec<ExprId> = out.iter().map(|a| a.body).collect();
         let ty = match self.branches_type(ex, &mut bodies) {
             Some(t) => {

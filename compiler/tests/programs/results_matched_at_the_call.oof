@@ -1,0 +1,49 @@
+//@ run
+// A call matched by `Result` patterns is taken as its `Result[T, E]` value (D228): `while Ok(t) = next(ts)` reads
+// tokens until the first error, `if Err(e) = f()` and `match f() { Ok(v) => .., Err(e) => .. }` tell the outcomes
+// apart. Owned values in both variants are moved out or destroyed on every path.
+use std.io
+
+@impl(Fmt)
+enum LexErr(End, Unexpected(char c), TooLong([char] text))
+
+struct Tokens([char] text, u32 pos)
+
+/// The next number of the stream: `End` after the last one, `Unexpected` at any other character.
+u32 next(&mut Tokens ts) !LexErr {
+    if ts.pos >= ts.text.len as u32 { oof::End }
+    c := ts.text[ts.pos as usize]
+    ts.pos += 1
+    if c < '0' || c > '9' { oof::Unexpected(c) }
+    (c as u8 - '0' as u8) as u32
+}
+
+[char] word(u32 n) !LexErr {
+    if n == 0 { oof::End }
+    if n > 3 { oof::TooLong(f"long{n}".to_str()) }
+    f"w{n}"
+}
+
+u8 main() {
+    mut ts := Tokens(f"123x5".to_str(), 0)
+    mut u32 sum = 0
+    while Ok(d) = next(&mut ts) { sum += d }
+    io::println(f"sum {sum}, stopped after {ts.pos} characters")
+    if Result::Ok(v) = next(&mut ts) { io::println(f"then {v}") }
+    if Err(e) = next(&mut ts) { io::println(f"at the end: {e}") }
+    mut u32 n = 1
+    while Ok(w) = word(n) {
+        io::println(w)
+        n += 1
+    }
+    if Err(e) = word(9) { io::println(f"failed: {e}") }
+    if Ok(_) = word(9) { io::println("unreachable") }
+    for k in [0u32, 2, 8] {
+        match word(k) {
+            Ok(w) => io::println(f"word {w}"),
+            Err(LexErr::End) => io::println("no word"),
+            Err(e) => io::println(f"error {e}"),
+        }
+    }
+    0
+}

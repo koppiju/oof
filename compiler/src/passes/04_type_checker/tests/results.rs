@@ -278,3 +278,33 @@ fn results_are_formatted_if_value_and_error_are() {
         "cannot be formatted",
     );
 }
+
+#[test]
+fn calls_matched_by_result_patterns_are_stored() {
+    // `Ok(..)` / `Err(..)`, bare or qualified, take the call as its `Result[T, E]`, like `r := f()` before the match
+    ok(&with_digit(
+        "u8 main() {\n mut u32 sum = 0\n while Ok(d) = digit('1') { sum += d; break }\n \
+         if Result::Ok(v) = digit('2') { u32 w = v; sum += w }\n if Err(ParseErr::BadDigit) = digit('x') { sum += 1 }\n \
+         u32 m = match digit('3') { Ok(v) => v, Err(e) => 0 }\n \
+         match digit('4') { Ok(_) | Err(ParseErr::Empty) => {}, other => {} }\n 0\n}",
+    ));
+    // the value has the substituted type `u32`, the error the type `ParseErr`
+    err(&with_digit("u8 main() { if Ok(v) = digit('1') { u1 b = v }\n 0 }"), "expected `u1`, found `u32`");
+    err(&with_digit("u8 main() { if Err(e) = digit('1') { u32 x = e }\n 0 }"), "found `ParseErr`");
+    err(&with_digit("u8 main() { u32 m = match digit('3') { Ok(v) => v }\n 0 }"), "non-exhaustive match");
+}
+
+#[test]
+fn calls_matched_by_other_patterns_are_handled() {
+    let maybe = "?u32 maybe(u32 n) !ParseErr { if n > 3 { oof::Empty }\n some(n) }\n";
+    let src = with_enums(&format!("{maybe}u8 main() {{ if some(x) = maybe(2) {{ }}\n 0 }}"));
+    err_labeled(&src, "unhandled errors of `ParseErr`", &["`some(x)` matches the value of the call"]);
+    err(&src, "`if Ok(x) = maybe(2) { .. }`");
+    // a `match` on the value reports the call once, without a follow-on coverage warning
+    let src = with_enums(&format!("{maybe}u8 main() {{ match maybe(1) {{ some(x) => {{}}, none => {{}} }}\n 0 }}"));
+    let (_, diags) = check(&src);
+    assert_eq!(diags.errors().count(), 1, "{:#?}", diags.errors().map(|d| &d.msg).collect::<Vec<_>>());
+    assert!(diags.list.iter().all(|d| !d.msg.contains("unreachable")));
+    // a handled call is matched by its value
+    ok(&with_enums(&format!("{maybe}u8 main() {{ if some(x) = maybe(2)!! {{ }}\n 0 }}")));
+}

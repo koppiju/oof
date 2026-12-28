@@ -8,6 +8,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::type_checker::Checker;
+use crate::passes::type_checker::body::OutcomeUse;
 use crate::utils::diag::{Diag, Fix};
 
 /// A local variable declaration as written (`[modifier] [T] name [: cond] [= init]`).
@@ -35,7 +36,7 @@ impl<'p> Checker<'p> {
         }
         let (tail, ty) = match &b.tail {
             Some(t) => {
-                self.b.store_outcome = store_tail;
+                self.b.outcome_use = if store_tail { OutcomeUse::Store } else { OutcomeUse::Handle };
                 let id = self.check_expr(t, ex);
                 (Some(id), self.ety(id))
             }
@@ -166,9 +167,9 @@ impl<'p> Checker<'p> {
             }
             (None, Some(e)) => {
                 // `r := f()` stores the outcome of a call as a result (D228)
-                self.b.store_outcome = true;
+                self.b.outcome_use = OutcomeUse::Store;
                 let id = self.check_expr(e, Expect::None);
-                self.b.store_outcome = false;
+                self.b.outcome_use = OutcomeUse::Handle;
                 Some(id)
             }
             (_, None) => None,
