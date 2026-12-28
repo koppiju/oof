@@ -280,6 +280,15 @@ a destruction one that bounds the links into the destroyed object. If that invar
 rests on fell first, both are named. The text says why the invariant does not hold and where: the write that breaks
 it, with its location and function.
 
+For a destruction, an invariant is said to prove the check ("the links into the destroyed object would be known if
+this held everywhere") only if the proof, run again with that invariant assumed, bounds every kind of link into the
+destroyed objects on every path. Where no invariant would be enough, the text says where the proof fails instead, for
+example "the destroyed objects include some that the invariant check cannot name (held in a growable array, ...), and
+no invariant bounds the links in `Cache.newest` into those". Where the
+proof stops before it gets to the links, an invariant that bounds some of them is only named as one that does not
+hold ("one invariant that would bound some of these links does not hold: ..."), without the claim that it would be
+enough.
+
 ```text
 Why it can't be proven: the fields `Node.prev` and `List.tail` can hold links into a `Node`; the slot would be known
 to be empty if this held everywhere: the target of List.tail has Node.next == none which rests on: the target of

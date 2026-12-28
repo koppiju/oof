@@ -478,3 +478,26 @@ fn a_detached_child_has_no_parent_link() {
     let main = "    if some(n) = t.root.find(2) {\n        if some(c) = take_linked(n) { keep(c, &mut *t.root) }\n    }";
     assert!(checks(&run(&kids_tree(passed, main)), "drop_first") >= 1);
 }
+
+/// The report names a dropped invariant as one that would have proven a destruction only if the proof, run again
+/// with it, bounds every link into the destroyed nodes; otherwise it says where the proof fails. A tail taken from
+/// another list breaks "the tail is a node of its own list": the destruction of the head when the list runs empty
+/// would be proven with it, that of the last node in front of it would not.
+#[test]
+fn a_dropped_invariant_is_named_as_enough_only_if_it_would_prove_the_check() {
+    let steal = "u0 mut.steal(&mut List other) { this.tail = other.tail }";
+    let main = "mut m := List::empty()\nm.push(4)\nm.steal(&mut l)\nfor i in 0..3 { discard l.pop() }";
+    let o = run(&list(&format!("{POP}\n{steal}"), main));
+    let details: Vec<String> = o
+        .verdicts("pop", RtKind::LifetimeCheck)
+        .into_iter()
+        .flat_map(|v| match v {
+            Verdict::Residual(reasons) => reasons.into_iter().map(|r| r.detail).collect(),
+            _ => Vec::new(),
+        })
+        .collect();
+    let named = "the links into the destroyed object would be known if this held everywhere: the target of List.tail";
+    assert!(details.iter().any(|d| d.contains(named) && d.contains("in `steal` breaks it")), "{details:?}");
+    let fails = "the proof fails because no invariant bounds the links in `List.tail` into the destroyed objects";
+    assert!(details.iter().any(|d| d.contains(fails) && !d.contains("would be known")), "{details:?}");
+}

@@ -129,8 +129,8 @@ pub(super) struct Outcome {
     /// the destruction checks into whose group no stored link points, on every path, with what the proof leaves to
     /// others
     pub proven: Vec<(InstrId, Premises)>,
-    /// for other destruction checks: a stored link that may point into the group
-    pub hints: Vec<(InstrId, String)>,
+    /// for other destruction checks: why the proof fails, joined over the paths
+    pub gaps: Vec<(InstrId, Gap)>,
     /// the assumed facts about locals ([`super::Contracts`]) that the body does not establish where it must
     pub failed_facts: Vec<Fact>,
     /// what fails behind a view
@@ -185,9 +185,42 @@ pub(crate) struct Premises {
     pub owners: BTreeSet<TyId>,
 }
 
-/// A destruction check on one path: the premises if no stored link points into its group, else a stored link that
-/// does, if one is known.
-type Proof = Result<Premises, Option<String>>;
+/// Why a destruction check is not proven: on one path, or joined over the paths ([`Gap::join`]).
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Gap {
+    /// a stored link (or a variable) that points into the group, if one is known
+    pub link: Option<String>,
+    /// the dropped candidates each of which, had it held, would have bounded every link class the proof could not
+    /// bound (`Candidates::advice` names no other). `None` if the proof fails for another reason, or the candidates
+    /// are not known yet (while the fixpoint runs)
+    pub cures: Option<BTreeSet<Candidate>>,
+    /// what the proof could not show, in words, where that is known
+    pub missing: Option<String>,
+}
+
+impl Gap {
+    /// A gap for a link that is known to point into the group.
+    pub(super) fn link(link: Option<String>) -> Gap {
+        Gap { link, ..Gap::default() }
+    }
+
+    /// A gap that is described by what the proof could not show.
+    pub(super) fn missing(missing: String) -> Gap {
+        Gap { missing: Some(missing), ..Gap::default() }
+    }
+
+    /// The gap of a check that fails on both paths: a candidate cures it only if it cures both.
+    pub(crate) fn join(self, other: Gap) -> Gap {
+        let cures = match (self.cures, other.cures) {
+            (Some(a), Some(b)) => Some(a.intersection(&b).copied().collect()),
+            _ => None,
+        };
+        Gap { link: self.link.or(other.link), cures, missing: self.missing.or(other.missing) }
+    }
+}
+
+/// A destruction check on one path: the premises if no stored link points into its group, else why not.
+type Proof = Result<Premises, Gap>;
 
 /// Whether the body may write a field a candidate of `c` speaks about, or move elements of arrays that an `Up`
 /// candidate of `c` may depend on.
@@ -264,8 +297,7 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
     for (id, proof) in window.proofs {
         match proof {
             Ok(roots) => out.proven.push((id, roots)),
-            Err(Some(hint)) => out.hints.push((id, hint)),
-            Err(None) => {}
+            Err(gap) => out.gaps.push((id, gap)),
         }
     }
     out
@@ -603,7 +635,7 @@ impl Window<'_> {
                 a.owners.extend(b.owners);
                 Ok(a)
             }
-            (Some(Err(a)), Err(b)) => Err(a.or(b)),
+            (Some(Err(a)), Err(b)) => Err(a.join(b)),
             (Some(Err(h)), Ok(_)) | (Some(Ok(_)), Err(h)) => Err(h),
         };
         proofs.insert(id, joined);
@@ -1015,7 +1047,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                     } else if kinds.len() == places.len() && partial.iter().all(emptied) {
                         self.unlinked(&at, Some(&kinds))
                     } else {
-                        Err(None)
+                        Err(Gap::default())
                     };
                     self.retry_with_wanted(&proof)?;
                     if proof.is_err() && super::trace() == Some(3) {
