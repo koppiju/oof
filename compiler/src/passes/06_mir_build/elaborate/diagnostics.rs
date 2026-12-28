@@ -2,7 +2,9 @@
 //! assignments to immutable variables. At most one error is reported per variable.
 //!
 //! A use of a moved value names the moves that may reach the use (found by a backward search from the use that stops
-//! at assignments of the place), so the report shows where the value was moved as well as where it is used.
+//! at assignments of the place), so the report shows where the value was moved as well as where it is used. The
+//! operands of one operation are checked in order, each after the moves of the ones before it: `[x, x]` moves `x`
+//! twice.
 
 use std::collections::HashSet;
 
@@ -45,7 +47,8 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
         let span = st.origin.span;
         match &st.kind {
             StatementKind::Assign(dest, rv) => {
-                for p in rv.operands().into_iter().filter_map(|o| o.place()).chain(rv.place()) {
+                self.read_operands(s, rv.operands(), span, at);
+                if let Some(p) = rv.place() {
                     self.read(s, p, span, at);
                 }
                 self.write(s, dest, span, at);
@@ -81,15 +84,39 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
             }
             _ => {}
         }
-        for p in ops.into_iter().filter_map(|o| o.place()) {
-            self.read(s, p, t.origin.span, at);
+        self.read_operands(s, ops, t.origin.span, at);
+    }
+
+    /// Checks the operands of one operation in order, in state `s` before it: an operand moves its value out before
+    /// the next one is evaluated, so a later operand cannot use it again (`[x, x]`, `S(x, x)`, `f(x, x)`) — exactly
+    /// like a value used after a move in an earlier statement.
+    fn read_operands<'o>(&mut self, s: &State, ops: impl IntoIterator<Item = &'o Operand>, span: Span, at: Location) {
+        // the state after the moves of the operands checked so far; `None` while none of them moved a path out
+        let ops: Vec<&Operand> = ops.into_iter().collect();
+        let mut moved_here: Option<State> = None;
+        for (k, op) in ops.iter().enumerate() {
+            let Some(place) = op.place() else { continue };
+            let Some((i, _)) = self.cx.paths.lookup(self.cx.tcx, &self.body.locals, place) else { continue };
+            if !self.cx.fully(i, s) {
+                self.report(s, i, span, at, false);
+            } else if let Some(cur) = &moved_here
+                && !self.cx.fully(i, cur)
+            {
+                self.report(cur, i, span, at, true);
+            }
+            // the state is only needed (and copied) for the operands after a move
+            if let Operand::Move(_) = op
+                && k + 1 < ops.len()
+            {
+                self.cx.apply_move(&self.body.locals, moved_here.get_or_insert_with(|| s.clone()), op);
+            }
         }
     }
 
     fn read(&mut self, s: &State, place: &Place, span: Span, at: Location) {
         let Some((i, _)) = self.cx.paths.lookup(self.cx.tcx, &self.body.locals, place) else { return };
         if !self.cx.fully(i, s) {
-            self.report(s, i, span, at);
+            self.report(s, i, span, at, false);
         }
     }
 
@@ -99,7 +126,7 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
         if !exact {
             // writing through a link / into an element reads the prefix
             if !cx.fully(i, s) {
-                self.report(s, i, span, at);
+                self.report(s, i, span, at, false);
             }
             return;
         }
@@ -108,7 +135,7 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
         let mut child_proj = cx.paths.paths[i].proj.last().cloned();
         while let Some(p) = a {
             if child_proj == Some(Projection::Deref) && s.maybe_uninit(p) {
-                self.report(s, p, span, at);
+                self.report(s, p, span, at, false);
                 return;
             }
             child_proj = cx.paths.paths[p].proj.last().cloned();
@@ -135,8 +162,9 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
         }
     }
 
-    /// Reports a use at `at` (with source `span`) of the (not fully initialized) path `i`.
-    fn report(&mut self, s: &State, i: usize, span: Span, at: Location) {
+    /// Reports a use at `at` (with source `span`) of the (not fully initialized) path `i`; `moved_here` if an earlier
+    /// operand of the same operation moved it out (`s` is the state after that move).
+    fn report(&mut self, s: &State, i: usize, span: Span, at: Location, moved_here: bool) {
         let cx = self.cx;
         let paths = &cx.paths.paths;
         // name the outermost uninitialized ancestor (`v` rather than `v.p` after `w := v`)
@@ -163,20 +191,32 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
         }
         let partial = !s.maybe_uninit(i) && cx.maybe_moved(i, s);
         let possibly = cx.maybe_any(i, s);
-        let used = match moved {
-            true => format!("`{name}` is used here after the move"),
-            false => format!("`{var}` is used here"),
+        let (twice, moves) = match moved {
+            true => self.move_labels(i, span, at, moved_here),
+            false => (false, Vec::new()),
+        };
+        let used = match (moved, twice) {
+            (true, true) => format!("`{name}` is moved here more than once"),
+            (true, false) => format!("`{name}` is used here after the move"),
+            (false, _) => format!("`{var}` is used here"),
         };
         let msg = use_message(&name, partial, moved, possibly);
         let mut d = Diag::error(self.module, span, msg).local_label(span, used);
-        if moved {
-            for m in self.reaching_moves(i, at).into_iter().take(MAX_MOVE_LABELS) {
-                let when = if m.lo >= span.lo { ", in an earlier iteration of the loop" } else { "" };
-                d = d.local_label(m, format!("`{name}` is moved here{when}"));
-            }
+        for m in moves.into_iter().take(MAX_MOVE_LABELS) {
+            let when = if m.lo >= span.lo { ", in an earlier iteration of the loop" } else { "" };
+            d = d.local_label(m, format!("`{name}` is moved here{when}"));
         }
         d = d.local_label(decl.span, format!("`{var}` declared here"));
-        self.diags.push(if moved {
+        self.diags.push(if moved && twice {
+            d.note(format!(
+                "every element, field and argument takes over the value it is given, so the first one leaves \
+                 `{name}` without a value for the next"
+            ))
+            .hint(format!(
+                "a value has one owner: give each further use a link `&{name}` or a copy `{name}.clone()` \
+                 (if its type implements `Clone`), or a value of its own"
+            ))
+        } else if moved {
             d.note("a move transfers the value to its new owner and leaves the place without a value")
                 .hint(format!(
                     "where a link suffices, pass `&{name}` instead of moving the value; otherwise assign `{name}` \
@@ -190,18 +230,34 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
         });
     }
 
-    /// The spans of the moves of path `i`, or of a path overlapping it, that may reach `at`: a backward search from
-    /// `at` that stops at moves and at operations giving `i` a new value (or ending it).
-    fn reaching_moves(&self, i: usize, at: Location) -> Vec<Span> {
-        let mut found: Vec<Span> = Vec::new();
+    /// Whether the moved path `i` used at `at` (with source `span`) was moved by the same expression (`moved_here`:
+    /// by an earlier operand of the operation), and the spans of the other moves that may reach the use.
+    fn move_labels(&self, i: usize, span: Span, at: Location, moved_here: bool) -> (bool, Vec<Span>) {
+        let moves = self.reaching_moves(i, at);
+        // a move by an earlier operation of the same expression has the span of the use but another location (`new
+        // [x, x]` pushes the elements one by one); a move at the use's own location comes from an earlier iteration
+        let twice = moved_here || moves.iter().any(|&(m, l)| m == span && l != at);
+        let mut spans: Vec<Span> = Vec::new();
+        for (m, _) in moves {
+            if !(twice && m == span) && !spans.contains(&m) {
+                spans.push(m);
+            }
+        }
+        (twice, spans)
+    }
+
+    /// The spans and locations of the moves of path `i`, or of a path overlapping it, that may reach `at`: a backward
+    /// search from `at` that stops at moves and at operations giving `i` a new value (or ending it).
+    fn reaching_moves(&self, i: usize, at: Location) -> Vec<(Span, Location)> {
+        let mut found: Vec<(Span, Location)> = Vec::new();
         let mut seen = vec![false; self.body.blocks.len()];
         let mut work = vec![at];
         while let Some((b, end)) = work.pop() {
             if let Some(m) = self.last_effect_before(i, b, end) {
-                if let Some(span) = m
-                    && !found.contains(&span)
+                if let Some(m) = m
+                    && !found.contains(&m)
                 {
-                    found.push(span);
+                    found.push(m);
                 }
                 continue;
             }
@@ -211,20 +267,20 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
                 }
             }
         }
-        found.sort_by_key(|s| s.lo);
+        found.sort_by_key(|(s, _)| s.lo);
         found
     }
 
-    /// The last operation before position `end` of block `b` that changes path `i`: `Some(Some(span))` for a move of
-    /// (a part of) it, `Some(None)` for an assignment or destruction, `None` if there is none.
-    fn last_effect_before(&self, i: usize, b: usize, end: usize) -> Option<Option<Span>> {
+    /// The last operation before position `end` of block `b` that changes path `i`: `Some(Some((span, location)))`
+    /// for a move of (a part of) it, `Some(None)` for an assignment or destruction, `None` if there is none.
+    fn last_effect_before(&self, i: usize, b: usize, end: usize) -> Option<Option<(Span, Location)>> {
         let (cx, bb, locals) = (self.cx, &self.body.blocks[b], &self.body.locals);
         let paths = &cx.paths.paths;
         let covers = |q: usize| paths[q].subtree.contains(&i);
         let overlaps = |q: usize| covers(q) || paths[i].subtree.contains(&q);
-        let first_stop = |effects: Vec<(usize, Effect)>, span: Span| {
+        let first_stop = |effects: Vec<(usize, Effect)>, span: Span, k: usize| {
             effects.into_iter().rev().find_map(|(q, e)| match e {
-                Effect::Uninit { moved: true } if overlaps(q) => Some(Some(span)),
+                Effect::Uninit { moved: true } if overlaps(q) => Some(Some((span, (b, k)))),
                 _ if covers(q) => Some(None),
                 _ => None,
             })
@@ -236,14 +292,15 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
             if cx.exact(locals, destination).is_some_and(covers) {
                 return Some(None);
             }
-            if let Some(r) = first_stop(cx.call_effects(locals, callee, args), bb.terminator.origin.span) {
+            if let Some(r) = first_stop(cx.call_effects(locals, callee, args), bb.terminator.origin.span, n) {
                 return Some(r);
             }
         }
         bb.statements[..end.min(n)]
             .iter()
+            .enumerate()
             .rev()
-            .find_map(|st| first_stop(cx.statement_effects(locals, &st.kind), st.origin.span))
+            .find_map(|(k, st)| first_stop(cx.statement_effects(locals, &st.kind), st.origin.span, k))
     }
 }
 

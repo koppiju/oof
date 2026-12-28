@@ -1,0 +1,12 @@
+//@ compile-fail: use of moved value `x`
+// The arguments of a call are moved one after the other: the second `x` is a use after the move.
+use std.io
+struct Item(u32 v)
+
+u32 both(*Item a, *Item b) { a.v + b.v }
+
+u8 main() {
+    x := new Item(1)
+    io::println(f"{both(x, x)}")
+    0
+}

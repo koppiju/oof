@@ -218,6 +218,11 @@ impl Analysis<'_, '_> {
         self.moved_operands(locals, ops)
     }
 
+    /// Applies the move of the operand `op` to `s`, if it moves a move path out.
+    pub fn apply_move(&self, locals: &[LocalDecl], s: &mut State, op: &Operand) {
+        self.apply(s, &self.moved_operands(locals, [op]));
+    }
+
     fn moved_operands<'o>(&self, locals: &[LocalDecl], ops: impl IntoIterator<Item = &'o Operand>) -> Vec<(usize, Effect)> {
         ops.into_iter()
             .filter_map(|o| match o {

@@ -589,6 +589,20 @@ fn use_after_move_in_a_loop_names_the_move_of_the_earlier_iteration() {
 }
 
 #[test]
+fn value_moved_twice_in_one_expression_is_named_once() {
+    for stmt in ["x := [p, p]", "x := new [p, p]", "both(p, p)"] {
+        let src = format!(
+            "{POINT}u0 both(*Point a, *Point b) {{ }}\nu8 main() {{\n p := new Point(1, 2)\n {stmt}\n 0\n}}"
+        );
+        let (labels, hints) = labels_and_hints(&src);
+        let line = POINT.matches('\n').count() + 4;
+        assert_eq!(labels[0], format!("{line}: `p` is moved here more than once"), "{stmt}: {labels:?}");
+        assert_eq!(labels.len(), 2, "{stmt}: {labels:?}");
+        assert!(hints[0].contains("`p.clone()`"), "{stmt}: {hints:?}");
+    }
+}
+
+#[test]
 fn reassigned_moved_value_names_only_the_moves_after_the_assignment() {
     let (labels, _) = labels_and_hints(&format!(
         "{POINT}u8 main() {{\n mut p := new Point(1, 2)\n consume(p)\n p = new Point(3, 4)\n consume(p)\n consume(p)\n 0\n}}"

@@ -1,0 +1,11 @@
+//@ compile-fail: use of moved value `x`
+// A buffer literal moves its elements into the buffer one after the other, like an array literal.
+use std.io
+struct Item(u32 v)
+
+u8 main() {
+    x := new Item(1)
+    b := new [x, x]
+    io::println(f"{b[0].v}")
+    0
+}

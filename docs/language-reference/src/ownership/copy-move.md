@@ -19,6 +19,9 @@ all other structs and enums are moved.
 - If the type is a **move type**, the transfer moves the value; afterwards `a` is *moved-out*. Using a moved-out place
   is a compile error. A moved-out variable declared `mut` can be assigned a new value, which makes it usable again; an immutable
   variable is initialized at most once and stays unusable after it has been moved out.
+  The operands of one expression are transferred one after the other, left to right, so a move type cannot be
+  used twice in it either: `[x, x]`, `new [x, x]`, `Pair(x, x)` and `f(x, x)` are errors (the second `x` is a use
+  after the move).
 - If `a` is a place of an **optional** move type, the transfer leaves `a` holding `none` instead of moved-out.
 
 Moving out of a part of an aggregate (`T x = s.f`) is allowed for places whose state the compiler tracks: fields

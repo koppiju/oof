@@ -1,0 +1,12 @@
+//@ compile-fail: use of moved value `v`
+// `[v, v]` copies a copy type, but moves a move type twice: the instance for `*Item` is an error.
+use std.io
+struct Item(u32 v)
+
+[T; 2] dup[T](T v) { [v, v] }
+
+u8 main() {
+    a := dup(new Item(1))
+    io::println(f"{a[0].v}")
+    0
+}
