@@ -330,7 +330,7 @@ impl Window<'_> {
         entry.rare.pending.assume_transit = (1..=body.arg_count).map(|i| Local(i as u32)).filter(|l| self.passes_detached(*l)).collect();
         // a point of a path: the block, the statement, and whether the path arrives at the block (it is not there
         // again after a case split)
-        let mut work: Vec<(usize, usize, bool, State)> = vec![(0, 0, true, entry)];
+        let mut work: Vec<(usize, usize, bool, Box<State>)> = vec![(0, 0, true, Box::new(entry))];
         let mut steps = 0;
         while let Some((b, i, arrives, mut st)) = work.pop() {
             steps += 1;
@@ -350,7 +350,7 @@ impl Window<'_> {
             }
             let bb = &body.blocks[b];
             self.current.set(b);
-            let retry = |states: Vec<State>, arrives: bool| states.into_iter().map(move |s| (b, i, arrives, s));
+            let retry = |states: Vec<State>, arrives: bool| states.into_iter().map(move |s| (b, i, arrives, Box::new(s)));
             if arrives {
                 if let Some(blocks) = quiet.get(&b) {
                     // a quiet loop head is no sync point: its facts hold on every way in, and the path goes on
@@ -390,7 +390,7 @@ impl Window<'_> {
                     // (what the facts about owners say holds now, not at the start of the window: they are not
                     // recorded as ownership facts of the start)
                     let _ = facts;
-                    st = self.widen(seen_as, blocks);
+                    *st = self.widen(*seen_as, blocks);
                     st.rare.pending.assume_fields = fields;
                     st.rare.pending.assume_ix = ix_facts;
                 } else if heads[b] {
@@ -444,8 +444,8 @@ impl Window<'_> {
                         let passed = self.inv.detached.iter().filter(|s| super::holds_plainly(self.rel, ty, **s));
                         seen_as.rare.unseen_free.extend(passed.copied());
                     }
-                    self.sync(&State { viewed, ..seen_as }, "at a loop head");
-                    st = st.next_window(self.body.locals.len());
+                    self.sync(&State { viewed, ..*seen_as }, "at a loop head");
+                    *st = st.next_window(self.body.locals.len());
                     st.rare.pending.assume = facts;
                     st.rare.pending.assume_fields = fields;
                     st.rare.pending.assume_ix = ix_facts;
@@ -480,7 +480,7 @@ impl Window<'_> {
                         Ok(true) => {}
                         Ok(false) => {
                             self.sync(&st, "before a destructor runs");
-                            st = st.next_window(self.body.locals.len());
+                            *st = st.next_window(self.body.locals.len());
                             st.synced_at = Some((b, i));
                         }
                         Err(Stop::Fork(states)) => {
@@ -505,7 +505,7 @@ impl Window<'_> {
                     work.extend(next.into_iter().map(|(t, mut s)| {
                         s.came_from = Some(b);
                         s.started = true;
-                        (t, 0, true, s)
+                        (t, 0, true, Box::new(s))
                     }));
                 })
             };
@@ -648,7 +648,7 @@ impl Window<'_> {
                 {
                     let mut exec = Exec::new(self, st, Some(self.body.blocks[b].terminator.origin.span));
                     exec.array_op(*kind, args, destination)?;
-                    return Ok(vec![(target.0 as usize, exec.done().0)]);
+                    return Ok(vec![(target.0 as usize, *exec.done().0)]);
                 }
                 let quiet = is_transparent(callee)
                     || matches!(callee, Callee::Intrinsic { kind, .. } if kind.is_memory_predicate());
@@ -797,7 +797,7 @@ impl Window<'_> {
                     };
                     exec.st.rare.unseen_free.extend(unseen);
                 }
-                vec![(target.0 as usize, exec.done().0)]
+                vec![(target.0 as usize, *exec.done().0)]
             }
             // (behind the return of a function that every caller executes through, no window starts)
             TerminatorKind::Return if self.inv.inlined.contains(&self.body.owner) => Vec::new(),
@@ -931,7 +931,8 @@ struct Exec<'w, 'r> {
     w: &'w Window<'r>,
     /// the state before the statement: case splits start from it
     pre: &'w State,
-    st: State,
+    /// the state after the statement so far (boxed: states are moved around much, and are large)
+    st: Box<State>,
     /// the next entry of the scratch list to use
     cursor: usize,
     /// what the statement shows about its destruction check
@@ -947,7 +948,7 @@ struct Exec<'w, 'r> {
 impl<'w, 'r> Exec<'w, 'r> {
     /// The execution of a statement at `at` from the state `pre`.
     fn new(w: &'w Window<'r>, pre: &'w State, at: Option<Span>) -> Exec<'w, 'r> {
-        let st = pre.clone();
+        let st = Box::new(pre.clone());
         Exec { w, pre, st, cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at }
     }
 
@@ -956,7 +957,7 @@ impl<'w, 'r> Exec<'w, 'r> {
     }
 
     /// The state after the statement, and what it has shown about its destruction check.
-    fn done(mut self) -> (State, Vec<(InstrId, Proof)>) {
+    fn done(mut self) -> (Box<State>, Vec<(InstrId, Proof)>) {
         self.st.scratch.clear();
         self.st.fresh_scalars.clear();
         self.st.synced_at = None;

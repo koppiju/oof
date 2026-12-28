@@ -904,7 +904,7 @@ impl Window<'_> {
                     let pos = exec.scalar_operand(&args[1])?;
                     let v = exec.arr_swap_remove(k, pos)?;
                     exec.store(destination, v)?;
-                    return Ok(Some(exec.done().0));
+                    return Ok(Some(*exec.done().0));
                 }
                 if !to_bucket {
                     return Ok(None);
@@ -931,7 +931,7 @@ impl Window<'_> {
             }
             _ => return Ok(None),
         }
-        Ok(Some(exec.done().0))
+        Ok(Some(*exec.done().0))
     }
 }
 
