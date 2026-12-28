@@ -276,7 +276,8 @@ pub(crate) struct Builder<'a, 'b> {
     /// sites whose description names a place in a temporary, completed by [`Self::describe_temporaries`]: link
     /// counts (`None`) and other sites, with their description with `{}` for the place
     temp_sites: Vec<(InstrId, Place, Option<String>)>,
-    /// the bindings of `lock` blocks (accesses through them need no access check)
+    /// the bindings of `lock` blocks and arms binding in place (accesses through them that stay in the viewed root
+    /// need no access check)
     lock_bindings: HashSet<Local>,
     /// the bindings of `lock` blocks under a frame lock (D142) through which inner locks are taken in the side table
     /// of the root

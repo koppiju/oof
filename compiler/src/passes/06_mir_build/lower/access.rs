@@ -102,15 +102,28 @@ impl Builder<'_, '_> {
         out
     }
 
+    /// Whether `p` is the binding of a `lock` block (or a context's parameter holding its view) or a place in the
+    /// root the binding views: it dereferences the binding at most once, first, and crosses nothing after that. An
+    /// access to such a place is made under the binding's own view; a place that crosses an owner, a growable
+    /// array or another link from there lies in another root, which other views may hold.
+    fn in_bound_root(&self, p: &Place) -> bool {
+        if p.global.is_some() || !self.lock_bindings.contains(&p.local) {
+            return false;
+        }
+        let own_deref = matches!(self.kind(self.body.local(p.local).ty), TyKind::Link { .. }) as usize;
+        let p = self.tcx.explicit_derefs(&self.body.locals, p);
+        !p.projection.iter().skip(own_deref).any(|q| matches!(q, Projection::Deref))
+    }
+
     /// Whether an access to `p` may conflict with a held view: it may reach a root of a type in the held-type set,
-    /// and not through the binding of a `lock` block (or a context's parameter holding its view). The base local or
+    /// and not in the root viewed by the binding of a `lock` block ([`Self::in_bound_root`]). The base local or
     /// mutable global is such a root if its type is held (a `lock` block or an arm on a global holds a view on the
     /// global, which any function may access directly); the target of a link (or of an owner) may lie inside a root of any type
     /// that stores it inline, so it counts if one of those is held, and so do the elements of a growable array
     /// ([`Self::element_root_types`]) (a link to a field of a struct that a `lock`
     /// block or a running task views may have been taken before the view).
     fn needs_access_check(&self, p: &Place) -> bool {
-        if p.global.is_none() && self.lock_bindings.contains(&p.local) {
+        if self.in_bound_root(p) {
             return false;
         }
         // a shared-mutable variable is only initialized directly; every other access goes through a lock binding

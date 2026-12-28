@@ -1,0 +1,16 @@
+//@ panic: runtime check A0001 in g failed: access conflicts with a held view
+// as gv_05, with a heap-owning payload: the callee drops the array the caller's arm binds in place
+use std.io
+struct B(?[i64] v)
+struct U(*mut B o)
+u0 g(&mut U u) { lock *u as mut x { x.o.v = none } }
+u8 main() {
+    mut u := U(new B(some([1, 2, 3])))
+    if some(mut a) = &mut u.o.v {
+        r := &mut a
+        g(&mut u)
+        r.push(9)
+        io::println(f"{r.len}")
+    }
+    0
+}

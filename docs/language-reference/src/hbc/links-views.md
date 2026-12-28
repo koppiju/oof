@@ -115,6 +115,10 @@ and has not joined) and those its callers hold at the call.
   if a view on it is registered or a link to it is created somewhere in the program; otherwise no view can be held
   on it and its accesses are not checked. An immutable global is never written, so no view on it can be broken:
   its accesses are never checked, and threads may lock and link it at the same time.
+- An access through the binding of a `lock` block (or of an arm binding in place) is made under the block's own view
+  and is not checked, as long as it stays in the viewed root. A place that crosses an owner, the elements of a
+  growable array or another link from the binding (`x.o.v` with an owner `o`) lies in another root, on which other
+  views may be held, and is checked like any other access (*preview*; before, such accesses were not checked).
 - *Preview.* A function run as a task runs under the views held where the task is started (and those the starting
   code runs under), like a called function, not under every view of the program. Another thread's `lock` block or
   match arm can only hold a view on storage that thread reaches: a task reaches its own storage, `sync` storage
