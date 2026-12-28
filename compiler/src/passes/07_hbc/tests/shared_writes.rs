@@ -106,3 +106,29 @@ fn shared_writes_not_for_read_only_foreign_data() {
     let back = "u0 back(&u8 p) { unsafe { w := ex_unconst(p as #u8) } }\nu8 main() { x := 1u8\n back(&x)\n 0 }";
     assert_eq!(writers(&format!("{externs}{back}")), vec!["back", "main"]);
 }
+
+/// A foreign function also hands a `#T` pointer back if it is given a place to store a raw pointer in (`strtol`'s
+/// `endptr`), or if the program has a callback that foreign code may call with one; a plain data argument and an
+/// unrelated `#mut` buffer leave the pointer read-only.
+#[test]
+fn shared_writes_for_foreign_hand_backs() {
+    let externs = "extern \"C\" { i32 ex_endp(#u8 s, #mut #mut u8 end)\n i32 ex_fill(#u8 s, #mut u8 out, usize n) }\n";
+    let fill = "u0 copy(&u8 p) { mut b := 0u8\n unsafe { discard ex_fill(p as #u8, &mut b as #mut u8, 1) } }\n";
+    let main = "u8 main() { x := 1u8\n copy(&x)\n 0 }";
+    assert!(writers(&format!("{externs}{fill}{main}")).is_empty());
+    let out = "u0 copy(&u8 p) { mut e := 0usize as #mut u8\n unsafe { discard ex_endp(p as #u8, &mut e as #mut #mut u8) } }\n";
+    assert_eq!(writers(&format!("{externs}{out}{main}")), vec!["copy", "main"]);
+    let callback = "i32 cb(#u8 s) { 0 }\nu0 keep() { fn i32 (#u8) f = cb\n g := &f as #fn i32 (#u8) as #u8 }\n";
+    let main = "u8 main() { x := 1u8\n copy(&x)\n keep()\n 0 }";
+    assert_eq!(writers(&format!("{externs}{fill}{callback}{main}")), vec!["cb", "copy", "keep", "main"]);
+}
+
+/// A global that holds a raw pointer lets every function that uses it hold one of unknown origin.
+#[test]
+fn shared_writes_raw_pointers_in_globals() {
+    let globals = "@tls mut #mut usize SLOT = 0usize as #mut usize\n\
+                   u0 store() { unsafe { *SLOT = 1 } }\n\
+                   u8 main() { x := 1usize\n poke(&x)\n store()\n 0 }";
+    let src = format!("{POKE}{globals}");
+    assert_eq!(writers(&src), vec!["SLOT", "main", "poke", "store"]);
+}
