@@ -1,0 +1,12 @@
+//@ run
+//@ warning: the variable `ths` is never used
+// The owner's report (D-2026-12-12d): `try_readln` grows the line with `try_push`, so `@nopanic` code may call it.
+// The input is empty: the end of the input is `none`, no error.
+
+use std.io
+
+@nopanic
+u8 main() {
+    ths := io::try_readln("tree height > ") catch { return 1 }
+    0
+}

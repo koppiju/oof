@@ -10,6 +10,7 @@
 
 use sal.fs
 use sal.fs::{ OpenFlags }
+use std.mem::{ HeapErr }
 
 /// From `sal.fs`: `File`, an open file (`read`, `write`, `read_at`, `write_at`, `seek`, `position`, `set_len`,
 /// `sync`, `sync_data`, `metadata`, `set_permissions`, `try_clone`, `try_close` and `drop`; `close`, `clone`,
@@ -83,31 +84,35 @@ impl File {
     /// writing fails (`try_write_bytes` returns the error instead).
     pub u0 mut.write_bytes([]u8 bytes) { this.try_write_bytes(bytes)!! }
 
-    /// Like `read_text`: the rest of the file as text. Errors: `FsErr` (`IsDir` for a directory, `Invalid` for a
-    /// file not open for reading, `Other`); the text read before the error is lost.
-    pub [char] mut.try_read_text() !FsErr {
+    /// Like `read_text`: the rest of the file as text. Never panics. Errors: `FsErr` (`IsDir` for a directory,
+    /// `Invalid` for a file not open for reading, `Other`), and `HeapErr::OutOfMemory` if no memory is left for the
+    /// text; the text read before the error is lost.
+    @nopanic
+    pub [char] mut.try_read_text() !FsErr | HeapErr {
         mut out := new [char]
         mut [char; 4096] buf = ['\0'; 4096]
         loop {
             n := this.read(&mut buf)!
             if n == 0 || n > buf.len { return out }
-            if n <= buf.len { out.append(buf[..n]) }
+            if n <= buf.len { out.try_append(buf[..n])! }
         }
     }
 
-    /// Like `read_bytes`: the rest of the file. Errors: those of `try_read_text`.
-    pub [u8] mut.try_read_bytes() !FsErr {
+    /// Like `read_bytes`: the rest of the file. Never panics. Errors: those of `try_read_text`.
+    @nopanic
+    pub [u8] mut.try_read_bytes() !FsErr | HeapErr {
         mut out := new [u8]
         mut [u8; 4096] buf = [0; 4096]
         loop {
             n := this.read(&mut buf)!
             if n == 0 || n > buf.len { return out }
-            if n <= buf.len { out.append(buf[..n]) }
+            if n <= buf.len { out.try_append(buf[..n])! }
         }
     }
 
     /// Like `write_text`: writes all of `text`. Errors: `FsErr` (`NoSpace`, `Invalid` for a file not open for
     /// writing, `Other`); an unknown part has been written then.
+    @nopanic
     pub u0 mut.try_write_text([]char text) !FsErr {
         mut usize done = 0
         while done < text.len {
@@ -117,6 +122,7 @@ impl File {
     }
 
     /// Like `write_bytes`: writes all of `bytes`. Errors: those of `try_write_text`.
+    @nopanic
     pub u0 mut.try_write_bytes([]u8 bytes) !FsErr {
         mut usize done = 0
         while done < bytes.len {

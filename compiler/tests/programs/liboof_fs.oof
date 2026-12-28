@@ -3,6 +3,7 @@
 // open options, copying, permissions, directory trees, and the errors of missing files and directories.
 use std.env
 use std.fs
+use std.mem::{ HeapErr }
 use std.fs::{ File, Path, Permissions }
 use std.io
 use std.process
@@ -14,7 +15,7 @@ use std.process
     base.join(f"oof-fs-{process::pid()}")
 }
 
-u0 run(Path dir) !fs::FsErr {
+u0 run(Path dir) !fs::FsErr | HeapErr {
     dir.create_dir()!
     a_name := dir.join("a.txt")
     Path a = a_name
@@ -53,7 +54,7 @@ u0 put(Path p, []char text) !fs::FsErr {
 }
 
 // The whole contents of the file `p`.
-[char] contents(Path p) !fs::FsErr {
+[char] contents(Path p) !fs::FsErr | HeapErr {
     mut f := File::open(p)!
     text := f.try_read_text()!
     f->try_close()!
@@ -70,7 +71,7 @@ u0 write_private(Path p, []char text) !fs::FsErr {
 }
 
 // Copies a file larger than one buffer, and a file of `/proc` whose size the system reports as 0, where there is one.
-u0 copies(Path dir) !fs::FsErr {
+u0 copies(Path dir) !fs::FsErr | HeapErr {
     big_name := dir.join("x/big.txt")
     Path big = big_name
     mut [char] text = new [char]
@@ -97,7 +98,7 @@ u0 show_kinds([]char name, Path p) {
 }
 
 // Open options, kinds, copying, permissions, canonical paths and whole directory trees.
-u0 trees(Path dir) !fs::FsErr {
+u0 trees(Path dir) !fs::FsErr | HeapErr {
     deep_name := dir.join("x/y/z")
     Path deep = deep_name
     deep.create_dir_all()!
@@ -164,7 +165,7 @@ u0 trees(Path dir) !fs::FsErr {
 // `remove_dir_all` on a tree of every kind of entry: files, a deep chain of directories, and links to a directory and
 // a file outside the tree, to an ancestor and to nothing. Links are removed, never followed; a root that is a link is
 // removed alone.
-u0 tree_with_links(Path dir) !fs::FsErr {
+u0 tree_with_links(Path dir) !fs::FsErr | HeapErr {
     out_name := dir.join("outside")
     Path outside = out_name
     outside.create_dir()!

@@ -18,12 +18,12 @@ generator (xorshift64): fast and reproducible from its seed, but not suitable fo
 | `pub use sal.random::{ RandomErr }` | Why no random bytes could be obtained: `@copy enum RandomErr(Unsupported, Other)`. `Unsupported`: the system has no source of randomness. |
 | `pub u0 fill([]mut u8 buf)` | Fills all of `buf` with random bytes of the operating system. Panics if the system provides none, which is rare (*since 0.0.9*, D218). |
 | `pub u64 u64_value()` | A random number of the operating system. Panics like `fill`. |
-| `pub u0 try_fill([]mut u8 buf) !RandomErr` | Like `fill`, returning the error. |
-| `pub u64 try_u64_value() !RandomErr` | Like `u64_value`, returning the error. |
+| `@nopanic pub u0 try_fill([]mut u8 buf) !RandomErr` | Like `fill`, returning the error. |
+| `@nopanic pub u64 try_u64_value() !RandomErr` | Like `u64_value`, returning the error. |
 | `@copy pub struct Rng(u64 state)` | A pseudo-random generator. A copy type: a copy continues the same sequence independently. |
 | `pub Rng seeded(u64 seed)` | A generator starting from `seed`; the same seed gives the same sequence. 0 is replaced by a fixed non-zero seed. |
 | `pub Rng from_entropy()` | A generator seeded by the operating system. Panics like `fill`. |
-| `pub Rng try_from_entropy() !RandomErr` | Like `from_entropy`, returning the error. |
+| `@nopanic pub Rng try_from_entropy() !RandomErr` | Like `from_entropy`, returning the error. |
 | `pub u64 mut.next()` | The next number, uniformly distributed over the non-zero `u64` values. |
 | `pub u64 mut.below(u64 n)` | A number in `0..n`, almost uniform (the bias is below `n / 2^64`); 0 for `n == 0`. |
 

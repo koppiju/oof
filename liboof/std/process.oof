@@ -172,6 +172,7 @@ impl Child {
 
     /// Like `wait`: closes the pipes that were not taken, waits for the program to end and returns how it ended.
     /// Consumes the child. Errors: `ProcessErr` (`Interrupted` is retried, not reported).
+    @nopanic
     pub ExitStatus try_wait(Self c) !ProcessErr {
         child, stdin, stdout, stderr := c
         discard stdin

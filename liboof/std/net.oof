@@ -683,6 +683,7 @@ impl TcpStream {
     pub u0 close(Self s) { s->try_close()!! }
 
     /// Like `close`: closes the stream, releasing the descriptor also when closing fails. Errors: `NetErr`.
+    @nopanic
     pub u0 try_close(Self s) !NetErr {
         sock, .. := s
         sock->try_close()!
@@ -760,6 +761,7 @@ impl TcpListener {
     pub u0 close(Self l) { l->try_close()!! }
 
     /// Like `close`: closes the listener, releasing the descriptor also when closing fails. Errors: `NetErr`.
+    @nopanic
     pub u0 try_close(Self l) !NetErr {
         sock, .. := l
         sock->try_close()!
@@ -910,6 +912,7 @@ impl UdpSocket {
     pub u0 close(Self s) { s->try_close()!! }
 
     /// Like `close`: closes the socket, releasing the descriptor also when closing fails. Errors: `NetErr`.
+    @nopanic
     pub u0 try_close(Self s) !NetErr {
         sock, .. := s
         sock->try_close()!
@@ -981,6 +984,7 @@ impl UnixStream {
     pub u0 close(Self s) { s->try_close()!! }
 
     /// Like `close`: closes the stream, releasing the descriptor also when closing fails. Errors: `NetErr`.
+    @nopanic
     pub u0 try_close(Self s) !NetErr {
         sock, .. := s
         sock->try_close()!
@@ -1038,6 +1042,7 @@ impl UnixListener {
     pub u0 close(Self l) { l->try_close()!! }
 
     /// Like `close`: closes the listener, releasing the descriptor also when closing fails. Errors: `NetErr`.
+    @nopanic
     pub u0 try_close(Self l) !NetErr {
         sock, .. := l
         sock->try_close()!

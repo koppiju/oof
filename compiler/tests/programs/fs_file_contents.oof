@@ -2,10 +2,11 @@
 // The whole contents of an open file (D219): `read_text`, `read_bytes`, `write_text` and `write_bytes` panic on
 // their rare failure, their `try_` forms return it; `close` and `try_close` both consume the file.
 use std.fs::{ File, FsErr, OpenOptions, Path, Seek }
+use std.mem::{ HeapErr }
 use std.io
 
 // Writes through the plain forms, then reads the file back through the `try_` forms.
-u0 round_trip(Path p) !FsErr {
+u0 round_trip(Path p) !FsErr | HeapErr {
     mut w := File::create(p)!
     w.write_text("line one\n")
     w.write_bytes([0x6Fu8, 0x6B, 0x0A][..])
@@ -21,7 +22,7 @@ u0 round_trip(Path p) !FsErr {
 }
 
 // Appending adds to the end; the `try_` forms of writing return the error of a file not open for writing.
-u0 append_and_misuse(Path p) !FsErr {
+u0 append_and_misuse(Path p) !FsErr | HeapErr {
     mut a := File::append(p)!
     a.try_write_text("appended\n")!
     a.try_write_bytes([0x21u8, 0x0A][..])!

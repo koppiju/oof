@@ -4,6 +4,7 @@
 use std.env
 use std.fs::{ File, FsErr, Path }
 use std.io
+use std.mem::{ HeapErr }
 
 // Copies standard input to standard output.
 u0 copy_stdin() !io::ConsoleErr {
@@ -16,7 +17,7 @@ u0 copy_stdin() !io::ConsoleErr {
 }
 
 // The whole contents of the file `p`.
-[u8] read_file(Path p) !FsErr {
+[u8] read_file(Path p) !FsErr | HeapErr {
     mut f := File::open(p)!
     bytes := f.try_read_bytes()!
     f->try_close()!

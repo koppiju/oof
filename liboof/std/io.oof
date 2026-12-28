@@ -16,6 +16,7 @@
 use sal.console
 use sal.fs::{ File, FsErr }
 use sal.net::{ NetErr }
+use std.mem::{ HeapErr }
 
 // `ConsoleErr`: why console input or output failed.
 pub use sal.console::{ ConsoleErr }
@@ -28,10 +29,11 @@ pub enum EndErr(
     UnexpectedEnd,
 )
 
-/// Why a stream operation failed: a variant of `FsErr` (files), `NetErr` (sockets), `ConsoleErr` (the console) or
-/// `EndErr`. Variants with the same name in several of them (`Interrupted`, `Invalid`, `Other`, ...) are written
-/// through their own enum: `FsErr::Interrupted`; the others bare: `UnexpectedEnd`.
-pub enum IoErr = FsErr | NetErr | ConsoleErr | EndErr
+/// Why a stream operation failed: a variant of `FsErr` (files), `NetErr` (sockets), `ConsoleErr` (the console),
+/// `EndErr`, or `HeapErr` (no memory left for what was read). Variants with the same name in several of them
+/// (`Interrupted`, `Invalid`, `Other`, ...) are written through their own enum: `FsErr::Interrupted`; the others bare:
+/// `UnexpectedEnd`, `OutOfMemory`.
+pub enum IoErr = FsErr | NetErr | ConsoleErr | EndErr | HeapErr
 
 /// A source of bytes: a file, standard input, a socket. An implementation defines `read`; the other methods are built
 /// on it.
@@ -156,6 +158,7 @@ impl Writer {
 
     /// Like `write`: writes all of `text`. Errors: `ConsoleErr` (for example `BrokenPipe` when the reader has
     /// gone).
+    @nopanic
     pub u0 .try_write([]char text) !ConsoleErr {
         mut usize done = 0
         while done < text.len {
@@ -165,6 +168,7 @@ impl Writer {
     }
 
     /// Like `write`: writes all of `bytes`. Errors: `ConsoleErr`.
+    @nopanic
     pub u0 .try_write([]u8 bytes) !ConsoleErr {
         mut usize done = 0
         while done < bytes.len {
@@ -173,12 +177,14 @@ impl Writer {
     }
 
     /// Like `write_line`: writes `text` and a line break `\n`. Errors: `ConsoleErr`.
+    @nopanic
     pub u0 .try_write_line([]char text) !ConsoleErr {
         this.try_write(text)!
         this.try_write("\n")!
     }
 
     /// Like `flush`: writes the buffered output now. Errors: `ConsoleErr`.
+    @nopanic
     pub u0 .try_flush() !ConsoleErr {
         if !this.to_err { console::flush()! }
     }
@@ -220,20 +226,23 @@ impl Reader {
     pub u1 .read_line(&mut [char] line) { this.try_read_line(line)!! }
 
     /// Like `read`: reads into the start of `buf`. Errors: `ConsoleErr`.
+    @nopanic
     pub usize .try_read([]mut u8 buf) !ConsoleErr { console::read(buf)! }
     /// Like `read`: reads text into the start of `buf`. Errors: `ConsoleErr`.
+    @nopanic
     pub usize .try_read([]mut char buf) !ConsoleErr { console::read(buf)! }
 
-    /// Like `read_line`: reads the next line into `line`. Errors: `ConsoleErr`; `line` then holds the part of the
-    /// line read before.
-    pub u1 .try_read_line(&mut [char] line) !ConsoleErr {
+    /// Like `read_line`: reads the next line into `line`. Errors: `ConsoleErr`, and `HeapErr::OutOfMemory` if no
+    /// memory is left for the line; `line` then holds the part of the line read before.
+    @nopanic
+    pub u1 .try_read_line(&mut [char] line) !ConsoleErr | HeapErr {
         line.clear()
         mut [u8; 1] b = [0]
         mut u1 any = false
         while console::read(&mut b)! > 0 {
             any = true
             if b[0] == '\n' as u8 { break }
-            line.push(b[0] as char)
+            line.try_push(b[0] as char)!
         }
         strip_cr(line)
         any
@@ -469,13 +478,16 @@ pub [char] readln([]char prompt) { try_readln(prompt)!! else new [char] }
 pub [char] read() { try_read()!! }
 
 /// Like `readln`: the next line of standard input without its line break, but `none` at the end of the input, so
-/// that an empty line (`some("")`) and the end are told apart. Errors: `IoErr` (those of the console,
-/// `ConsoleErr`); the part of the line read before the error is lost.
+/// that an empty line (`some("")`) and the end are told apart. Never panics. Errors: `IoErr` (those of the console,
+/// `ConsoleErr`, and `OutOfMemory` if no memory is left for the line); the part of the line read before the error is
+/// lost.
+@nopanic
 pub ?[char] try_readln() !IoErr { STDIN_AHEAD.line()! }
 
 /// Like `try_readln()`, after showing `prompt` like `readln(prompt)`: writes it to standard output without a line
-/// break, flushes standard output and reads the next line, `none` at the end of the input. Errors: `IoErr` (those
-/// of the console, `ConsoleErr`, from writing the prompt or reading the line).
+/// break, flushes standard output and reads the next line, `none` at the end of the input. Never panics. Errors:
+/// `IoErr` (those of the console, `ConsoleErr`, from writing the prompt or reading the line, and `OutOfMemory`).
+@nopanic
 pub ?[char] try_readln([]char prompt) !IoErr {
     stdout().try_write(prompt)!
     console::flush()!
@@ -483,8 +495,10 @@ pub ?[char] try_readln([]char prompt) !IoErr {
 }
 
 /// Like `read`: all of the rest of standard input, until the end of the input (Ctrl+D at a terminal, the end of the
-/// pipe or file otherwise), empty if it has ended already; `try_readln` reads one line. Errors: `IoErr` (those of the
-/// console, `ConsoleErr`); the text read before the error is lost.
+/// pipe or file otherwise), empty if it has ended already; `try_readln` reads one line. Never panics. Errors: `IoErr`
+/// (those of the console, `ConsoleErr`, and `OutOfMemory` if no memory is left for the text); the text read before
+/// the error is lost.
+@nopanic
 pub [char] try_read() !IoErr { STDIN_AHEAD.rest()! }
 
 /// The bytes of standard input that `readln` and `read` have read ahead but not handed out yet. One buffer per
@@ -498,7 +512,7 @@ struct Ahead([u8; BUFFER_SIZE] bytes, usize pos, usize len)
 
 impl Ahead {
     /// The next line without its line break, `none` at the end of the input.
-    ?[char] mut.line() !ConsoleErr {
+    ?[char] mut.line() !ConsoleErr | HeapErr {
         mut line := new [char]
         mut u1 any = false
         while this.fill()! {
@@ -514,7 +528,7 @@ impl Ahead {
                     strip_cr(&mut line)
                     return line
                 }
-                line.push(b as char)
+                line.try_push(b as char)!
             }
             this.pos = i
         }
@@ -524,14 +538,14 @@ impl Ahead {
     }
 
     /// The buffered bytes and the rest of the input as text.
-    [char] mut.rest() !ConsoleErr {
+    [char] mut.rest() !ConsoleErr | HeapErr {
         mut text := new [char]
         while this.fill()! {
             mut usize i = this.pos
             len := this.len
             []u8 buf = this.bytes[..]
             while i < len && i < buf.len {
-                text.push(buf[i] as char)
+                text.try_push(buf[i] as char)!
                 i += 1
             }
             this.pos = i
