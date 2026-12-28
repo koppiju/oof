@@ -247,7 +247,7 @@ impl Window<'_> {
                     _ => false,
                 };
                 live(f.strukt)
-                    .any(|x| (written(x, f.field) || st.moved_below.contains(&(x, f.field))) && !ok(x))
+                    .any(|x| (written(x, f.field) || st.rare.moved_below.contains(&(x, f.field))) && !ok(x))
                     .then_some("the target of the link may not be owned by the object that holds it")
             }
         }
@@ -258,7 +258,7 @@ impl Window<'_> {
     /// where). `None` if an object the path has not named may have left its holder: an element of such an array,
     /// or an owner that was moved without being followed ([`State::unseen_free`]).
     pub(super) fn displaced(&self, st: &State, t: TyId) -> Option<Vec<Sym>> {
-        if st.unseen_free.contains(&t) {
+        if st.rare.unseen_free.contains(&t) {
             return None;
         }
         // (in a field of an object that was destroyed, the array is gone with its elements)
@@ -285,7 +285,7 @@ impl Window<'_> {
         let rel = self.rel;
         let links = self.inv.up_fields(t);
         let unlinked = |v: &V| matches!(v, V::Ptr(m) if links.iter().all(|b| st.val(*m, *b) == Some(V::None)));
-        if st.blind.iter().any(|(s, v)| *s == t && !unlinked(v)) {
+        if st.rare.blind.iter().any(|(s, v)| *s == t && !unlinked(v)) {
             return Some("an owner is stored as an element of an array that is not known");
         }
         for f in self.inv.holder_fields.get(&t).into_iter().flatten() {

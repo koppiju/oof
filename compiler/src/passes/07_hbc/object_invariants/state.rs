@@ -693,9 +693,54 @@ pub(super) struct State {
     pub objs: Shared<Vec<Rc<Obj>>>,
     /// the values of the locals; a local without an entry holds what it held at the start of the window
     pub locals: Shared<LocalMap<V>>,
+    /// the parts that few statements write, shared as one ([`Rare`]): a state is copied before every statement
+    pub rare: Shared<Rare>,
     /// the objects found in unmodelled storage by the statement being executed, in the order of their use (a
     /// statement is executed again after a case split)
     pub scratch: Vec<Sym>,
+    /// the writes of the window to fields of structs, in the order of their execution, with the statement: for
+    /// the report of a candidate the window does not re-establish. (A new object counts as a write to all fields
+    /// of its struct: field `u32::MAX`.)
+    pub writes: Shared<Vec<(FieldRef, Span)>>,
+    /// the objects that are passed on at the sync point the window ends at (moved arguments of a call, the
+    /// returned value): a `Detached` invariant does not speak about them there
+    pub transit_out: Vec<Sym>,
+    /// the view (as a fact) a window on the path to this point started with: what fails from here on may fail
+    /// because that view is wrong. Kept from window to window.
+    pub viewed: Option<Fact>,
+    /// the locals that hold a value: assigned (or a parameter) and not moved out of, given up or dead since. Kept
+    /// from window to window.
+    pub holding: Shared<LocalSet>,
+    /// the growable arrays of owners the path has named ([`V::Buf`])
+    pub bufs: Shared<Vec<Shared<Buf>>>,
+    /// the statement (block, index) before which the window was ended because it runs a destructor: it is not ended
+    /// again when the statement is executed again after a case split
+    pub synced_at: Option<(usize, usize)>,
+    /// what the path knows of the scalars it has named
+    pub nums: Nums,
+    /// the scalars the statement being executed has named, with their slots (a statement is executed again after a
+    /// case split, from the state before it)
+    pub fresh_scalars: Vec<(Slot, u32)>,
+    /// the index fields of named objects the path follows ([`V::Ix`])
+    pub ixs: Shared<Vec<Shared<Ix>>>,
+    /// the start part of a state that was found feasible, for states that copied it (most statements leave the
+    /// start part as it is: [`StartPart`])
+    pub feasible_start: Option<Rc<StartPart>>,
+    /// the keyed part of a state that the candidates about keys found possible, for states that copied it
+    /// ([`KeyedPart`])
+    pub feasible_keyed: Option<Rc<KeyedPart>>,
+    /// the block the path came from when it arrived at the block it is in (a quiet loop head tells its entry from a
+    /// way round by it, [`super::through::Through::quiet_loops`])
+    pub came_from: Option<usize>,
+    /// a statement of the window has run: what is assumed now is no longer known of the start of the window
+    pub started: bool,
+}
+
+/// The parts of a [`State`] that few statements write. They are shared as one part, so that copying a state, which
+/// happens before every statement, copies one pointer for all of them; a write copies the group (pointers only) and
+/// then the part written.
+#[derive(Debug, Clone, Default)]
+pub(super) struct Rare {
     /// ownership at the start of the window on ways no owner field of which was written since
     pub within: Shared<Vec<Within>>,
     /// ownership at the start of the window (every fact that was ever in `within`)
@@ -714,19 +759,6 @@ pub(super) struct State {
     /// caller, an element, a payload). Cell `k` is modelled as a variable behind the locals of the body
     /// ([`State::cell`]); an owner it held at the start of the window was owned by no object through a field.
     pub cells: Shared<Vec<TyId>>,
-    /// the writes of the window to fields of structs, in the order of their execution, with the statement: for
-    /// the report of a candidate the window does not re-establish. (A new object counts as a write to all fields
-    /// of its struct: field `u32::MAX`.)
-    pub writes: Shared<Vec<(FieldRef, Span)>>,
-    /// the objects that are passed on at the sync point the window ends at (moved arguments of a call, the
-    /// returned value): a `Detached` invariant does not speak about them there
-    pub transit_out: Vec<Sym>,
-    /// the view (as a fact) a window on the path to this point started with: what fails from here on may fail
-    /// because that view is wrong. Kept from window to window.
-    pub viewed: Option<Fact>,
-    /// the locals that hold a value: assigned (or a parameter) and not moved out of, given up or dead since. Kept
-    /// from window to window.
-    pub holding: Shared<LocalSet>,
     /// the locals a link to which may exist that the state does not see: nothing is known about their values. At the
     /// start of a window these are the `exposed` locals and those a live holder links to (`linker`); a link that
     /// is created in the window adds its local.
@@ -737,8 +769,6 @@ pub(super) struct State {
     /// the variables a link to which went where the state does not follow it for good: into an object, a cell, a
     /// call, or storage that is lost. Kept from window to window.
     pub exposed: Shared<BTreeSet<Local>>,
-    /// the growable arrays of owners the path has named ([`V::Buf`])
-    pub bufs: Shared<Vec<Shared<Buf>>>,
     /// The values stored in this window as elements of arrays the state does not know (through a link or a slice
     /// of unknown origin), with the struct type their owner type points to: the array may be a field of an object,
     /// which then owns the stored object.
@@ -747,33 +777,12 @@ pub(super) struct State {
     /// object it is: an owner (or an array of owners) that is not followed was moved out of storage that is no
     /// variable of the function
     pub unseen_free: Shared<BTreeSet<TyId>>,
-    /// the statement (block, index) before which the window was ended because it runs a destructor: it is not ended
-    /// again when the statement is executed again after a case split
-    pub synced_at: Option<(usize, usize)>,
-    /// what the path knows of the scalars it has named
-    pub nums: Nums,
     /// `(q, p)`: the object `p` was held by `q` at the start of the window — in an owner field, or as a struct in a
     /// field — and that field was written or moved out of since: `p`, with what it owns, may no longer be owned by
     /// the objects that owned `q`. An `OwnedOrFree` invariant asks at the end of the window where `p` is
     pub cuts: Shared<Vec<(Sym, Sym)>>,
-    /// the scalars the statement being executed has named, with their slots (a statement is executed again after a
-    /// case split, from the state before it)
-    pub fresh_scalars: Vec<(Slot, u32)>,
-    /// the index fields of named objects the path follows ([`V::Ix`])
-    pub ixs: Shared<Vec<Shared<Ix>>>,
     /// the scalar that stands for a named object as an argument of a term ([`Op::Call`])
     pub idents: Shared<BTreeMap<Sym, u32>>,
-    /// the start part of a state that was found feasible, for states that copied it (most statements leave the
-    /// start part as it is: [`StartPart`])
-    pub feasible_start: Option<Rc<StartPart>>,
-    /// the keyed part of a state that the candidates about keys found possible, for states that copied it
-    /// ([`KeyedPart`])
-    pub feasible_keyed: Option<Rc<KeyedPart>>,
-    /// the block the path came from when it arrived at the block it is in (a quiet loop head tells its entry from a
-    /// way round by it, [`super::through::Through::quiet_loops`])
-    pub came_from: Option<usize>,
-    /// a statement of the window has run: what is assumed now is no longer known of the start of the window
-    pub started: bool,
 }
 
 /// What the feasibility of a state depends on (`Window::feasible_start`): the objects — their types, whether a variable
@@ -796,7 +805,7 @@ struct BufStart {
 impl StartPart {
     pub(super) fn of(st: &State) -> StartPart {
         let bufs = st.bufs.iter().map(|b| BufStart { start_of: b.start_of, start: b.start.clone() }).collect();
-        StartPart { objs: st.objs.clone(), bufs, within_start: st.within_start.clone() }
+        StartPart { objs: st.objs.clone(), bufs, within_start: st.rare.within_start.clone() }
     }
 
     /// Whether `st` has this start part. (An object this part shares with `st` is the same: every write to an
@@ -810,7 +819,7 @@ impl StartPart {
             && self.objs.iter().zip(&st.objs).all(same_obj)
             && self.bufs.len() == st.bufs.len()
             && self.bufs.iter().zip(&st.bufs).all(same_buf)
-            && self.within_start == st.within_start
+            && self.within_start == st.rare.within_start
     }
 }
 
@@ -840,7 +849,8 @@ impl State {
     /// The state a window starts in: nothing is known but which locals hold a value.
     pub(super) fn start(holding: LocalSet, linked: BTreeSet<Local>) -> State {
         let lost = linked.iter().map(|l| Slot::Local(*l)).collect();
-        State { holding: holding.into(), linked: linked.into(), lost, ..State::default() }
+        let rare = Rare { linked: linked.into(), lost, ..Rare::default() };
+        State { holding: holding.into(), rare: rare.into(), ..State::default() }
     }
 
     /// The state the next window starts in (of a body with `locals` locals). A variable a link was taken of is
@@ -853,7 +863,7 @@ impl State {
             V::At(Slot::Local(l)) if real(l) => Some(*l),
             _ => None,
         };
-        let mut exposed: BTreeSet<Local> = self.exposed.iter().copied().filter(real).collect();
+        let mut exposed: BTreeSet<Local> = self.rare.exposed.iter().copied().filter(real).collect();
         // links in objects and cells are followed no further
         let stored = self.objs.iter().filter(|o| !o.dead).flat_map(|o| o.init.values().chain(o.cur.values()));
         let in_cells = self.locals.iter().filter(|(l, _)| !real(l)).map(|(_, v)| v);
@@ -862,7 +872,7 @@ impl State {
         for h in self.holding.iter().filter(real) {
             let links = match self.locals.get(&h) {
                 Some(v) => target(v),
-                None => self.linker.get(&h).copied(),
+                None => self.rare.linker.get(&h).copied(),
             };
             if let Some(l) = links {
                 linker.insert(h, l);
@@ -873,7 +883,10 @@ impl State {
             exposed.insert(l);
         }
         let linked = exposed.iter().copied().chain(linker.values().copied()).collect();
-        State { viewed: self.viewed, linker: linker.into(), exposed: exposed.into(), ..State::start((*self.holding).clone(), linked) }
+        let mut next = State { viewed: self.viewed, ..State::start((*self.holding).clone(), linked) };
+        let rare = &mut *next.rare;
+        (rare.linker, rare.exposed) = (linker.into(), exposed.into());
+        next
     }
 
     /// The slot of cell `k` in a body with `locals` locals.
@@ -883,13 +896,13 @@ impl State {
 
     /// A new cell for storage of type `ty`.
     pub(super) fn add_cell(&mut self, locals: usize, ty: TyId) -> Slot {
-        self.cells.push(ty);
-        State::cell(locals, self.cells.len() - 1)
+        self.rare.cells.push(ty);
+        State::cell(locals, self.rare.cells.len() - 1)
     }
 
     /// A write the state does not follow may have written any cell: nothing is known about them any more.
     pub(super) fn lose_cells(&mut self, locals: usize) {
-        for k in 0..self.cells.len() {
+        for k in 0..self.rare.cells.len() {
             self.lose(State::cell(locals, k));
         }
     }
@@ -931,15 +944,15 @@ impl State {
     /// without the state seeing it, so nothing is known about its value.
     pub(super) fn lose(&mut self, slot: Slot) {
         self.set(slot, V::Unknown);
-        self.lost.insert(slot);
+        self.rare.lost.insert(slot);
         if let Slot::Local(l) = slot {
-            self.exposed.insert(l);
+            self.rare.exposed.insert(l);
         }
     }
 
     /// The value in the slot, if anything is known about it.
     pub(super) fn get(&self, slot: Slot) -> Option<V> {
-        if self.lost.contains(&slot) {
+        if self.rare.lost.contains(&slot) {
             return Some(V::Unknown);
         }
         match slot {
@@ -964,10 +977,10 @@ impl State {
 
     /// Writes the slot.
     pub(super) fn set(&mut self, slot: Slot, v: V) {
-        let lost = self.lost.contains(&slot);
+        let lost = self.rare.lost.contains(&slot);
         // (a link that is stored in lost storage is no longer followed)
         if lost && let V::At(Slot::Local(l)) = v {
-            self.exposed.insert(l);
+            self.rare.exposed.insert(l);
         }
         let v = if lost { V::Unknown } else { v };
         match slot {
@@ -983,7 +996,7 @@ impl State {
     /// Records what the path has learned about the value in the slot (no write). Returns whether the state is still
     /// possible: a value at the start of the window must agree with the invariants that held then.
     pub(super) fn refine(&mut self, inv: &Candidates, slot: Slot, v: V) -> bool {
-        if self.lost.contains(&slot) {
+        if self.rare.lost.contains(&slot) {
             return true;
         }
         match slot {
@@ -1049,8 +1062,8 @@ impl State {
                 Candidate::Owned(f) if f == field => {
                     if let V::Ptr(p) = v {
                         let fact = Within { below: p, above: o, holder: o };
-                        self.within.push(fact);
-                        self.within_start.push(fact);
+                        self.rare.within.push(fact);
+                        self.rare.within_start.push(fact);
                     }
                     true
                 }
@@ -1141,8 +1154,8 @@ impl State {
     /// the objects that may have left their holders unseen, and of the objects its arrays of owners hold.
     pub(super) fn named_structs(&self) -> impl Iterator<Item = TyId> + '_ {
         let live = self.objs.iter().filter(|o| !o.dead).map(|o| o.ty);
-        let blind = self.blind.iter().map(|(t, _)| *t);
-        live.chain(blind).chain(self.unseen_free.iter().copied()).chain(self.bufs.iter().map(|b| b.ty))
+        let blind = self.rare.blind.iter().map(|(t, _)| *t);
+        live.chain(blind).chain(self.rare.unseen_free.iter().copied()).chain(self.bufs.iter().map(|b| b.ty))
     }
 
     /// The object `o`, to be written: copied first if another state shares it (every statement is executed on a
@@ -1153,11 +1166,11 @@ impl State {
 
     /// The scalar that stands for the object as an argument of a term.
     pub(super) fn ident(&mut self, o: Sym) -> u32 {
-        if let Some(n) = self.idents.get(&o) {
+        if let Some(n) = self.rare.idents.get(&o) {
             return *n;
         }
         let n = self.nums.fresh();
-        self.idents.insert(o, n);
+        self.rare.idents.insert(o, n);
         n
     }
 
@@ -1190,7 +1203,7 @@ impl State {
         while let Some(&c) = out.get(next) {
             next += 1;
             let parents = self.parent(owner, c, When::Start).into_iter();
-            let by_fact = self.within_start.iter().filter(|w| w.below == c).map(|w| w.above);
+            let by_fact = self.rare.within_start.iter().filter(|w| w.below == c).map(|w| w.above);
             for a in parents.chain(by_fact).collect::<Vec<_>>() {
                 if !out.contains(&a) {
                     out.push(a);
@@ -1220,7 +1233,7 @@ impl State {
         while let Some(&c) = seen.get(next) {
             next += 1;
             let parents = self.parent(owner, c, When::Now).into_iter();
-            let by_fact = self.within.iter().filter(|w| w.below == c).map(|w| w.above);
+            let by_fact = self.rare.within.iter().filter(|w| w.below == c).map(|w| w.above);
             for a in parents.chain(by_fact).collect::<Vec<_>>() {
                 if a == x {
                     return true;
@@ -1245,7 +1258,7 @@ impl State {
         relevant: &dyn Fn(TyId, TyId) -> std::rc::Rc<Vec<u32>>,
     ) {
         let mut i = 0;
-        while let Some(&w) = self.within.get(i) {
+        while let Some(&w) = self.rare.within.get(i) {
             i += 1;
             let mut derived = Vec::new();
             if let Some(q) = self.parent(owner, w.below, When::Unwritten)
@@ -1262,10 +1275,10 @@ impl State {
                 derived.push(Within { above: c, ..w });
             }
             for d in derived {
-                if !self.within.contains(&d) {
-                    self.within.push(d);
-                    if !self.within_start.contains(&d) {
-                        self.within_start.push(d);
+                if !self.rare.within.contains(&d) {
+                    self.rare.within.push(d);
+                    if !self.rare.within_start.contains(&d) {
+                        self.rare.within_start.push(d);
                     }
                 }
             }

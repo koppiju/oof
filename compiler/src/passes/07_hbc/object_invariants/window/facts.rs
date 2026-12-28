@@ -19,7 +19,7 @@ impl<'r> Exec<'_, 'r> {
             Some(V::Ptr(p)) => Ok(Some(p)),
             Some(V::None) => Ok(None),
             Some(V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => Err(()),
-            _ if self.st.lost.contains(&slot) => Err(()),
+            _ if self.st.rare.lost.contains(&slot) => Err(()),
             _ => return self.split_pointer(slot, target, is_optional(rel, ty)),
         })
     }
@@ -27,7 +27,7 @@ impl<'r> Exec<'_, 'r> {
     /// Records the facts the window starts with ([`State::assume`]): the object the one local points to is owned by
     /// the object the other denotes.
     pub(super) fn assume(&mut self) -> Res<()> {
-        for (l, g) in std::mem::take(&mut self.st.pending.assume_none) {
+        for (l, g) in std::mem::take(&mut self.st.rare.pending.assume_none) {
             if !self.st.holding.contains(&l) {
                 continue;
             }
@@ -38,7 +38,7 @@ impl<'r> Exec<'_, 'r> {
             }
         }
         // the objects that were passed to the window are named (a case split of `denoted` executes this again)
-        for l in self.st.pending.assume_transit.clone() {
+        for l in self.st.rare.pending.assume_transit.clone() {
             if !self.st.holding.contains(&l) {
                 continue;
             }
@@ -48,13 +48,13 @@ impl<'r> Exec<'_, 'r> {
                 Err(()) => {
                     let ty = self.w.body.locals[l.0 as usize].ty;
                     let passed = self.w.inv.detached.iter().filter(|s| super::super::holds_plainly(self.w.rel, ty, **s));
-                    self.st.unseen_free.extend(passed.copied());
+                    self.st.rare.unseen_free.extend(passed.copied());
                 }
             }
         }
-        self.st.pending.assume_transit.clear();
-        let emptied = self.st.pending.assume_view.map(|v| v.value);
-        for r in std::mem::take(&mut self.st.pending.assume) {
+        self.st.rare.pending.assume_transit.clear();
+        let emptied = self.st.rare.pending.assume_view.map(|v| v.value);
+        for r in std::mem::take(&mut self.st.rare.pending.assume) {
             // (in the heap a view describes, its variable is empty)
             if !self.st.holding.contains(&r.below) || emptied == Some(r.below) || emptied == Some(r.holder) {
                 continue;
@@ -62,11 +62,11 @@ impl<'r> Exec<'_, 'r> {
             let (Ok(Some(below)), Ok(Some(above))) = (self.denoted(r.below)?, self.denoted(r.holder)?) else { continue };
             if below != above {
                 let fact = Within { below, above, holder: above };
-                self.st.within.push(fact);
-                self.st.within_start.push(fact);
+                self.st.rare.within.push(fact);
+                self.st.rare.within_start.push(fact);
             }
         }
-        for r in std::mem::take(&mut self.st.pending.assume_fields) {
+        for r in std::mem::take(&mut self.st.rare.pending.assume_fields) {
             if emptied.is_some_and(|e| r.names(e)) {
                 continue;
             }
@@ -78,7 +78,7 @@ impl<'r> Exec<'_, 'r> {
         }
         self.assume_carried()?;
         self.assume_ix()?;
-        if let Some(view) = self.st.pending.assume_view.take() {
+        if let Some(view) = self.st.rare.pending.assume_view.take() {
             // the heap is the one the view describes after `value = move obj.field`
             let field = self.view_field(view);
             self.statement(&StatementKind::Assign(Place::local(view.value), Rvalue::Use(Operand::Move(field.clone()))))?;
@@ -221,7 +221,7 @@ impl<'r> Exec<'_, 'r> {
     pub(super) fn stable(&mut self, arg: Local, args: &[Operand]) -> Option<Local> {
         let Ok(Ok(Some(x))) = self.denoted(arg) else { return None };
         let moved = |l: Local| args.iter().any(|o| matches!(o, Operand::Move(p) if p.whole_local() == Some(l)));
-        let fits = |l: &Local| !moved(*l) && !self.st.linked.contains(l) && self.st.holding.contains(l);
+        let fits = |l: &Local| !moved(*l) && !self.st.rare.linked.contains(l) && self.st.holding.contains(l);
         let home = self.st.objs[x].home.filter(|l| self.st.locals.get(l) == Some(&V::Agg(x)));
         let same = self.st.locals.iter().filter(|(_, v)| **v == V::Ptr(x)).map(|(l, _)| l).find(|l| fits(l));
         home.filter(|l| !moved(*l)).or(same)

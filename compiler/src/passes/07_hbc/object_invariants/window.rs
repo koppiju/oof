@@ -64,13 +64,13 @@ type Blank = (Vec<(Local, V)>, Vec<Local>, Vec<Local>, Vec<(Local, Local)>, Vec<
 
 /// The [`Blank`] of a state.
 fn blank(st: &State) -> Blank {
-    let pending = &st.pending;
+    let pending = &st.rare.pending;
     (
         st.locals.iter().map(|(l, v)| (l, *v)).collect(),
         st.holding.iter().collect(),
-        st.linked.iter().copied().collect(),
-        st.linker.iter().map(|(h, l)| (*h, *l)).collect(),
-        st.exposed.iter().copied().collect(),
+        st.rare.linked.iter().copied().collect(),
+        st.rare.linker.iter().map(|(h, l)| (*h, *l)).collect(),
+        st.rare.exposed.iter().copied().collect(),
         pending.assume.clone(),
         pending.assume_none.clone(),
         pending.assume_fields.clone(),
@@ -325,9 +325,9 @@ impl Window<'_> {
         let mut seen: FxHashSet<(usize, Blank)> = FxHashSet::default();
         let params = (1..=body.arg_count).map(|i| Local(i as u32)).collect();
         let mut entry = State::start(params, BTreeSet::new());
-        entry.pending.assume = self.inv.contracts.at_entry(body.owner);
-        entry.pending.assume_none = self.inv.contracts.none_at_entry(body.owner);
-        entry.pending.assume_transit = (1..=body.arg_count).map(|i| Local(i as u32)).filter(|l| self.passes_detached(*l)).collect();
+        entry.rare.pending.assume = self.inv.contracts.at_entry(body.owner);
+        entry.rare.pending.assume_none = self.inv.contracts.none_at_entry(body.owner);
+        entry.rare.pending.assume_transit = (1..=body.arg_count).map(|i| Local(i as u32)).filter(|l| self.passes_detached(*l)).collect();
         // a point of a path: the block, the statement, and whether the path arrives at the block (it is not there
         // again after a case split)
         let mut work: Vec<(usize, usize, bool, State)> = vec![(0, 0, true, entry)];
@@ -356,7 +356,7 @@ impl Window<'_> {
                     // a quiet loop head is no sync point: its facts hold on every way in, and the path goes on
                     // with the state it entered the loop with, what the loop assigns forgotten
                     let (facts, fields, ix_facts) = self.head_facts(b, &st);
-                    let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
+                    let mut exec = Exec::new(self, &st, None);
                     let proven = (|| Ok((exec.prove(&facts)?, exec.prove_fields(&fields)?, exec.prove_ix(&ix_facts)?)))();
                     let (failed, failed_fields, failed_ix) = match proven {
                         Ok(failed) => failed,
@@ -391,14 +391,14 @@ impl Window<'_> {
                     // recorded as ownership facts of the start)
                     let _ = facts;
                     st = self.widen(seen_as, blocks);
-                    st.pending.assume_fields = fields;
-                    st.pending.assume_ix = ix_facts;
+                    st.rare.pending.assume_fields = fields;
+                    st.rare.pending.assume_ix = ix_facts;
                 } else if heads[b] {
                     // the facts of the loop head hold when it is reached, and are all that is known in the loop;
                     // with a view, they hold of the heap the view describes
                     let (facts, fields, ix_facts) = self.head_facts(b, &st);
                     let view = self.inv.contracts.view_at(body.owner, b).filter(|v| self.local_in_body(v.obj) && self.local_in_body(v.value));
-                    let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
+                    let mut exec = Exec::new(self, &st, None);
                     let entered = match view {
                         Some(v) => exec.enter_view(v),
                         None => Ok(true),
@@ -439,26 +439,26 @@ impl Window<'_> {
                     let viewed = view.map(|v| Fact::View(body.owner, b, v)).or(st.viewed);
                     // (a value that was passed to the window and is not named yet is not judged here)
                     let mut seen_as = seen_as;
-                    for l in std::mem::take(&mut seen_as.pending.assume_transit) {
+                    for l in std::mem::take(&mut seen_as.rare.pending.assume_transit) {
                         let ty = self.body.locals[l.0 as usize].ty;
                         let passed = self.inv.detached.iter().filter(|s| super::holds_plainly(self.rel, ty, **s));
-                        seen_as.unseen_free.extend(passed.copied());
+                        seen_as.rare.unseen_free.extend(passed.copied());
                     }
                     self.sync(&State { viewed, ..seen_as }, "at a loop head");
                     st = st.next_window(self.body.locals.len());
-                    st.pending.assume = facts;
-                    st.pending.assume_fields = fields;
-                    st.pending.assume_ix = ix_facts;
-                    st.pending.assume_view = view;
+                    st.rare.pending.assume = facts;
+                    st.rare.pending.assume_fields = fields;
+                    st.rare.pending.assume_ix = ix_facts;
+                    st.rare.pending.assume_view = view;
                     st.viewed = viewed;
                 }
                 if st.objs.is_empty() && !seen.insert((b, blank(&st))) {
                     continue;
                 }
             }
-            if !st.pending.is_empty() {
+            if !st.rare.pending.is_empty() {
                 // what is assumed at the start of the window
-                let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
+                let mut exec = Exec::new(self, &st, None);
                 match exec.assume() {
                     Ok(()) => work.push((b, i, false, exec.done().0)),
                     Err(Stop::Fork(states)) => work.extend(retry(states, false)),
@@ -475,7 +475,7 @@ impl Window<'_> {
                 if runs_destructors(self.rel, body, &stmt.kind) && !only_storage && st.synced_at != Some((b, i)) {
                     // (nothing runs where every destroyed value is known to be `none`)
                     let places = destroyed_places(&stmt.kind).map_or(&[][..], |(places, _)| places);
-                    let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
+                    let mut exec = Exec::new(self, &st, None);
                     match exec.all_none(places) {
                         Ok(true) => {}
                         Ok(false) => {
@@ -491,7 +491,7 @@ impl Window<'_> {
                         Err(Stop::GiveUp(why)) => return Err(why),
                     }
                 }
-                let mut exec = Exec { w: self, pre: &st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: Some(stmt.origin.span) };
+                let mut exec = Exec::new(self, &st, Some(stmt.origin.span));
                 exec.st.started = true;
                 let done = exec.statement(&stmt.kind).map(|()| exec.done());
                 done.map(|(next, proofs)| {
@@ -646,7 +646,7 @@ impl Window<'_> {
                 if let Callee::Intrinsic { kind, .. } = callee
                     && self.array_op(*kind, args)
                 {
-                    let mut exec = Exec { w: self, pre: st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: Some(self.body.blocks[b].terminator.origin.span) };
+                    let mut exec = Exec::new(self, st, Some(self.body.blocks[b].terminator.origin.span));
                     exec.array_op(*kind, args, destination)?;
                     return Ok(vec![(target.0 as usize, exec.done().0)]);
                 }
@@ -686,7 +686,7 @@ impl Window<'_> {
                             .iter()
                             .map(|r| Some(Rel { below: arg(r.below)?, holder: arg(r.holder)? }))
                             .collect();
-                        let mut exec = Exec { w: self, pre: st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
+                        let mut exec = Exec::new(self, st, None);
                         let known: Vec<Rel> = passed.iter().flatten().copied().collect();
                         let failed = exec.prove(&known)?;
                         let holders: Vec<(Local, Option<Local>)> = self
@@ -752,9 +752,9 @@ impl Window<'_> {
                         let passed = match st.locals.get(&p.local) {
                             Some(V::At(Slot::Local(l))) => Some(*l),
                             Some(_) => None,
-                            None => st.linker.get(&p.local).copied(),
+                            None => st.rare.linker.get(&p.local).copied(),
                         };
-                        st.exposed.extend(passed);
+                        st.rare.exposed.extend(passed);
                     }
                     let st = &st;
                     let mut next = st.next_window(self.body.locals.len());
@@ -766,20 +766,20 @@ impl Window<'_> {
                             next.holding.remove(&l);
                         }
                     }
-                    next.pending.assume = after;
-                    next.pending.assume_none = after_none;
-                    next.pending.assume_carried = carried;
-                    next.pending.assume_ix = after_ix;
+                    next.rare.pending.assume = after;
+                    next.rare.pending.assume_none = after_none;
+                    next.rare.pending.assume_carried = carried;
+                    next.rare.pending.assume_ix = after_ix;
                     next
                 };
-                let mut exec = Exec { w: self, pre: &before, st: before.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
+                let mut exec = Exec::new(self, &before, None);
                 match destination.whole_local() {
                     // the window after the call starts with the result in the variable (like a parameter at the
                     // entry: an owner in it is owned by no object)
                     Some(result) if !quiet => {
                         exec.st.holding.insert(result);
                         if self.passes_detached(result) {
-                            exec.st.pending.assume_transit.push(result);
+                            exec.st.rare.pending.assume_transit.push(result);
                         }
                     }
                     _ => exec.store(destination, V::Unknown)?,
@@ -795,7 +795,7 @@ impl Window<'_> {
                             free.filter(|s| !(named && super::holds_plainly(self.rel, t, *s))).collect()
                         }
                     };
-                    exec.st.unseen_free.extend(unseen);
+                    exec.st.rare.unseen_free.extend(unseen);
                 }
                 vec![(target.0 as usize, exec.done().0)]
             }
@@ -804,7 +804,7 @@ impl Window<'_> {
             TerminatorKind::Return => {
                 let promised = self.inv.contracts.at_return(self.body.owner);
                 let facts: Vec<Rel> = promised.iter().map(|p| Rel { below: RETURN_PLACE, holder: *p }).collect();
-                let mut exec = Exec { w: self, pre: st, st: st.clone(), cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at: None };
+                let mut exec = Exec::new(self, st, None);
                 let failed = exec.prove(&facts)?;
                 let mut not_none = Vec::new();
                 for g in self.inv.contracts.none_at_return(self.body.owner) {
@@ -864,7 +864,7 @@ impl Window<'_> {
     fn sync_or_rescue(&mut self, st: &State, f: crate::datastructures::types::def::DefId) {
         let mut st = st.clone();
         self.sharpen(&mut st);
-        let violated = st.violated.clone();
+        let violated = st.rare.violated.clone();
         let broken: Vec<Candidate> = self.inv.set.iter().filter(|c| violated.contains(c)).copied().collect();
         let broken = self.inv.may_break(st.named_structs()).into_iter().filter(|c| self.broken(&st, c).is_some()).chain(broken);
         let broken: BTreeSet<Candidate> = broken.collect();
@@ -882,7 +882,7 @@ impl Window<'_> {
         let name = &self.rel.tcx.program.def(self.body.owner).name;
         let trace = super::trace() == Some(2);
         let mut failed: Vec<(Candidate, String)> = Vec::new();
-        for c in &st.violated {
+        for c in &st.rare.violated {
             failed.push((*c, format!("an owner field is written below an unknown holder in {name}")));
         }
         for c in &self.inv.may_break(st.named_structs()) {
@@ -944,7 +944,13 @@ struct Exec<'w, 'r> {
     at: Option<Span>,
 }
 
-impl<'r> Exec<'_, 'r> {
+impl<'w, 'r> Exec<'w, 'r> {
+    /// The execution of a statement at `at` from the state `pre`.
+    fn new(w: &'w Window<'r>, pre: &'w State, at: Option<Span>) -> Exec<'w, 'r> {
+        let st = pre.clone();
+        Exec { w, pre, st, cursor: 0, proofs: Vec::new(), wanted: Default::default(), emptied: None, at }
+    }
+
     fn rel(&self) -> &'r TypeRel<'r> {
         self.w.rel
     }
@@ -1096,12 +1102,12 @@ impl<'r> Exec<'_, 'r> {
             (Loc::Slot(s), PTy::Ty(t)) => match (pointee(rel, t), self.st.get(s)) {
                 (Some(_), Some(v @ (V::Ptr(_) | V::None))) => v,
                 (Some(_), Some(V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_))) => V::Unknown,
-                (Some(_), _) if self.st.lost.contains(&s) => V::Unknown,
+                (Some(_), _) if self.st.rare.lost.contains(&s) => V::Unknown,
                 (Some(target), _) => return self.split_pointer(s, target, is_optional(rel, t)),
                 // an array of owners moves with what the state knows of its elements; it is not copied
                 (None, _) if moved && self.tracked_array(ty).is_some() => self.buf_at(s, ty).map_or(V::Unknown, V::Buf),
                 // a link to a bucket the window has not seen yet
-                (None, None | Some(V::Unknown)) if !self.st.lost.contains(&s) && self.bucket_link(t).is_some() => {
+                (None, None | Some(V::Unknown)) if !self.st.rare.lost.contains(&s) && self.bucket_link(t).is_some() => {
                     return self.split_bucket(s, self.bucket_link(t).expect("checked by the guard"));
                 }
                 (None, Some(V::Buf(_))) => V::Unknown,
@@ -1129,7 +1135,7 @@ impl<'r> Exec<'_, 'r> {
                 PTy::Ty(t) if self.is_owner(t) => pointee(rel, t),
                 _ => self.tracked_array(ty),
             };
-            self.st.unseen_free.extend(held);
+            self.st.rare.unseen_free.extend(held);
         }
         if moved && let Loc::Slot(s) = loc {
             match s {
@@ -1176,7 +1182,7 @@ impl<'r> Exec<'_, 'r> {
                 let target = self.optional_pointer(place).expect("checked by the guard");
                 let pointer = Place { projection: place.projection[..place.projection.len() - 1].to_vec(), ..place.clone() };
                 match (self.resolve(&pointer)?.0, target) {
-                    (Loc::Slot(s), _) if self.st.lost.contains(&s) => V::Unknown,
+                    (Loc::Slot(s), _) if self.st.rare.lost.contains(&s) => V::Unknown,
                     (Loc::Slot(s), Some(target)) => match self.st.get(s) {
                         Some(v @ (V::Ptr(_) | V::None)) => v,
                         Some(V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => V::Unknown,
@@ -1267,7 +1273,7 @@ impl<'r> Exec<'_, 'r> {
                         if let Slot::Local(l) = s
                             && !self.is_cell(l)
                         {
-                            self.st.linked.insert(l);
+                            self.st.rare.linked.insert(l);
                         }
                         V::At(s)
                     }
@@ -1304,7 +1310,7 @@ impl<'r> Exec<'_, 'r> {
                     (Loc::Slot(s), PTy::Ty(t)) => match self.st.get(s) {
                         Some(V::None) => V::Bool(false),
                         Some(v) if v.is_some() => V::Bool(true),
-                        _ if self.st.lost.contains(&s) => V::Unknown,
+                        _ if self.st.rare.lost.contains(&s) => V::Unknown,
                         _ => match pointee(rel, t) {
                             Some(target) => return self.split_pointer(s, target, true),
                             None => return self.split_some(s),
@@ -1354,7 +1360,7 @@ impl<'r> Exec<'_, 'r> {
                     Slot::Local(l) if self.is_cell(l) => {
                         // (the cell may be an element of an array in a field)
                         if let Some(t) = self.blind_element(PTy::Ty(self.local_ty(l))) {
-                            self.st.blind.push((t, v));
+                            self.st.rare.blind.push((t, v));
                         }
                     }
                     Slot::Local(l) => {
@@ -1376,7 +1382,7 @@ impl<'r> Exec<'_, 'r> {
             Loc::Obj(o) => {
                 // the whole object is overwritten: it has the fields of the stored value (and, as the argument of a
                 // stable function, is another object: its indexes may have another number of buckets)
-                self.st.idents.remove(&o);
+                self.st.rare.idents.remove(&o);
                 let ty = self.st.objs[o].ty;
                 for i in 0..field_count(self.rel(), ty) {
                     self.cut(o, i)?;
@@ -1408,7 +1414,7 @@ impl<'r> Exec<'_, 'r> {
                 self.unfollowed(dest)?;
                 let ty = self.rel().place_ty(&self.w.body.locals, dest).map(PTy::Ty);
                 if let Some(t) = ty.and_then(|ty| self.blind_element(ty)) {
-                    self.st.blind.push((t, v));
+                    self.st.rare.blind.push((t, v));
                 }
                 self.escape(v);
             }
