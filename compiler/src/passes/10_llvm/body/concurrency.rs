@@ -146,7 +146,7 @@ impl Ll<'_, '_> {
         let mut out = "OOFRT_LEVEL_UNNAMED".to_string();
         for g in order.linked.iter().rev() {
             let global = match self.cx.typed.sync_statics.contains(g) {
-                true => self.cx.sync_global_root(*g),
+                true => self.cx.global_root(*g),
                 false => "NULL".to_string(),
             };
             let level = order.levels.get(g).copied().unwrap_or(0);

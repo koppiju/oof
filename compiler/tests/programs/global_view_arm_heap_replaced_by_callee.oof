@@ -1,0 +1,14 @@
+//@ panic: runtime check A0001 in f failed: access conflicts with a held view
+// an arm binds a heap-owning payload of a thread-local global in place; a function replaces the global while
+// the arm holds and the binding is read afterwards
+use std.io
+@tls mut ?[i64] T = some([1, 2, 3])
+u0 f() { T = none
+ junk := [7, 7, 7, 7, 7, 7]
+ io::println(f"{junk.len}") }
+u8 main() {
+    if some(v) = &mut T { f()
+        v[0] = 5
+        io::println(f"{v[1]}") }
+    0
+}

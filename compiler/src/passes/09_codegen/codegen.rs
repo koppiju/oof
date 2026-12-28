@@ -85,7 +85,7 @@ mod units;
 mod variant_ids;
 mod work_list;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use crate::datastructures::ir::mir::{self, InstrId};
@@ -96,7 +96,7 @@ use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::hbc::concurrency::shared_types;
-use crate::passes::mir_build::TyCx;
+use crate::passes::mir_build::{TyCx, viewed_globals};
 use crate::passes::resolver::Program;
 
 pub use self::c_compiler::{
@@ -215,6 +215,8 @@ pub(crate) struct Cx<'a> {
     pub(crate) stack_checks: HashMap<DefId, Span>,
     /// the sites of error traces (`traces.rs`)
     pub(crate) traces: traces::TraceSites,
+    /// the mutable globals a view may be held on, rooted (`globals.rs`, [`viewed_globals`])
+    pub(crate) viewed_globals: BTreeSet<DefId>,
 
     /// forward declarations of struct tags
     fwd: String,
@@ -305,6 +307,7 @@ impl<'a> Cx<'a> {
             uses_mklink: false,
             stack_checks: HashMap::new(),
             traces: traces::TraceSites::default(),
+            viewed_globals: viewed_globals(typed, bodies.values()),
             fwd: String::new(),
             fwd_done: HashSet::new(),
             defs: String::new(),

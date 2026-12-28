@@ -89,12 +89,13 @@ impl Ll<'_, '_> {
         place.projection.iter().try_fold(base, |p, proj| self.project(f, p, proj))
     }
 
-    /// The global variable `def`: a shared-mutable one is a root of its own (its metadata next to its value).
+    /// The global variable `def`: a rooted one (`codegen::globals`) is a root of its own (its metadata next to its
+    /// value).
     fn global_place(&mut self, def: DefId) -> PlaceLl {
         let ty = self.cx.global(def);
         let tls = self.cx.typed.tls_statics.contains(&def);
         let storage = Value::ptr(self.module.data(&format!("oof_g_{}", def.0), tls));
-        if !self.cx.typed.sync_statics.contains(&def) {
+        if !self.cx.rooted_global(def) {
             return PlaceLl::unrooted(storage, ty, false);
         }
         let layout = self.repr(ty).layout();

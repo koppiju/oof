@@ -79,30 +79,42 @@ impl Cx<'_> {
         (self.headers.metadata() == Metadata::Table).then(|| format!("oofrt_root_leave(&_{local}_r);"))
     }
 
-    /// The definition of the shared-mutable global `def` of C type `cty`, a root of its own: its value is
-    /// `oof_g_N.v`, its lock is in its metadata. Its storage type is named (`struct oof_gs_N`), so that the units of
-    /// a split program declare the global with the type that defines it.
-    pub(crate) fn sync_global(&mut self, def: DefId, cty: &str) -> DataDef {
+    /// The definition of the rooted global `def` of C type `cty` ([`Cx::rooted_global`]), a root of
+    /// its own: its value is `oof_g_N.v`, next to its metadata — the lock of a `sync` global, the views of `lock`
+    /// blocks and arms of another (thread-local for a `@tls` one). Its storage type is named (`struct oof_gs_N`), so
+    /// that the units of a split program declare the global with the type that defines it.
+    pub(crate) fn rooted_global_def(&mut self, def: DefId, cty: &str) -> DataDef {
         let tag = format!("oof_gs_{}", def.0);
         let _ = writeln!(self.defs, "struct {tag} {};", variable_members(self.headers.metadata(), cty));
-        let decl = format!("struct {tag} oof_g_{}", def.0);
+        let storage = if self.typed.tls_statics.contains(&def) { "OOFPORT_TLS " } else { "" };
+        let decl = format!("{storage}struct {tag} oof_g_{}", def.0);
+        let sync = self.typed.sync_statics.contains(&def);
         let init = match self.headers.metadata() {
-            Metadata::Header => Some("{OOFRT_SMU_GLOBAL_HEADER}".to_string()),
-            Metadata::Table => None,
+            // the other globals start without views or owner: zero
+            Metadata::Header if sync => Some("{OOFRT_SMU_GLOBAL_HEADER}".to_string()),
+            Metadata::Header | Metadata::Table => None,
         };
         DataDef::internal(decl, init)
     }
 
-    /// The header expression of the shared-mutable global `def`.
-    pub(crate) fn sync_global_root(&self, def: DefId) -> String {
+    /// The header expression of the rooted global `def`.
+    pub(crate) fn global_root(&self, def: DefId) -> String {
         variable_root(self.headers.metadata(), &format!("oof_g_{}", def.0))
     }
 
-    /// C statement that gives the shared-mutable global `def` its initial metadata before the globals are
-    /// initialized, if it does not have it from its definition.
-    pub(crate) fn sync_global_enter(&self, def: DefId) -> Option<String> {
+    /// C statement that gives the rooted global `def` its initial metadata before the globals of its group are
+    /// initialized (every thread's `oof_init_tls` for a `@tls` one), if it does not have it from its definition.
+    pub(crate) fn rooted_global_enter(&self, def: DefId) -> Option<String> {
+        let sync = self.typed.sync_statics.contains(&def);
         (self.headers.metadata() == Metadata::Table)
-            .then(|| format!("oofrt_variable_enter(&oof_g_{0}, sizeof oof_g_{0}, true, false);", def.0))
+            .then(|| format!("oofrt_variable_enter(&oof_g_{0}, sizeof oof_g_{0}, {sync}, false);", def.0))
+    }
+
+    /// C statement that ends the metadata of the rooted global `def` with its storage (after the globals of its
+    /// group are destroyed), if one is needed. A `sync` global's storage lasts until the process ends.
+    pub(crate) fn rooted_global_leave(&self, def: DefId) -> Option<String> {
+        let sync = self.typed.sync_statics.contains(&def);
+        (self.headers.metadata() == Metadata::Table && !sync).then(|| format!("oofrt_root_leave(&oof_g_{});", def.0))
     }
 
     /// C expression of the header of the heap object `o` (a non-null payload pointer) of type `target`, or `None`

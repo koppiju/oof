@@ -158,7 +158,8 @@ used. It costs nothing for roots without metadata: they are not entered into it.
 
 A root is entered into the table when its storage begins and leaves it when its storage ends: a heap object when it
 is allocated and freed, the element storage of a growable array when it is allocated, moved and freed, a local
-variable for the time its function runs, a shared-mutable global for the whole run.
+variable for the time its function runs, a shared-mutable global for the whole run, a mutable thread-local global
+that is viewed or linked for the run of its thread.
 
 Two consequences for programs:
 

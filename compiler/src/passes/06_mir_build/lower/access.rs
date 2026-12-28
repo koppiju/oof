@@ -57,13 +57,18 @@ fn call_writes(callee: &Callee, args: &[Place]) -> Vec<Place> {
     }
 }
 
+/// The base of a place: its local or its global, without projections.
+fn base_of(p: &Place) -> Place {
+    Place { local: p.local, projection: Vec::new(), global: p.global }
+}
+
 impl Builder<'_, '_> {
     /// The types of the base and of every dereferenced target on the way to `p` (implicit dereferences made
     /// explicit), with the place reached so far.
     fn path_types(&self, p: &Place) -> Vec<(Place, TyId)> {
         let p = self.tcx.explicit_derefs(&self.body.locals, p);
-        let mut out = vec![(Place::local(p.local), self.body.local(p.local).ty)];
-        let mut cur = Place::local(p.local);
+        let mut out = vec![(base_of(&p), self.tcx.base_ty(&self.body.locals, &p))];
+        let mut cur = base_of(&p);
         for proj in &p.projection {
             cur = cur.project(proj.clone());
             if matches!(proj, Projection::Deref)
@@ -81,7 +86,7 @@ impl Builder<'_, '_> {
     fn element_root_types(&self, p: &Place) -> Vec<TyId> {
         let p = self.tcx.explicit_derefs(&self.body.locals, p);
         let mut out = Vec::new();
-        let mut cur = Place::local(p.local);
+        let mut cur = base_of(&p);
         for proj in &p.projection {
             if matches!(proj, Projection::Deref)
                 && let PTy::Ty(base) = self.place_ty(&cur)
@@ -98,21 +103,30 @@ impl Builder<'_, '_> {
     }
 
     /// Whether an access to `p` may conflict with a held view: it may reach a root of a type in the held-type set,
-    /// and not through the binding of a `lock` block (or a context's parameter holding its view). The base local is
-    /// such a root if its type is held; the target of a link (or of an owner) may lie inside a root of any type
+    /// and not through the binding of a `lock` block (or a context's parameter holding its view). The base local or
+    /// mutable global is such a root if its type is held (a `lock` block or an arm on a global holds a view on the
+    /// global, which any function may access directly); the target of a link (or of an owner) may lie inside a root of any type
     /// that stores it inline, so it counts if one of those is held, and so do the elements of a growable array
     /// ([`Self::element_root_types`]) (a link to a field of a struct that a `lock`
     /// block or a running task views may have been taken before the view).
     fn needs_access_check(&self, p: &Place) -> bool {
-        if p.global.is_some() || self.lock_bindings.contains(&p.local) {
+        if p.global.is_none() && self.lock_bindings.contains(&p.local) {
             return false;
         }
         // a shared-mutable variable is only initialized directly; every other access goes through a lock binding
-        if self.body.local(p.local).sync && !p.has_deref() {
+        let sync = match p.global {
+            Some(g) => self.tcx.typed.sync_statics.contains(&g),
+            None => self.body.local(p.local).sync,
+        };
+        if sync && !p.has_deref() {
             return false;
         }
         let path = self.path_types(p);
-        let named = self.body.local(p.local).name.is_some();
+        // an immutable global is never written, so no view on it can be broken: it is a root without views
+        let named = match p.global {
+            Some(g) => self.tcx.typed.mut_statics.contains(&g),
+            None => self.body.local(p.local).name.is_some(),
+        };
         let held = |i: usize, t: TyId| match i {
             0 => named && self.held.all.contains(&t),
             // a target: it may lie inside a root of any type that stores it inline

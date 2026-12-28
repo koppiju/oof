@@ -215,6 +215,9 @@ pub struct Typed {
     /// the thread-local (`@tls`) global variables: every thread has its own instances, initialized when the thread
     /// starts and destroyed when it ends (`docs/language-reference/src/items/globals.md#tls`)
     pub tls_statics: HashSet<DefId>,
+    /// the global variables declared `mut`: the only globals besides the `sync` ones that are written after their
+    /// initialization (thread-local, since a mutable global is `@tls` or `sync`)
+    pub mut_statics: HashSet<DefId>,
     /// the functions lifted from `context` blocks (by `mir_build::contexts`, before MIR construction), with the mode
     /// of each parameter (one per captured local, in order)
     pub contexts: HashMap<DefId, Vec<hir::CaptureMode>>,

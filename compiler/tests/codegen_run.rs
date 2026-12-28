@@ -57,6 +57,7 @@ impl World {
             static_conds: HashMap::new(),
             sync_statics: Default::default(),
             tls_statics: Default::default(),
+            mut_statics: Default::default(),
             contexts: HashMap::new(),
             joined_params: Default::default(),
             static_consts: HashMap::new(),
