@@ -29,7 +29,7 @@ use std::collections::BTreeSet;
 use super::{FieldRef, Written, field_count, field_ty, struct_behind, written};
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    AggregateKind, Body, Callee, Local, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
+    AggregateKind, Body, Callee, Local, LocalDecl, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -679,44 +679,75 @@ fn swap_remove_instances(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTre
 }
 
 /// The integer fields of `target` that only the construction of an object writes: no statement assigns, moves out
-/// of or takes a mutable link of them, no write through a pointer or to an element may reach them, and no raw
-/// pointer reaches a `target`.
+/// of or takes a mutable link of them, no write through a pointer or to an element may reach them, no raw pointer
+/// is made of a pointer to storage of their type or cast to it, and no raw pointer reaches a `target`.
 fn keys(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, target: TyId) -> Vec<u32> {
     let ty_of = |g: u32| field_ty(rel, target, g);
     let integer = |g: &u32| ty_of(*g).is_some_and(|t| matches!(rel.kind(t), TyKind::Int(_) | TyKind::Char));
     let mut keys: Vec<u32> = (0..field_count(rel, target)).filter(integer).collect();
-    let mut drop_written = |p: &Place, locals: &[crate::datastructures::ir::mir::LocalDecl]| match written(rel, locals, p) {
+    // storage of type `t` (`None`: not known) may be written without naming a field: a key if it has a key's type,
+    // every key if it holds a whole `target`
+    let drop_storage = |keys: &mut Vec<u32>, t: Option<TyId>| match t {
+        Some(t) if t == target || rel.inline_in(target, t) => keys.clear(),
+        Some(t) => keys.retain(|g| ty_of(*g) != Some(t)),
+        None => keys.clear(),
+    };
+    let drop_written = |keys: &mut Vec<u32>, p: &Place, locals: &[LocalDecl]| match written(rel, locals, p) {
         Written::Field(f) if f.strukt == target => keys.retain(|g| *g != f.field),
         Written::Field(_) | Written::Local => {}
-        // storage of some type, reached through a pointer or as an element: a key if it has a key's type, every
-        // key if it holds a whole `target`
-        Written::Target(t) | Written::Element(t) => match t {
-            Some(t) if t == target || rel.inline_in(target, t) => keys.clear(),
-            Some(t) => keys.retain(|g| ty_of(*g) != Some(t)),
-            None => keys.clear(),
-        },
+        // storage reached through a pointer or as an element
+        Written::Target(t) | Written::Element(t) => drop_storage(keys, t),
+    };
+    // a raw pointer may be written through as another type than it was made of, and a write through it names no
+    // field: a cast to a raw pointer counts as a write to storage of the type the converted pointer points to (a
+    // shared link included: `&v.id as #i64 as #mut u8`) and of the type it points to after the cast (`from`: the
+    // type of the converted value, `None` for a constant, `Some(None)` if not known)
+    let drop_raw_cast = |keys: &mut Vec<u32>, from: Option<Option<TyId>>, to: TyId| {
+        let pointee = |t: TyId| match rel.kind(t) {
+            TyKind::Link { target, .. } | TyKind::Raw { target, .. } | TyKind::Slice { elem: target, .. } => {
+                Some(*target)
+            }
+            _ => None,
+        };
+        match from {
+            Some(Some(t)) => {
+                if let Some(t) = pointee(t) {
+                    drop_storage(keys, Some(t));
+                }
+            }
+            Some(None) => keys.clear(),
+            None => {}
+        }
+        if let Some(t) = pointee(to) {
+            drop_storage(keys, Some(t));
+        }
     };
     for body in bodies.values() {
         for bb in &body.blocks {
             for st in &bb.statements {
                 match &st.kind {
                     StatementKind::Assign(dest, rv) => {
-                        drop_written(dest, &body.locals);
+                        drop_written(&mut keys, dest, &body.locals);
                         // a mutable link to a key, or to scalar storage that may be one (a link to a whole object
                         // is no write: what is written through it names the field, or is a write of the whole
                         // object at its own statement)
                         if let Rvalue::Link { mutable: true, place } | Rvalue::RawAddr { place, .. } = rv
                             && rel.place_ty(&body.locals, place).is_none_or(|t| !matches!(rel.kind(t), TyKind::Struct { .. }))
                         {
-                            drop_written(place, &body.locals);
+                            drop_written(&mut keys, place, &body.locals);
+                        }
+                        if let Rvalue::Cast(o, to) = rv
+                            && matches!(rel.kind(*to), TyKind::Raw { .. })
+                        {
+                            drop_raw_cast(&mut keys, o.place().map(|p| rel.place_ty(&body.locals, p)), *to);
                         }
                     }
-                    StatementKind::SetNone(p) => drop_written(p, &body.locals),
+                    StatementKind::SetNone(p) => drop_written(&mut keys, p, &body.locals),
                     _ => {}
                 }
             }
             if let TerminatorKind::Call { destination, callee, args, .. } = &bb.terminator.kind {
-                drop_written(destination, &body.locals);
+                drop_written(&mut keys, destination, &body.locals);
                 // `swap` and `replace` write a whole object through a link without naming its fields
                 let whole = |a: &Operand| match a {
                     Operand::Copy(p) | Operand::Move(p) => rel.place_ty(&body.locals, p).is_none_or(|t| {
