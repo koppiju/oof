@@ -414,21 +414,48 @@ impl<'r> Facts<'r> {
     pub fn write(&self, s: &mut State, p: &Place) {
         let p = self.normalize(s, p);
         self.reroot(s, &p);
-        let local = p.global.is_none().then_some(p.local);
-        // a direct write to storage that links may point to (a global, a local whose address is taken, also by a
-        // shared link) may change what a link with an unknown target reads: `*r` of a link `r` returned by a call
-        // may be the written place
-        let written = (!p.has_deref() && self.linkable(&p)).then(|| self.rel.place_ty(&self.body.locals, &p));
-        let reached = |q: &Place| {
-            written.is_some_and(|w| w.is_none_or(|w| self.rel.write_may_reach(&self.body.locals, q, w)))
-        };
-        let overwritten = |v: &Val| match v {
-            Val::Len(q) => replaces(&p, q) || reached(q),
-            v => v.place().is_some_and(|q| q.may_overlap(&p) || reached(q)),
-        };
-        kill(s, &overwritten, &|l| Some(l) == local);
-        if self.lengths.through_pointer(&p) {
-            self.kill_aliased(s, self.lengths.write_may_resize(&p));
+        self.kill_written(s, &p, &|_| false);
+    }
+
+    /// Kills the facts that a write to the (normalized) place `p` may invalidate, except those about the values
+    /// `kept` selects (the values the caller restates for the new value itself): the values and lengths at places
+    /// that overlap `p` or that a link with an unknown target may reach it by ([`Facts::overwritten_by`]), and for
+    /// a write through a dereference the facts that code reaching the body's storage through links may invalidate.
+    fn kill_written(&self, s: &mut State, p: &Place, kept: &dyn Fn(&Val) -> bool) {
+        // (a write through a link leaves the links on the way, and the conditions, untouched)
+        let local = (p.global.is_none() && !p.has_deref()).then_some(p.local);
+        let overwritten = self.overwritten_by(p);
+        kill(s, &|v| !kept(v) && overwritten(v), &|l| Some(l) == local);
+        if self.lengths.through_pointer(p) {
+            let aliased = self.aliased_dead(self.lengths.write_may_resize(p));
+            kill(s, &|v| !kept(v) && aliased(v), &|l| self.addressed.contains(&l));
+        }
+    }
+
+    /// Whether a write to the (normalized) place `p` may change the value `v`, which is not read through `p`'s own
+    /// storage but overlaps it, or reaches it: [`Facts::kill_written`] ends the facts about such values; facts that
+    /// describe the new value at `p` by the values before the write must not mention them.
+    fn changed_by_write(&self, p: &Place) -> impl Fn(&Val) -> bool + '_ {
+        let overwritten = self.overwritten_by(p);
+        let aliased = self.lengths.through_pointer(p).then(|| self.aliased_dead(self.lengths.write_may_resize(p)));
+        move |v| overwritten(v) || aliased.as_ref().is_some_and(|dead| dead(v))
+    }
+
+    /// The values a write to the (normalized) place `p` may overwrite directly: those at places that overlap it
+    /// ([`overlaps_storage`]), and — for a direct write to storage that links may point to (a global, a local whose
+    /// address is taken, also by a shared link) — those that a link with an unknown target reads
+    /// ([`TypeRel::write_may_reach`]): `*r` of a link `r` returned by a call may be the written place.
+    fn overwritten_by(&self, p: &Place) -> impl Fn(&Val) -> bool + '_ {
+        let written = (!p.has_deref() && self.linkable(p)).then(|| self.rel.place_ty(&self.body.locals, p));
+        let p = p.clone();
+        move |v: &Val| {
+            let reached = |q: &Place| {
+                written.is_some_and(|w| w.is_none_or(|w| self.rel.write_may_reach(&self.body.locals, q, w)))
+            };
+            match v {
+                Val::Len(q) => replaces(&p, q) || reached(q),
+                v => v.place().is_some_and(|q| overlaps_storage(q, &p) || reached(q)),
+            }
         }
     }
 
@@ -478,11 +505,16 @@ impl<'r> Facts<'r> {
     /// Kills the facts that code reaching the body's storage through links may invalidate: the volatile values and,
     /// if `lengths`, the volatile lengths.
     fn kill_aliased(&self, s: &mut State, lengths: bool) {
-        let dead = |v: &Val| match v {
+        kill(s, &self.aliased_dead(lengths), &|l| self.addressed.contains(&l));
+    }
+
+    /// The values that code reaching the body's storage through links may change: the volatile values and, if
+    /// `lengths`, the volatile lengths.
+    fn aliased_dead(&self, lengths: bool) -> impl Fn(&Val) -> bool + '_ {
+        move |v: &Val| match v {
             Val::Len(q) => lengths && self.volatile_length(q),
             v => v.place().is_some_and(|q| self.volatile(q)),
-        };
-        kill(s, &dead, &|l| self.addressed.contains(&l));
+        }
     }
 
     pub fn statement(&self, s: &mut State, st: &StatementKind) {
@@ -534,7 +566,22 @@ impl<'r> Facts<'r> {
         let mut generated = if reads_old { Vec::new() } else { self.generated(s, dest, rv) };
         generated.extend(self.midpoint_facts(s, dest, rv));
         self.write(s, dest);
-        s.extend(generated);
+        s.extend(self.about_new_value(&target, generated));
+    }
+
+    /// The facts `generated` about the new value at the (normalized) place `target`, computed from the state before
+    /// the write, without those that also mention a value the write may change (other than the parts of `target`
+    /// itself): they speak of its old value. (`b = *l + 1` where `l` may point to `b`: `*l` is the new `b`, not the
+    /// old one; `Same` facts are renamed to a value that stays where they can, as in [`kill`].)
+    fn about_new_value(&self, target: &Place, generated: Vec<Fact>) -> Vec<Fact> {
+        if generated.is_empty() {
+            return generated;
+        }
+        let changed = self.changed_by_write(target);
+        let dead = |v: &Val| !v.place().is_some_and(|q| q.starts_with(target)) && changed(v);
+        let mut facts: State = generated.into_iter().collect();
+        kill(&mut facts, &dead, &|_| false);
+        facts.into_iter().collect()
     }
 
     /// `k` if `rv` is `target + k` or `target - k` (integers; `x += 1`, `p.n = p.n - 2`).
@@ -550,27 +597,34 @@ impl<'r> Facts<'r> {
     }
 
     /// `target = target + k`: the facts about the old value hold for the new one shifted by `k` (orders shift,
-    /// copies become exact differences); differences and comparisons end.
+    /// copies become exact differences); differences and comparisons end. Everything else the write may change ends
+    /// first, as for any write ([`Facts::kill_written`]): the values that overlap `target`, those a link with an
+    /// unknown target may read it by, and for a write through a link the values reached through links. A fact
+    /// relating `target` to such a value (`*l == b`, then `b += 1` where `l` may point to `b`) is renamed to
+    /// `target` where the value is the same as it, and ends otherwise; shifted, it would relate the new value to
+    /// the value that changed with it.
     fn shift(&self, s: &mut State, target: &Place, k: i128) {
         let v = Val::At(target.clone());
+        self.kill_written(s, target, &|x| *x == v);
         let condition = |f: &Fact| f.conditions().any(|c| Some(c) == target.whole_local());
         let about = take_about(s, &v, &condition);
-        if self.lengths.through_pointer(target) {
-            self.kill_volatile(s);
-        }
         s.extend(shifted(about, &v, k));
     }
 
     /// `push` / `pop` (`resize`): the facts about the lengths it may change end ([`Lengths::resized`]), except that a
     /// `push` adds one to the length of its array (`len(v) = i` becomes `len(v) = i + 1`).
+    /// The other lengths it may change end first (renamed to the array's own length where they are the same as
+    /// it), so that no shifted fact relates the new length to a length that changed with it (`len(*r) == len(v)`
+    /// where `r` may point to `v`).
     fn resize(&self, s: &mut State, resize: &Resize, push: bool) {
-        let grown = match resize.buffer().and_then(|b| self.len_val(s, b)) {
-            Some(len) if push => Some((take_about(s, &len, &|_| false), len)),
-            _ => None,
-        };
-        kill(s, &|v| matches!(v, Val::Len(q) if self.lengths.resized(resize, q)), &|_| false);
-        if let Some((about, len)) = grown {
-            s.extend(shifted(about, &len, 1));
+        let resized = |v: &Val| matches!(v, Val::Len(q) if self.lengths.resized(resize, q));
+        match resize.buffer().and_then(|b| self.len_val(s, b)) {
+            Some(len) if push => {
+                kill(s, &|v| *v != len && resized(v), &|_| false);
+                let about = take_about(s, &len, &|_| false);
+                s.extend(shifted(about, &len, 1));
+            }
+            _ => kill(s, &resized, &|_| false),
         }
     }
 
@@ -752,7 +806,8 @@ impl<'r> Facts<'r> {
             self.write(s, destination);
             if let Some(known) = known {
                 let result = self.known_result_facts(s, known, destination, &arguments);
-                s.extend(result);
+                let target = self.normalize(s, destination);
+                s.extend(self.about_new_value(&target, result));
             }
         }
     }
@@ -938,6 +993,16 @@ fn axioms(rel: &TypeRel, body: &Body) -> Vec<(Place, CondExpr<Place>)> {
             (place, cond)
         })
         .collect()
+}
+
+/// Whether a write to `p` overwrites the value at `q` as a place that overlaps it ([`Place::may_overlap`]): `q` lies
+/// in `p`, or contains it in its own storage. A place on the way to `p` that a link leads on from (`l` for `p = *l`,
+/// `s.l` for `p = (*s.l).n`) keeps its value: the link is not written. (A link can point into the storage it lies in
+/// only where a `mut` link or raw address of that storage is taken, which makes the values in it volatile: a write
+/// through a link ends them ([`Facts::kill_written`]).)
+fn overlaps_storage(q: &Place, p: &Place) -> bool {
+    let rest = p.projection.get(q.projection.len()..).unwrap_or_default();
+    q.may_overlap(p) && !rest.contains(&Projection::Deref)
 }
 
 /// Kills the facts about the values that may change (`dead`) and those depending on the locals that may change

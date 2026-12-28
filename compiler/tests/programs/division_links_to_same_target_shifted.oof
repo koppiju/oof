@@ -1,0 +1,20 @@
+//@ panic: division by zero
+// `*m == *r` before `*r += 1`, through two links that may point to the same place: the shift does not make `*m`
+// one less than `*r`, and the division keeps its check.
+&u8 ids(&u8 p) { p }
+&mut u8 idm(&mut u8 p) { p }
+
+u8 f(u8 a, mut u8 b, u8 z) {
+    m := ids(&b)
+    r := idm(&mut b)
+    if *m == *r {
+        *r += 1
+        c := *m
+        d := *r
+        if c < d { return a }
+        return a / z
+    }
+    a
+}
+
+u8 main() { f(7, 1, 0) }

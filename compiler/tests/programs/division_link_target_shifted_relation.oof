@@ -1,0 +1,16 @@
+//@ panic: division by zero
+// `*l == b` holds before `b += 1`; `l` may point to `b`, so after the shift `*l < b` is not known (it is false
+// here): the division on the other path keeps its check.
+&u8 ids(&u8 p) { p }
+
+u8 f(u8 a, mut u8 b, u8 z) {
+    l := ids(&b)
+    if *l == b {
+        b += 1
+        if *l < b { return a }
+        return a / z
+    }
+    a
+}
+
+u8 main() { f(7, 1, 0) }

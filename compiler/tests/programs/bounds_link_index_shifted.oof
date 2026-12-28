@@ -1,0 +1,14 @@
+//@ panic: runtime check B0001 in f failed
+// The index is tested through a link with an unknown target and shifted directly: the bounds check stays.
+&usize idu(&usize p) { p }
+
+i64 f([]i64 v, mut usize i) {
+    l := idu(&i)
+    if *l < v.len {
+        i += 1
+        return v[*l]
+    }
+    0
+}
+
+u8 main() { f([1i64, 2, 3][..], 2) as u8 }
