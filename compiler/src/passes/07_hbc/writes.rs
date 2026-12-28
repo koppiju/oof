@@ -3,7 +3,7 @@
 //! A caller holds facts about the lengths of its arrays (`v.len == n`, in the bounds analysis and the conditions
 //! pass). A call may change such a length only through storage the callee reaches: an array behind a link it is
 //! given (`&mut verts`), or one found through links or owners in memory. The summary of a function says which arrays
-//! that is, by type ([`Resizes`]). A place counts as reached through a dereference also where it is an element of a
+//! that is, by type ([`Writes`]). A place counts as reached through a dereference also where it is an element of a
 //! slice (`s[i]` names the slice's target without a `Deref`; [`Lengths::through_pointer`]):
 //!
 //! - a `push` or `pop` on an array reached through a dereference or in a global resizes arrays of that array's type
@@ -53,7 +53,7 @@ use crate::utils::fx_hash::FxHashMap;
 
 /// What a function may change of the lengths of its callers' arrays.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub(crate) struct Resizes {
+pub(crate) struct Writes {
     /// the types of the arrays it may resize or replace, and of the slices it may overwrite
     pub types: BTreeSet<TyId>,
     /// the types of the links, owners, raw pointers and slices reachable from its callers that it may overwrite, so
@@ -65,7 +65,7 @@ pub(crate) struct Resizes {
     pub redirects_any: bool,
 }
 
-impl Resizes {
+impl Writes {
     /// Whether the length of the sequence at `q` (of type `ty`) in a caller survives a call with this summary;
     /// `through_pointer`: the caller reaches the sequence through a pointer; `prefix_ty` gives the types of the places
     /// `q` is reached through.
@@ -92,7 +92,7 @@ impl Resizes {
         })
     }
 
-    fn join(&mut self, other: &Resizes) {
+    fn join(&mut self, other: &Writes) {
         self.types.extend(other.types.iter().copied());
         self.redirects.extend(other.redirects.iter().copied());
         self.redirects_any |= other.redirects_any;
@@ -100,12 +100,12 @@ impl Resizes {
 }
 
 /// The summary of every function with a body (`None`: unknown).
-pub(crate) type Summaries = FxHashMap<DefId, Option<Resizes>>;
+pub(crate) type Summaries = FxHashMap<DefId, Option<Writes>>;
 
 /// The summaries of all bodies: their own effects, joined with those of their callees until nothing changes.
 pub(crate) fn summaries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summaries {
     let foreign = foreign_effects(rel, bodies);
-    let mut own: FxHashMap<DefId, (Option<Resizes>, Vec<Option<DefId>>)> =
+    let mut own: FxHashMap<DefId, (Option<Writes>, Vec<Option<DefId>>)> =
         bodies.iter().map(|(d, b)| (*d, (own_effects(rel, b, &foreign), callees(rel, b)))).collect();
     let mut callbacks: Vec<Option<DefId>> = rel.called_indirectly(bodies).into_iter().map(Some).collect();
     callbacks.sort();
@@ -139,9 +139,9 @@ pub(crate) fn summaries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summa
 }
 
 /// What a body itself (without its callees) may change of its callers' lengths.
-fn own_effects(rel: &TypeRel, body: &Body, foreign: &Resizes) -> Option<Resizes> {
+fn own_effects(rel: &TypeRel, body: &Body, foreign: &Writes) -> Option<Writes> {
     let lengths = Lengths::new(rel, body);
-    let mut out = Resizes::default();
+    let mut out = Writes::default();
     for bb in &body.blocks {
         for st in &bb.statements {
             let written: Vec<&Place> = match &st.kind {
@@ -208,7 +208,7 @@ fn own_effects(rel: &TypeRel, body: &Body, foreign: &Resizes) -> Option<Resizes>
 /// mutable slices, owners and the elements of growable arrays: each value there may be replaced ([`replaced`]).
 /// The values are known by type: those of the places a raw address is taken of, and the targets of the links,
 /// slices and pointers converted to or from raw pointers.
-fn foreign_effects(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Resizes {
+fn foreign_effects(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Writes {
     let mut memory: Vec<TyId> = Vec::new();
     let externs = rel.tcx.typed.fns.iter().filter(|(f, sig)| sig.is_extern && !bodies.contains_key(f));
     for (_, sig) in externs {
@@ -232,7 +232,7 @@ fn foreign_effects(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Resizes {
             }
         }
     }
-    let mut out = Resizes::default();
+    let mut out = Writes::default();
     let mut seen = BTreeSet::new();
     while let Some(m) = memory.pop() {
         if seen.insert(m) {
@@ -289,9 +289,9 @@ fn written_through_link(
     rel: &TypeRel,
     body: &Body,
     lengths: &Lengths,
-    foreign: &Resizes,
+    foreign: &Writes,
     p: &Place,
-    out: &mut Resizes,
+    out: &mut Writes,
 ) -> Option<()> {
     if lengths.write_may_resize(p) {
         replaced(rel, rel.place_ty(&body.locals, p)?, out);
@@ -317,7 +317,7 @@ fn through_raw_pointer(rel: &TypeRel, body: &Body, p: &Place) -> bool {
 /// The effect of replacing a value of type `ty` that a caller may reach: the array types it contains are replaced,
 /// also those inside the elements of a replaced array and inside fields stored by value (`t.rows = fresh` replaces
 /// the `[Cell]` arrays of the rows), and an indirection in it may redirect a caller's place.
-fn replaced(rel: &TypeRel, ty: TyId, out: &mut Resizes) {
+fn replaced(rel: &TypeRel, ty: TyId, out: &mut Writes) {
     let mut work = vec![ty];
     let mut seen = BTreeSet::new();
     while let Some(t) = work.pop() {

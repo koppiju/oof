@@ -57,7 +57,7 @@ impl<'r> Lengths<'r> {
     }
 
     /// Whether the length of the sequence at `q` survives a call of `callee`: by the length summary of a function
-    /// ([`super::resizes`]); calls through pointers, context starts and intrinsics other than the harmless ones
+    /// ([`super::writes`]); calls through pointers, context starts and intrinsics other than the harmless ones
     /// change any volatile length.
     pub fn survives_call(&self, callee: &Callee, q: &Place) -> bool {
         match callee {

@@ -24,7 +24,7 @@
 //!   storage that target owns (`returns`: neither `direct` nor `owned`).
 //!
 //! **What the call may do.** Through the link the callee may change anything in the local: its values, and the
-//! lengths of its growable arrays and slices, except those its length summary keeps ([`super::resizes`]). A shared
+//! lengths of its growable arrays and slices, except those its length summary keeps ([`super::writes`]). A shared
 //! link counts the same: unsafe code may cast it to a raw pointer and write through it (std `Atomic` does).
 //!
 //! *Soundness.* Before the statement that creates a transient link and after the call it is passed to, no link to

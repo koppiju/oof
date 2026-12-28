@@ -373,7 +373,7 @@ fn a_push_to_a_local_array_keeps_other_arrays_of_its_type() {
 }
 
 /// A call given `&mut v` keeps the length of `v` where the callee's length summary says it resizes no array of that
-/// type (`resizes`): also through further callees and through a function pointer whose target is known; a callee
+/// type (`writes`): also through further callees and through a function pointer whose target is known; a callee
 /// that pushes, pops or replaces such an array, directly, through a callee or in a recursion, ends it.
 #[test]
 fn length_summaries_of_callees() {
@@ -405,7 +405,7 @@ fn length_summaries_of_callees() {
 
 /// Replacing an array through a link replaces the arrays inside its elements too, and so does a `pop` (a later push
 /// puts another element where the last one was): the length summary names every array type the replaced value
-/// contains, so no length of a caller's nested array survives the call (`resizes`).
+/// contains, so no length of a caller's nested array survives the call (`writes`).
 #[test]
 fn replacing_an_array_replaces_the_arrays_in_its_elements() {
     let src = "struct Cell(u8 v)\nstruct Row([Cell] cells)\nstruct T([Row] rows)\n\
@@ -414,7 +414,7 @@ fn replacing_an_array_replaces_the_arrays_in_its_elements() {
     let o = run(src);
     let tcx = TyCx::new(&o.program, &o.typed);
     let rel = TypeRel::new(&tcx);
-    let summaries = super::super::resizes::summaries(&rel, &o.mir.bodies);
+    let summaries = super::super::writes::summaries(&rel, &o.mir.bodies);
     // the element types of the array types a function may resize or replace
     let resized = |f: &str| -> Vec<String> {
         let summary = summaries[&o.def(f)].clone().expect("a known summary");
