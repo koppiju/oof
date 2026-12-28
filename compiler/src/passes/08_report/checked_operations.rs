@@ -59,12 +59,19 @@ pub fn notes(
         let body = &bodies[&f];
         for site in sites.checked_operations(body) {
             let Some(op) = site.checked.filter(|op| seen.insert((module, site.span, op.check))) else { continue };
-            let operation = Operation { rel: &rel, body, module, site: &site, op };
             let list = if op.check == OperationCheck::SliceBounds { &mut out.slices } else { &mut out.arithmetic };
-            list.push(operation.note(&sites));
+            list.extend(note(&rel, &sites, body, module, &site));
         }
     }
     out
+}
+
+/// The note of the site `site` of `body` (in `module`) if it is an operation whose check remains ([`Site::checked`]):
+/// what is checked, why it is not proven and how to remove the check, with the quick fix of a precondition. The
+/// capability check reuses it for the errors at the sites of a `@nopanic` function.
+pub(crate) fn note(rel: &TypeRel, sites: &Sites, body: &Body, module: ModuleId, site: &Site) -> Option<Diag> {
+    let op = site.checked?;
+    Some(Operation { rel, body, module, site, op }.note(sites))
 }
 
 /// An operation whose check remains, with what the note needs to describe it.

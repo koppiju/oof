@@ -42,6 +42,14 @@ before the operation (`if s <= 1000 && x <= 1000`, `if d != 0`, `if s < 32`), a 
 operators](../../language-reference/book/expr/operators.html#wrapping-and-saturating-arithmetic) (`+%`, `+|`). The
 instances of a generic function share one note per operation; the functions of liboof get none.
 
+*Preview.* An error of a [capability](../../language-reference/book/items/capabilities.html#what-breaks-a-capability)
+(`@nowait`, `@nopanic`, `@noalloc`) is shown at every location that breaks it, not once at the function: an error
+at each site of the function (`x + 3`, `y / z`, a contended `lock`, a `new`) and one at each call of a function
+that breaks the capability, naming the callee; the related information points at the attribute (and, for a call,
+along the chain of calls down to a site). An operation whose check would otherwise be a note carries the note's
+explanation and quick fix (``add the precondition `z != 0` ``) in its error. The terminal keeps one grouped error
+per function. While a program has errors, the editor shows no runtime-check notes, so a site is never marked twice.
+
 Editors show the message of a diagnostic in the hover as plain text, next to the hover of the server. So that
 nothing is shown twice, the notes of a diagnostic go where they are shown once: a diagnostic whose notes the hover
 shows (a remaining runtime check) has only its headline as message, and the hover shows the notes as a formatted

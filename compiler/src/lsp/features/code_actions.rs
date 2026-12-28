@@ -7,15 +7,13 @@ use lsp_types::{CodeAction, CodeActionKind, Range, TextEdit, Url, WorkspaceEdit}
 use crate::utils::diag::{Diag, Fix};
 
 use super::{FileView, capitalized};
-use super::super::convert::DiagSource;
 
 impl FileView<'_> {
     /// The fixes of the diagnostics of the file whose range intersects `range`, as edits of the document `uri`: those
     /// of the compiler and those of the remaining runtime checks (a precondition that proves a bounds check or a
     /// division). The first fix of each diagnostic is the preferred one.
     pub fn code_actions(&self, uri: &Url, range: Range) -> Vec<CodeAction> {
-        let compiler = self.analysis.diags.iter().map(|d| (d, DiagSource::Compiler));
-        let notes = compiler.chain(self.analysis.runtime_notes());
+        let notes = self.analysis.compiler_diags().chain(self.analysis.runtime_notes());
         let fixable = notes.filter(|(d, _)| d.module == self.module && !d.fixes.is_empty());
         let mut actions = Vec::new();
         for (d, source) in fixable {
