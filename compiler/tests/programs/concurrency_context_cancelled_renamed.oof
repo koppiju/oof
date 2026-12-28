@@ -1,0 +1,9 @@
+//@ compile-fail: `context::cancelled()` is now `thread::cancelled()`
+// `context` blocks were replaced by `thread::spawn`; the old module name of `cancelled` is an error with a fix that
+// names both spellings.
+use std.thread
+u8 main() {
+    f := thread::spawn { context::cancelled() }
+    f->cancel()
+    0
+}
