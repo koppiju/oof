@@ -1,0 +1,59 @@
+//! The core layout passes on the line structure of a [`Doc`] that do not depend on line widths: one statement per
+//! line ([`split_statements`]), braces of multi-line blocks on their own lines ([`expand_blocks`]) and no blank
+//! lines at the start or end of a bracket ([`trim_blank_lines`]). Over-long lines are broken by [`super::breaking`].
+
+use crate::passes::lexer::Punct;
+
+use super::doc::{Doc, is_closer, is_opener};
+
+/// Applies the core layout passes.
+pub fn normalize(doc: &mut Doc) {
+    split_statements(doc);
+    expand_blocks(doc);
+    trim_blank_lines(doc);
+}
+
+/// Starts a new line after every `;` that ends a statement or an item followed by more on its line.
+pub fn split_statements(doc: &mut Doc) {
+    for i in 0..doc.eof() {
+        let ends_statement = doc.toks[i].is(Punct::Semi) && doc.breaks_significant(i);
+        let next = &doc.toks[i + 1];
+        if ends_statement && !next.is(Punct::RBrace) && i + 1 != doc.eof() && next.newlines == 0 {
+            doc.toks[i + 1].newlines = 1;
+        }
+    }
+}
+
+/// Puts the contents of every brace pair that spans several lines on lines of their own: a line break after `{`
+/// and before `}`. Single-line blocks (`if a { b } else { c }`) stay as they are.
+pub fn expand_blocks(doc: &mut Doc) {
+    for open in 0..doc.toks.len() {
+        if !doc.toks[open].is(Punct::LBrace) {
+            continue;
+        }
+        let Some(close) = doc.partner(open).filter(|c| *c > open + 1) else { continue };
+        let multi_line = (open + 1..=close).any(|i| doc.toks[i].starts_line())
+            || (open..close).any(|i| doc.toks[i].trailing.iter().any(|c| c.is_line_comment() || c.text.contains('\n')));
+        if multi_line {
+            for i in [open + 1, close] {
+                doc.toks[i].newlines = doc.toks[i].newlines.max(1);
+            }
+        }
+    }
+}
+
+/// Removes blank lines right after an opening bracket and right before a closing one.
+pub fn trim_blank_lines(doc: &mut Doc) {
+    for i in 1..doc.toks.len() {
+        let after_opener = doc.toks[i - 1].punct().is_some_and(is_opener) && doc.toks[i - 1].trailing.is_empty();
+        let closer = doc.toks[i].punct().is_some_and(is_closer) && doc.partner(i).is_some();
+        let tok = &mut doc.toks[i];
+        if after_opener && let Some(first) = tok.leading.first_mut() {
+            first.newlines_before = first.newlines_before.min(1);
+        }
+        let first_on_line = after_opener && tok.leading.is_empty();
+        if first_on_line || closer {
+            tok.newlines = tok.newlines.min(1);
+        }
+    }
+}

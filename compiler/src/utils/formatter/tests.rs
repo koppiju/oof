@@ -1,0 +1,162 @@
+//! Tests of the formatter: layout, comments in odd places, idempotence and token preservation on the liboof
+//! sources.
+
+use super::*;
+
+/// `src` formatted with the default configuration (panics on errors).
+fn fmt(src: &str) -> String {
+    fmt_with(src, &Config::default())
+}
+
+fn fmt_with(src: &str, config: &Config) -> String {
+    let out = format(src, config).unwrap_or_else(|e| panic!("{e:?} in\n{src}"));
+    let again = format(&out, config).unwrap_or_else(|e| panic!("{e:?} in the formatted\n{out}"));
+    assert_eq!(again, out, "formatting is not idempotent");
+    out
+}
+
+#[test]
+fn indents_blocks_and_normalizes_spacing() {
+    let src = "u8 main(){\nx:=1+2*3\n  if x==7 {return  0}\n      y := [1,2 , 3]\nfoo( x,y )\n0\n}\n";
+    let expected = "u8 main() {\n    x := 1 + 2 * 3\n    if x == 7 { return 0 }\n    y := [1, 2, 3]\n    foo(x, y)\n    0\n}\n";
+    assert_eq!(fmt(src), expected);
+}
+
+#[test]
+fn prefix_operators_keep_no_space() {
+    let src = "u8 f(&Self other, i32 a) {\n    x := -a * -1\n    y := !this.eq(*other) && &mut z != none\n    0\n}\n";
+    assert_eq!(fmt(src), src);
+    assert_eq!(fmt("u8 f() {\n    x := - 1\n    0\n}\n"), "u8 f() {\n    x := -1\n    0\n}\n");
+}
+
+#[test]
+fn keeps_method_declarations_and_postfix_operators() {
+    let src = "trait Eq {\n    u1 .eq(&Self other)\n    u1 .ne(&Self other) { !this.eq(other) }\n}\n\nu8 g() !E {\n    x := f()!\n    0\n}\n";
+    assert_eq!(fmt(src), src);
+}
+
+#[test]
+fn one_statement_per_line() {
+    let src = "u8 main() { a := 1; b := 2; 0 }\n";
+    assert_eq!(fmt(src), "u8 main() {\n    a := 1;\n    b := 2;\n    0\n}\n");
+}
+
+#[test]
+fn collapses_blank_lines_and_trims_them_inside_brackets() {
+    let src = "\n\nu8 main() {\n\n    a := 1\n\n\n\n    0\n\n}\n\n\n\nu8 f() { 0 }\n\n";
+    assert_eq!(fmt(src), "u8 main() {\n    a := 1\n\n    0\n}\n\nu8 f() { 0 }\n");
+}
+
+#[test]
+fn comments_in_odd_places() {
+    let src = "// header\n\n/* block */ u8 main( /* none */ ) { // after the brace\n    a := 1 /* inline */ + 2   // aligned\n        // own line\n    f(a, // first\n      b)\n    /* before the end */\n    0\n    // last\n}\n// end\n";
+    let expected = "// header\n\n/* block */ u8 main( /* none */ ) { // after the brace\n    a := 1 /* inline */ + 2   // aligned\n    // own line\n    f(a, // first\n        b)\n    /* before the end */\n    0\n    // last\n}\n// end\n";
+    assert_eq!(fmt(src), expected);
+}
+
+#[test]
+fn multi_line_block_comments_are_kept_verbatim() {
+    let src = "u8 main() {\n    /* one\n  two */\n    0\n}\n";
+    assert_eq!(fmt(src), src);
+}
+
+#[test]
+fn breaks_long_argument_and_parameter_lists() {
+    let config = Config { line_length: 30, indent: 4 };
+    let src = "u8 function(u32 first, u32 second) {\n    call(first, second, first + second)\n}\n";
+    let expected = "u8 function(\n    u32 first,\n    u32 second\n) {\n    call(\n        first,\n        second,\n        first + second\n    )\n}\n";
+    assert_eq!(fmt_with(src, &config), expected);
+}
+
+#[test]
+fn breaks_long_conditions_at_operators() {
+    let config = Config { line_length: 30, indent: 2 };
+    let src = "u8 f() {\n  if (alpha && beta || gamma && delta) { 0 } else { 1 }\n}\n";
+    let expected = "u8 f() {\n  if (\n    alpha && beta\n    || gamma && delta\n  ) { 0 } else { 1 }\n}\n";
+    assert_eq!(fmt_with(src, &config), expected);
+}
+
+#[test]
+fn nested_brackets_indent_once_per_line() {
+    let src = "u8 main() {\n    f(g(\n        1,\n        2,\n    ))\n    0\n}\n";
+    assert_eq!(fmt(src), src);
+}
+
+#[test]
+fn field_lists_keep_their_layout() {
+    let src = "@copy\npub enum HeapErr(\n    /// No memory is left.\n    OutOfMemory,\n)\n\nstruct Point(u32 x, u32 y)\n";
+    assert_eq!(fmt(src), src);
+}
+
+#[test]
+fn refuses_syntax_errors() {
+    assert!(matches!(format("u8 main() {", &Config::default()), Err(FormatError::Syntax { .. })));
+    assert!(matches!(format("u8 main() { \"open }\n", &Config::default()), Err(FormatError::Syntax { .. })));
+}
+
+/// The `.oof` files below `dir`, recursively.
+fn oof_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut files = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            files.extend(oof_files(&path));
+        } else if path.extension().is_some_and(|e| e == "oof") {
+            files.push(path);
+        }
+    }
+    files.sort();
+    files
+}
+
+/// Every module of liboof formats (the self-check compares the tokens) and is a fixpoint after one round.
+#[test]
+fn liboof_keeps_its_tokens_and_formats_idempotently() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof");
+    let files = oof_files(&root);
+    assert!(files.len() > 20, "liboof not found at {}", root.display());
+    for path in files {
+        let src = std::fs::read_to_string(&path).unwrap();
+        let out = format(&src, &Config::default()).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+        let again = format(&out, &Config::default()).unwrap();
+        assert_eq!(again, out, "{} is not formatted idempotently", path.display());
+    }
+}
+
+/// The `oof` code blocks of the markdown files below `dir`.
+fn book_examples(dir: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
+    let mut examples = Vec::new();
+    for entry in std::fs::read_dir(dir).unwrap().flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            examples.extend(book_examples(&path));
+        } else if path.extension().is_some_and(|e| e == "md") {
+            let text = std::fs::read_to_string(&path).unwrap();
+            for block in text.split("```oof\n").skip(1) {
+                let code = block.split("```").next().unwrap_or_default();
+                examples.push((path.clone(), code.to_string()));
+            }
+        }
+    }
+    examples
+}
+
+/// Every example of the language reference that parses formats with its tokens kept, idempotently.
+#[test]
+fn book_examples_keep_their_tokens() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/language-reference/src");
+    let examples = book_examples(&root);
+    assert!(examples.len() > 300, "too few examples below {}", root.display());
+    let mut formatted = 0;
+    for (path, code) in examples {
+        match format(&code, &Config::default()) {
+            Ok(out) => {
+                assert_eq!(format(&out, &Config::default()).unwrap(), out, "an example in {}", path.display());
+                formatted += 1;
+            }
+            Err(FormatError::Syntax { .. }) => {}
+            Err(e) => panic!("an example in {}: {e:?}\n{code}", path.display()),
+        }
+    }
+    assert!(formatted > 150, "only {formatted} examples parse");
+}
