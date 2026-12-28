@@ -213,6 +213,10 @@ impl<'p> Checker<'p> {
             K::Return(value) => self.check_return(value.as_deref(), span, origin),
             K::Break { value } => self.check_break(value.as_deref(), span, origin),
             K::Continue => self.check_continue(span, origin),
+            K::Unreachable { reason } => {
+                let never = self.common.never;
+                self.add_expr(ExprKind::Unreachable(reason.clone()), never, span, origin)
+            }
             K::Lambda { params, body } => self.check_lambda(params, body, ex, span, origin),
             K::Typeof(inner) => {
                 let v = self.check_expr(inner, Expect::None);

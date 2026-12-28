@@ -182,6 +182,7 @@ fn unreachable_code() {
     assert_eq!(messages(&after_break), ["warning: this code is never executed"]);
     let after_panic = main("oof::STOP!!\nx := 1");
     assert_eq!(messages(&after_panic).len(), 2, "unreachable and unused: {:?}", messages(&after_panic));
+    assert_eq!(messages(&main("unreachable(\"no\")\nreturn 1")), ["warning: this code is never executed"]);
     let src = "never stop() { oof::STOP!! }\nu8 main() {\nstop()\nreturn 1\n}\n";
     assert_eq!(messages(src), ["warning: this code is never executed"]);
     // a branch that returns does not end the block

@@ -276,7 +276,8 @@ fn keyword_token_type(k: Keyword) -> Option<TokenType> {
     use Keyword as K;
     Some(match k {
         K::If | K::Else | K::Match | K::While | K::For | K::Loop | K::In | K::Return | K::Break | K::Continue
-        | K::Oof | K::Catch | K::Assume | K::Context | K::Lock | K::Use | K::Ext | K::Unsafe | K::Discard => {
+        | K::Oof | K::Catch | K::Assume | K::Unreachable | K::Context | K::Lock | K::Use | K::Ext | K::Unsafe
+        | K::Discard => {
             TokenType::Keyword
         }
         K::Struct | K::Enum | K::Trait | K::Impl | K::Extern | K::Fn => TokenType::DeclarationKeyword,

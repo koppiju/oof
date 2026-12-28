@@ -206,7 +206,7 @@ Hints to the optimizer and the processor, and traps. None of them changes what a
 | `@intrinsic("llvm.prefetch") pub u0 prefetch(#u8 p)` | Asks the processor to load the cache line of `p`; `p` need not be valid. |
 | `@intrinsic("llvm.trap") pub never trap()` | Stops the program abnormally, without running anything else (no output, no destructors). |
 | `@intrinsic("llvm.debugtrap") pub u0 debug_trap()` | Stops in an attached debugger; the program continues when the debugger resumes it. |
-| `@intrinsic("unreachable") pub unsafe never unreachable()` | Tells the optimizer that the call is never reached. Reaching it is undefined behaviour. |
+| `@intrinsic("unreachable") pub unsafe never unreachable()` | Tells the optimizer that the call is never reached. Reaching it is undefined behaviour. Not to be confused with the expression [`unreachable`](../../language-reference/book/expr/control-flow.html#unreachable), which the compiler proves or checks at run time; the hint is always called through its module (`hint::unreachable()`). |
 
 ## Example
 

@@ -62,6 +62,7 @@ fn violation(
     let id = &e.info.id;
     let what = match id.kind {
         RtKind::Assumption => format!("the assumption {id}"),
+        RtKind::Unreachable => format!("the unproven `unreachable` {id}"),
         _ => format!("the runtime {} check {id}", e.info.category),
     };
     let msg = format!(
@@ -75,6 +76,14 @@ fn violation(
         (_, RtKind::Assumption) => d
             .note("static mode requires memory safety to be proven at compile time: an `assume` is checked at run time")
             .hint("prove the condition with a test the compiler sees (`if`), or use strict mode, which allows `assume`"),
+        (_, RtKind::Unreachable) => d
+            .note(format!(
+                "{} requires every `unreachable` to be proven at compile time: an unproven one is a runtime check that \
+                 may panic",
+                mode.name()
+            ))
+            .hint("let the compiler see why the point cannot be reached (see the notes above), or panic explicitly \
+                   with `oof \"...\"!!` if reaching it is possible"),
         (StaticMode::Strict, _) => assume_instead(
             program,
             e,

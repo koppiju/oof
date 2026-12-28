@@ -406,6 +406,17 @@ impl Parser {
         }
     }
 
+    /// The name of a function or of a later segment of a path: an identifier, or the keyword `unreachable`, which
+    /// is also the name of the optimizer hint `cix.hint::unreachable` (a module-qualified path never means the
+    /// expression `unreachable`).
+    pub(super) fn expect_name(&mut self) -> PResult<ast::Ident> {
+        if self.at_kw(Keyword::Unreachable) {
+            let span = self.bump();
+            return Ok(ast::Ident { name: "unreachable".to_string(), span });
+        }
+        self.expect_ident()
+    }
+
     fn expect_eof(&mut self) -> PResult<()> {
         if self.at_eof() { Ok(()) } else { Err(self.unexpected("end of input")) }
     }

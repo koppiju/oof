@@ -242,6 +242,8 @@ fn sx(e: &Expr) -> String {
         ExprKind::Return(e) => format!("(return {})", opt_sx(e)),
         ExprKind::Break { value } => format!("(break {})", opt_sx(value)),
         ExprKind::Continue => "(continue)".to_string(),
+        ExprKind::Unreachable { reason: None } => "(unreachable)".to_string(),
+        ExprKind::Unreachable { reason: Some(r) } => format!("(unreachable {r:?})"),
         ExprKind::Oof { error, abort } => {
             let target = match error {
                 OofTarget::Id(p) => format!("::{}", path_str(p)),
@@ -1263,6 +1265,32 @@ fn expression_statements_that_look_like_types() {
     assert_eq!(body("oof::E;"), "{(oof ::E)}");
     assert_eq!(body("return x;"), "{(return x)}");
     assert_eq!(body("unsafe f();"), "{(unsafe (call f))}");
+}
+
+#[test]
+fn unreachable_with_and_without_reason() {
+    assert_eq!(e("unreachable"), "(unreachable)");
+    assert_eq!(e("unreachable(\"only + and -\")"), "(unreachable \"only + and -\")");
+    assert!(e("match c { '+' => 1, _ => unreachable(\"no\") }").contains("(unreachable \"no\")"));
+    assert_eq!(body("if x { unreachable } else { 1 }"), "{tail (if x {tail (unreachable)} {tail 1})}");
+    // on its own line, a parenthesized expression is a statement of its own
+    assert_eq!(body("unreachable\n(x)"), "{(unreachable) nosemi; tail (paren x)}");
+    // the optimizer hint of `cix.hint` is a function named `unreachable`, declared and called through a path
+    assert_eq!(e("hint::unreachable()"), "(call hint::unreachable)");
+    assert!(matches!(&m("@intrinsic(\"unreachable\") pub unsafe never unreachable()").items[0].kind, ItemKind::Fn(f) if f.sig.name.name == "unreachable"));
+}
+
+#[test]
+fn unreachable_rejects_arguments_other_than_a_string_literal() {
+    let errs = expr_errors("unreachable()");
+    assert_eq!(errs[0].1, "unreachable()");
+    assert!(errs[0].0.contains("`unreachable` takes no arguments"), "{errs:?}");
+    let errs = expr_errors("unreachable(f\"x {x}\")");
+    assert!(errs[0].0.contains("must be a string literal"), "{errs:?}");
+    let errs = expr_errors("unreachable(x)");
+    assert!(errs[0].0.contains("the reason of `unreachable` (a string literal)"), "{errs:?}");
+    // a keyword: no variable or function may be named `unreachable`
+    assert!(!module_errors("u0 f() { unreachable := 1 }").is_empty());
 }
 
 #[test]

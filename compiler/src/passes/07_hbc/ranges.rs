@@ -54,6 +54,7 @@ mod failures;
 mod fields;
 mod interval;
 mod lookups;
+mod reach;
 mod refined;
 
 use std::collections::{BTreeSet, HashMap};
@@ -63,6 +64,7 @@ use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
 use self::lookups::{Lookups, Reads};
 use self::refined::{Intervals, Refined};
+pub(crate) use self::reach::{Reach, reach};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
 use super::known_results::{KnownResult, known_result};
 use super::length_bound::{MAX_LEN, bounded_length};

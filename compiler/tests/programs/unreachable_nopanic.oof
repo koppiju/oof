@@ -1,0 +1,11 @@
+//@ compile-fail: the runtime reachability check N0001 may fail: reaching `unreachable`
+// `@nopanic` rejects an `unreachable` the compiler cannot prove: it is a panic site.
+@nopanic u32 half(u32 x) {
+    if x % 2 == 1 { unreachable }
+    x / 2
+}
+
+u8 main() {
+    discard half(4)
+    0
+}

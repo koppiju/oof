@@ -440,7 +440,7 @@ fn rt_locals(op: &RtOpKind, used: &mut Vec<Local>) {
             place_locals(a, used);
             place_locals(b, used);
         }),
-        RtOpKind::CheckNoLocksHeld => {}
+        RtOpKind::CheckNoLocksHeld | RtOpKind::FailUnreachable { .. } => {}
         RtOpKind::FailAssumption { cond, .. } => used.push(*cond),
     }
 }

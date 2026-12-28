@@ -579,7 +579,8 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
         RtOpKind::CheckIsolated { .. }
         | RtOpKind::CheckBounds { .. }
         | RtOpKind::CheckNoLocksHeld
-        | RtOpKind::FailAssumption { .. } => {
+        | RtOpKind::FailAssumption { .. }
+        | RtOpKind::FailUnreachable { .. } => {
             vec![]
         }
     }

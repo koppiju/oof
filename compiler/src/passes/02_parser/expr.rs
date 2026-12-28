@@ -286,6 +286,7 @@ impl Parser {
                     | This
                     | True
                     | Typeof
+                    | Unreachable
                     | Unsafe
                     | While
                     | Lock
@@ -870,9 +871,52 @@ impl Parser {
                 Ok(mk(ExprKind::Continue, self.span_from(lo)))
             }
             TokenKind::Keyword(Keyword::Oof) => self.oof(),
+            TokenKind::Keyword(Keyword::Unreachable) => self.unreachable(),
             _ if self.at_block_like_start() => self.block_like(),
             _ => Err(self.unexpected("expression")),
         }
+    }
+
+    /// `unreachable` or `unreachable("reason")` (`docs/language-reference/src/expr/control-flow.md`). The reason is a
+    /// string literal: it is shown by the report and the editor without running anything, and a site the compiler
+    /// proves unreachable keeps no code for it. A message computed at run time is a panic (`oof f"..."!!`).
+    fn unreachable(&mut self) -> PResult<Expr> {
+        let lo = self.expect_kw(Keyword::Unreachable)?.lo;
+        if !self.at(Punct::LParen) || self.at_line_break() {
+            return Ok(mk(ExprKind::Unreachable { reason: None }, self.span_from(lo)));
+        }
+        let reason = self.delimited(false, |p| {
+            p.expect(Punct::LParen)?;
+            let reason = match p.peek().clone() {
+                TokenKind::Str(s) => {
+                    p.bump();
+                    String::from_utf8_lossy(&s).into_owned()
+                }
+                TokenKind::Punct(Punct::RParen) => {
+                    let span = Span::new(lo, p.span().hi);
+                    p.error_hint(
+                        "`unreachable` takes no arguments; the optimizer hint `cix.hint::unreachable()` is a function",
+                        span,
+                        "write `unreachable` for the checked claim, or `hint::unreachable()` (unsafe) for the \
+                         unchecked hint",
+                    );
+                    p.bump();
+                    return Ok(None);
+                }
+                TokenKind::FStr(_) => {
+                    p.error_hint(
+                        "the reason of `unreachable` must be a string literal",
+                        p.span(),
+                        "write a fixed reason, or panic with a computed message: `oof f\"...\"!!`",
+                    );
+                    return Err(Fatal);
+                }
+                _ => return Err(p.unexpected("the reason of `unreachable` (a string literal)")),
+            };
+            p.expect(Punct::RParen)?;
+            Ok(Some(reason))
+        })?;
+        Ok(mk(ExprKind::Unreachable { reason }, self.span_from(lo)))
     }
 
     /// `( e )` with line breaks insignificant inside.

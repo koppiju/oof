@@ -245,3 +245,24 @@ fn changes_of_values_moved_out_of_places() {
     let (_, diags) = check(&src("if some(e) = &mut this.slot { e.count += 1 }"));
     assert!(diags.list.is_empty(), "{:?}", diags.list);
 }
+
+#[test]
+fn unreachable_has_type_never() {
+    // an arm, an `else` branch and a tail of any type
+    ok("i32 op(char c) { match c { '+' => 1, '-' => 2, _ => unreachable(\"only + and -\") } }\nu8 main() { 0 }");
+    ok("u32 f(u1 b) { if b { 1 } else { unreachable } }\nu8 main() { 0 }");
+    ok("[]u8 f() { unreachable }\nu8 main() { 0 }");
+    ok_main("x := if true { 1u32 } else { unreachable }");
+    // the reason is kept for the check
+    let t = ok("u32 f() { unreachable(\"why\") }\nu8 main() { 0 }");
+    let reasons: Vec<&Option<String>> = t.bodies.values().flat_map(|b| &b.exprs).filter_map(|e| match &e.kind {
+        ExprKind::Unreachable(r) => Some(r),
+        _ => None,
+    }).collect();
+    assert_eq!(reasons, [&Some("why".to_string())]);
+}
+
+#[test]
+fn unreachable_is_not_a_side_effect_free_condition() {
+    err_main("assume unreachable", "contains control flow");
+}

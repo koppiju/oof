@@ -85,6 +85,11 @@ impl Ll<'_, '_> {
                 let msg = Value::ptr(self.module.c_str(msg.as_bytes()));
                 self.rt(&mut f.b, "oofrt_fail", &[site, msg]);
             }
+            RtOpKind::FailUnreachable { reason } => {
+                let msg = RtOpKind::unreachable_message(reason.as_deref());
+                let msg = Value::ptr(self.module.c_str(msg.as_bytes()));
+                self.rt(&mut f.b, "oofrt_fail", &[site, msg]);
+            }
             RtOpKind::SetParent { owner, parent_place } => self.set_parent(f, owner, parent_place.as_ref())?,
             RtOpKind::CheckNotAncestor { owner, destination } => self.ownership_check(f, op.id, owner, destination, &site)?,
             RtOpKind::CheckBounds { index, len } => {

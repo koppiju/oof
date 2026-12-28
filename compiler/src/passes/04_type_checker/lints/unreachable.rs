@@ -1,6 +1,6 @@
 //! Unreachable code: the statements of a block after a statement whose expression never completes — it has the
-//! type `never`: `return`, `break`, `continue`, a throw `oof::E`, a panic `!!`, a call of a function returning
-//! `never`, a `loop` without `break`, or an `if`/`match` all of whose branches are such.
+//! type `never`: `return`, `break`, `continue`, `unreachable`, a throw `oof::E`, a panic `!!`, a call of a function
+//! returning `never`, a `loop` without `break`, or an `if`/`match` all of whose branches are such.
 
 use super::{Lint, Lints};
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Stmt};
@@ -61,8 +61,8 @@ fn unreachable(module: ModuleId, stop: Span, code: Span) -> Diag {
     Diag::warning(module, code, "this code is never executed")
         .local_label(stop, "this never completes, so nothing after it in the block runs")
         .note(
-            "an expression of type `never` (`return`, `break`, `continue`, a throw, a panic, a call of a function \
-             returning `never`) leaves the block",
+            "an expression of type `never` (`return`, `break`, `continue`, `unreachable`, a throw, a panic, a call of a \
+             function returning `never`) leaves the block",
         )
         .fix(Fix::replace("remove the unreachable code", code, ""))
         .note(Lint::UnreachableCode.allow_note())

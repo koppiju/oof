@@ -219,6 +219,9 @@ pub enum ReasonKind {
     /// reached through a link, or a lock on unnamed storage (ordered by address) may be held on some paths or by
     /// the callers
     LockOrder,
+    /// an `unreachable` expression: the analysis of integer ranges and conditions finds a path to it on which nothing
+    /// it knows rules the path out; the detail says which values it could not exclude
+    MaybeReached,
 }
 
 /// Why a runtime operation could not be removed, with what would let the analysis remove it.
@@ -554,6 +557,7 @@ pub fn category(kind: RtKind) -> &'static str {
         RtKind::LockAcquire => "blocking",
         RtKind::DeadlockCheck => "deadlock",
         RtKind::Assumption => "condition",
+        RtKind::Unreachable => "reachability",
     }
 }
 

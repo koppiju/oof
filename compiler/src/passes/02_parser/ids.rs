@@ -215,7 +215,7 @@ impl Renumber {
     fn expr(&mut self, expr: &mut Expr) {
         expr.id = self.id();
         match &mut expr.kind {
-            ExprKind::Lit(_) | ExprKind::This | ExprKind::None | ExprKind::Continue => {}
+            ExprKind::Lit(_) | ExprKind::This | ExprKind::None | ExprKind::Continue | ExprKind::Unreachable { .. } => {}
             ExprKind::FStr(parts) => {
                 for part in parts {
                     if let FStrPart::Hole { expr, .. } = part {

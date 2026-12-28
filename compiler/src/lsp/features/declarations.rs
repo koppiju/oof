@@ -116,6 +116,7 @@ impl<'a> Walk<'a> {
             | ExprKind::This
             | ExprKind::None
             | ExprKind::Continue
+            | ExprKind::Unreachable { .. }
             | ExprKind::NewBuffer(_)
             | ExprKind::Sizeof(_) => {}
             ExprKind::FStr(parts) => self.exprs(parts.iter().filter_map(|p| match p {
