@@ -136,7 +136,7 @@ u8 main() {
 }
 ```
 
-Checking in the loop (`if thread::cancelled() { return }`) lets the cancel stop the workers early; if waiting for
+Checking in the loop (`if thread::cancelled() { break }`) lets the cancel stop the workers early; if waiting for
 them is what is meant, `join` says so.
 
 ### Structured tasks
