@@ -28,7 +28,8 @@ pub enum Command {
     Update(Option<String>),
     /// `poof fmt [<paths>] [--check] [--diff]`: format the package's sources (or the paths given)
     Fmt(FmtArgs),
-    Help,
+    /// `poof help`: the synopsis of every command; `poof <command> --help` (or `-h`): the help of that command
+    Help(Option<String>),
 }
 
 /// The debugger `poof debug` starts.
@@ -71,6 +72,13 @@ pub struct Invocation {
     pub run_args: Vec<String>,
 }
 
+impl Invocation {
+    /// `command` without a mode, compiler options or program arguments.
+    fn of(command: Command) -> Self {
+        Invocation { command, mode: None, compiler_flags: Vec::new(), run_args: Vec::new() }
+    }
+}
+
 /// The synopsis of `poof help`, also printed on usage errors.
 pub const USAGE: &str = "\
 usage: poof <command> [options]
@@ -108,6 +116,9 @@ The options of `oofc` override the settings of poof.toml: --report[=text|json|al
 /// Parses the arguments after the program name; on a usage error, returns the message.
 pub fn parse(args: &[String]) -> Result<Invocation, String> {
     let (name, rest) = args.split_first().ok_or_else(|| USAGE.to_string())?;
+    if asks_for_help(rest) && entry(name).is_some() {
+        return Ok(Invocation::of(Command::Help(Some(name.clone()))));
+    }
     let command = match name.as_str() {
         "build" => Command::Build,
         "run" => Command::Run,
@@ -116,13 +127,13 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
         "test" => Command::Test,
         "report" => Command::Report,
         "clean" => Command::Clean,
-        "help" | "--help" | "-h" => Command::Help,
+        "help" | "--help" | "-h" => Command::Help(None),
         "new" | "init" => return parse_create(name, rest),
         "add" | "remove" | "update" => return parse_dependency_command(name, rest),
         "fmt" => return parse_fmt(rest),
         _ => return Err(format!("error: unknown command `{name}`\n\n{USAGE}")),
     };
-    let mut inv = Invocation { command, mode: None, compiler_flags: Vec::new(), run_args: Vec::new() };
+    let mut inv = Invocation::of(command);
     // a scratch job that checks the values of the compiler options
     let mut probe = Job::new(Default::default(), None);
     let mut it = rest.iter();
@@ -145,6 +156,43 @@ pub fn parse(args: &[String]) -> Result<Invocation, String> {
     Ok(inv)
 }
 
+/// Whether the arguments of a command ask for its help: `--help` or `-h` before the program arguments (`--`).
+fn asks_for_help(rest: &[String]) -> bool {
+    rest.iter().take_while(|arg| *arg != "--").any(|arg| arg == "--help" || arg == "-h")
+}
+
+/// The entry of `command` in the command list of [`USAGE`]: its synopsis line and the indented lines that continue
+/// it.
+fn entry(command: &str) -> Option<Vec<&'static str>> {
+    let commands = USAGE.split_once("commands:\n")?.1.split_once("\n\n")?.0;
+    let is_head = |line: &str| {
+        let after = line.strip_prefix("  ").and_then(|l| l.strip_prefix(command));
+        after.is_some_and(|rest| rest.is_empty() || rest.starts_with(' '))
+    };
+    let mut lines = commands.lines().skip_while(|line| !is_head(line));
+    let head = lines.next()?;
+    Some(std::iter::once(head).chain(lines.take_while(|line| line.starts_with("   "))).collect())
+}
+
+/// The help of `poof <command> --help`: the command's entry of [`USAGE`], followed by the options of the commands
+/// that build or check the project.
+pub fn command_help(command: &str) -> String {
+    let Some(lines) = entry(command) else { return USAGE.to_string() };
+    // the description follows the synopsis on its line (after a run of spaces) or on the next lines
+    let head = lines[0].trim();
+    let (synopsis, first) = head.split_once("  ").map_or((head, ""), |(s, d)| (s, d.trim()));
+    let rest = lines[1..].iter().map(|line| line.trim());
+    let description: Vec<&str> = std::iter::once(first).chain(rest).filter(|line| !line.is_empty()).collect();
+    let mut help = format!("usage: poof {synopsis}\n\n{}", description.join("\n"));
+    let options = USAGE.split_once("\n\noptions:\n").map_or("", |(_, o)| o);
+    match command {
+        "new" | "init" | "add" | "remove" | "update" | "fmt" | "help" => {}
+        "clean" => help += &format!("\n\noptions:\n{}", options.split_once("\n\n").map_or(options, |(o, _)| o)),
+        _ => help += &format!("\n\noptions:\n{options}"),
+    }
+    help
+}
+
 /// Parses the arguments of `poof new` and `poof init`, which take no options.
 fn parse_create(name: &str, rest: &[String]) -> Result<Invocation, String> {
     let command = match (name, rest) {
@@ -154,7 +202,7 @@ fn parse_create(name: &str, rest: &[String]) -> Result<Invocation, String> {
         ("init", [package]) if !package.starts_with('-') => Command::Init(Some(package.clone())),
         _ => return Err(format!("error: unexpected arguments of `poof {name}`\n\n{USAGE}")),
     };
-    Ok(Invocation { command, mode: None, compiler_flags: Vec::new(), run_args: Vec::new() })
+    Ok(Invocation::of(command))
 }
 
 /// Parses the arguments of `poof fmt`.
@@ -168,7 +216,7 @@ fn parse_fmt(rest: &[String]) -> Result<Invocation, String> {
             _ => args.paths.push(arg.clone()),
         }
     }
-    Ok(Invocation { command: Command::Fmt(args), mode: None, compiler_flags: Vec::new(), run_args: Vec::new() })
+    Ok(Invocation::of(Command::Fmt(args)))
 }
 
 /// Parses the arguments of `poof add`, `poof remove` and `poof update`.
@@ -204,7 +252,7 @@ fn parse_dependency_command(name: &str, rest: &[String]) -> Result<Invocation, S
         ("update", [dep]) => Command::Update(Some(dep.clone())),
         _ => return Err(usage(&format!("unexpected arguments of `poof {name}`"))),
     };
-    Ok(Invocation { command, mode: None, compiler_flags: Vec::new(), run_args: Vec::new() })
+    Ok(Invocation::of(command))
 }
 
 /// Whether messages of poof itself on stderr are coloured: as chosen with `--color` (else `auto`).
@@ -267,6 +315,33 @@ mod tests {
         let args = fmt(&["fmt", "src", "--check", "a.oof", "--diff"]).unwrap();
         assert_eq!(args, FmtArgs { paths: vec!["src".into(), "a.oof".into()], check: true, diff: true });
         assert!(fmt(&["fmt", "--release"]).unwrap_err().contains("unexpected argument `--release`"));
+    }
+
+    #[test]
+    fn every_command_has_a_help() {
+        let help = |args: &[&str]| parse_args(args).map(|inv| inv.command);
+        assert_eq!(help(&["fmt", "--help"]), Ok(Command::Help(Some("fmt".into()))));
+        assert_eq!(help(&["build", "-h"]), Ok(Command::Help(Some("build".into()))));
+        assert_eq!(help(&["add", "x", "--help"]), Ok(Command::Help(Some("add".into()))));
+        assert_eq!(help(&["--help"]), Ok(Command::Help(None)));
+        // after `--`, `--help` is an argument of the program
+        assert_eq!(parse_args(&["run", "--", "--help"]).unwrap().run_args, ["--help"]);
+        assert!(help(&["bild", "--help"]).unwrap_err().contains("unknown command `bild`"));
+        let fmt = command_help("fmt");
+        let synopsis = "usage: poof fmt [<paths>] [--check] [--diff]\n\nformat the package's sources";
+        assert!(fmt.starts_with(synopsis), "{fmt}");
+        assert!(fmt.ends_with("fail if a file is not formatted)"), "{fmt}");
+        let build = command_help("build");
+        let synopsis = "usage: poof build\n\ncompile the project into target/<mode>/<name>\n\noptions:\n  --mode";
+        assert!(build.starts_with(synopsis), "{build}");
+        assert!(build.contains("The options of `oofc`"), "{build}");
+        assert!(command_help("clean").ends_with("short for `--mode release`"));
+        assert!(command_help("run").starts_with("usage: poof run [-- <args>]\n\nbuild the project and run it"));
+        assert!(command_help("debug").contains("\nbuild the project with debug information"));
+        let commands = ["new", "init", "build", "run", "debug", "check", "test", "report", "clean", "add", "remove"];
+        for command in commands.into_iter().chain(["update", "fmt", "help"]) {
+            assert!(entry(command).is_some(), "{command}");
+        }
     }
 
     #[test]

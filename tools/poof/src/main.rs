@@ -21,8 +21,12 @@ fn main() -> ExitCode {
             Command::Remove(name) => deps::commands::remove(&inv, name),
             Command::Update(name) => deps::commands::update(&inv, name.as_deref()),
             Command::Fmt(args) => fmt::run(&inv, args),
-            Command::Help => {
+            Command::Help(None) => {
                 println!("{USAGE}");
+                0
+            }
+            Command::Help(Some(command)) => {
+                println!("{}", cli::command_help(command));
                 0
             }
         },
