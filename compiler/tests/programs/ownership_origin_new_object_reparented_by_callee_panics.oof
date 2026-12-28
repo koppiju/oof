@@ -1,0 +1,18 @@
+//@ panic: runtime check O
+// `x` is new and `b` was made before it, but `adopt` (given a mutable link into `x`) moves the object `b` points to
+// under `x`: installing `x` below `b` would make the two objects own each other.
+use std.io
+
+struct Node(i32 v, ?*mut Node next)
+
+u0 adopt(&mut Node into, &mut Node from) { into.next = from.next }
+
+u8 main() {
+    s := new Node(1, some(new Node(2, none)))
+    &mut Node b = &mut *s.next?!
+    x := new Node(3, none)
+    adopt(&mut *x, &mut *s)
+    b.next = some(x)
+    io::println("unreachable")
+    0
+}

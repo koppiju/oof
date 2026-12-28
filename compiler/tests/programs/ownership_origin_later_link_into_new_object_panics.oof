@@ -1,0 +1,19 @@
+//@ panic: runtime check O
+// A new object owns nothing that existed before it, so it may be installed below every link made before it. `b` is
+// made after `x` was built and points into what `x` owns: installing `x` below `b` would make `x` own itself. (The
+// link stored in `seen` keeps `x` from counting as freshly allocated.)
+use std.io
+
+struct Node(i32 v, ?*mut Node next)
+
+struct Seen(?&Node at)
+
+u8 main() {
+    x := new Node(1, some(new Node(2, none)))
+    seen := Seen(some(&*x))
+    &mut Node b = &mut *x.next?!
+    if some(s) = seen.at { io::println(f"{s.v}") }
+    b.next = some(x)
+    io::println("unreachable")
+    0
+}
