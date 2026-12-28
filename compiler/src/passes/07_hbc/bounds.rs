@@ -27,6 +27,10 @@
 //!   edge of `x < y` gives `y <= x`), between the result of exact arithmetic and its operands (`d <= a` after an
 //!   unsigned `d = a - b`, which panics instead of wrapping), and for the new value of an updated local the bounds
 //!   of the old value that still hold ([`updates`]),
+//! - `AtMostNext(x, y)`: `x <= y + 1`, what remains of `x <= y` when `x` grows by one; it becomes `x <= y` again when
+//!   `y` grows, and the join weakens `x <= y` of one path to it, so a counter incremented at most once per round of
+//!   a loop keeps `n <= i` with the loop's counter `i` (an inductive invariant found by the join; mechanized as
+//!   `loop_counter` in `CounterBound.lean`),
 //! - `Checked { index, len, by }`: the bounds check `by` passed, so `index < len` (check subsumption: a later check of
 //!   the same values, read into other temporaries, is proven and reported as subsumed by `by` if `by` stays;
 //!   mechanized as `opt_abort_iff` / `opt_final_iff` of the bounds subsumption model, whose `eq` / `isLen` facts are
@@ -122,7 +126,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::types::ty::{TyId, TyKind};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
 enum Val {
@@ -153,6 +157,9 @@ enum Fact {
     SumAtMost { x: Val, y: Val, bound: Val },
     Lt(Val, Val),
     Le(Val, Val),
+    /// `x <= y + 1`: what remains of `x <= y` when `x` grows by one, until `y` grows too ([`updates`]; a counter
+    /// incremented at most once per round of a loop stays at most the loop's counter)
+    AtMostNext(Val, Val),
     /// the bounds check `by` passed: `index < len` (an `Lt` that names the check, for the report)
     Checked { index: Val, len: Val, by: InstrId },
     False(Local),
@@ -191,7 +198,9 @@ fn mentions_local(f: &Fact, l: Local) -> bool {
         Fact::BelowLen { x, seq, .. } => v(x) || place_mentions(seq, l),
         Fact::Cmp(c, _, x, y) | Fact::Computed(c, _, x, y) => *c == l || v(x) || v(y),
         Fact::SumAtMost { x, y, bound } => v(x) || v(y) || v(bound),
-        Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => v(x) || v(y),
+        Fact::Lt(x, y) | Fact::Le(x, y) | Fact::AtMostNext(x, y) | Fact::Checked { index: x, len: y, .. } => {
+            v(x) || v(y)
+        }
         Fact::When(c, f) | Fact::Unless(c, f) => *c == l || mentions_local(f, l),
     }
 }
@@ -235,6 +244,7 @@ fn value_places(f: &Fact) -> Vec<&Place> {
         | Fact::Computed(_, _, x, y)
         | Fact::Lt(x, y)
         | Fact::Le(x, y)
+        | Fact::AtMostNext(x, y)
         | Fact::Checked { index: x, len: y, .. } => of(x).into_iter().chain(of(y)).collect(),
         Fact::SumAtMost { x, y, bound } => of(x).into_iter().chain(of(y)).chain(of(bound)).collect(),
         Fact::When(_, f) | Fact::Unless(_, f) => value_places(f),
@@ -803,6 +813,25 @@ impl<'r> Bounds<'r> {
     }
 
     /// Whether the local is an unsigned integer.
+    /// Whether `x < y` follows for a value `y` whose type has no larger values than the type of `d = x + 1`: then the
+    /// increment cannot overflow. The order facts relate values as mathematical integers, also across types (casts,
+    /// and the joins and updates that carry a bound through a value of another type: `n <= i < len` for a `u8`
+    /// counter `n` and a `usize` loop counter `i`), so the value `y` reached must be checked: a local or place of a
+    /// type with a largest value no larger, or a constant no larger.
+    fn below_value_of_type(&self, order: &Order, d: Local, x: &Val) -> bool {
+        let type_max = |ty: TyId| match self.rel.kind(ty) {
+            TyKind::Int(i) => Some(i.range().1),
+            _ => None,
+        };
+        let Some(max) = type_max(self.body.local(d).ty) else { return false };
+        let fits = |y: &Val| match y {
+            Val::C(c) => i128::try_from(*c).is_ok_and(|c| c <= max),
+            Val::L(l) => type_max(self.body.local(*l).ty).is_some_and(|m| m <= max),
+            Val::P(q) => self.rel.place_ty(&self.body.locals, q).and_then(type_max).is_some_and(|m| m <= max),
+        };
+        order.below_fitting_value(x, fits)
+    }
+
     fn is_unsigned(&self, l: Local) -> bool {
         matches!(self.rel.kind(self.body.local(l).ty), TyKind::Int(i) if !i.is_signed())
     }
@@ -944,7 +973,8 @@ impl<'r> Bounds<'r> {
     }
 
     /// The positions (block, statement) of the integer `a - b` (unsigned), `a + 1` and unsigned `a * b`, `a + b`
-    /// whose overflow checks the order facts make unnecessary: `b <= a`, `a < y` for some `y` of the same type, and a
+    /// whose overflow checks the order facts make unnecessary: `b <= a`, `a < y` for some `y` whose type fits in that
+    /// of `a` ([`Self::below_value_of_type`]), a sum beside a length ([`Self::sum_beside_lengths`]), and a
     /// result at most a product computed before ([`Self::bounded_by_product`]).
     fn proven_arithmetic(&self) -> Vec<(usize, usize)> {
         let mut out = Vec::new();
@@ -954,9 +984,11 @@ impl<'r> Bounds<'r> {
             let order = Order::new(s);
             let safe = match op {
                 BinOp::Sub => order.holds(&y, &x, false),
-                BinOp::Add if y == Val::C(1) => order.below_some_value(&x),
-                BinOp::Add if x == Val::C(1) => order.below_some_value(&y),
-                BinOp::Add => self.sum_beside_lengths(&order, d, &x, &y) || self.bounded_by_product(s, &order, d, op, &x, &y),
+                BinOp::Add if y == Val::C(1) && self.below_value_of_type(&order, d, &x) => true,
+                BinOp::Add if x == Val::C(1) && self.below_value_of_type(&order, d, &y) => true,
+                BinOp::Add => {
+                    self.sum_beside_lengths(&order, d, &x, &y) || self.bounded_by_product(s, &order, d, op, &x, &y)
+                }
                 BinOp::Mul => self.bounded_by_product(s, &order, d, op, &x, &y),
                 _ => false,
             };

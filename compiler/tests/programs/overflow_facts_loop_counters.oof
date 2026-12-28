@@ -1,0 +1,38 @@
+//@ run
+// Counters incremented at most once per round of a loop stay at most the loop's counter, so below the length: their
+// increments need no overflow checks.
+use std.io
+
+/// The number of code points of UTF-8 text: the bytes that do not continue a sequence.
+usize code_points([]u8 s) {
+    mut usize n = 0
+    for b in s {
+        if b & 0xc0 != 0x80 { n += 1 }
+    }
+    n
+}
+
+/// The number of positive values, counted by index.
+usize positive([]i64 xs) {
+    mut usize n = 0
+    for i in 0..xs.len {
+        if xs[i] > 0 { n += 1 }
+    }
+    n
+}
+
+/// The position after the last element, counted next to the loop.
+usize rounds([]i64 xs) {
+    mut usize i = 0
+    for _ in xs {
+        i += 1
+    }
+    i
+}
+
+u8 main() {
+    text := [0x61u8, 0xc3, 0xa4, 0x62]
+    xs := [3i64, -1, 0, 7, 2]
+    io::println(f"{code_points(text[..])} {positive(xs[..])} {rounds(xs[..])}")
+    0
+}
