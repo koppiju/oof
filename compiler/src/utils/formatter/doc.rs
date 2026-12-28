@@ -27,6 +27,11 @@ pub struct Tok {
 }
 
 impl Tok {
+    /// A token inserted by a rule (no trivia, on the line of the previous token).
+    pub fn inserted(kind: TokenKind, text: &str) -> Tok {
+        Tok { kind, text: text.to_string(), newlines: 0, spaced: false, leading: Vec::new(), trailing: Vec::new() }
+    }
+
     /// The punctuation the token is, if it is one.
     pub fn punct(&self) -> Option<Punct> {
         match self.kind {

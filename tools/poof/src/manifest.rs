@@ -1,6 +1,7 @@
 //! The project description `poof.toml` ([`Manifest`]): the `[package]` table (name, kind and root file), the
 //! dependencies (`[dependencies]`, see [`crate::deps`]), the native libraries (`[native]`, see [`crate::native`]),
-//! the compiler [`Settings`] of every mode (`[settings]`) and the named modes (`[mode.<name>]`) that override them.
+//! the compiler [`Settings`] of every mode (`[settings]`), the named modes (`[mode.<name>]`) that override them and
+//! the formatter settings (`[fmt]`, see [`crate::fmt::config`]).
 
 use std::collections::BTreeMap;
 use std::ops::Range;
@@ -12,9 +13,11 @@ use toml::Spanned;
 use toml::de::{DeString, DeTable, DeValue};
 
 use oof::utils::diag::Diag;
+use oof::utils::formatter::Config;
 
 use crate::deps::source::{Dependency, parse_dependencies};
 use crate::diag::{error, one_of};
+use crate::fmt;
 use crate::native::Native;
 use crate::settings::Settings;
 
@@ -45,7 +48,7 @@ pub fn builtin_mode(name: &str) -> Option<Settings> {
 pub const BUILTIN_MODES: [&str; 2] = ["dev", "release"];
 
 /// The tables of a `poof.toml`.
-const TABLES: [&str; 5] = ["package", "dependencies", "native", "settings", "mode"];
+const TABLES: [&str; 6] = ["package", "dependencies", "native", "settings", "mode", "fmt"];
 
 /// The keys of the `[package]` table.
 const PACKAGE_KEYS: [&str; 3] = ["name", "kind", "root"];
@@ -79,6 +82,8 @@ pub struct Manifest {
     pub dependencies: BTreeMap<String, Dependency>,
     /// the native libraries the package links (`[native]`)
     pub native: Native,
+    /// how `poof fmt` formats the package's sources (`[fmt]`)
+    pub fmt: Config,
 }
 
 impl Manifest {
@@ -103,10 +108,17 @@ impl Manifest {
             Some(t) => Native::parse(t, &mut errors),
             None => Native::default(),
         };
+        let fmt = match table(doc.get_ref(), "fmt", "[fmt]", &mut errors) {
+            Some(t) => fmt::config::parse(t).unwrap_or_else(|e| {
+                errors.extend(e);
+                Config::default()
+            }),
+            None => Config::default(),
+        };
         errors.sort_by_key(|d| d.span.lo);
         match package {
             Some(Package { name, kind, root, root_span }) if errors.is_empty() => {
-                Ok(Manifest { name, kind, root, root_span, settings, modes, dependencies, native })
+                Ok(Manifest { name, kind, root, root_span, settings, modes, dependencies, native, fmt })
             }
             _ => Err(errors),
         }
@@ -167,7 +179,7 @@ fn unknown_table(key: &Spanned<DeString<'_>>) -> Diag {
     let name = key.get_ref();
     let hint = match closest(name, TABLES) {
         Some(similar) => format!("did you mean `[{similar}]`?"),
-        None => "the tables of poof.toml are `[package]`, `[dependencies]`, `[native]`, `[settings]` and `[mode.<name>]`".to_string(),
+        None => "the tables of poof.toml are `[package]`, `[dependencies]`, `[native]`, `[settings]`, `[mode.<name>]` and `[fmt]`".to_string(),
     };
     error(key.span(), format!("unknown table `{name}` in poof.toml"), "not a table of poof.toml")
         .note("poof rejects unknown keys, so that a misspelt table is not ignored silently")

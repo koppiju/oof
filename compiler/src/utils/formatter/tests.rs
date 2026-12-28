@@ -62,7 +62,7 @@ fn multi_line_block_comments_are_kept_verbatim() {
 
 #[test]
 fn breaks_long_argument_and_parameter_lists() {
-    let config = Config { line_length: 30, indent: 4 };
+    let config = Config { line_length: 30, indent: 4, rules: vec![] };
     let src = "u8 function(u32 first, u32 second) {\n    call(first, second, first + second)\n}\n";
     let expected = "u8 function(\n    u32 first,\n    u32 second\n) {\n    call(\n        first,\n        second,\n        first + second\n    )\n}\n";
     assert_eq!(fmt_with(src, &config), expected);
@@ -70,7 +70,7 @@ fn breaks_long_argument_and_parameter_lists() {
 
 #[test]
 fn breaks_long_conditions_at_operators() {
-    let config = Config { line_length: 30, indent: 2 };
+    let config = Config { line_length: 30, indent: 2, rules: vec![] };
     let src = "u8 f() {\n  if (alpha && beta || gamma && delta) { 0 } else { 1 }\n}\n";
     let expected = "u8 f() {\n  if (\n    alpha && beta\n    || gamma && delta\n  ) { 0 } else { 1 }\n}\n";
     assert_eq!(fmt_with(src, &config), expected);
@@ -109,16 +109,18 @@ fn oof_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     files
 }
 
-/// Every module of liboof formats (the self-check compares the tokens) and is a fixpoint after one round.
+/// Every module of liboof formats with every rule (the self-check compares the tokens) and is a fixpoint after one
+/// round.
 #[test]
 fn liboof_keeps_its_tokens_and_formats_idempotently() {
     let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof");
     let files = oof_files(&root);
     assert!(files.len() > 20, "liboof not found at {}", root.display());
+    let every_rule = Config { rules: rules::RULES.iter().map(RuleConfig::new).collect(), ..Config::default() };
     for path in files {
         let src = std::fs::read_to_string(&path).unwrap();
-        let out = format(&src, &Config::default()).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
-        let again = format(&out, &Config::default()).unwrap();
+        let out = format(&src, &every_rule).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
+        let again = format(&out, &every_rule).unwrap();
         assert_eq!(again, out, "{} is not formatted idempotently", path.display());
     }
 }
