@@ -224,6 +224,14 @@ handler is a value without braces (*since 0.0.9-preview*, D241), or a block when
    optional), `r catch v` with `v: T` gives the `?T` value `some(v)`, and `r catch v else w` handles both layers;
    for an optional result `?Result[T, E]`, `o else v catch w` does (see
    [Chains of `else` and `catch`](expr/operators.md#chains-of-else-and-catch)).
+5. A `catch` directly after another `catch` handles the errors of the handler before it (*since 0.0.9-preview*,
+   D-2026-12-13c): `a catch b catch c` is `a catch (b catch c)`. The alternatives are tried in order, and the last
+   one may forward its error: `parse_call(ts) catch parse_id(ts) catch parse_number(ts)!` tries `parse_call`, then
+   `parse_id`, then `parse_number`. After a block, the next `catch` handles the block's last expression
+   (`a catch e { log(e); b } catch c` is `a catch e { log(e); b catch c }`), so an error bound by the next handler
+   needs a name of its own. `else` still applies to everything to
+   its left, so `r catch v else w` keeps its meaning. For a nested result `Result[Result[T, E1], E2]`, whose two
+   layers are both handled by `catch`, the inner `catch` is parenthesized: `(r catch v) catch w`.
 
 ```oof
 u32 r = div(x, y) catch 0                     // fallback value
@@ -235,6 +243,9 @@ u0 log_all([]u32 xs) {
         u32 q = div(100, x) catch continue    // x: u32
         io::println(f"{q}")
     }
+}
+Expr primary(&mut Tokens ts) !ParseErr {
+    parse_call(ts) catch parse_id(ts) catch parse_number(ts)!   // the first alternative that succeeds
 }
 ```
 

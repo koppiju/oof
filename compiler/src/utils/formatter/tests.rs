@@ -35,6 +35,16 @@ fn keeps_method_declarations_and_postfix_operators() {
     assert_eq!(fmt(src), src);
 }
 
+/// D-2026-12-13c: chained `catch`es stay on their line.
+#[test]
+fn keeps_chained_catches_on_one_line() {
+    let src = "u32 f(&mut Ts ts) !E {\n    parse_call(ts)  catch parse_id(ts) catch   parse_number(ts)!\n}\n";
+    let expected = "u32 f(&mut Ts ts) !E {\n    parse_call(ts) catch parse_id(ts) catch parse_number(ts)!\n}\n";
+    assert_eq!(fmt(src), expected);
+    let src = "u8 f() {\n    x := a() catch e { b(e) } catch 0\n    x\n}\n";
+    assert_eq!(fmt(src), src);
+}
+
 #[test]
 fn one_statement_per_line() {
     let src = "u8 main() { a := 1; b := 2; 0 }\n";

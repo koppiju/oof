@@ -350,6 +350,9 @@ The value given to an operator is always the *inner* value, the one of the inner
 `0` stands for the `?u32` value `some(0)`, and in `o else 0` it stands for the result `Ok(0)`. This reuses the
 implicit conversions of a `T` to `?T` and to `Result[T, E]`. A fallback that is optional itself keeps the layer
 (`a else b` with `b: ?T` has type `?T`), so `a else b else c` tries `a`, then `b`, then takes `c`.
+`catch` tries alternatives the same way: a `catch` after a `catch` handles the errors of the handler before it, so
+`f() catch g() catch 0` tries `f()`, then `g()`, then takes `0` (see [`catch`](../errors.md#catch)). A nested result
+`Result[Result[T, E1], E2]` therefore needs parentheses, `(r catch v) catch w`.
 
 An `else` directly after the block of an `if` (also `if some(..) = e` and `else if`) always belongs to the `if`;
 after any other operand it is the fallback. So `if c { a } else { b }` is an `if` with two branches, and the

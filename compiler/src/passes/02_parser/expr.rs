@@ -64,7 +64,8 @@ impl Parser {
             TokenKind::Keyword(Keyword::As) => return Some((Infix::Cast, 14, Assoc::Left)),
             TokenKind::Keyword(Keyword::In) => return Some((Infix::In { negated: false }, BP_IN, Assoc::Non)),
             // `a else b` (D222) and `e catch ..` (D241) share a level and associate to the left, each removing one
-            // layer of its operand; an `else` right after the block of an `if` was taken by the `if` already
+            // layer of its operand, except that a `catch` after a `catch` handles its handler (see `catch_expr`); an
+            // `else` right after the block of an `if` was taken by the `if` already
             TokenKind::Keyword(Keyword::Else) => return Some((Infix::Bin(BinOp::Coalesce), BP_COALESCE, Assoc::Left)),
             TokenKind::Keyword(Keyword::Catch) => return Some((Infix::Catch, BP_COALESCE, Assoc::Left)),
             TokenKind::Punct(Punct::Bang) if self.nth_is_kw(1, Keyword::In) => {
@@ -1345,17 +1346,54 @@ fn convert_whole(lhs: Expr, rhs: Expr, build: &dyn Fn(Expr, Expr) -> ExprKind) -
 
 /// `lhs catch handler` (D241). A `catch` right after an optional chain (D222) belongs to the chain: in `a?.f() catch 0`
 /// it handles the error of `f()`, and the chain is `none` if `a` is.
+///
+/// A `catch` after an unparenthesized `catch` expression handles the errors of the handler before it (D-2026-12-13c):
+/// `a catch b catch c` is `a catch (b catch c)`, so `f() catch g() catch h()!` tries `f`, then `g`, then `h`. The
+/// handler is attached to the innermost handler of the chain, for a block to its last expression
+/// (`a catch e { log(e); b } catch c` is `a catch e { log(e); b catch c }`). `else` keeps associating to the left,
+/// so `r catch 0 else 1` is `(r catch 0) else 1`.
 fn catch_expr(lhs: Expr, handler: CatchHandler) -> ExprKind {
-    let hi = match &handler {
-        CatchHandler::Block { block, .. } => block.span.hi,
-        CatchHandler::Value(value) => value.span.hi,
-    };
     match lhs.kind {
+        ExprKind::Catch { expr, handler: first } if chains(&first) => {
+            ExprKind::Catch { expr, handler: chain_handler(first, handler) }
+        }
         ExprKind::OptChain(chain) => {
-            let span = Span::new(chain.span.lo, hi);
-            ExprKind::OptChain(Box::new(mk(ExprKind::Catch { expr: chain, handler }, span)))
+            let span = Span::new(chain.span.lo, handler_end(&handler));
+            ExprKind::OptChain(Box::new(mk(catch_expr(*chain, handler), span)))
         }
         kind => ExprKind::Catch { expr: Box::new(Expr { kind, ..lhs }), handler },
+    }
+}
+
+/// True if a `catch` after a `catch` with the handler `h` handles the errors of `h`: `h` is a value or a block with
+/// a last expression. (After a block without one, the `catch` applies to the whole expression, which cannot fail.)
+fn chains(h: &CatchHandler) -> bool {
+    match h {
+        CatchHandler::Value(_) => true,
+        CatchHandler::Block { block, .. } => block.tail.is_some(),
+    }
+}
+
+/// The handler `first` (see [`chains`]) whose value is handled by `next`.
+fn chain_handler(first: CatchHandler, next: CatchHandler) -> CatchHandler {
+    let handled = |e: Expr, next| {
+        let span = Span::new(e.span.lo, handler_end(&next));
+        Box::new(mk(catch_expr(e, next), span))
+    };
+    match first {
+        CatchHandler::Value(value) => CatchHandler::Value(handled(*value, next)),
+        CatchHandler::Block { binding, mut block } => {
+            block.tail = block.tail.map(|tail| handled(*tail, next));
+            CatchHandler::Block { binding, block }
+        }
+    }
+}
+
+/// The end of the handler of a `catch`.
+fn handler_end(handler: &CatchHandler) -> usize {
+    match handler {
+        CatchHandler::Block { block, .. } => block.span.hi,
+        CatchHandler::Value(value) => value.span.hi,
     }
 }
 
