@@ -1,0 +1,18 @@
+//@ panic: runtime check B0001 in main failed
+// A slice of a fixed array in a field of a local points into the local's storage: the callee writes the
+// element the test read.
+use std.io
+
+struct H([u64; 2] arr, u64 k)
+
+u0 zap([]mut u64 s) { s[0] = 100000 }
+
+u8 main() {
+    mut h := H([0 as u64, 0], 1)
+    w := new [1 as u64, 2, 3]
+    if (h.arr[0] as usize) < w.len {
+        zap(h.arr[..])
+        io::println(f"{w[h.arr[0] as usize]}")
+    }
+    0
+}

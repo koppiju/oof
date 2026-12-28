@@ -137,8 +137,9 @@ impl<'b, 'r> Hints<'b, 'r> {
         let around = blocks_on_cycles_through(body, block);
         around.into_iter().find_map(|b| {
             let bb = &body.blocks[b];
-            let write = bb.statements.iter().any(|st| {
-                matches!(&st.kind, StatementKind::Assign(dest, _) if dest.has_deref() && lengths.write_may_resize(dest))
+            let write = bb.statements.iter().any(|st| match &st.kind {
+                StatementKind::Assign(dest, _) => lengths.through_pointer(dest) && lengths.write_may_resize(dest),
+                _ => false,
             });
             match &bb.terminator.kind {
                 TerminatorKind::Call { callee, .. }

@@ -3,16 +3,16 @@
 //! A caller holds facts about the lengths of its arrays (`v.len == n`, in the bounds analysis and the conditions
 //! pass). A call may change such a length only through storage the callee reaches: an array behind a link it is
 //! given (`&mut verts`), or one found through links or owners in memory. The summary of a function says which arrays
-//! that is, by type ([`Resizes`]):
+//! that is, by type ([`Resizes`]). A place counts as reached through a dereference also where it is an element of a
+//! slice (`s[i]` names the slice's target without a `Deref`; [`Lengths::through_pointer`]):
 //!
 //! - a `push` or `pop` on an array reached through a dereference or in a global resizes arrays of that array's type
 //!   (and a `pop` replaces its last element, as a write would: see below); one on an array in a local of the function
 //!   (or a field of one) resizes that array only, which is the function's own;
 //! - a write (assignment, `none`, move out of, destruction) through a dereference or into a global of a value that
 //!   contains arrays or slices replaces arrays and slices of those types (also those in the elements of a contained
-//!   array; the length of a slice is part of its value), and one
-//!   of a value that contains links, owners or raw pointers may *redirect* a place of the caller that is reached
-//!   through them (`redirects`);
+//!   array; the length of a slice is part of its value), and one of a value that contains links, owners or raw
+//!   pointers may *redirect* a place of the caller that is reached through them (`redirects`);
 //! - a call adds the summary of its callee (and of the destructors a destruction runs); a call through a function
 //!   pointer, a context start, a wait for a context, an `extern` function, an intrinsic that moves values behind
 //!   links (`swap`, `replace`, the `cix` intrinsics that access memory) or a function without a body makes the
@@ -51,9 +51,10 @@ pub(crate) struct Resizes {
 }
 
 impl Resizes {
-    /// Whether the length of the sequence at `q` (of type `ty`) in a caller survives a call with this summary.
-    pub fn keeps(&self, q: &Place, ty: Option<TyId>) -> bool {
-        ty.is_some_and(|t| !self.types.contains(&t)) && !(self.redirects && q.has_deref())
+    /// Whether the length of a caller's sequence of type `ty` survives a call with this summary; `through_pointer`:
+    /// the caller reaches the sequence through a pointer, which the call may redirect.
+    pub fn keeps(&self, through_pointer: bool, ty: Option<TyId>) -> bool {
+        ty.is_some_and(|t| !self.types.contains(&t)) && !(self.redirects && through_pointer)
     }
 
     fn join(&mut self, other: &Resizes) {
@@ -112,12 +113,12 @@ fn own_effects(rel: &TypeRel, body: &Body) -> Option<Resizes> {
                 StatementKind::SetNone(p) => vec![p],
                 _ => destroyed_places(&st.kind).map(|(ps, _)| ps.iter().collect()).unwrap_or_default(),
             };
-            for p in written.into_iter().filter(|p| p.has_deref() || p.global.is_some()) {
+            for p in written.into_iter().filter(|p| lengths.through_pointer(p) || p.global.is_some()) {
                 written_through_link(rel, body, &lengths, p, &mut out)?;
             }
         }
         let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind else { continue };
-        if destination.has_deref() || destination.global.is_some() {
+        if lengths.through_pointer(destination) || destination.global.is_some() {
             written_through_link(rel, body, &lengths, destination, &mut out)?;
         }
         match callee {
@@ -125,7 +126,7 @@ fn own_effects(rel: &TypeRel, body: &Body) -> Option<Resizes> {
             Callee::Intrinsic { kind: kind @ (Intrinsic::Push | Intrinsic::Pop), .. } => {
                 let resize = lengths.resize(callee, args)?;
                 let buffer = resize.buffer()?;
-                if buffer.has_deref() || buffer.global.is_some() {
+                if lengths.through_pointer(buffer) || buffer.global.is_some() {
                     let ty = rel.place_ty(&body.locals, buffer)?;
                     // a push keeps the elements there are; after a pop, a push puts another element (with other
                     // arrays and pointers in it) where the last one was

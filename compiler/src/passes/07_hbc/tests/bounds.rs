@@ -68,6 +68,25 @@ fn bounds_index_changed_through_a_link_stays() {
 }
 
 
+/// A slice of an array stored in a local points into the local's storage like a link: a write through the slice (an
+/// element of a slice is named without a dereference) or a call given the slice changes the array.
+#[test]
+fn bounds_array_changed_through_a_slice_stays() {
+    let write = "u8 main() { mut a := [0usize, 0]\n []mut usize s = a[..]\n v := new [1, 2]\n \
+                 if a[0] < v.len { s[0] = 9\n x := v[a[0]] }\n 0 }";
+    let index = vec![ReasonKind::DynamicIndex];
+    assert_eq!(run(write).reasons("main", RtKind::BoundsCheck), [index.clone(), index.clone()].concat());
+    let call = "u0 zap([]mut usize s) { s[0] = 9 }\n\
+                u8 main() { mut a := [0usize, 0]\n v := new [1, 2]\n \
+                if a[0] < v.len { zap(a[..])\n x := v[a[0]] }\n 0 }";
+    assert_eq!(run(call).reasons("main", RtKind::BoundsCheck), index);
+    // without the slice the array changes only by writes naming it
+    let none = "u0 zap([]mut usize s) { s[0] = 9 }\n\
+                u8 main() { mut a := [0usize, 0]\n v := new [1, 2]\n mut b := [0usize]\n \
+                if a[0] < v.len { zap(b[..])\n x := v[a[0]] }\n 0 }";
+    assert!(run(none).all_proven("main", RtKind::BoundsCheck));
+}
+
 /// The length of a slice is part of its value: a callee given a link to a slice local may overwrite it with a
 /// shorter one, which ends what is known about its length; one that writes no slice keeps it.
 #[test]

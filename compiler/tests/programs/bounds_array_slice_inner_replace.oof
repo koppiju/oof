@@ -1,0 +1,16 @@
+//@ panic: runtime check B0002 in main failed
+// A fixed array of growable arrays, sliced: an inner array is replaced through the slice by an empty one, then
+// indexed with its old length.
+use std.io
+
+usize peek(&[[u64]; 2] a) { a[1].len }
+
+u8 main() {
+    mut l := [new [1 as u64, 2, 3], new [4 as u64]]
+    k := peek(&l)
+    []mut [u64] s = l[..]
+    n := l[0].len
+    s[0] = new [u64]
+    io::println(f"{l[0][n - 1]} {k}")
+    0
+}

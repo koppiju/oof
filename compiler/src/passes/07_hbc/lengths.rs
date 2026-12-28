@@ -45,7 +45,7 @@ impl<'r> Lengths<'r> {
     /// length of an array is part of its type: it never changes.
     pub fn volatile(&self, p: &Place) -> bool {
         let resizable = || self.place_kind(p).is_none_or(|k| matches!(k, TyKind::Buffer(_) | TyKind::Slice { .. }));
-        p.global.is_some() || p.has_deref() || (self.addressed.contains(&p.local) && resizable())
+        p.global.is_some() || self.through_pointer(p) || (self.addressed.contains(&p.local) && resizable())
     }
 
     /// Whether the length of the sequence at `q` survives a call of `callee`: by the length summary of a function
@@ -53,7 +53,9 @@ impl<'r> Lengths<'r> {
     /// change any volatile length.
     pub fn survives_call(&self, callee: &Callee, q: &Place) -> bool {
         match callee {
-            Callee::Fn(f) => self.rel.call_keeps_length(*f, q, self.rel.place_ty(&self.body.locals, q)),
+            Callee::Fn(f) => {
+                self.rel.call_keeps_length(*f, self.through_pointer(q), self.rel.place_ty(&self.body.locals, q))
+            }
             _ => callee.is_pure_intrinsic(),
         }
     }
@@ -98,8 +100,30 @@ impl<'r> Lengths<'r> {
     /// (The first dereference of a place rooted in another local reads the pointer from that local, which only an
     /// assignment to the local changes.)
     pub fn through_stored_pointer(&self, q: &Place) -> bool {
-        let dereferences = q.projection.iter().filter(|p| matches!(p, Projection::Deref)).count();
+        let dereferences = self.pointer_steps(q);
         dereferences >= 2 || (dereferences == 1 && (q.global.is_some() || self.addressed.contains(&q.local)))
+    }
+
+    /// Whether the place is reached through a pointer: a dereference, or an element of a slice. Other places may
+    /// name the same storage (the array a slice was taken of, other slices or links), so a write there may change
+    /// them, and they may change by writes there.
+    pub fn through_pointer(&self, p: &Place) -> bool {
+        self.pointer_steps(p) > 0
+    }
+
+    /// The number of steps of the place that follow a pointer: its dereferences, and its indices into slices. An
+    /// element of a slice (`s[i]`) is a place in the slice's target, but it is named without a dereference.
+    fn pointer_steps(&self, p: &Place) -> usize {
+        let dereferences = p.projection.iter().filter(|x| matches!(x, Projection::Deref)).count();
+        let into_slice = |k: usize| {
+            let prefix = Place { projection: p.projection[..k].to_vec(), ..p.clone() };
+            matches!(self.place_kind(&prefix), Some(TyKind::Slice { .. }))
+        };
+        let indices = p.projection.iter().enumerate();
+        let slice_elements = indices
+            .filter(|(k, x)| matches!(x, Projection::Index(_) | Projection::ConstIndex(_)) && into_slice(*k))
+            .count();
+        dereferences + slice_elements
     }
 
     /// The array a call of `callee` with `args` resizes, if it is `push` or `pop` (`None` for any other call; a
@@ -114,7 +138,7 @@ impl<'r> Lengths<'r> {
         let linked = self.place_kind(arg).is_some_and(|k| matches!(k, TyKind::Link { .. }));
         let buffer = if linked { arg.project(Projection::Deref) } else { arg.clone() };
         let ty = self.rel.place_ty(&self.body.locals, &buffer);
-        let aliased = buffer.has_deref() || buffer.global.is_some();
+        let aliased = self.through_pointer(&buffer) || buffer.global.is_some();
         Some(Resize { buffer: Some(buffer), ty, aliased })
     }
 
@@ -193,16 +217,20 @@ pub(crate) fn replaces(p: &Place, q: &Place) -> bool {
         && p.projection.iter().zip(&q.projection).all(|(x, y)| may_equal(x, y))
 }
 
-/// The locals whose own storage a link or raw pointer is taken to: they may change through it. A link through a
-/// dereference (`&(*p).f`) or to an element of a slice (`&s[i]`) points into a target, which leaves the local itself
-/// (the link, the slice and its length) unchanged.
+/// The locals whose own storage a link, raw pointer or slice is taken to: they may change through it. A slice of an
+/// array stored in the local (`a[..]` of `[u64; 4] a`) points into the local's own storage like a link; a slice of a
+/// growable array, a slice or a link points into their target (`(*v)[..]`). A link through a dereference
+/// (`&(*p).f`) or to an element of a slice (`&s[i]`) points into a target, which leaves the local itself (the link,
+/// the slice and its length) unchanged.
 fn locals_linked_in_place(rel: &TypeRel, body: &Body) -> HashSet<Local> {
     let is_slice = |l: Local| matches!(rel.kind(body.local(l).ty), TyKind::Slice { .. });
     let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
     statements
         .filter_map(|st| match &st.kind {
-            StatementKind::Assign(_, Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. })
-                if place.global.is_none()
+            StatementKind::Assign(
+                _,
+                Rvalue::Link { place, .. } | Rvalue::RawAddr { place, .. } | Rvalue::SliceOf { place, .. },
+            ) if place.global.is_none()
                     && !place.has_deref()
                     && (place.projection.is_empty() || !is_slice(place.local)) =>
             {

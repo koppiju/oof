@@ -1,0 +1,13 @@
+//@ panic: runtime check B0001 in main failed
+// A fixed array of growable arrays: a callee clears an inner array through a `[]mut [u64]` slice of it.
+use std.io
+
+u0 wipe([]mut [u64] s) { s[0].clear() }
+
+u8 main() {
+    mut l := [new [1 as u64, 2, 3], new [4 as u64]]
+    n := l[0].len
+    wipe(l[..])
+    io::println(f"{l[0][n - 1]}")
+    0
+}
