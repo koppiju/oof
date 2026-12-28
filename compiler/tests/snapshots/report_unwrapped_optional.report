@@ -3,7 +3,7 @@ cut (report_unwrapped_optional.oof:6)
          overwriting `tail.prev?!.next` destroys the `Node` it holds, and the compiler cannot prove that no link still points into it
          What is checked: before the value is destroyed, the program checks at run time that no link still points into it; if one does, it stops with a panic instead of leaving a dangling link.
          Why it can't be proven: the field `Node.prev` can hold links into a `Node`, and the compiler does not track which object a link points to once it is stored in another object or passed on.
-         Why the old value may not be `none`: the compiler knows that `tail.prev?!.next` is `none` only after a failed `some(..)` test, after `none` was assigned to it, or in a new object built with `none` there (each with no later write that may reach it), and none of these is the case here.
+         Why the old value may not be `none`: the compiler knows that `tail.prev?!.next` is `none` only after a failed `some(..)` test, after `none` was assigned to it or its value was moved out, or in a new object built with `none` there (each with no later write that may reach it), and none of these is the case here.
          How to remove it: clear the links into the object before it is destroyed (for example, set the `prev` fields that point to it to `none`), test that an optional is `none` before overwriting it, or keep the linked objects in one destruction group.
          Needs: l0001 in `main` report_unwrapped_optional.oof:12:33 counts the link stored in the new `Node` in `b` so that the check in line 7 can see it
          Needs: l0002 in `main` report_unwrapped_optional.oof:13:9 counts the link `&mut *b` passed to `cut` so that the check in line 7 can see it
