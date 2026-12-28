@@ -1,0 +1,25 @@
+//@ panic: integer overflow
+// `shared_write_foreign_out_parameter` with `strtol`'s `endptr` declared as `usize`: the program passes the address
+// of a pointer variable as plain data, and C stores the pointer to `x` it was given there. A `#T` made of a shared
+// link and handed to foreign code other than the library's `@readonly` functions exposes the link, whatever the
+// types of the call, so the range of `x` does not survive the call and `x + 10` keeps its overflow check.
+use std.io
+
+extern "C" { i64 strtol(#u8 s, usize endptr, i32 base) }
+
+u0 poke(&u8 p) {
+    unsafe {
+        mut e := 0usize as #mut u8
+        slot := &mut e as #mut #mut u8 as usize
+        discard strtol(p as #u8, slot, 10)
+        *e = 250
+    }
+}
+
+u8 main() {
+    x := 0u8
+    poke(&x)
+    y := x + 10
+    io::println(f"{y}")
+    0
+}

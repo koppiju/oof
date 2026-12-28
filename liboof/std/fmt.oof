@@ -46,7 +46,7 @@ Formatter text_formatter[C]() { Formatter(unsafe oofrt_text_new(), false) }
 
 extern "C" {
     @nowait @nopanic @noalloc @noescape u32 oofrt_trace_copy(u32 error, #mut u32 sites, u32 cap, #mut u8 state)
-    @noescape u0 oofrt_trace_fmt(#mut u8 sink, #u32 sites, u32 len, u8 state)
+    @readonly @noescape u0 oofrt_trace_fmt(#mut u8 sink, #u32 sites, u32 len, u8 state)
 }
 
 /// The error trace of a caught error (D227), returned by `e.trace()` and written by `{e:trace}`: where the error was
@@ -65,10 +65,5 @@ ErrorTrace error_trace(u32 error) {
 }
 
 impl Fmt for ErrorTrace {
-    u0 .fmt(&mut Formatter out) {
-        // (a copy: a raw pointer made of the shared `this`, passed along with the writable sink, would count as an
-        // exposure of a shared link in every program)
-        mut sites := this.sites
-        unsafe oofrt_trace_fmt(out.sink, &mut sites as #mut u32 as #u32, this.len, this.state)
-    }
+    u0 .fmt(&mut Formatter out) { unsafe oofrt_trace_fmt(out.sink, &this.sites as #u32, this.len, this.state) }
 }

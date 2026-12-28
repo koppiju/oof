@@ -446,8 +446,8 @@ T parse[T: int]([]char text) !ParseErr { parse_radix[T](text, 10)! }
 extern "C" {
     // the nearest double or float to a decimal number checked by `check_decimal` (strtod and strtof, compiler/src/
     // runtime/oofrt.c); they read any number of digits without allocating
-    @nowait @nopanic @noalloc @noescape f64 oofrt_parse_f64(#char text, usize len)
-    @nowait @nopanic @noalloc @noescape f32 oofrt_parse_f32(#char text, usize len)
+    @readonly @nowait @nopanic @noalloc @noescape f64 oofrt_parse_f64(#char text, usize len)
+    @readonly @nowait @nopanic @noalloc @noescape f32 oofrt_parse_f32(#char text, usize len)
 }
 
 /// The floating point number written in `text`, rounded to the nearest `T`. See `T::parse` (`impl T: float`) for

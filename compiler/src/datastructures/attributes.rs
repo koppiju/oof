@@ -133,6 +133,16 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
               does not escape and a call of it destroys nothing",
     },
     AttrSpec {
+        name: "readonly",
+        targets: &[AttrTarget::Fn],
+        args: &[],
+        optional_args: false,
+        doc: "on a function of an `extern` block of the standard library (its runtime or a SAL port): it only reads \
+              through its `#T` arguments, during the call, and neither keeps them nor hands them back, so a `#T` \
+              made of a shared link for it does not expose the link (a contract of the compiler with its own \
+              library, not available to programs)",
+    },
+    AttrSpec {
         name: "tls",
         targets: &[AttrTarget::Global],
         args: &[],
@@ -215,8 +225,9 @@ pub fn attribute(name: &str) -> Option<&'static AttrSpec> {
     ATTRIBUTES.iter().find(|a| a.name == name)
 }
 
-/// The attributes that only modules of liboof may write (`@intrinsic` in `cix`): programs are not offered them.
-const LIBRARY_ONLY: [&str; 1] = ["intrinsic"];
+/// The attributes that only modules of liboof may write (`@intrinsic` in `cix`, `@readonly` on the foreign functions
+/// of the runtime and the SAL ports): programs are not offered them.
+const LIBRARY_ONLY: [&str; 2] = ["intrinsic", "readonly"];
 
 /// The attributes that a program may write on `target` (without the ones reserved for liboof).
 pub fn attributes_for(target: AttrTarget) -> impl Iterator<Item = &'static AttrSpec> {

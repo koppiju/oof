@@ -11,7 +11,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, ParamSig, StructSig, VariantSig};
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
-use crate::passes::resolver::DROP;
+use crate::passes::resolver::{DROP, Layer};
 use crate::utils::diag::Diag;
 
 /// The functions that overload each other: same name, same scope (module or self type), and both methods or
@@ -284,6 +284,7 @@ impl<'p> Checker<'p> {
         let module_static = self.module_static.get(&module).copied().unwrap_or_default();
         let static_mode = self.static_mode(&item.attrs).max(impl_static).max(module_static);
         let noescape = self.noescape_attr(&item.attrs, is_extern);
+        let readonly = self.readonly_attr(module, &item.attrs, is_extern);
         let method_or_generic = self_ty.is_some() || !f.sig.generics.is_empty();
         let entry_hook = self.check_entry_hook(def, (module, &item.attrs), (&params, ret, error_ty), method_or_generic);
         FnSig {
@@ -296,6 +297,7 @@ impl<'p> Checker<'p> {
             is_unsafe: sig.is_unsafe || is_extern,
             is_extern,
             noescape,
+            readonly,
             entry_hook,
             static_mode,
             caps: self.declared_caps(&item.attrs),
@@ -326,6 +328,22 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
         is_extern
+    }
+
+    /// Whether the function is declared `@readonly`; reports the attribute outside the `extern` blocks of liboof.
+    /// It is a contract between the compiler and the foreign functions of its own library (the runtime and the SAL
+    /// ports), which the compiler trusts without checking; programs cannot make that promise for other C code.
+    fn readonly_attr(&mut self, module: ModuleId, attrs: &[ast::Attribute], is_extern: bool) -> bool {
+        let Some(a) = attrs.iter().find(|a| a.name.name == "readonly") else { return false };
+        let in_library = Layer::of_module(&self.program.module(module).name).is_some();
+        if !is_extern || !in_library {
+            let d = self
+                .err(a.span, "`@readonly` applies only to functions of `extern` blocks of the standard library")
+                .note("it promises that a foreign function of the language runtime only reads through its `#T` arguments during the call; the compiler trusts it for its own library only")
+                .hint("remove `@readonly`: passing a `#T` made of a shared link to other foreign code counts as a possible write of its target");
+            self.emit(d);
+        }
+        is_extern && in_library
     }
 
     /// Reports the removed attribute `@explicit` (destructors are explicit unless they are `@implicit`), and

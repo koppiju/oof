@@ -15,10 +15,12 @@
 //! lets the link stored in `slot` be read back as a raw pointer). Nothing else does: `as` converts a link only to a
 //! raw pointer to its own target type, and no `mut` link can be made through a `#T` pointer. What happens to the
 //! pointer after the exposure is not followed: the rule is exact by being conservative about all of it. The one
-//! use that is no exposure is handing read-only data to C: a `#T` pointer that is only passed (possibly after casts
-//! to other `#T` pointers) to foreign code that cannot hand it back ([`confined`]: the call returns no raw
-//! pointer, is given no `#mut` pointer it may store one through, and no callback of the program takes one), as
-//! std does to print, parse and send text.
+//! use that is no exposure is handing read-only data to the library's own foreign functions: a `#T` pointer that is
+//! only passed (possibly after casts to other `#T` pointers) to functions of the runtime or a SAL port declared
+//! `@readonly`, or to intrinsics, that return no raw pointer ([`confined`]), as std does to print and parse text.
+//! Any other foreign code given such a pointer is an exposure, whatever the types of the call: C may store it
+//! where the program reads it back writable by means no type shows (an integer holding an address, a slot it was
+//! told about in an earlier call).
 //!
 //! **Writers.** If no body of the program exposes a shared link, no function is a writer. Otherwise a function is
 //! a *writer* if
@@ -42,9 +44,9 @@
 //! callees, the destructors it runs and the contexts it starts (`sync` storage, the only storage other threads
 //! share, cannot hold links). The write to the local happens in such code, which is a writer, foreign or unknown
 //! and makes `f` a writer; a call given a shared link writes its target likewise only by running one. Trusted:
-//! foreign code and intrinsics honour `#T`: they never write through a pointer they were given as `#T`, nor keep
-//! it to hand it back writable from another call (the unsafe rules of the book). A call that may hand it back
-//! itself (its result, a `#mut` argument, a callback that takes a raw pointer) is not trusted with it.
+//! foreign code and intrinsics never write through a pointer they were given as `#T` (the unsafe rules of the
+//! book), and the `@readonly` functions of the library and the intrinsics only read through it during the call and
+//! do not hand it back (a contract of the compiler with its own library, which programs cannot extend).
 //!
 //! The rule is per function, not per link: a writer counts every linked local as writable, also those whose links
 //! reach none of the exposures. Programs without exposures are unaffected; std's `Atomic` is the usual exposure.
@@ -72,15 +74,14 @@ pub(crate) struct SharedWrites {
 impl SharedWrites {
     /// The writers among the functions with `bodies`: the fixpoint of the rule over the call graph.
     pub fn of_program(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> SharedWrites {
-        let foreign = Foreign::of(rel, bodies);
-        let any = bodies.values().any(|b| exposes(rel, &foreign, b));
-        let with_body = foreign.with_body.clone();
+        let with_body: FxHashSet<DefId> = bodies.keys().copied().collect();
+        let any = bodies.values().any(|b| exposes(rel, b));
         if !any {
             return SharedWrites { writers: FxHashSet::default(), with_body, any };
         }
         let mut writers: FxHashSet<DefId> = bodies
             .iter()
-            .filter(|(_, b)| exposes(rel, &foreign, b) || may_hold_raw(rel, &foreign, b))
+            .filter(|(_, b)| exposes(rel, b) || may_hold_raw(rel, &with_body, b))
             .map(|(d, _)| *d)
             .collect();
         let edges: Vec<(DefId, Vec<DefId>)> = bodies.iter().map(|(d, b)| (*d, called(rel, b))).collect();
@@ -128,32 +129,6 @@ impl SharedWrites {
     }
 }
 
-/// What the rule needs to know about foreign code: which functions have a body, and whether foreign code may call
-/// back into the program with a raw pointer.
-struct Foreign {
-    /// the functions with a body (the others are foreign)
-    with_body: FxHashSet<DefId>,
-    /// some function whose address is taken (foreign code may call it) has a parameter that holds or reaches a raw
-    /// pointer: a callback through which foreign code may hand back a pointer it was given
-    raw_callbacks: bool,
-}
-
-impl Foreign {
-    fn of(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Foreign {
-        let takes_raw = |f: &DefId| {
-            let body = bodies.get(f);
-            body.is_some_and(|b| b.args().any(|a| reaches_raw(rel, b.local(a).ty, &mut FxHashSet::default())))
-        };
-        let raw_callbacks = rel.called_indirectly(bodies).iter().any(takes_raw);
-        Foreign { with_body: bodies.keys().copied().collect(), raw_callbacks }
-    }
-
-    /// Whether `f` is foreign code (a function without body).
-    fn is_foreign(&self, f: DefId) -> bool {
-        !self.with_body.contains(&f)
-    }
-}
-
 /// The functions a body runs: its callees and the destructors it runs ([`callees`]), and the functions of the
 /// contexts it starts. Unknown ones are left out: [`may_hold_raw`] accounts for them.
 fn called(rel: &TypeRel, body: &Body) -> Vec<DefId> {
@@ -166,9 +141,9 @@ fn called(rel: &TypeRel, body: &Body) -> Vec<DefId> {
 
 /// Whether the body exposes a shared link: it makes a raw pointer of one ([`raw_of_shared`]) that is not only
 /// passed to foreign code for reading ([`confined`]).
-fn exposes(rel: &TypeRel, foreign: &Foreign, body: &Body) -> bool {
+fn exposes(rel: &TypeRel, body: &Body) -> bool {
     body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| match &st.kind {
-        StatementKind::Assign(dest, rv) => raw_of_shared(rel, body, rv) && !confined(rel, foreign, body, dest, 0),
+        StatementKind::Assign(dest, rv) => raw_of_shared(rel, body, rv) && !confined(rel, body, dest, 0),
         _ => false,
     })
 }
@@ -193,14 +168,14 @@ fn raw_of_shared(rel: &TypeRel, body: &Body, rv: &Rvalue) -> bool {
     }
 }
 
-/// Whether the `#T` pointer assigned to `dest` is only passed to foreign code (a function without body, or an
-/// intrinsic) that cannot hand it back, possibly after casts to other `#T` pointers (`depth` counts them): the
-/// passing of read-only data to C (`oofrt_parse_f64(text as #char, text.len)`). Foreign code is trusted to honour
-/// `#T`, but not with handing the pointer back writable: the call must return no raw pointer (`strchr`), all its
-/// arguments must be plain data or `#T` pointers ([`writable_argument`]: through a `#mut` argument, whatever its
-/// declared target, C may store the address, as `strtol` does through `endptr`), and the program must have no
-/// callback that foreign code may call with a raw pointer ([`Foreign::raw_callbacks`]).
-fn confined(rel: &TypeRel, foreign: &Foreign, body: &Body, dest: &Place, depth: u32) -> bool {
+/// Whether the `#T` pointer assigned to `dest` is only passed, possibly after casts to other `#T` pointers (`depth`
+/// counts them), to foreign functions of the library declared `@readonly` or to intrinsics, none of which returns
+/// a raw pointer: the passing of read-only data to the runtime (`oofrt_parse_f64(text as #char, text.len)`). Other
+/// foreign code is not trusted with such a pointer, whatever the types of the call: it may keep it, or store it
+/// where the program reads it back writable (through an out-parameter of any type, an address passed as an integer,
+/// a slot registered by an earlier call). `@readonly` functions only read through it during the call, and the
+/// compiler implements the intrinsics.
+fn confined(rel: &TypeRel, body: &Body, dest: &Place, depth: u32) -> bool {
     const MAX_CASTS: u32 = 4;
     let Some(t) = dest.whole_local() else { return false };
     if depth > MAX_CASTS || !matches!(rel.kind(body.local(t).ty), TyKind::Raw { mutable: false, .. }) {
@@ -217,7 +192,7 @@ fn confined(rel: &TypeRel, foreign: &Foreign, body: &Body, dest: &Place, depth: 
             Rvalue::Cast(Operand::Copy(p) | Operand::Move(p), to) => {
                 p.whole_local() == Some(t)
                     && matches!(rel.kind(*to), TyKind::Raw { mutable: false, .. })
-                    && confined(rel, foreign, body, d, depth + 1)
+                    && confined(rel, body, d, depth + 1)
             }
             _ => false,
         }
@@ -226,18 +201,15 @@ fn confined(rel: &TypeRel, foreign: &Foreign, body: &Body, dest: &Place, depth: 
     statements_ok
         && body.blocks.iter().all(|bb| match &bb.terminator.kind {
             TerminatorKind::Call { callee, args, destination, .. } if passed(args) => {
-                let to_foreign = match callee {
-                    Callee::Fn(f) => foreign.is_foreign(*f) && !foreign.raw_callbacks,
+                let trusted = match callee {
+                    Callee::Fn(f) => rel.tcx.typed.fns.get(f).is_some_and(|sig| sig.readonly),
                     Callee::Intrinsic { .. } => true,
                     Callee::Indirect(_) | Callee::Spawn(_) => false,
                 };
                 let returns_raw = rel
                     .place_ty(&body.locals, destination)
                     .is_none_or(|ty| reaches_raw(rel, ty, &mut FxHashSet::default()));
-                let writable = |ty: TyId| writable_argument(rel, ty);
-                let out_parameter =
-                    args.iter().filter_map(Operand::place).any(|p| rel.place_ty(&body.locals, p).is_none_or(writable));
-                to_foreign && !returns_raw && !out_parameter
+                trusted && !returns_raw
             }
             _ => true,
         })
@@ -277,9 +249,9 @@ fn through_shared(rel: &TypeRel, body: &Body, place: &Place) -> bool {
 /// Whether the body may hold a raw pointer of unknown origin (one an exposure may have made): a variable, or a
 /// global the body uses, holds or reaches one ([`reaches_raw`]), or it calls foreign code or a function through a
 /// pointer, or destroys a value whose destructors are not known.
-fn may_hold_raw(rel: &TypeRel, foreign: &Foreign, body: &Body) -> bool {
+fn may_hold_raw(rel: &TypeRel, with_body: &FxHashSet<DefId>, body: &Body) -> bool {
     let calls_foreign = body.blocks.iter().any(|bb| {
-        matches!(&bb.terminator.kind, TerminatorKind::Call { callee: Callee::Fn(f), .. } if foreign.is_foreign(*f))
+        matches!(&bb.terminator.kind, TerminatorKind::Call { callee: Callee::Fn(f), .. } if !with_body.contains(f))
     });
     let mut seen = FxHashSet::default();
     let globals = used_globals(body).into_iter().map(|g| rel.tcx.static_ty(g));
@@ -309,13 +281,6 @@ fn used_globals(body: &Body) -> FxHashSet<DefId> {
         }
     }
     out
-}
-
-/// Whether foreign code given a value of the type may write through it: the value is or stores a `#mut` pointer.
-/// Its declared target does not matter: C may store an address through any of them (as an integer through a
-/// `#mut usize`, as a pointer through a `#mut u8` that points to a pointer variable).
-fn writable_argument(rel: &TypeRel, ty: TyId) -> bool {
-    rel.tcx.reaches(ty, true, &|k| matches!(k, TyKind::Raw { mutable: true, .. }))
 }
 
 /// Whether a value of the type is or stores a raw pointer, or reaches one through the links, slices and owners it

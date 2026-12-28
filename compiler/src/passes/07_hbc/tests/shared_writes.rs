@@ -96,31 +96,30 @@ fn shared_writes_not_for_constant_addresses() {
     assert!(writers(src).is_empty());
 }
 
-/// A `#T` pointer that is only handed to foreign code exposes nothing, unless the foreign function returns a raw
-/// pointer: it may return the one it is given as `#mut` (`strchr`).
+/// A `#T` pointer handed to the library's `@readonly` foreign functions exposes nothing (`f64::parse` reads the
+/// text through `oofrt_parse_f64`).
 #[test]
-fn shared_writes_not_for_read_only_foreign_data() {
-    let externs = "extern \"C\" { usize ex_len(#u8 p)\n #mut u8 ex_unconst(#u8 p) }\n";
-    let read = "usize len(&u8 p) { unsafe ex_len(p as #u8) }\nu8 main() { x := 1u8\n n := len(&x)\n 0 }";
-    assert!(writers(&format!("{externs}{read}")).is_empty());
-    let back = "u0 back(&u8 p) { unsafe { w := ex_unconst(p as #u8) } }\nu8 main() { x := 1u8\n back(&x)\n 0 }";
-    assert_eq!(writers(&format!("{externs}{back}")), vec!["back", "main"]);
+fn shared_writes_not_for_read_only_library_functions() {
+    let src = "use std.io\nf64 read(&[]char s) { f64::parse(*s) catch { 0.0 } }\n\
+               u8 main() { s := \"1.5\"\n x := read(&s)\n io::println(f\"{x}\")\n 0 }";
+    assert!(writers(src).is_empty());
 }
 
-/// A foreign function also hands a `#T` pointer back if it is given any `#mut` pointer, whatever its declared
-/// target (`strtol`'s `endptr`; an address stored as an integer through a `#mut usize`), or if the program has a
-/// callback that foreign code may call with one; plain data and other `#T` arguments leave the pointer read-only.
+/// Any other foreign function given a `#T` made of a shared link exposes it, whatever the types of the call: it may
+/// store the pointer through an address passed as plain data, or into a slot an earlier call registered, or keep it.
 #[test]
-fn shared_writes_for_foreign_hand_backs() {
-    let externs = "extern \"C\" { i32 ex_cmp(#u8 a, #u8 b, usize n)\n i32 ex_endp(#u8 s, #mut usize end) }\n";
-    let cmp = "u0 copy(&u8 p) { b := 0u8\n unsafe { discard ex_cmp(p as #u8, &b as #u8, 1) } }\n";
+fn shared_writes_for_every_other_foreign_function() {
+    let externs = "extern \"C\" { usize ex_len(#u8 p)\n i32 ex_endp_addr(#u8 s, usize out)\n \
+                   u0 ex_reg_addr(usize slot)\n i32 ex_store_kept(#u8 s) }\n";
     let main = "u8 main() { x := 1u8\n copy(&x)\n 0 }";
-    assert!(writers(&format!("{externs}{cmp}{main}")).is_empty());
-    let out = "u0 copy(&u8 p) { mut a := 0usize\n unsafe { discard ex_endp(p as #u8, &mut a as #mut usize) } }\n";
-    assert_eq!(writers(&format!("{externs}{out}{main}")), vec!["copy", "main"]);
-    let callback = "i32 cb(#u8 s) { 0 }\nu0 keep() { fn i32 (#u8) f = cb\n g := &f as #fn i32 (#u8) as #u8 }\n";
-    let main = "u8 main() { x := 1u8\n copy(&x)\n keep()\n 0 }";
-    assert_eq!(writers(&format!("{externs}{cmp}{callback}{main}")), vec!["cb", "copy", "keep", "main"]);
+    let read = "u0 copy(&u8 p) { unsafe { discard ex_len(p as #u8) } }\n";
+    assert_eq!(writers(&format!("{externs}{read}{main}")), vec!["copy", "main"]);
+    let addr = "u0 copy(&u8 p) { mut e := 0usize as #mut u8\n \
+                unsafe { discard ex_endp_addr(p as #u8, &mut e as #mut #mut u8 as usize) } }\n";
+    assert_eq!(writers(&format!("{externs}{addr}{main}")), vec!["copy", "main"]);
+    let registered = "u0 copy(&u8 p) { mut e := 0usize as #mut u8\n \
+                      unsafe { ex_reg_addr(&mut e as #mut #mut u8 as usize)\n discard ex_store_kept(p as #u8) } }\n";
+    assert_eq!(writers(&format!("{externs}{registered}{main}")), vec!["copy", "main"]);
 }
 
 /// A global that holds a raw pointer lets every function that uses it hold one of unknown origin.
