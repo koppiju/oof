@@ -1,0 +1,31 @@
+//@ run
+// The fallible growth of growable arrays: `try_push`, `try_reserve` and `try_append` (D-2026-12-12d) report no memory
+// left as `HeapErr::OutOfMemory` and never panic, so `@nopanic` functions may grow arrays with them.
+
+use std.io
+use std.mem::{ HeapErr }
+
+@nopanic
+u32 collect([]u8 bytes) !HeapErr {
+    mut [u8] out = new [u8]
+    out.try_reserve(2)!
+    for b in bytes { out.try_push(b)! }
+    out.try_append(bytes)!
+    out.len as u32
+}
+
+struct Node(u32 v)
+
+u8 main() {
+    n := collect([1, 2, 3]) catch { return 1 }
+    io::println(f"{n}")
+    mut [Node] nodes = new [Node]
+    nodes.try_push(Node(7)) catch { return 2 }
+    io::println(f"{nodes[0].v}")
+    // a request that can never be met: no memory for it
+    nodes.try_reserve(usize::MAX) catch _ {
+        io::println("out of memory")
+    }
+    io::println(f"{nodes.len}")
+    0
+}

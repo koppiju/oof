@@ -1076,6 +1076,11 @@ typedef struct oofrt_buffer {
  * oofrt_storage_root_of; it is ignored for headers without that field. */
 void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, unsigned header_words,
                               oofrt_header *storage_owner, const oofrt_site *site);
+/* ensures capacity for `extra` more elements like oofrt_buffer_reserve_one (growing to at least double the
+ * capacity), but returns false instead of panicking when no memory is left or the storage would exceed PTRDIFF_MAX
+ * bytes; `buf` is unchanged then. The fallible growth of `try_push` / `try_reserve`. */
+bool oofrt_buffer_try_reserve(oofrt_buffer *buf, uint64_t extra, size_t elem_size, size_t elem_align,
+                              unsigned header_words, oofrt_header *storage_owner, const oofrt_site *site);
 
 /* `storage_owner` of a buffer whose handle lies in the root `holder` (parent / label representation) */
 static inline oofrt_header *oofrt_storage_parent_of(oofrt_header *holder) {

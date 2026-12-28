@@ -251,7 +251,7 @@ impl<'a> HeaderUses<'a> {
         let TerminatorKind::Call { callee, args, .. } = kind else { return };
         match callee {
             Callee::Spawn(_) => self.contexts = true,
-            Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site: Some(_) } => {
+            Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, site: Some(_) } => {
                 self.add_relocation_check(body, args.first().and_then(Operand::place))
             }
             Callee::Fn(_) | Callee::Indirect(_) | Callee::Intrinsic { .. } => {}

@@ -1,0 +1,10 @@
+//@ compile-fail: cannot find function `mem::buffer_reserve`
+// The fallible growth behind `try_push` is internal to `std.mem`: programs grow arrays with the `try_` methods.
+
+use std.mem
+
+u8 main() {
+    mut [u8] v = new [u8]
+    discard mem::buffer_reserve(&mut v, 4)
+    0
+}

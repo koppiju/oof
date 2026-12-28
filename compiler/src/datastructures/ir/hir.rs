@@ -782,6 +782,11 @@ pub enum Intrinsic {
     Push,
     /// `buf.pop()`; `args[0]` is `&mut buf`; the result has type `?T`
     Pop,
+    /// `buffer_reserve(&mut buf, n)`, internal to `std.mem` (the fallible growth of `try_push`, `try_reserve`,
+    /// `try_append`): makes room for `n` more elements, relocating the element storage like `push` (with its
+    /// relocation check); the result (`u1`) is whether that succeeded, `false` when no memory is left (the array is
+    /// unchanged then). It never changes the length.
+    Reserve,
     /// `Future::join(p)`: waits for the context and yields its value (consumes the future)
     Join,
     /// `Future::cancel(p)`: requests cancellation, waits for the context and yields its value, which the caller
@@ -816,6 +821,7 @@ impl Intrinsic {
             Intrinsic::Len => "len",
             Intrinsic::Push => "push",
             Intrinsic::Pop => "pop",
+            Intrinsic::Reserve => "buffer_reserve",
             Intrinsic::Join => "Future::join",
             Intrinsic::Cancel => "Future::cancel",
             Intrinsic::Cancelled => "thread::cancelled",
@@ -825,6 +831,11 @@ impl Intrinsic {
             Intrinsic::Unlocked => "unlocked",
             Intrinsic::Cix(call) => call.op.spec().name,
         }
+    }
+
+    /// Whether only the library module declaring the intrinsic may name it (it is not public).
+    pub fn is_internal(self) -> bool {
+        self == Intrinsic::Reserve
     }
 
     /// Whether the intrinsic is a memory predicate (a test of the metadata of hybrid borrow checking).

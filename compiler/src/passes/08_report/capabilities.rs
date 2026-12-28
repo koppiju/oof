@@ -18,6 +18,7 @@
 //! breaks the capability, so that each of them is marked where it is.
 
 pub(crate) mod sites;
+mod spare;
 
 use std::collections::{BTreeMap, HashMap};
 

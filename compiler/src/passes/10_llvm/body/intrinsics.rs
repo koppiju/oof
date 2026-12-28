@@ -2,6 +2,7 @@
 //! (`codegen::body::intrinsics`).
 
 use super::FnLl;
+use super::places::Root;
 use super::operands::Op;
 use crate::datastructures::cix::CixCall;
 use crate::datastructures::ir::hir::Intrinsic;
@@ -40,6 +41,7 @@ impl Ll<'_, '_> {
             }
             Intrinsic::Push => self.push(f, isite, args, origin),
             Intrinsic::Pop => self.pop(f, isite, args, dest, origin),
+            Intrinsic::Reserve => self.reserve(f, isite, args, dest, origin),
             Intrinsic::Replace => self.replace(f, args, dest),
             Intrinsic::Swap => self.swap(f, args),
             Intrinsic::Cancelled => {
@@ -263,25 +265,8 @@ impl Ll<'_, '_> {
             other => other,
         };
         let layout = self.layouts.layout(self.cx, elem);
-        let (size, align) = if zst { (1, 1) } else { (layout.size, layout.align) };
-        let header = self.cx.headers.buffer(elem);
-        let owner = match header.has_parent() {
-            true => {
-                let holder = self.root_value(&mut f.b, &holder);
-                let expr = self.cx.storage_owner("h");
-                self.c_expr(f, "oofrt_header *", &[("oofrt_header *".to_string(), "h")], &expr, &[holder])
-            }
-            false => Value::null(),
-        };
-        let site = if header.words() > 0 { site } else { Value::null() };
-        let args = [
-            buf.clone(),
-            Value::int(Scalar::I64, size as i128),
-            Value::int(Scalar::I64, align as i128),
-            Value::int(Scalar::I32, header.words() as i128),
-            owner,
-            site,
-        ];
+        let mut args = vec![buf.clone()];
+        args.extend(self.growth_args(f, elem, &holder, site));
         self.rt(&mut f.b, "oofrt_buffer_reserve_one", &args);
         let len = self.load_member(f, &buf, buffer, "len", Scalar::I64);
         if !zst {
@@ -292,6 +277,48 @@ impl Ll<'_, '_> {
         let grown = f.b.value(Scalar::I64, format!("add i64 {}, 1", len.text));
         self.store_member(f, &buf, buffer, "len", &grown);
         Ok(())
+    }
+
+    /// `dest = buffer_reserve(&mut buf, n)`: room for `n` more elements (checking the relocation, `R`), whether that
+    /// succeeded; no memory left is a `false`, not a panic.
+    fn reserve(&mut self, f: &mut FnLl, isite: Option<InstrId>, args: &[Operand], dest: &Place, origin: Origin) -> Gen<()> {
+        let (Some(p), Some(n)) = (args.first().and_then(Operand::place), args.get(1)) else {
+            return Err("a malformed buffer_reserve".into());
+        };
+        let p = self.place(f, p)?;
+        let (buf, _, elem, holder) = self.buffer_handle(f, p)?;
+        let site = self.relocation_site(f, isite, origin);
+        let extra = self.operand(f, n, Some(self.cx.typed.common.usize))?.scalar()?;
+        let mut args = vec![buf, extra];
+        args.extend(self.growth_args(f, elem, &holder, site));
+        let grown = self.rt(&mut f.b, "oofrt_buffer_try_reserve", &args).expect("a flag");
+        self.store_result(f, dest, Op::Scalar(grown))
+    }
+
+    /// The arguments of the runtime's growth functions after the handle (and count) for a growable array of `[elem]`
+    /// whose handle lies in `holder`: element size and alignment, header words, storage owner and the relocation
+    /// check `site`. Storage whose header has no ownership parent records no owner, and no relocation check
+    /// inspects storage without header.
+    fn growth_args(&mut self, f: &mut FnLl, elem: TyId, holder: &Root, site: Value) -> [Value; 5] {
+        let layout = self.layouts.layout(self.cx, elem);
+        let (size, align) = if self.cx.is_zst(elem) { (1, 1) } else { (layout.size, layout.align) };
+        let header = self.cx.headers.buffer(elem);
+        let owner = match header.has_parent() {
+            true => {
+                let holder = self.root_value(&mut f.b, holder);
+                let expr = self.cx.storage_owner("h");
+                self.c_expr(f, "oofrt_header *", &[("oofrt_header *".to_string(), "h")], &expr, &[holder])
+            }
+            false => Value::null(),
+        };
+        let site = if header.words() > 0 { site } else { Value::null() };
+        [
+            Value::int(Scalar::I64, size as i128),
+            Value::int(Scalar::I64, align as i128),
+            Value::int(Scalar::I32, header.words() as i128),
+            owner,
+            site,
+        ]
     }
 
     /// `pop(&mut buf)`: the last element as `some`, removed (after the relocation check), or `none`.

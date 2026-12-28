@@ -17,7 +17,8 @@
 //! grow, and the parts of a program are finitely many (the places its statements name).
 //!
 //! *What a write is.* Storage that holds a value changes only by an assignment, a `none` assignment, a move out
-//! of it, a destruction, the result of a call or test, or a `push`/`pop` (which writes the array and its elements).
+//! of it, a destruction, the result of a call or test, or a `push`/`pop`/`buffer_reserve` (which writes the array and
+//! its elements).
 //! Each is recorded at the type of the object it reaches. The first value of a new object is no write: no place
 //! named that storage before. Printing writes characters to the sink of its formatter, through a raw pointer that
 //! the formatter's functions set up: no optional lies there (as for [`super::is_transparent`]).
@@ -205,7 +206,7 @@ fn own_writes(rel: &TypeRel, body: &Body) -> Option<Writes> {
         match callee {
             // the callee's summary is joined in
             Callee::Fn(_) => {}
-            Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. } => {
+            Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, .. } => {
                 for part in resized_parts(rel, body, args)? {
                     out.linked.insert(part);
                 }
@@ -237,7 +238,7 @@ fn moved_place(o: &Operand) -> Option<&Place> {
     }
 }
 
-/// The parts a `push` or `pop` with the arguments `args` writes: the array (its length, and its element storage
+/// The parts a `push`, `pop` or `buffer_reserve` with the arguments `args` writes: the array (its length, and its element storage
 /// may move) and its elements. `None` if the array's type is not known.
 fn resized_parts(rel: &TypeRel, body: &Body, args: &[Operand]) -> Option<[Part; 2]> {
     let ty = rel.place_ty(&body.locals, args.first()?.place()?)?;

@@ -605,6 +605,7 @@ impl<'p> Checker<'p> {
             return match kind {
                 Intrinsic::Replace | Intrinsic::Swap => self.call_replace_swap(name, kind, args, span, origin),
                 Intrinsic::Ignore => self.call_ignore(args, span, origin),
+                Intrinsic::Reserve => self.call_reserve(args, span, origin),
                 _ if kind.is_memory_predicate() => self.call_predicate(kind, args, span, origin),
                 _ => {
                     let to_stderr = fs.first().is_some_and(|f| is_stderr_print(&self.program.def(*f).name));
@@ -739,6 +740,37 @@ impl<'p> Checker<'p> {
             _ => (self.check_coerce(&args[1].value, link_ty), self.common.unit),
         };
         self.add_expr(ExprKind::Intrinsic { kind, args: vec![first, second] }, result, span, origin)
+    }
+
+    /// `buffer_reserve(&mut buf, n)` (internal to `std.mem`): room for `n` more elements of the growable array
+    /// `buf`, whether that succeeded.
+    fn call_reserve(&mut self, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
+        if args.len() != 2 || args.iter().any(|a| a.name.is_some()) {
+            let d = self
+                .err(span, "`buffer_reserve` takes exactly two positional arguments")
+                .hint("write `buffer_reserve(&mut buf, n)`");
+            self.emit(d);
+            return self.reject_call(args, span, origin);
+        }
+        let link = self.check_expr(&args[0].value, Expect::None);
+        let link_ty = self.ety_default(link);
+        let is_buffer = |this: &mut Self, t| matches!(this.kind_of(t), TyKind::Buffer(_));
+        match self.kind_of(link_ty) {
+            TyKind::Link { mutable: true, target } if is_buffer(self, target) => {}
+            TyKind::Error => {}
+            _ => {
+                let ts = self.ty_str(link_ty);
+                let d = self
+                    .err(args[0].value.span, format!("the first argument of `buffer_reserve` must be `&mut [T]`, found `{ts}`"))
+                    .note("`buffer_reserve` grows the storage of a growable array")
+                    .hint("write `buffer_reserve(&mut buf, n)`");
+                self.emit(d);
+            }
+        }
+        let usize = self.common.usize;
+        let count = self.check_coerce(&args[1].value, usize);
+        let bool_ty = self.common.bool;
+        self.add_expr(ExprKind::Intrinsic { kind: Intrinsic::Reserve, args: vec![link, count] }, bool_ty, span, origin)
     }
 
     /// An `@implicit` destructor cannot be called explicitly: it runs only when a value is destroyed implicitly

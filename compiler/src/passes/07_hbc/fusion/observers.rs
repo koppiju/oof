@@ -170,7 +170,7 @@ impl Observers {
             | Callee::Spawn(_)
             | Callee::Intrinsic { kind: Intrinsic::Join | Intrinsic::Cancel, .. } => Observed::exact(TySet::all()),
             // the relocation check of the element storage is a zero test
-            Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. } => {
+            Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, .. } => {
                 Observed::tests(buffer_roots(rel, body, args.first().and_then(Operand::place)))
             }
             Callee::Intrinsic { .. } => Observed::default(),

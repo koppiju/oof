@@ -27,7 +27,7 @@ pub(crate) fn predicates(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Hash
         for bb in &body.blocks {
             out.extend(bb.statements.iter().filter_map(|st| statement_predicate(rel, body, st)));
             if let TerminatorKind::Call {
-                callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site: Some(id) },
+                callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, site: Some(id) },
                 args,
                 ..
             } = &bb.terminator.kind

@@ -84,7 +84,7 @@ fn check_sites(body: &Body) -> Vec<(InstrId, usize, CheckSite<'_>)> {
             }
         }
         if let TerminatorKind::Call {
-            callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, site: Some(id) },
+            callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, site: Some(id) },
             args,
             ..
         } = &bb.terminator.kind

@@ -70,6 +70,7 @@ impl Hbc<'_, '_> {
         let buffer = self.rel.tcx.place_desc(&body.locals, &Place::local(call.buffer));
         let what = match relocator.op {
             Intrinsic::Push => format!("`{callee}` may push onto `{buffer}` and relocate its buffer"),
+            Intrinsic::Reserve => format!("`{callee}` may grow `{buffer}` and relocate its buffer"),
             _ => format!("`{callee}` may pop an element from `{buffer}`"),
         };
         let r = Relocation {
@@ -108,7 +109,7 @@ impl Hbc<'_, '_> {
         let msg = format!("{what}, but {holders} still {link} into its elements and {is} used afterwards");
         let module = def_module(self.program, body.owner);
         let why = match r.op {
-            Intrinsic::Push => format!(
+            Intrinsic::Push | Intrinsic::Reserve => format!(
                 "when `{buffer}` is full, {the_op} moves its elements to a larger buffer, and {holders} would still \
                  point into the old one: {holders} {is} used after {after} on every path, so the link would dangle"
             ),
@@ -122,6 +123,7 @@ impl Hbc<'_, '_> {
             let at = def_module(self.program, relocator.owner);
             d = d.label(at, relocator.span, match r.op {
                 Intrinsic::Push => format!("this `push` may relocate the buffer of `{buffer}`"),
+                Intrinsic::Reserve => format!("this growth may relocate the buffer of `{buffer}`"),
                 _ => format!("this `pop` may remove the element a link into `{buffer}` points to"),
             });
         }

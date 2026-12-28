@@ -1,0 +1,13 @@
+//@ compile-fail: may grow a growable array (`try_push`, `try_reserve`)
+// `try_push` does not panic when no memory is left, but it allocates: `@noalloc` rejects it.
+
+use std.mem::{ HeapErr }
+
+@noalloc
+u0 add(&mut [i32] v) !HeapErr { v.try_push(1)! }
+
+u8 main() {
+    mut v := new [i32]
+    add(&mut v) catch { return 1 }
+    v.len as u8
+}

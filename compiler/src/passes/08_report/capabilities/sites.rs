@@ -132,6 +132,7 @@ impl<'a> Sites<'a> {
     /// The sites of `body`, in the order of its blocks.
     pub fn of(&self, body: &Body) -> Vec<Site> {
         let implicit = self.implicit_allocations(body.owner);
+        let reserved = super::spare::reserved_pushes(self.rel, body);
         // an implicit allocation is one site, however many pushes fill its growable array
         let mut reported = FxHashSet::default();
         let out = RefCell::new(Vec::new());
@@ -174,6 +175,12 @@ impl<'a> Sites<'a> {
                     if reported.insert(span) {
                         alloc(&mut add, span, self.implicit_allocation_text(kind, ty));
                     }
+                }
+                // a push onto an array with room neither allocates nor panics; its checks remain sites
+                TerminatorKind::Call { callee: callee @ Callee::Intrinsic { kind: Intrinsic::Push, .. }, .. }
+                    if reserved.contains(&b) =>
+                {
+                    callee.sites().into_iter().for_each(|id| self.check(id, span, &mut add))
                 }
                 TerminatorKind::Call { callee, .. } => self.call(body, callee, span, &mut add),
                 TerminatorKind::Panic(msg) if msg != OUTSIDE_TARGET_SET => add(NoPanic, span, format!("panics: {msg}")),
@@ -301,6 +308,10 @@ impl<'a> Sites<'a> {
             }
             Callee::Intrinsic { kind: Intrinsic::Push, .. } => {
                 alloc(add, span, "may grow a growable array (`push`)".into())
+            }
+            // the fallible growth reports no memory left as its result: it allocates, but does not panic
+            Callee::Intrinsic { kind: Intrinsic::Reserve, .. } => {
+                add(NoAlloc, span, "may grow a growable array (`try_push`, `try_reserve`)".into())
             }
             Callee::Intrinsic { kind: Intrinsic::Print | Intrinsic::Println, .. } => {
                 add(NoWait, span, "writes formatted text, which may block on the console".into());

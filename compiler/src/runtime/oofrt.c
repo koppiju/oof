@@ -1799,24 +1799,58 @@ void oofrt_forget_slow(const void *payload, oofrt_header *root) {
 #endif
 
 /* Moves the block of a root to one of `size` bytes, keeping its metadata; `payload` is NULL for a new root, whose
- * metadata is zero. Returns the new payload. */
+ * metadata is zero. `old_size` is the payload size of the block (0 for a new root). Returns the new payload; NULL
+ * when no memory is left if `fallible`, the block and its metadata unchanged then (else it panics). The fallible
+ * form copies into a fresh block instead of resizing in place, so that nothing is given up before the new block
+ * exists. */
 #ifdef OOFRT_HEADERS
-static void *oofrt_realloc(void *payload, size_t size, size_t align, unsigned header_words) {
+static void *oofrt_realloc(void *payload, size_t old_size, size_t size, size_t align, unsigned header_words,
+                           bool fallible) {
     size_t header = oofrt_header_size(header_words, align);
+    char *old = payload ? (char *)payload - header : NULL;
+    char *block;
+    if (fallible) {
+        block = oofport_alloc(header + size);
+        if (!block) {
+            return NULL;
+        }
+        if (old) {
+            memcpy(block, old, header + old_size);
+        }
+    }
     if (payload && header_words) {
         oofrt_forget(payload, oofrt_header_at(payload, header_words));
     }
-    /* realloc grows in place or remaps large blocks instead of copying */
-    char *block = oofrt_check_oom(oofport_realloc(payload ? (char *)payload - header : NULL, header + size));
+    if (fallible) {
+        oofport_free(old);
+    } else {
+        /* realloc grows in place or remaps large blocks instead of copying */
+        block = oofrt_check_oom(oofport_realloc(old, header + size));
+    }
     if (!payload) {
         memset(block, 0, header);
     }
     return block + header;
 }
 #else
-static void *oofrt_realloc(void *payload, size_t size, size_t align, unsigned header_words) {
+static void *oofrt_realloc(void *payload, size_t old_size, size_t size, size_t align, unsigned header_words,
+                           bool fallible) {
     size = oofrt_block_size(size, align, header_words);
+    char *fresh = NULL;
+    if (fallible) {
+        fresh = oofport_alloc(size);
+        if (!fresh) {
+            return NULL;
+        }
+        if (payload) {
+            memcpy(fresh, payload, oofrt_block_size(old_size, align, header_words));
+        }
+    }
     if (!header_words) {
+        if (fallible) {
+            oofport_free(payload);
+            return fresh;
+        }
         return oofrt_check_oom(oofport_realloc(payload, size));
     }
     /* the metadata follows the root to its new address */
@@ -1827,7 +1861,13 @@ static void *oofrt_realloc(void *payload, size_t size, size_t align, unsigned he
     if (old) {
         oofrt_root_leave(old);
     }
-    oofrt_header *root = oofrt_check_oom(oofport_realloc(payload, size));
+    oofrt_header *root;
+    if (fallible) {
+        oofport_free(payload);
+        root = (oofrt_header *)fresh;
+    } else {
+        root = oofrt_check_oom(oofport_realloc(payload, size));
+    }
     oofrt_root_enter(root, size);
     oofrt_count_set(root, count);
     if (views) {
@@ -1840,28 +1880,53 @@ static void *oofrt_realloc(void *payload, size_t size, size_t align, unsigned he
 }
 #endif
 
-void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, unsigned header_words,
-                              oofrt_header *storage_owner, const oofrt_site *site) {
-    if (buf->len < buf->cap) {
-        return;
+/* Gives the array `buf` room for `extra` more elements, growing its storage to at least double the capacity. Returns
+ * false if that is more than PTRDIFF_MAX bytes (or elements), or, when `fallible`, if no memory is left; `buf` is
+ * unchanged then. Panics instead when not `fallible`. The relocation check runs before the storage moves. */
+static bool oofrt_buffer_grow(oofrt_buffer *buf, uint64_t extra, size_t elem_size, size_t elem_align,
+                              unsigned header_words, oofrt_header *storage_owner, const oofrt_site *site,
+                              bool fallible) {
+    if (extra <= buf->cap - buf->len) {
+        return true;
     }
+    /* no buffer holds more than PTRDIFF_MAX bytes (nor elements): `cap * elem_size` and the doubling cannot wrap, and
+       the length of an array stays at most PTRDIFF_MAX, which the overflow analyses rely on (`length_bound`) */
+    uint64_t limit = (uint64_t)PTRDIFF_MAX / (elem_size ? elem_size : 1);
+    if (extra > limit - buf->len) {
+        if (!fallible) {
+            oofrt_check_oom(NULL);
+        }
+        return false;
+    }
+    uint64_t need = buf->len + extra;
+    uint64_t cap = buf->cap ? (buf->cap > limit / 2 ? limit : buf->cap * 2) : 4;
+    cap = cap < need ? need : cap > limit ? limit : cap;
     oofrt_header *old = buf->data && header_words ? oofrt_header_at(buf->data, header_words) : NULL;
     if (old && site) { /* no site: the relocation check was proven statically */
         oofrt_check_unlinked_atomic(old, site);
     }
     /* no link reaches the storage, so it may move. Elements beyond the length stay uninitialized: after a push they
        are written before being read. */
-    uint64_t cap = buf->cap ? buf->cap * 2 : 4;
-    /* no buffer holds more than PTRDIFF_MAX bytes (nor elements): `cap * elem_size` and the doubling cannot wrap, and
-       the length of an array stays at most PTRDIFF_MAX, which the overflow analyses rely on (`length_bound`) */
-    if (cap > (uint64_t)PTRDIFF_MAX / (elem_size ? elem_size : 1)) {
-        oofrt_check_oom(NULL);
+    void *data = oofrt_realloc(buf->data, buf->cap * elem_size, cap * elem_size, elem_align, header_words, fallible);
+    if (!data) {
+        return false;
     }
-    buf->data = oofrt_realloc(buf->data, cap * elem_size, elem_align, header_words);
+    buf->data = data;
     if (header_words >= OOFRT_PARENT_WORDS) {
         oofrt_set_owner(oofrt_header_at(buf->data, header_words), storage_owner);
     }
     buf->cap = cap;
+    return true;
+}
+
+void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, unsigned header_words,
+                              oofrt_header *storage_owner, const oofrt_site *site) {
+    oofrt_buffer_grow(buf, 1, elem_size, elem_align, header_words, storage_owner, site, false);
+}
+
+bool oofrt_buffer_try_reserve(oofrt_buffer *buf, uint64_t extra, size_t elem_size, size_t elem_align,
+                              unsigned header_words, oofrt_header *storage_owner, const oofrt_site *site) {
+    return oofrt_buffer_grow(buf, extra, elem_size, elem_align, header_words, storage_owner, site, true);
 }
 
 void oofrt_buffer_free(oofrt_buffer *buf, unsigned header_words) {

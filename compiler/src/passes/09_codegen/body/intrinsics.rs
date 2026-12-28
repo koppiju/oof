@@ -13,6 +13,16 @@ use crate::utils::format_spec::{Align, FormatSpec, Piece, Radix, pieces};
 impl Cx<'_> {
     /// The C statement of an intrinsic call storing its result into `d` (`isite`: the site of the relocation check
     /// of `push` or `pop`, if it was not proven).
+    /// The C expression of the site of the relocation check of a growth of a growable array (`push`,
+    /// `buffer_reserve`): `NULL` if hybrid borrow checking proved it (no site), which skips the check.
+    fn relocation_site(&mut self, f: &FnCx, isite: Option<InstrId>, origin: Origin) -> String {
+        match (isite, f.last_r_site.clone()) {
+            (Some(id), _) => format!("&{}", self.site(id, f.module, origin.span.lo)),
+            (None, Some(s)) => format!("&{s}"),
+            (None, None) => "NULL".to_string(),
+        }
+    }
+
     pub(super) fn intrinsic(&mut self, f: &mut FnCx, i: Intrinsic, isite: Option<InstrId>, args: &[Operand], d: &PlaceC, origin: Origin) -> String {
         let dty = self.place_ty(d);
         let dest_zst = dty.map(|t| self.is_zst(t)).unwrap_or(true);
@@ -33,12 +43,7 @@ impl Cx<'_> {
                 let Some((buf, elem, holder)) = self.buffer_handle(f, pc) else {
                     return "/* push on a non-buffer */".into();
                 };
-                // no site: the relocation check was proven by hybrid borrow checking (`NULL` skips it)
-                let site = match (isite, f.last_r_site.clone()) {
-                    (Some(id), _) => format!("&{}", self.site(id, f.module, origin.span.lo)),
-                    (None, Some(s)) => format!("&{s}"),
-                    (None, None) => "NULL".to_string(),
-                };
+                let site = self.relocation_site(f, isite, origin);
                 if self.is_zst(elem) {
                     let reserve = self.reserve_one(elem, &buf, "1, 1", &holder, &site);
                     return format!("{{ {reserve} ({buf}).len++; }}");
@@ -48,6 +53,26 @@ impl Cx<'_> {
                 let layout = format!("sizeof({ecty}), _Alignof({ecty})");
                 let reserve = self.reserve_one(elem, &buf, &layout, &holder, &site);
                 format!("{{ {ecty} v = {val}; {reserve} (({ecty} *)({buf}).data)[({buf}).len++] = v; }}")
+            }
+            Intrinsic::Reserve => {
+                let (Some(p), Some(n)) = (args.first().and_then(Operand::place), args.get(1)) else {
+                    return "/* malformed buffer_reserve */".into();
+                };
+                let pc = self.place(f, p);
+                let Some((buf, elem, holder)) = self.buffer_handle(f, pc) else {
+                    return "/* buffer_reserve on a non-buffer */".into();
+                };
+                let site = self.relocation_site(f, isite, origin);
+                let layout = match self.is_zst(elem) {
+                    true => "1, 1".to_string(),
+                    false => {
+                        let ecty = self.cty(elem);
+                        format!("sizeof({ecty}), _Alignof({ecty})")
+                    }
+                };
+                let extra = self.operand(f, n, None);
+                let grow = self.try_reserve(elem, &buf, &extra, &layout, &holder, &site);
+                if dest_zst { format!("{grow};") } else { format!("{} = {grow};", d.expr) }
             }
             Intrinsic::Pop => {
                 let Some(p) = args.first().and_then(Operand::place) else { return String::new() };

@@ -323,7 +323,7 @@ fn escaping(body: &Body, links: &HashMap<Local, BTreeSet<DefId>>) -> BTreeSet<De
         if let TerminatorKind::Call { callee, args, .. } = &bb.terminator.kind {
             let keeps = matches!(
                 callee,
-                Callee::Intrinsic { kind: Intrinsic::Replace | Intrinsic::Swap | Intrinsic::Pop | Intrinsic::Len, .. }
+                Callee::Intrinsic { kind: Intrinsic::Replace | Intrinsic::Swap | Intrinsic::Pop | Intrinsic::Reserve | Intrinsic::Len, .. }
                     | Callee::Intrinsic { kind: Intrinsic::Print | Intrinsic::Println, .. }
             );
             // `push` stores its value: only its first argument (the array) stays in the body

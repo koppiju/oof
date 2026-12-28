@@ -1,0 +1,13 @@
+//@ run
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `try_push` relocates the buffer like `push` when it grows: its relocation check finds the link into the elements.
+
+use std.io
+
+u8 main() {
+    mut [u32] v = new [1, 2, 3, 4]
+    r := &v[0]
+    v.try_push(5) catch { return 1 }
+    io::println(f"{*r}")
+    0
+}

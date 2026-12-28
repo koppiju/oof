@@ -232,6 +232,7 @@ fn param_use(body: &Body, p: Local) -> ParamUse {
                         | Intrinsic::Len
                         | Intrinsic::Push
                         | Intrinsic::Pop
+                        | Intrinsic::Reserve
                         | Intrinsic::Unlinked
                         | Intrinsic::Owns
                         | Intrinsic::Unviewed
@@ -243,7 +244,7 @@ fn param_use(body: &Body, p: Local) -> ParamUse {
                 u.replaces |= touched
                     .filter(|(_, q, _)| mentions(q))
                     .any(|(k, q, moved)| !in_place || kept(k, q) || (moved && whole_target(q, &a)));
-                if let (Intrinsic::Push | Intrinsic::Pop, Some(check)) = (kind, site)
+                if let (Intrinsic::Push | Intrinsic::Pop | Intrinsic::Reserve, Some(check)) = (kind, site)
                     && args.first().and_then(Operand::place).is_some_and(|q| whole_target(q, &a))
                 {
                     let span = bb.terminator.origin.span;

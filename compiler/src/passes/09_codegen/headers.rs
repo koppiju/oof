@@ -178,10 +178,22 @@ impl Cx<'_> {
     /// handle and `site` the site expression of the relocation check. Storage whose header has no ownership parent
     /// records no holder, and no relocation check inspects storage without header.
     pub(crate) fn reserve_one(&self, elem: TyId, buf: &str, elem_layout: &str, holder: &str, site: &str) -> String {
+        format!("oofrt_buffer_reserve_one(&{buf}, {});", self.growth_args(elem, elem_layout, holder, site))
+    }
+
+    /// C expression (a `bool`) growing the growable array `buf` of `[elem]` by `extra` free slots without
+    /// panicking when no memory is left (`buffer_reserve`); the other arguments are those of [`Self::reserve_one`].
+    pub(crate) fn try_reserve(&self, elem: TyId, buf: &str, extra: &str, elem_layout: &str, holder: &str, site: &str) -> String {
+        format!("oofrt_buffer_try_reserve(&{buf}, {extra}, {})", self.growth_args(elem, elem_layout, holder, site))
+    }
+
+    /// The arguments of the runtime's growth functions after the handle (and count): layout, header words, storage
+    /// owner and relocation check site.
+    fn growth_args(&self, elem: TyId, elem_layout: &str, holder: &str, site: &str) -> String {
         let layout = self.headers.buffer(elem);
         let owner = if layout.has_parent() { self.storage_owner(holder) } else { "NULL".to_string() };
         let site = if layout.words() > 0 { site } else { "NULL" };
-        format!("oofrt_buffer_reserve_one(&{buf}, {elem_layout}, {}, {owner}, {site});", layout.words())
+        format!("{elem_layout}, {}, {owner}, {site}", layout.words())
     }
 }
 

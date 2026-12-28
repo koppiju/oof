@@ -1,0 +1,17 @@
+//@ compile-fail: may grow a growable array (`push`)
+// The room `try_reserve` makes is not known after the call: a later `push` may still grow the array, so `@nopanic`
+// code grows arrays with `try_push`.
+
+use std.mem::{ HeapErr }
+
+@nopanic
+u0 fill(&mut [i32] v) !HeapErr {
+    v.try_reserve(1)!
+    v.push(1)
+}
+
+u8 main() {
+    mut v := new [i32]
+    fill(&mut v) catch { return 1 }
+    v.len as u8
+}
