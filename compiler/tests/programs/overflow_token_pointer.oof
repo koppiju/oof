@@ -1,0 +1,41 @@
+//@ run
+// The increment of a field reached through a `&mut` link is proven not to overflow where the field is known to be
+// below another value of its type (`ts.pointer < ts.tokens.len`): after a test that re-establishes the bound behind
+// a call that may change both (the parser of a sum), and from the precondition of the function.
+use std.io
+
+@copy enum ParserErr( UnexpectedToken, UnexpectedEnd )
+
+@copy enum Operator( ADD, SUB )
+
+@copy enum Token( Number(u32 value), Operator(Operator op) )
+
+struct TokenStream([Token] tokens, usize pointer)
+
+struct Ast(u32 value)
+
+*Ast parse_number(&mut TokenStream ts: ts.pointer < ts.tokens.len) !ParserErr {
+    value := match ts.tokens[ts.pointer] { Number(v) => v, _ => oof::UnexpectedToken }
+    ts.pointer += 1
+    new Ast(value)
+}
+
+*Ast parse_add_sub(&mut TokenStream ts: ts.pointer < ts.tokens.len) !ParserErr {
+    lhs := parse_number(ts)!
+    if ts.pointer >= ts.tokens.len { return lhs }
+    Operator op := match ts.tokens[ts.pointer] { Operator(ADD) => ADD, Operator(SUB) => SUB, _ => oof::UnexpectedToken }
+    ts.pointer += 1
+    if ts.pointer >= ts.tokens.len { oof::UnexpectedEnd }
+    rhs := parse_add_sub(ts)!
+    value := match op { ADD => lhs.value.wrapping_add(rhs.value), SUB => lhs.value.wrapping_sub(rhs.value) }
+    new Ast(value)
+}
+
+u8 main() {
+    [Token] tokens = [Token::Number(5), Token::Operator(ADD), Token::Number(3), Token::Operator(SUB), Token::Number(1)]
+    mut TokenStream ts = TokenStream(tokens, 0)
+    if ts.pointer < ts.tokens.len {
+        io::println(f"{(parse_add_sub(&mut ts) catch { new Ast(0) }).value}")
+    }
+    0
+}

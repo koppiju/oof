@@ -190,6 +190,50 @@ fn ranges_of_locals_behind_shared_links_are_kept() {
     assert_eq!(checked(src), Vec::new());
 }
 
+/// A field below another value of its type is incremented without a check also where the sum is stored straight
+/// back into the field (`s.at += 1`), through a `mut` link or in a local struct, after a test or from a precondition;
+/// a write, a call or a write through another link between the bound and the increment may change the field.
+#[test]
+fn ranges_increments_of_fields_below_a_bound() {
+    let s = "struct S([u8] v, usize at, usize limit)\nu0 g(&mut S s) { s.at = 18446744073709551615 }\n";
+    let proven_sources = [
+        "u0 f(&mut S s) { if s.at >= s.limit { return }\n s.at += 1 }",
+        "u0 f(&mut S s) { if s.at >= s.v.len { return }\n x := s.v[s.at]\n s.at += 1 }",
+        "u0 f(mut S s) { if s.at < s.limit { s.at += 1 } }",
+        "u0 f(&mut S s: s.at < s.limit) { s.at += 1 }",
+        // a call ends the precondition; the test after it re-establishes the bound
+        "u0 f(&mut S s: s.at < s.v.len) { g(s)\n if s.at >= s.v.len { return }\n s.at += 1 }",
+    ];
+    for src in proven_sources {
+        assert_eq!(checked(&format!("{s}{src}")), Vec::new(), "{src}");
+    }
+    let kept = [
+        // `at <= limit` allows `at == usize::MAX`
+        "u0 f(&mut S s) { if s.at > s.limit { return }\n s.at += 1 }",
+        "u0 f(&mut S s: s.at <= s.limit) { s.at += 1 }",
+        "u0 f(&mut S s, usize n) { if s.at >= s.limit { return }\n s.at = n\n s.at += 1 }",
+        "u0 f(&mut S s) { if s.at >= s.limit { return }\n g(s)\n s.at += 1 }",
+        "u0 f(&mut S s) { if s.at >= s.limit { return }\n discard pick(0)\n s.at += 1 }",
+        "u0 f(&mut S s: s.at < s.limit) { g(s)\n s.at += 1 }",
+        // `t` may link the same struct as `s`
+        "u0 f(&mut S s, &mut S t, usize n) { if s.at >= s.limit { return }\n t.at = n\n s.at += 1 }",
+        "u0 f(mut S s, usize n) { if s.at >= s.limit { return }\n r := &mut s\n r.at = n\n s.at += 1 }",
+    ];
+    for src in kept {
+        assert_eq!(checked(&format!("{s}{src}")), vec![Add], "{src}");
+    }
+}
+
+/// A parser over a token stream behind a `mut` link (reported by a user): the precondition `ts.pointer <
+/// ts.tokens.len` ends at the call of `parse_number`, which may move the pointer, and the test after it establishes
+/// the bound again for the increment.
+#[test]
+fn ranges_increment_of_a_token_pointer() {
+    let out = run(include_str!("../../../../tests/programs/overflow_token_pointer.oof"));
+    assert_eq!(out.checked("parse_number"), Vec::new());
+    assert_eq!(out.checked("parse_add_sub"), Vec::new());
+}
+
 /// A cast to a narrower type wraps: the value is not the source's.
 #[test]
 fn ranges_truncating_casts_are_unknown() {

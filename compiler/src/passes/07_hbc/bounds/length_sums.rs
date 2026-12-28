@@ -8,8 +8,8 @@
 use super::super::length_bound::{ROOM_ABOVE_LEN, bounded_length, has_room_above_lengths};
 use super::order::Order;
 use super::{Bounds, Val};
-use crate::datastructures::ir::mir::{Local, Place};
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::ir::mir::Place;
+use crate::datastructures::types::ty::{TyId, TyKind};
 
 /// How large an operand of a sum may be, by the facts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,10 +21,11 @@ enum Size {
 }
 
 impl Bounds<'_> {
-    /// Whether `d = x + y` cannot overflow by the length bound: `d` is a 64-bit unsigned integer and the operands are
-    /// two values at most bounded lengths, or one such value and a constant of at most [`ROOM_ABOVE_LEN`].
-    pub(super) fn sum_beside_lengths(&self, order: &Order, d: Local, x: &Val, y: &Val) -> bool {
-        let TyKind::Int(int) = self.rel.kind(self.body.local(d).ty) else { return false };
+    /// Whether `x + y` of the type `ty` cannot overflow by the length bound: `ty` is a 64-bit unsigned integer and the
+    /// operands are two values at most bounded lengths, or one such value and a constant of at most
+    /// [`ROOM_ABOVE_LEN`].
+    pub(super) fn sum_beside_lengths(&self, order: &Order, ty: TyId, x: &Val, y: &Val) -> bool {
+        let TyKind::Int(int) = self.rel.kind(ty) else { return false };
         if !has_room_above_lengths(*int) {
             return false;
         }
