@@ -3,7 +3,7 @@
 ## Conditions
 
 ```text
-if_expr   = "if" condition block { "else" "if" condition block } [ "else" block ] ;
+if_expr   = "if" condition block { "else" "if" condition block } [ "else" ( block | expression ) ] ;
 condition = expression
           | pattern "=" expression ;
 ```
@@ -13,7 +13,21 @@ condition* `p = e`. Because an assignment has type `u0` and can never be a condi
 condition always introduces a pattern condition.
 
 The condition is evaluated; if it holds, the following block is executed, otherwise the next `else if` condition is
-tried, and finally the `else` block, if any. Each block is its own scope.
+tried, and finally the `else` branch, if any. Each block is its own scope.
+
+The branches after the conditions are always blocks. The last branch, after `else`, may also be an expression
+without braces (*since 0.0.9-preview*, D-2026-12-13d): `else return x`, `else break`, `else oof::Missing`,
+`else 0`. The expression extends as far as an expression does, `if c { 1 } else 2 + 3` takes `2 + 3`, and ends with
+the statement, at a line break or `;` (like the value after [`catch`](../errors.md#catch)). An `else` directly after
+the block of an `if` always belongs to the `if`, so `if c { a } else o else v` has the branch `o else v`.
+
+```oof
+if n >= 0 { } else oof::Negative
+u32 v = if n < 100 { n as u32 } else return 0
+for x in xs {
+    if x % 2 == 0 { found = x } else continue
+}
+```
 
 A pattern condition holds if the value of `e` matches the refutable pattern `p`
 (see [Pattern matching](match.md)). The bindings of `p` are in scope only in the block that follows. `e` is a place
@@ -53,8 +67,8 @@ An `if` without `else` whose block has type `u0` or is diverging has type `u0`. 
 expects `?T`, the block is converted to `T`.
 
 ```oof
-u32 max = if a > b { a } else { b }
-u32 v   = if c { 1 } else { return 0 }
+u32 max = if a > b { a } else b
+u32 v   = if c { 1 } else return 0
 ?u32 w  = if c { 1 }                       // some(1) or none
 x := if n == 1 { 'a' } else if n == 2 { 'b' }   // ?char
 u32 y   = if c { 1 }           // error: mismatched types: expected `u32`, found `?u32`

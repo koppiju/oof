@@ -355,7 +355,8 @@ implicit conversions of a `T` to `?T` and to `Result[T, E]`. A fallback that is 
 `Result[Result[T, E1], E2]` therefore needs parentheses, `(r catch v) catch w`.
 
 An `else` directly after the block of an `if` (also `if some(..) = e` and `else if`) always belongs to the `if`;
-after any other operand it is the fallback. So `if c { a } else { b }` is an `if` with two branches, and the
+after any other operand it is the fallback. So `if c { a } else { b }` and `if c { a } else b` are `if`s with two
+branches, and the
 fallback of an `if` value needs parentheses: `(if c { a }) else b`. Like the other binary operators, `else` at the
 start of a line continues the expression of the previous line.
 

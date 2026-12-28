@@ -1,0 +1,38 @@
+//@ run
+// D-2026-12-13d: the branch after `else` may be an expression without braces: a value, `return`, `break`, `continue`
+// or a thrown error. It extends as far as an expression does and ends with the statement.
+use std.io
+
+enum InputErr(Negative, TooLarge)
+
+u32 checked(i32 n) !InputErr {
+    if n >= 0 { } else oof::Negative
+    if n < 100 { n as u32 } else oof::TooLarge
+}
+
+u32 sign(i32 n) {
+    if n > 0 { return 1 } else if n < 0 { return 2 } else return 0
+}
+
+u32 first_even([]u32 xs) {
+    mut u32 found = 0
+    for x in xs {
+        if x % 2 == 0 { found = x } else continue
+        if found > 0 { } else break
+        return found
+    }
+    found
+}
+
+u8 main() {
+    for n in [5i32, -3, 200] {
+        u32 v = checked(n) catch e { io::println(f"{n}: {e}"); 0 }
+        x := if v > 0 { v * 2 } else v + 1
+        io::println(f"{n}: {v} {x} {sign(n)}")
+    }
+    ?u32 missing = none
+    y := if sign(-1) == 2 { missing else 4 } else missing else 5
+    z := if sign(0) == 1 { 1 } else missing else 6
+    io::println(f"{y} {z} {first_even([1u32, 3, 8, 9])}")
+    0
+}
