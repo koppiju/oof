@@ -10,6 +10,7 @@ use super::super::consts::truncate;
 use super::Lints;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::hir::{self, Coercion, ExprId, ExprKind, Lit};
+use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::utils::diag::Diag;
@@ -184,56 +185,102 @@ impl Lints<'_> {
             _ => unreachable!("only binary operations and compound assignments are checked"),
         };
         let (lspan, rspan) = (body.expr(lhs).span, body.expr(rhs).span);
-        let ty = it.name();
-        let (lo, hi) = it.range();
-        let sym = op.symbol();
         let value_label = |d: Diag, span, v: i128| {
             let text = self.text(module, span);
             if text.trim() == v.to_string() { d } else { d.local_label(span, format!("this is always {v}")) }
         };
         match outcome {
             Outcome::Overflow(exact) => {
-                let exact = exact.map_or("beyond the range of 128-bit integers".to_string(), |v| v.to_string());
                 let a = a.expect("an overflow has constant operands");
-                let d = Diag::error(
-                    module,
-                    expr.span,
-                    format!("this arithmetic always overflows: the result {exact} does not fit `{ty}`"),
-                );
-                let d = value_label(value_label(d, lspan, a), rspan, b);
-                let d = d
-                    .note(format!(
-                        "`{a} {sym} {b}` is {exact}, but `{ty}` holds {lo} to {hi}; the operation would panic \
-                         (`integer overflow`) whenever it runs"
-                    ));
-                match op {
-                    BinOp::Add | BinOp::Sub | BinOp::Mul => d.hint(format!(
-                        "compute in a wider type, or write `{sym}%` (wrapping) or `{sym}|` (saturating, not for `*`) if \
-                         the overflow is intended"
-                    )),
-                    _ => d.hint("compute in a wider type"),
-                }
+                let result = Overflowing::Exact(exact);
+                let computation = format!("`{a} {} {b}`", op.symbol());
+                let d = overflow_error(module, expr.span, Some(op), it, &computation, result);
+                value_label(value_label(d, lspan, a), rspan, b)
             }
-            Outcome::DivByZero => {
-                let what = if op == BinOp::Div { "division" } else { "remainder" };
-                let d = Diag::error(module, expr.span, format!("{what} by zero: the divisor is always 0"));
-                d.local_label(rspan, "this divisor is always 0")
-                    .note(format!("a {what} by zero would panic (`division by zero`) whenever it runs"))
-                    .hint("divide by a value that is not 0")
-            }
-            Outcome::ShiftOutOfRange => {
-                let bits = it.bits();
-                let d = Diag::error(module, expr.span, format!("shift by {b} is out of range for `{ty}`"));
-                d.local_label(rspan, format!("the shift amount is always {b}"))
-                    .local_label(lspan, format!("this has the type `{ty}`, which has {bits} bits"))
-                    .note(format!(
-                        "a shift amount must be 0 to {}; any other amount would panic (`shift amount out of range`) \
-                         whenever it runs",
-                        bits - 1
-                    ))
-                    .hint(format!("shift by less than {bits}, or convert the value to a wider type before shifting"))
-            }
+            Outcome::DivByZero => division_by_zero_error(module, expr.span, op).local_label(rspan, "this divisor is always 0"),
+            Outcome::ShiftOutOfRange => shift_error(module, expr.span, it, &b.to_string())
+                .local_label(rspan, format!("the shift amount is always {b}"))
+                .local_label(lspan, format!("this has the type `{}`, which has {} bits", it.name(), it.bits())),
             Outcome::Value(_) => unreachable!("only failures are reported"),
         }
     }
+}
+
+/// What is known about the mathematical result of an operation that always overflows.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Overflowing {
+    /// the result (`None`: beyond the range of 128-bit integers)
+    Exact(Option<i128>),
+    /// every possible result is at least this value, which is above the range of the type
+    AtLeast(i128),
+    /// every possible result is at most this value, which is below the range of the type
+    AtMost(i128),
+}
+
+impl Overflowing {
+    /// The result as the complement of `is` (`4294967298`, `at least 256`).
+    fn text(self) -> String {
+        match self {
+            Overflowing::Exact(Some(v)) => v.to_string(),
+            Overflowing::Exact(None) => "beyond the range of 128-bit integers".to_string(),
+            Overflowing::AtLeast(v) => format!("at least {v}"),
+            Overflowing::AtMost(v) => format!("at most {v}"),
+        }
+    }
+}
+
+// The errors of the integer operations that panic whenever they run, without labels: the callers label the operands
+// they know about. Shared by this lint (constant operands) and by the range analysis of hybrid borrow checking
+// (operands whose values the analysis computed).
+
+/// The error of the operation at `span` (`op`, or the negation if `None`) in the integer type `it`: `computation`
+/// (the quoted operation, `` `x + 3` ``) is `result`, which does not fit `it`.
+pub(crate) fn overflow_error(
+    module: ModuleId,
+    span: Span,
+    op: Option<BinOp>,
+    it: IntTy,
+    computation: &str,
+    result: Overflowing,
+) -> Diag {
+    let (ty, (lo, hi)) = (it.name(), it.range());
+    let headline = match result {
+        Overflowing::Exact(_) => format!("the result {} does not fit `{ty}`", result.text()),
+        _ => format!("the result is {} and does not fit `{ty}`", result.text()),
+    };
+    let d = Diag::error(module, span, format!("this arithmetic always overflows: {headline}")).note(format!(
+        "{computation} is {}, but `{ty}` holds {lo} to {hi}; the operation would panic (`integer overflow`) whenever \
+         it runs",
+        result.text()
+    ));
+    match op {
+        Some(op @ (BinOp::Add | BinOp::Sub | BinOp::Mul)) => {
+            let sym = op.symbol();
+            d.hint(format!(
+                "compute in a wider type, or write `{sym}%` (wrapping) or `{sym}|` (saturating, not for `*`) if the \
+                 overflow is intended"
+            ))
+        }
+        _ => d.hint("compute in a wider type"),
+    }
+}
+
+/// The error of the division or remainder `op` at `span` whose divisor is always 0.
+pub(crate) fn division_by_zero_error(module: ModuleId, span: Span, op: BinOp) -> Diag {
+    let what = if op == BinOp::Div { "division" } else { "remainder" };
+    Diag::error(module, span, format!("{what} by zero: the divisor is always 0"))
+        .note(format!("a {what} by zero would panic (`division by zero`) whenever it runs"))
+        .hint("divide by a value that is not 0")
+}
+
+/// The error of the shift at `span` of a value of type `it` by `amount` (`9`, `8 to 20`), which is out of range.
+pub(crate) fn shift_error(module: ModuleId, span: Span, it: IntTy, amount: &str) -> Diag {
+    let bits = it.bits();
+    Diag::error(module, span, format!("shift by {amount} is out of range for `{}`", it.name()))
+        .note(format!(
+            "a shift amount must be 0 to {}; any other amount would panic (`shift amount out of range`) whenever it \
+             runs",
+            bits - 1
+        ))
+        .hint(format!("shift by less than {bits}, or convert the value to a wider type before shifting"))
 }

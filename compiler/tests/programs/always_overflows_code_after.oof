@@ -1,0 +1,10 @@
+//@ compile-fail: division by zero: the divisor is always 0
+// The code after an operation that always fails is analysed as if its check had passed: besides the error about
+// `x + 3`, the division by `z`, which is always 0, gets its own error.
+u8 main() {
+    u32 z = 0
+    u32 x = u32::MAX
+    u32 y = x + 3
+    u32 a = y / z
+    0
+}

@@ -352,7 +352,7 @@ fn ranges_shifts_by_amounts_in_range() {
 #[test]
 fn ranges_shifts_by_amounts_out_of_range_keep_their_check() {
     assert_eq!(shifts("u32 f(u32 x, u32 n) { x << n }"), vec![true]);
-    assert_eq!(shifts("u8 f(u8 x) { x << 8 }"), vec![true]);
+    assert_eq!(shifts("u8 f(u8 x, u1 b) { n := if b { 8u32 } else { 7u32 }\n x << n }"), vec![true]);
     assert_eq!(shifts("i32 f(i32 x, i32 n) { if n < 32 { return x >> n }\n 0 }"), vec![true]);
     assert_eq!(shifts("u64 f(u64 x) { mut u64 s = 0\n for i in 0..=64u64 { s += x >> i }\n s }"), vec![true]);
 }
@@ -495,4 +495,59 @@ fn ranges_counters_once_per_round() {
     assert_eq!(checked("usize f([]u8 s, usize k) { mut n := k\n for b in s { n += 1 }\n n }"), vec![Add]);
     // the loop's counter bounds the value, not its type: a `u8` counter over a long slice may overflow
     assert_eq!(checked("u8 f([]u8 s) { mut n := 0u8\n for b in s { n += 1 }\n n }"), vec![Add]);
+}
+
+// ---- operations that always fail ----
+
+/// The messages of the errors about operations that always fail, for `src` (with `main`) in both modes, which must
+/// agree.
+fn always_failing(src: &str) -> Vec<String> {
+    let errors = |mode| run_in_mode(src, mode).errors();
+    let optimized = errors(HbcMode::Optimized);
+    assert_eq!(optimized, errors(HbcMode::Full), "the modes disagree");
+    optimized
+}
+
+#[test]
+fn always_failing_operations_of_variables() {
+    let overflow = "this arithmetic always overflows: the result 4294967298 does not fit `u32`";
+    let src = "u32 f() { x := u32::MAX\n x + 3 }\nu8 main() { f() as u8 }";
+    assert_eq!(always_failing(src), vec![overflow]);
+    // the code after an operation that always fails is analysed as if its check had passed
+    let src = "u32 f() { z := 0u32\n x := u32::MAX\n y := x + 3\n y / z }\nu8 main() { f() as u8 }";
+    assert_eq!(always_failing(src), vec![overflow, "division by zero: the divisor is always 0"]);
+    let src = "u8 f(u8 v) { n := 9u32\n v << n }\ni8 g() { m := i8::MIN\n -m }\nu8 main() { f(1) + g() as u8 }";
+    let negation = "this arithmetic always overflows: the result 128 does not fit `i8`";
+    assert_eq!(always_failing(src), vec!["shift by 9 is out of range for `u8`", negation]);
+    // every possible result overflows: the result is known as a bound only
+    let src = "u8 f(u1 b) { x := if b { 200u8 } else { 250u8 }\n x * 2 }\nu8 main() { f(true) }";
+    assert_eq!(always_failing(src), vec!["this arithmetic always overflows: the result is at least 400 and does not fit `u8`"]);
+}
+
+#[test]
+fn always_failing_operations_leave_the_code_after_them_reachable() {
+    // the operations after `x + 3` keep their checks (they are panic sites and get notes) like reachable code;
+    // `x + 3` itself, an error, no longer constrains its result
+    let out = run("u32 f(u32 w) { x := u32::MAX\n y := x + 3\n a := y + w\n a / w }\nu8 main() { f(0) as u8 }");
+    let checked: Vec<BinOp> = out.mir.bodies[&out.def("f")]
+        .blocks
+        .iter()
+        .flat_map(|bb| &bb.statements)
+        .filter_map(|st| match &st.kind {
+            StatementKind::Assign(_, Rvalue::Binary(op, ..)) => Some(*op),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(checked, vec![Add, BinOp::Div]);
+}
+
+#[test]
+fn always_failing_needs_every_value_to_fail() {
+    // the largest value on one path only
+    assert!(always_failing("u32 f(u1 b) { mut x := 5u32\n if b { x = u32::MAX }\n x + 3 }\nu8 main() { f(false) as u8 }").is_empty());
+    // a loop counter and a guarded increment
+    assert!(always_failing("u8 f() { mut i := 0u8\n while i < 255 { i = i + 1 }\n i }\nu8 main() { f() }").is_empty());
+    assert!(always_failing("u32 f(u32 x) { if x < u32::MAX { x + 1 } else { 0 } }\nu8 main() { f(3) as u8 }").is_empty());
+    // unreachable operations
+    assert!(always_failing("u32 f() { x := u32::MAX\n if false { return x + 1 }\n 0 }\nu8 main() { f() as u8 }").is_empty());
 }
