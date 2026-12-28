@@ -5,8 +5,6 @@
 //! [`plan`](super::plan)) are members like any other, marked as partial members. The destruction of a growable
 //! array of linear elements is preceded by its emptiness obligation (D100).
 
-use std::collections::HashMap;
-
 use super::dataflow::{Analysis, Effect};
 use super::plan::{Action, Availability, Plan, Role, SiteKind};
 use crate::datastructures::ir::mir::{
@@ -17,6 +15,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::Sites;
+use crate::utils::fx_hash::FxHashMap;
 
 /// A member of a destruction group: its place, and how it takes part if its value has been partially moved out.
 type Member = (Place, Option<PartialMember>);
@@ -26,15 +25,15 @@ pub(super) struct Rewriter<'r, 't, 'a> {
     pub sites: &'r mut Sites,
     pub owner: DefId,
     /// the drop flag of every flagged path
-    pub flag_of: &'r HashMap<usize, Local>,
+    pub flag_of: &'r FxHashMap<usize, Local>,
     /// the paths that become constructed by a statement (block, statement index; the index of a terminator is the
     /// number of statements of its block), see `Analysis::complete`
-    pub completions: &'r HashMap<(usize, usize), Vec<usize>>,
+    pub completions: &'r FxHashMap<(usize, usize), Vec<usize>>,
     pub locals: Vec<LocalDecl>,
     /// the rewritten blocks (original blocks keep their index; split-off blocks are appended)
     pub out: Vec<Option<BasicBlock>>,
     /// statements to insert at the start of a block (flag updates for call destinations)
-    pub prefix: HashMap<usize, Vec<Statement>>,
+    pub prefix: FxHashMap<usize, Vec<Statement>>,
 }
 
 impl Rewriter<'_, '_, '_> {
@@ -287,7 +286,7 @@ impl Rewriter<'_, '_, '_> {
     }
 
     /// Rewrites block `b`. A flagged destruction splits the block: `if flag { destroy } ` continues in a new block.
-    pub fn block(&mut self, b: usize, bb: BasicBlock, plans: &HashMap<(usize, usize), Plan>) {
+    pub fn block(&mut self, b: usize, bb: BasicBlock, plans: &FxHashMap<(usize, usize), Plan>) {
         let mut cur = b;
         let mut stmts: Vec<Statement> = Vec::new();
         let n = bb.statements.len();
