@@ -23,9 +23,14 @@ opt-level = 3
 hbc = "full"
 debug-info = true
 cflags = ["-fsanitize=address,undefined"]
+
+[fmt]                   # how `poof fmt` formats the sources
+line-length = 100
+select = ["trailing-comma", "sort-uses"]
 ```
 
-The file has the tables `[package]`, `[dependencies]`, `[native]`, `[settings]` and `[mode.<name>]`. Unknown tables and keys are errors (a
+The file has the tables `[package]`, `[dependencies]`, `[native]`, `[settings]`, `[mode.<name>]` and `[fmt]`
+([Formatting](formatting.md)). Unknown tables and keys are errors (a
 misspelt key would otherwise be ignored silently); the error points to the key in the file and names the intended
 one, e.g. `did you mean hbc?`.
 
