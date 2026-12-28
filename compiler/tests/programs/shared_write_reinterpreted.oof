@@ -1,0 +1,22 @@
+//@ panic: integer overflow
+// `poke` gains write access to `x` without casting to `#mut`: it stores the `#u8` made of its shared link in a
+// variable and reads that back as a `#mut u8`. Making a raw pointer of the link exposes it, so the range of `x`
+// does not survive the call and `x + 10` keeps its overflow check, which fails.
+use std.io
+
+u0 poke(&u8 p) {
+    unsafe {
+        mut r := p as #u8
+        q := &mut r as #mut #u8 as #mut #mut u8
+        w := *q
+        *w = 250
+    }
+}
+
+u8 main() {
+    x := 0u8
+    poke(&x)
+    y := x + 10
+    io::println(f"{y}")
+    0
+}

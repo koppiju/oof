@@ -65,13 +65,21 @@ target from destruction nor is it invalidated when its target is destroyed or re
 `*p` is a place of type `T`. Reading it, writing it and creating a link from it (`&*p`, `&mut *p`) are the ways in which
 raw pointers interact with safe code.
 
-A raw pointer made from a shared link may be converted to `#mut T` and written (`&c.x as #usize as #mut usize`):
-that is how std's `Atomic` stores into a value all threads reach by shared links. The compiler accounts for it
-(*preview*): in a function that may run such a conversion — itself, a function it calls, a context it starts, a
-destructor it runs, or, once a raw pointer made from a link escapes, any conversion in the program — a variable a
-shared link is taken of counts as changeable by the calls its links reach, like one a `mut` link is taken of. So
-facts about it (preconditions, integer ranges, recursion bounds) do not carry across such calls. Elsewhere shared
-links keep their targets as they are.
+A raw pointer made from a shared link may be written through (`&c.x as #usize as #mut usize`): that is how std's
+`Atomic` stores into a value all threads reach by shared links. The target must be writable storage: not an immutable
+global and not a string literal, which may lie in read-only memory. Making a raw pointer of a shared link *exposes*
+it: casting a shared link or slice to a raw pointer, taking a raw address of a place reached through one, or making a
+raw pointer to storage that holds one. A `#T` pointer that is only handed to foreign functions for reading (functions
+that return no raw pointer, like the C functions std prints and parses text with) is no exposure; foreign code must
+not write through a pointer it was given as `#T`, nor hand it back later as a writable one.
+
+Once a program exposes a shared link anywhere, the compiler assumes that the targets of shared links may change
+(*preview*): in a function that exposes one, may hold a raw pointer (a variable holds or reaches one), calls foreign
+code or a function pointer, or calls, starts as a context or destroys values with such a function, a variable a shared
+link is taken of counts as changeable by the calls its links reach, like one a `mut` link is taken of; a call given a
+shared link may write its target if it runs such a function; and a link taken of a global may write it. Facts about
+these places (preconditions, integer ranges, recursion bounds, the freshness of new objects, the emptiness of linear
+globals) do not carry across such calls. Programs without an exposure keep them.
 
 *Since 0.0.7.* The memory behind a raw pointer is often uninitialized (fresh from `malloc`, the free capacity of a
 buffer), so the compiler cannot know whether `*p` holds a value. Therefore:
@@ -107,8 +115,11 @@ about what it does, before or after that point. Undefined behavior can be caused
 
 - dereferencing a raw pointer that is null, dangling, misaligned, or does not point into a single live object of
   type `T` (or into the elements of an array or buffer of `T`),
-- writing through a raw pointer derived from an immutable link `&T`, from an immutable owner `*T`, or into the static
-  storage of a string literal,
+- writing through a raw pointer derived from an immutable owner `*T`, into an immutable global, or into the static
+  storage of a string literal; writing through one derived from an immutable link `&T` is allowed only as described
+  under [Raw pointers](#raw-pointers) (the compiler then assumes the target may change),
+- writing, in foreign code, through a pointer it was given as `#T`, or handing such a pointer back as a writable one
+  later,
 - reading a value that is not valid for its type: uninitialized memory; a `u1` other than 0 or 1; an enum
   discriminant that names no variant; a link, owner or function pointer that is null or does not point to a valid
   object of its type,

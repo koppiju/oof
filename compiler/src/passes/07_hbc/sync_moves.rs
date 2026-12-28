@@ -380,7 +380,9 @@ impl<'c> Moves<'c> {
         args: &[Operand],
         result: &Place,
     ) -> Result<Vec<(Place, Lent)>, Local> {
-        let lent: Vec<Option<Lent>> = args.iter().map(|a| self.lent(s, a)).collect();
+        // a callee that writes through shared links (`shared_writes`) treats them as mutable ones
+        let shared_written = self.rel.call_may_write_shared(callee);
+        let lent: Vec<Option<Lent>> = args.iter().map(|a| self.lent(s, a, shared_written)).collect();
         let behind: Vec<Behind> = args.iter().map(|a| self.lent_behind(s, a)).collect();
         let found = behind.iter().find_map(|b| b.lent);
         let Some(first) = lent.iter().flatten().next().copied().or(found) else { return Ok(Vec::new()) };
@@ -400,7 +402,8 @@ impl<'c> Moves<'c> {
                 // (the result is a value moved out)
                 if let Some(a) = args.get(j).filter(|_| !stays(j, &held)) {
                     let creates_links = returns_links && summary.links.get(j).copied().unwrap_or(true);
-                    moved.extend(self.source(a, creates_links).map_err(|()| held.binding)?.map(|p| (p, held)));
+                    let source = self.source(a, creates_links, shared_written).map_err(|()| held.binding)?;
+                    moved.extend(source.map(|p| (p, held)));
                 }
             }
         }
@@ -417,7 +420,8 @@ impl<'c> Moves<'c> {
             let result = summary.class.len() - 1;
             let strays = summary.strays.iter().filter(|(slot, there)| *there == i && *slot != result);
             for a in strays.filter_map(|(slot, _)| args.get(*slot).filter(|_| !stays(*slot, &held))) {
-                moved.extend(self.source(a, returns_links).map_err(|()| held.binding)?.map(|p| (p, held)));
+                let source = self.source(a, returns_links, shared_written).map_err(|()| held.binding)?;
+                moved.extend(source.map(|p| (p, held)));
             }
         }
         Ok(moved)
@@ -441,8 +445,9 @@ impl<'c> Moves<'c> {
     /// passed by value, the target of a mutable link; `None` if the callee can move nothing that owns heap storage
     /// out of it. `Err` if what it can move has no place to check (the elements of a slice, the targets of the
     /// links a value carries), or if the callee may return a link into the target of the link (`creates_links`),
-    /// which would not be known to point into the locked storage.
-    fn source(&self, a: &Operand, creates_links: bool) -> Result<Option<Place>, ()> {
+    /// which would not be known to point into the locked storage. `shared_written`: the callee may write through
+    /// shared links, which then count as mutable ones.
+    fn source(&self, a: &Operand, creates_links: bool, shared_written: bool) -> Result<Option<Place>, ()> {
         let Some(p) = a.place() else { return Ok(None) };
         let Some(ty) = self.rel.place_ty(&self.body.locals, p) else { return Err(()) };
         match self.rel.kind(ty) {
@@ -452,8 +457,8 @@ impl<'c> Moves<'c> {
                 Ok(None)
             }
             // nothing is moved out through a read-only link
-            TyKind::Link { mutable: false, target } if !self.rel.carries_links(*target) => Ok(None),
-            TyKind::Link { mutable: true, target } if !self.rel.carries_links(*target) && !creates_links => {
+            TyKind::Link { mutable: false, target } if !shared_written && !self.rel.carries_links(*target) => Ok(None),
+            TyKind::Link { target, .. } if !self.rel.carries_links(*target) && !creates_links => {
                 Ok(Some(p.clone().project(Projection::Deref)))
             }
             _ if self.rel.is_linkish(ty) || self.rel.carries_links(ty) => Err(()),
@@ -463,10 +468,10 @@ impl<'c> Moves<'c> {
     }
 
     /// The locked storage the argument lends for writing: the argument is (or carries) a mutable link derived from
-    /// the binding of a `lock` block.
-    fn lent(&self, s: &Pts, arg: &Operand) -> Option<Lent> {
+    /// the binding of a `lock` block, or a shared one if the callee writes through shared links (`shared_written`).
+    fn lent(&self, s: &Pts, arg: &Operand, shared_written: bool) -> Option<Lent> {
         let ty = self.rel.place_ty(&self.body.locals, arg.place()?)?;
-        if !self.writes_through(ty) {
+        if !shared_written && !self.writes_through(ty) {
             return None;
         }
         self.locked(&self.flow.operand_targets(s, arg)?)

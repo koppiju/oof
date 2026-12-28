@@ -297,6 +297,18 @@ impl<'a> TypeRel<'a> {
         self.shared_writes.borrow().as_ref().is_none_or(|writes| writes.call_may_write(callee))
     }
 
+    /// Whether `f` may write through shared links while it runs ([`super::shared_writes::SharedWrites::may_write`]);
+    /// before the writers are known, every function may.
+    pub fn may_write_shared(&self, f: DefId) -> bool {
+        self.shared_writes.borrow().as_ref().is_none_or(|writes| writes.may_write(f))
+    }
+
+    /// Whether a link taken of a global may write it even if it is shared: the program exposes a shared link
+    /// somewhere ([`super::shared_writes::SharedWrites::anywhere`]); before that is known, it may.
+    pub fn shared_links_write_globals(&self) -> bool {
+        self.shared_writes.borrow().as_ref().is_none_or(|writes| writes.anywhere())
+    }
+
     /// Records the length effect summaries of the functions ([`super::resizes`]).
     pub fn set_resizes(&self, summaries: super::resizes::Summaries) {
         *self.resizes.borrow_mut() = Some(summaries);

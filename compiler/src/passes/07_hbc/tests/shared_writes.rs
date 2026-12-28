@@ -1,5 +1,6 @@
-//! Functions that may write through shared links (`shared_writes`): the casts that gain write access, the escapes
-//! that count only when the program has such a cast, and the closure over calls, contexts and destructors.
+//! Functions that may write through shared links (`shared_writes`): the exposures of shared links, the raw pointers
+//! of unknown origin that count only when the program has an exposure, and the closure over calls, contexts and
+//! destructors.
 
 use super::*;
 use crate::passes::hbc::shared_writes::SharedWrites;
@@ -28,7 +29,7 @@ fn writers(src: &str) -> Vec<String> {
 
 const POKE: &str = "u0 poke(&usize p) { unsafe { q := p as #usize as #mut usize\n *q = 7 } }\n";
 
-/// A cast from a shared link (through `#T`) to `#mut T` makes its function a writer, and every function that calls
+/// A cast of a shared link to a raw pointer exposes it: its function is a writer, and every function that calls
 /// it; a function that calls none stays a reader.
 #[test]
 fn shared_writes_through_calls() {
@@ -39,16 +40,30 @@ fn shared_writes_through_calls() {
     assert_eq!(writers(&src), vec!["main", "poke", "via"]);
 }
 
-/// Casting a link to a raw pointer lets the pointer escape; it makes a writer only if the program also gains write
-/// access somewhere (the pointer may be cast to `#mut` there).
+/// Even a cast to a `#T` pointer exposes a shared link: a `#mut` pointer may come from it later, by means the
+/// analysis does not follow (reading it back from memory as another type, copying its bytes, foreign code).
 #[test]
-fn shared_writes_escapes_count_with_a_cast() {
+fn shared_writes_for_every_raw_pointer_of_a_shared_link() {
     let read = "usize addr(&usize p) { unsafe { q := p as #usize\n *q } }\n\
                 u8 main() { x := 1usize\n y := addr(&x)\n 0 }";
-    assert!(writers(read).is_empty());
-    let with_cast = format!("{POKE}usize addr(&usize p) {{ unsafe {{ q := p as #usize\n *q }} }}\n\
-                             u8 main() {{ x := 1usize\n y := addr(&x)\n 0 }}");
-    assert_eq!(writers(&with_cast), vec!["addr", "main", "poke"]);
+    assert_eq!(writers(read), vec!["addr", "main"]);
+    // a raw pointer to a variable that holds a shared link exposes the link
+    let slot = "u0 hide(&usize p) { mut s := p\n unsafe { q := &mut s as #mut &usize } }\n\
+                u8 main() { x := 1usize\n hide(&x)\n 0 }";
+    assert_eq!(writers(slot), vec!["hide", "main"]);
+}
+
+/// Raw pointers of unknown origin make a writer only if the program exposes a shared link somewhere: a function
+/// that writes through one, or that calls foreign code, may write what an exposed pointer points to.
+#[test]
+fn shared_writes_raw_pointers_count_with_an_exposure() {
+    let store = "u0 store(#mut usize p) { unsafe { *p = 1 } }\nextern \"C\" { u0 ex_nop() }\n\
+                 u0 foreign() { unsafe { ex_nop() } }\nusize peek(&usize p) { *p }\n";
+    let main = "u8 main() { mut x := 1usize\n store(&mut x as #mut usize)\n foreign()\n y := peek(&x)\n 0 }";
+    assert!(writers(&format!("{store}{main}")).is_empty());
+    let exposed = "u0 exposed() { x := 1usize\n poke(&x) }\n";
+    let main = main.replace("foreign()", "foreign()\n exposed()");
+    assert_eq!(writers(&format!("{POKE}{store}{exposed}{main}")), vec!["exposed", "foreign", "main", "poke", "store"]);
 }
 
 /// A destructor that writes through a shared link makes the functions destroying its values writers; a `mut` link
@@ -79,4 +94,15 @@ fn shared_writes_not_for_constant_addresses() {
     let src = "u0 clear() { unsafe { p := 0usize as #mut usize\n if p != 0usize as #mut usize { *p = 0 } } }\n\
                u8 main() { clear()\n 0 }";
     assert!(writers(src).is_empty());
+}
+
+/// A `#T` pointer that is only handed to foreign code exposes nothing, unless the foreign function returns a raw
+/// pointer: it may return the one it is given as `#mut` (`strchr`).
+#[test]
+fn shared_writes_not_for_read_only_foreign_data() {
+    let externs = "extern \"C\" { usize ex_len(#u8 p)\n #mut u8 ex_unconst(#u8 p) }\n";
+    let read = "usize len(&u8 p) { unsafe ex_len(p as #u8) }\nu8 main() { x := 1u8\n n := len(&x)\n 0 }";
+    assert!(writers(&format!("{externs}{read}")).is_empty());
+    let back = "u0 back(&u8 p) { unsafe { w := ex_unconst(p as #u8) } }\nu8 main() { x := 1u8\n back(&x)\n 0 }";
+    assert_eq!(writers(&format!("{externs}{back}")), vec!["back", "main"]);
 }

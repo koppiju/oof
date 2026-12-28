@@ -46,7 +46,10 @@ pub(super) struct Writes {
 
 impl Writes {
     pub(super) fn of(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, slots: &FxHashMap<TyId, Vec<FieldRef>>) -> Writes {
-        let mut by_function: FxHashMap<DefId, Fields> = bodies.iter().map(|(d, body)| (*d, own(rel, body))).collect();
+        // (a function that may write through shared links, `shared_writes`, may write any field: the pointer it
+        // writes through may have been read back as another type)
+        let fields = |d: &DefId, body: &Body| if rel.may_write_shared(*d) { None } else { own(rel, body) };
+        let mut by_function: FxHashMap<DefId, Fields> = bodies.iter().map(|(d, b)| (*d, fields(d, b))).collect();
         let reached: FxHashMap<DefId, Vec<Option<DefId>>> = bodies.iter().map(|(d, body)| (*d, callees(rel, body))).collect();
         // (the least fixpoint: a function writes what the functions it reaches write)
         let mut changed = true;

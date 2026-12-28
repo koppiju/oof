@@ -176,7 +176,8 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
     points.extend(contexts.into_iter().map(|c| (c, tls.clone())).filter(|(_, gs)| !gs.is_empty()));
     for (def, obligated) in points {
         let body = &bodies[&def];
-        let cx = Obligations { rel, program, bodies, writes: &writes, body, links: mutable_links(rel.tcx, body) };
+        let links = mutable_links(rel.tcx, body, rel.shared_links_write_globals());
+        let cx = Obligations { rel, program, bodies, writes: &writes, body, links };
         diags.extend(cx.run(def, &obligated, main == Some(def)));
     }
     diags.sort_by_key(|d| (d.module, d.span.lo));
@@ -315,7 +316,7 @@ impl Obligations<'_> {
     }
 
     fn statement(&self, s: &mut State, st: &StatementKind, span: Span) {
-        for g in written_global(st) {
+        for g in written_global(st, self.rel.shared_links_write_globals()) {
             s.refill(g, span, false);
         }
         // writes through links

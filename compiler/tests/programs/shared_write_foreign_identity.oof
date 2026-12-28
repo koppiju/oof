@@ -1,0 +1,22 @@
+//@ panic: integer overflow
+// C's `memchr` takes a `const void *` and returns a `void *` into the same memory: `poke` gets a `#mut u8` to `x`
+// back from the `#u8` it hands over. A foreign function that returns a raw pointer is not trusted with a pointer
+// made of a shared link, so the range of `x` does not survive the call and `x + 10` keeps its overflow check.
+use std.io
+
+extern "C" { #mut u8 memchr(#u8 s, i32 c, usize n) }
+
+u0 poke(&u8 p) {
+    unsafe {
+        w := memchr(p as #u8, 0, 1)
+        *w = 250
+    }
+}
+
+u8 main() {
+    x := 0u8
+    poke(&x)
+    y := x + 10
+    io::println(f"{y}")
+    0
+}
