@@ -1070,6 +1070,9 @@ typedef struct oofrt_buffer {
     uint64_t cap;
 } oofrt_buffer;
 
+/* the empty growable array that a read-only link `&[T]` made from the empty list `[]` points to; never written */
+extern const oofrt_buffer oofrt_empty_buffer;
+
 /* ensures capacity for one more element of an array whose storage has a header of `header_words` fields (0: none);
  * checks that no link points into the old storage if it has to be relocated (`site` not NULL; needs a header).
  * `storage_owner` is the (tagged) parent or root label the storage gets, see oofrt_storage_parent_of /

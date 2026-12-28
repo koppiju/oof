@@ -31,6 +31,7 @@ impl Builder<'_, '_> {
             ExprKind::Const(d) if matches!(self.kind(ex.ty), TyKind::EnumSet(_)) => Some(Const::VariantId(*d)),
             ExprKind::Const(d) => Some(Const::Def(*d)),
             ExprKind::None => Some(Const::None { ty: ex.ty }),
+            ExprKind::EmptySequence => Some(Const::EmptySequence { ty: ex.ty }),
             // a variant of an enum converted to a set type is its variant id
             ExprKind::Coerce { kind: Coercion::EnumToSet, expr } => match self.hir.expr(*expr).kind {
                 ExprKind::Const(d) => Some(Const::VariantId(d)),

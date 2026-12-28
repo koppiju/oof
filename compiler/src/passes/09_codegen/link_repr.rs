@@ -41,6 +41,11 @@ use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
+/// The runtime's static empty growable array (`oofrt_empty_buffer`), which every read-only link `&[T]` made from the
+/// empty list `[]` points to (`mir::Const::EmptySequence`). It has no header: such links are uncounted, and nothing
+/// writes through a read-only link.
+pub(crate) const EMPTY_BUFFER: &str = "oofrt_empty_buffer";
+
 /// The link target types whose links are counted, and the representation of links that follows from it.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct LinkRepr {

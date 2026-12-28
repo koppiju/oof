@@ -193,6 +193,17 @@ impl<'p> Checker<'p> {
         let t = self.ety_default(init);
         if t == self.common.never {
             self.common.error
+        } else if self.is_untyped_empty_list(init) {
+            self.error_because(
+                name.span,
+                format!("cannot infer the type of `{}`", name.name),
+                "the empty list `[]` has no element to take the element type from",
+                format!(
+                    "give the element type: `[u8] {0} = []` for a growable array, or `[]u8 {0} = []` for an empty slice",
+                    name.name
+                ),
+            );
+            self.common.error
         } else if self.contains_never(t) {
             self.error_because(
                 name.span,
