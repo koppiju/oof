@@ -37,6 +37,7 @@ impl Rewrite<'_> {
             lending_flags,
             locks,
             pinned,
+            operation_spans: _,
         } = body;
         for set in [uncounted_roots, uncounted_links, unpacked, in_place] {
             *set = std::mem::take(set).into_iter().map(|l| self.mapped(l)).collect();

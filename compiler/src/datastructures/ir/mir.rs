@@ -98,6 +98,10 @@ pub struct Body {
     /// The pinned windows of the body (decided by hybrid borrow checking, `passes::hbc::pins`): chains of calls during
     /// which the count updates of the root a link points to are netted and applied once at the end.
     pub pinned: Vec<PinWindow>,
+    /// The operations computed by assignments (`s = s + x`): the span of the assignment, the origin of its
+    /// statement, mapped to the span of the operation (`s + x`), which the notes of its check mark. The statement
+    /// keeps the span of the assignment, since the checks of the write to its place belong there.
+    pub operation_spans: std::collections::BTreeMap<Span, Span>,
 }
 
 /// A pinned window (`passes::hbc::pins`): from the call that ends the block `first` to the call that ends the block
@@ -210,6 +214,7 @@ impl Body {
             lending_flags: Default::default(),
             locks: Default::default(),
             pinned: Vec::new(),
+            operation_spans: Default::default(),
         }
     }
 

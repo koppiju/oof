@@ -122,7 +122,7 @@ impl<'a> Sites<'a> {
                 if let StatementKind::Assign(dest, rv) = &st.kind
                     && let Some(check) = self.operation_check(body, dest, rv)
                 {
-                    out.push(checked_site(check, b, i, st.origin.span));
+                    out.push(checked_site(check, b, i, operation_span(body, st.origin.span, rv)));
                 }
             }
         }
@@ -145,7 +145,7 @@ impl<'a> Sites<'a> {
                 let span = st.origin.span;
                 match &st.kind {
                     StatementKind::Assign(dest, rv) => match self.operation_check(body, dest, rv) {
-                        Some(check) => out.borrow_mut().push(checked_site(check, b, i, span)),
+                        Some(check) => out.borrow_mut().push(checked_site(check, b, i, operation_span(body, span, rv))),
                         None if matches!(rv, Rvalue::New(_)) => {
                             alloc(&mut add, span, "allocates a heap object (`new`)".into())
                         }
@@ -375,6 +375,15 @@ impl<'a> Sites<'a> {
 fn checked_site(check: OperationCheck, block: usize, statement: usize, span: Span) -> Site {
     let checked = Some(CheckedOperation { check, block, statement });
     Site { cap: NoPanic, span, what: check.what().into(), checked }
+}
+
+/// Where the operation `rv` of an assignment statement at `span` is: the operation itself for an arithmetic one
+/// (`s + x` of `s = s + x`, [`Body::operation_spans`]), else the statement.
+fn operation_span(body: &Body, span: Span, rv: &Rvalue) -> Span {
+    match rv {
+        Rvalue::Binary(..) | Rvalue::Unary(..) => body.operation_spans.get(&span).copied().unwrap_or(span),
+        _ => span,
+    }
 }
 
 /// An allocation site: it allocates, and panics when memory is exhausted.
