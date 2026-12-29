@@ -233,6 +233,13 @@ pub(super) struct IxAdd {
 }
 
 impl Ix {
+    /// Whether the path knows a link of the index that points to `o` and was not taken out.
+    pub(super) fn links_to(&self, o: Sym) -> bool {
+        let stored = self.added.iter().filter(|a| a.obj == o).count() + usize::from(self.held_at_start.contains(&o));
+        let taken = self.removed.iter().filter(|(_, e)| *e == o).count();
+        self.reads.iter().any(|(.., e)| *e == o) || stored > taken
+    }
+
     /// The index of a holder: `from_start` if it existed at the start of the window.
     pub(super) fn new(field: usize, holder: Sym, from_start: bool) -> Ix {
         Ix {
@@ -272,8 +279,12 @@ pub(super) struct Obj {
     pub kind: Kind,
     /// a link or owner of it (or the value itself) was stored where the state does not follow it
     pub escaped: bool,
-    /// destroyed in this window
+    /// destroyed in this window, or storage without a value (`vacant`)
     pub dead: bool,
+    /// storage that its whole value was moved out of ([`State::vacate`]) and no place of which was named since: it
+    /// is no object of the heap (`dead`) until a value is stored there or a place in it is named
+    /// ([`State::occupy`])
+    pub vacant: bool,
     /// the local whose frame storage holds it, for objects first named as a local
     pub home: Option<Local>,
     /// how the source names it, if it does
@@ -913,6 +924,7 @@ impl State {
             kind,
             escaped: false,
             dead: false,
+            vacant: false,
             home: None,
             name: None,
             rooted: false,
@@ -1088,12 +1100,19 @@ impl State {
 
     /// The named objects of type `ty` that an object found now may be: `from_start` for the value of storage that
     /// was not written in this window (it existed at the start), else anything that existed at the start or escaped.
+    ///
+    /// A pointer of unknown origin denotes *storage*. So the storage that a value was moved out of
+    /// ([`State::vacate`]) is among the objects although it holds no value: a link to it lives on while the value
+    /// is replaced. The moved value stays among them too: it is stored somewhere, and the state does not always
+    /// know that nothing points there (a store may lie in a later window than the move that emptied its
+    /// destination).
     pub(super) fn may_be(&self, ty: TyId, from_start: bool) -> Vec<Sym> {
         let fits = |o: &Obj| match o.kind {
             Kind::Old | Kind::Any => true,
             Kind::New => !from_start && o.escaped,
         };
-        (0..self.objs.len()).filter(|&s| self.objs[s].ty == ty && !self.objs[s].dead && fits(&self.objs[s])).collect()
+        let storage = |o: &Obj| o.vacant || !o.dead;
+        (0..self.objs.len()).filter(|&s| self.objs[s].ty == ty && storage(&self.objs[s]) && fits(&self.objs[s])).collect()
     }
 }
 
@@ -1162,6 +1181,218 @@ impl State {
     /// copy of the state before it).
     pub(super) fn obj_mut(&mut self, o: Sym) -> &mut Obj {
         Rc::make_mut(&mut self.objs[o])
+    }
+
+    /// The slots whose value points to the storage of `o`: a pointer to it, or a link to one of its fields. (The
+    /// slot that holds the struct itself is the storage; whoever moves or stores the struct sets that slot.)
+    fn referring(&self, o: Sym) -> (Vec<Local>, Vec<(Sym, u32)>) {
+        let refers = |v: &V| matches!(*v, V::Ptr(x) | V::At(Slot::Field(x, _)) if x == o);
+        let locals = self.locals.iter().filter(|(_, v)| refers(v)).map(|(l, _)| l).collect();
+        let mut fields = Vec::new();
+        for (q, obj) in self.objs.iter().enumerate() {
+            let named = obj.init.keys().chain(obj.cur.keys()).copied().collect::<BTreeSet<u32>>();
+            fields.extend(named.into_iter().filter(|i| self.val(q, *i).is_some_and(|v| refers(&v))).map(|i| (q, i)));
+        }
+        (locals, fields)
+    }
+
+    /// The fields of objects that point to the storage of `o` ([`State::referring`]): redirecting them writes them.
+    pub(super) fn fields_referring(&self, o: Sym) -> Vec<(Sym, u32)> {
+        self.referring(o).1
+    }
+
+    /// The structs stored inline in the fields of `o` that the state names, with their fields: their storage is
+    /// a part of the storage of `o`.
+    pub(super) fn parts(&self, o: Sym) -> Vec<(u32, Sym)> {
+        let obj = &self.objs[o];
+        let named = obj.init.keys().chain(obj.cur.keys()).copied().collect::<BTreeSet<u32>>();
+        let part = |i: u32| match self.val(o, i) {
+            Some(V::Agg(part)) => Some((i, part)),
+            _ => None,
+        };
+        named.into_iter().filter_map(part).collect()
+    }
+
+    /// The slots that hold the struct value `o`: their storage is its storage. (A local, or the field of the object
+    /// it is stored inline in.)
+    fn holders(&self, o: Sym) -> (Vec<Local>, Vec<(Sym, u32)>) {
+        let locals = self.locals.iter().filter(|(_, v)| **v == V::Agg(o)).map(|(l, _)| l).collect();
+        let fields = (0..self.objs.len()).flat_map(|q| self.parts(q).into_iter().filter(|(_, part)| *part == o).map(move |(i, _)| (q, i)));
+        (locals, fields.collect())
+    }
+
+    /// The fields that hold the struct value `o` ([`State::holders`]).
+    pub(super) fn fields_holding(&self, o: Sym) -> Vec<(Sym, u32)> {
+        self.holders(o).1
+    }
+
+    /// The slots that held the struct value `from` hold the emptied storage `to` it left ([`State::vacate`]).
+    pub(super) fn rehome(&mut self, from: Sym, to: Sym) {
+        let (locals, fields) = self.holders(from);
+        for l in locals {
+            self.locals.insert(l, V::Agg(to));
+        }
+        for (q, i) in fields {
+            self.obj_mut(q).cur.insert(i, V::Agg(to));
+        }
+    }
+
+    /// Whether something other than the slot that holds the struct value `o` may point to its storage or into a
+    /// struct stored inline in it: a pointer or an index the state names, or one it does not see (the storage
+    /// existed at the start of the window, or a pointer to it went where the state does not follow it).
+    pub(super) fn referable(&self, o: Sym) -> bool {
+        self.pointed_to(o) || self.parts(o).into_iter().any(|(_, part)| self.referable(part))
+    }
+
+    /// [`State::referable`] for the storage of `o` without the structs stored inline in it.
+    fn pointed_to(&self, o: Sym) -> bool {
+        let obj = &self.objs[o];
+        let pointer = |v: &V| matches!(*v, V::Ptr(x) | V::At(Slot::Field(x, _)) if x == o);
+        obj.kind != Kind::New
+            || obj.escaped
+            || self.rare.lost.iter().any(|slot| matches!(slot, Slot::Field(x, _) if *x == o))
+            || self.locals.values().any(pointer)
+            || self.objs.iter().any(|q| q.init.values().chain(q.cur.values()).any(pointer))
+            || self.ixs.iter().any(|ix| ix.links_to(o))
+    }
+
+    /// Everything that points to the storage of `from` ([`State::referring`]) points to that of `to` from now on:
+    /// the slots, the links to its fields that were lost, the arrays of owners and the owners stored blindly. (An
+    /// array that held the owner and an index that held a link are followed no further.) Pointers into the structs
+    /// stored inline in `from` are not touched: the caller pairs those up ([`State::parts`]).
+    pub(super) fn redirect(&mut self, from: Sym, to: Sym) {
+        let moved = |v: V| match v {
+            V::Ptr(x) if x == from => V::Ptr(to),
+            V::At(Slot::Field(x, i)) if x == from => V::At(Slot::Field(to, i)),
+            other => other,
+        };
+        let (locals, fields) = self.referring(from);
+        for l in locals {
+            let v = moved(*self.locals.get(&l).expect("a local that refers to the storage has a value"));
+            self.locals.insert(l, v);
+        }
+        for (q, i) in fields {
+            let v = moved(self.val(q, i).expect("a field that refers to the storage has a value"));
+            self.obj_mut(q).cur.insert(i, v);
+        }
+        let lost: Vec<Slot> = self.rare.lost.iter().copied().filter(|s| matches!(s, Slot::Field(x, _) if *x == from)).collect();
+        for slot in lost {
+            let Slot::Field(_, i) = slot else { unreachable!() };
+            self.rare.lost.insert(Slot::Field(to, i));
+        }
+        if self.rare.blind.iter().any(|(_, v)| moved(*v) != *v) {
+            let blind: Vec<(TyId, V)> = self.rare.blind.iter().map(|(t, v)| (*t, moved(*v))).collect();
+            self.rare.blind = blind.into();
+        }
+        for k in 0..self.bufs.len() {
+            if self.bufs[k].now.contains(&from) || self.bufs[k].reads.iter().any(|(_, e)| *e == from) {
+                let buf = &mut *self.bufs[k];
+                buf.now.iter_mut().chain(buf.reads.iter_mut().map(|(_, e)| e)).filter(|e| **e == from).for_each(|e| *e = to);
+                buf.fresh.retain(|(e, _)| *e != from);
+                buf.tainted = true;
+            }
+        }
+        for k in 0..self.ixs.len() {
+            if self.ixs[k].links_to(from) {
+                self.ixs[k].tainted = true;
+            }
+        }
+    }
+
+    /// The whole struct value of `o` is moved out of its storage (`x = move *p`, or a move out of a variable or a
+    /// field that pointers may refer to). A symbol names storage together with the value in it, and here the two
+    /// part: the value keeps the symbol `o`, with its fields and with everything the state knows about what it
+    /// owns and links to, and lives on where it is moved. The storage it leaves gets the symbol returned here, and
+    /// everything that pointed to the storage points to that one now ([`State::redirect`]). (The caller cuts the
+    /// ownership facts of the fields that are redirected first, [`State::fields_referring`], vacates the structs
+    /// stored inline in `o` the same way — their storage stays behind as a part of this one —, and puts the
+    /// emptied storage in the slot that held the value: [`State::rehome`].)
+    ///
+    /// The emptied storage has what the storage had and the value does not take along: where it comes from, what
+    /// may link to it, the variable whose frame it is. It holds no value — every field is moved out —, so it is
+    /// `vacant` (and counts as `dead`) until a value or a field is stored there again ([`State::occupy`]); a
+    /// destruction group frees it as a shell.
+    pub(super) fn vacate(&mut self, o: Sym, fields: u32) -> Sym {
+        let value = &self.objs[o];
+        let storage = Obj {
+            dead: true,
+            vacant: true,
+            init: Shared::default(),
+            cur: (0..fields).map(|i| (i, V::Unknown)).collect(),
+            ..(**value).clone()
+        };
+        self.objs.push(Rc::new(storage));
+        let shell = self.objs.len() - 1;
+        self.redirect(o, shell);
+        shell
+    }
+
+    /// The storage `o` is used again — a value or a field is stored there, or a place in it is named —: if it was
+    /// vacant it holds a value again. (Storage that is filled field by field has unknown values in its other
+    /// fields.)
+    pub(super) fn occupy(&mut self, o: Sym) {
+        if self.objs[o].vacant {
+            let obj = self.obj_mut(o);
+            (obj.vacant, obj.dead) = (false, false);
+        }
+    }
+
+    /// The struct value `value` is stored in the slot that holds `old` (a value that is overwritten, or storage that
+    /// was emptied: [`State::vacate`]): what pointed to the storage of `old` points to `value` now, which keeps
+    /// its symbol, and so for the structs stored inline in both. If something the state does not see may point to
+    /// that storage, it may point to `value` from now on: `value` is no longer known to be new, nor to be linked
+    /// by known objects only.
+    ///
+    /// `false` if a pointer could not be followed: it points into an inline struct of `old` that `value` has no
+    /// symbol for.
+    #[must_use]
+    pub(super) fn adopt(&mut self, old: Sym, value: Sym) -> bool {
+        let mut followed = true;
+        if self.referable(old) {
+            let storage = Rc::clone(&self.objs[old]);
+            let unseen = storage.kind != Kind::New || storage.escaped;
+            let obj = self.obj_mut(value);
+            if unseen && obj.kind == Kind::New {
+                obj.kind = Kind::Any;
+            }
+            obj.escaped |= storage.escaped;
+            obj.linked_from.retain(|class, _| !unseen || storage.linked_from.contains_key(class));
+            for (class, linking) in &mut obj.linked_from {
+                let more = storage.linked_from.get(class).into_iter().flatten();
+                linking.extend(more.filter(|y| !linking.contains(y)).copied().collect::<Vec<Sym>>());
+            }
+            self.redirect(old, value);
+            let stored: BTreeMap<u32, Sym> = self.parts(value).into_iter().collect();
+            let held: BTreeMap<u32, Sym> = self.parts(old).into_iter().collect();
+            for (i, part) in &held {
+                followed &= match stored.get(i) {
+                    Some(new) if new != part => self.adopt(*part, *new),
+                    Some(_) => true,
+                    None => !self.referable(*part),
+                };
+            }
+            // an inline struct the storage had no symbol for: what is not seen may point into it as well
+            for (_, new) in stored.into_iter().filter(|(i, _)| unseen && !held.contains_key(i)) {
+                self.expose(new, storage.escaped);
+            }
+        }
+        let storage = self.obj_mut(old);
+        (storage.vacant, storage.dead) = (false, true);
+        followed
+    }
+
+    /// The struct `o` and the structs stored inline in it lie in storage that pointers the state does not see may
+    /// point into: they are not known to be new, nor to be linked by known objects only.
+    pub(super) fn expose(&mut self, o: Sym, escaped: bool) {
+        let obj = self.obj_mut(o);
+        if obj.kind == Kind::New {
+            obj.kind = Kind::Any;
+        }
+        obj.escaped |= escaped;
+        obj.linked_from.clear();
+        for (_, part) in self.parts(o) {
+            self.expose(part, escaped);
+        }
     }
 
     /// The scalar that stands for the object as an argument of a term.
@@ -1288,7 +1519,73 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::Nums;
+    use super::{Kind, Nums, Slot, State, V};
+    use crate::datastructures::ir::mir::Local;
+    use crate::datastructures::types::ty::TyId;
+
+    /// A state with a boxed struct of two fields — a link to another object and `none` — that the owner in
+    /// variable 1 and the link in field 0 of a third object point to.
+    fn boxed() -> (State, [usize; 3]) {
+        let mut st = State::default();
+        let [o, target, linking] = [Kind::Old, Kind::Old, Kind::Old].map(|kind| st.add(TyId(1), kind));
+        st.set(Slot::Field(o, 0), V::Ptr(target));
+        st.set(Slot::Field(o, 1), V::None);
+        st.set(Slot::Local(Local(1)), V::Ptr(o));
+        st.set(Slot::Field(linking, 0), V::Ptr(o));
+        (st, [o, target, linking])
+    }
+
+    #[test]
+    fn a_moved_value_keeps_its_symbol_and_the_pointers_follow_the_storage() {
+        let (mut st, [o, target, linking]) = boxed();
+        let shell = st.vacate(o, 2);
+        // the value: alive, with its fields
+        assert!(!st.objs[o].dead && !st.objs[o].vacant);
+        assert_eq!((st.val(o, 0), st.val(o, 1)), (Some(V::Ptr(target)), Some(V::None)));
+        // a pointer of unknown origin may denote the storage as well as the value
+        assert_eq!(st.may_be(TyId(1), true), vec![o, target, linking, shell]);
+        // the storage: no value, and what pointed to it still does
+        assert!(st.objs[shell].dead && st.objs[shell].vacant && st.objs[shell].kind == Kind::Old);
+        assert_eq!((st.val(shell, 0), st.val(shell, 1)), (Some(V::Unknown), Some(V::Unknown)));
+        assert_eq!(st.get(Slot::Local(Local(1))), Some(V::Ptr(shell)));
+        assert_eq!(st.val(linking, 0), Some(V::Ptr(shell)));
+        // the variable the value lay in holds the emptied storage
+        st.set(Slot::Local(Local(2)), V::Agg(o));
+        st.rehome(o, shell);
+        assert_eq!(st.get(Slot::Local(Local(2))), Some(V::Agg(shell)));
+        // a field stored in the emptied storage makes it an object again, which is not the moved value
+        st.occupy(shell);
+        st.set(Slot::Field(shell, 1), V::None);
+        assert!(!st.objs[shell].dead && !st.objs[shell].vacant);
+        assert_eq!(st.val(o, 0), Some(V::Ptr(target)));
+    }
+
+    #[test]
+    fn a_value_stored_in_linked_storage_takes_the_links_and_is_no_longer_new() {
+        let mut st = State::default();
+        let [old, new, linking] = [Kind::Old, Kind::New, Kind::Old].map(|kind| st.add(TyId(1), kind));
+        st.set(Slot::Local(Local(1)), V::Agg(old));
+        st.set(Slot::Field(linking, 0), V::Ptr(old));
+        assert!(st.referable(old) && !st.referable(new));
+        assert!(st.adopt(old, new));
+        assert!(st.objs[old].dead && st.objs[new].kind == Kind::Any);
+        assert_eq!(st.val(linking, 0), Some(V::Ptr(new)));
+        // a link into an inline struct follows to the inline struct of the stored value, or cannot be followed
+        let [outer, inner, value, part] = [Kind::Old, Kind::Old, Kind::New, Kind::New].map(|kind| st.add(TyId(1), kind));
+        st.set(Slot::Field(outer, 0), V::Agg(inner));
+        st.set(Slot::Field(value, 0), V::Agg(part));
+        st.set(Slot::Local(Local(2)), V::At(Slot::Field(inner, 1)));
+        assert!(st.referable(outer));
+        assert!(st.adopt(outer, value));
+        assert_eq!(st.get(Slot::Local(Local(2))), Some(V::At(Slot::Field(part, 1))));
+        assert!(st.objs[inner].dead && st.objs[part].kind == Kind::Any);
+        let bare = st.add(TyId(1), Kind::New);
+        assert!(!st.adopt(value, bare));
+        // storage nothing can point to is given up with its value
+        let [plain, next] = [Kind::New, Kind::New].map(|kind| st.add(TyId(1), kind));
+        assert!(st.adopt(plain, next));
+        assert!(st.objs[plain].dead && st.objs[next].kind == Kind::New);
+    }
 
     #[test]
     fn scalars_are_equal_or_different_only_where_the_path_knows() {

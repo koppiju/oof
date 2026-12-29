@@ -1,0 +1,78 @@
+//@ panic: runtime check L0003 in main failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (inline struct moved out of a box while a link points to one of its fields):
+// `gone := ab.inner` leaves a hole in the box while `rt` links to `ab.inner.tail`: the storage of the inline
+// struct is a part of the box, so the check before the move must stay and fail.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+
+struct List(?*mut Node head, ?&mut Node tail, i64 len)
+
+impl List {
+    List empty() { List(none, none, 0) }
+
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail {
+            t.next = some(node)
+        } else {
+            this.head = some(node)
+        }
+        this.tail = some(new_tail)
+        this.len += 1
+    }
+
+    ?i64 mut.pop_front() {
+        ?*mut Node old_head = this.head
+        if some(first) = old_head {
+            v := first.value
+            ?*mut Node next = first.next
+            if some(rest) = next {
+                rest.prev = none
+                this.head = some(rest)
+            } else {
+                this.tail = none
+            }
+            this.len -= 1
+            return some(v)
+        }
+        none
+    }
+
+    i64 .backward() {
+        mut i64 h = 0
+        mut ?&Node cur = this.tail
+        while some(n) = cur {
+            h = h * 10 + n.value
+            cur = n.prev
+        }
+        h
+    }
+}
+struct Outer(List inner, i64 k)
+u8 main() {
+    ab := new Outer(List::empty(), 1)
+    ab.inner.push_back(1)
+    mut b := List::empty()
+    mut i64 x = 0
+    node := new Node(7, none, none)
+    ?&mut Node keep = some(&mut *node)
+    b.head = some(node)
+    b.len = 1
+    &mut ?&mut Node rt = &mut ab.inner.tail
+    gone := ab.inner
+    ab.inner.head = b.head
+    ab.inner.tail = none
+    ab.inner.len = 1
+    *rt = keep
+    {
+        ?*mut Node _h = ab.inner.head
+        ab.inner.head = none
+    }
+    if some(t) = ab.inner.tail { x = t.value }
+    ab.inner.tail = none
+    ab.inner.len = 0
+    io::println(f"{x} {ab.inner.backward()} {gone.len}")
+    0
+}

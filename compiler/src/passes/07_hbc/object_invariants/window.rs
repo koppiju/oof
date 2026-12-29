@@ -4,7 +4,9 @@
 //!
 //! Objects are named by symbols ([`state`](super::state)). A symbol for an object found behind a pointer whose value
 //! is not known is introduced by a case split: the object is one of the named objects it may be, or a new name
-//! different from all of them. So two symbols are always two objects, and every write is a strong update.
+//! different from all of them. So two symbols are always two objects, and every write is a strong update. A struct
+//! value that is moved as a whole keeps its symbol; the storage it leaves, which pointers may still refer to, gets
+//! a symbol of its own ([`State::vacate`]).
 //!
 //! This module holds the walk over the paths of a body ([`Window::run`]), the sync points and the execution of
 //! statements and operands; [`places`] where a place lies and the case splits, [`facts`] the facts about locals
@@ -1055,8 +1057,18 @@ impl<'w, 'r> Exec<'w, 'r> {
                     }
                     self.proofs.push((*id, proof));
                 }
-                for (loc, ty) in at {
-                    self.destroy(loc, ty);
+                let partial = match st {
+                    StatementKind::DestroyGroup { partial, .. } => &partial[..],
+                    _ => &[],
+                };
+                for (k, (loc, ty)) in at.into_iter().enumerate() {
+                    // a member that takes part as storage only (the check before a value is moved out of it, or the
+                    // frame of a variable that ends with its scope) destroys nothing. The shell of an owner is the
+                    // storage its value left ([`State::vacate`]), or an object that lost some of its fields: it is
+                    // gone like the target of any destroyed owner.
+                    if !partial.iter().any(|m| m.0 == k && m.1 == PartialMember::Storage) {
+                        self.destroy(loc, ty);
+                    }
                 }
                 Ok(())
             }
@@ -1105,6 +1117,8 @@ impl<'w, 'r> Exec<'w, 'r> {
             return Ok(V::Num(n));
         }
         let owned = matches!(ty, PTy::Ty(t) if self.is_owner(t) || matches!(rel.kind(t), TyKind::Struct { .. }));
+        // the storage a struct value leaves in the slot it is moved out of
+        let mut emptied = None;
         let v = match (loc, ty) {
             // an element of an index is a link; a bucket is moved out only to be destroyed ([`super::index`])
             (Loc::Ix(x, Part::Elem(b, pos)), _) if !moved => V::Ptr(self.read_elem(x, b, pos)?),
@@ -1118,7 +1132,10 @@ impl<'w, 'r> Exec<'w, 'r> {
                 }
                 V::Unknown
             }
-            (Loc::Obj(o), _) if moved => V::Agg(o),
+            (Loc::Obj(o), _) if moved => {
+                self.vacate(o)?;
+                V::Agg(o)
+            }
             (Loc::Elem(k, pos), _) => match self.elem(k, pos, moved, false)? {
                 Some(e) => V::Ptr(e),
                 None => V::Unknown,
@@ -1130,7 +1147,16 @@ impl<'w, 'r> Exec<'w, 'r> {
             }
             (Loc::Slot(_), PTy::Ty(t)) if matches!(rel.kind(t), TyKind::Struct { .. }) => {
                 // a copy of a struct value is another object, about which nothing is known ([`super::scan`])
-                if moved { V::Agg(self.object_at(loc, t)?) } else { V::Unknown }
+                if !moved {
+                    V::Unknown
+                } else {
+                    let o = self.object_at(loc, t)?;
+                    // (storage that nothing can refer to needs no symbol once its value is gone)
+                    if self.st.referable(o) {
+                        emptied = Some(self.vacate(o)?);
+                    }
+                    V::Agg(o)
+                }
             }
             (Loc::Slot(s), PTy::Ty(t)) => match (pointee(rel, t), self.st.get(s)) {
                 (Some(_), Some(v @ (V::Ptr(_) | V::None))) => v,
@@ -1180,7 +1206,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                     self.st.holding.remove(&l);
                 }
             }
-            self.st.set(s, V::Unknown);
+            self.st.set(s, emptied.map_or(V::Unknown, V::Agg));
         }
         Ok(v)
     }
@@ -1380,15 +1406,16 @@ impl<'w, 'r> Exec<'w, 'r> {
         let (loc, _) = self.resolve(dest)?;
         match loc {
             Loc::Slot(s) => {
-                if let Some(V::Agg(old)) = self.st.get(s)
-                    && v != V::Agg(old)
-                {
-                    self.st.obj_mut(old).dead = true;
-                }
+                // the struct in the slot: a value that is overwritten, or the storage a value left
+                let held = match self.st.get(s) {
+                    Some(V::Agg(old)) if v != V::Agg(old) => Some(old),
+                    _ => None,
+                };
                 match s {
                     Slot::Field(q, i) => {
                         self.cut(q, i)?;
                         self.note_write(self.st.objs[q].ty, i);
+                        self.st.occupy(q);
                     }
                     Slot::Local(l) if self.is_cell(l) => {
                         // (the cell may be an element of an array in a field)
@@ -1406,43 +1433,25 @@ impl<'w, 'r> Exec<'w, 'r> {
                         }
                     }
                 }
+                match (held, v) {
+                    // the stored value keeps its symbol; what pointed to the storage points to it now
+                    (Some(old), V::Agg(new)) => {
+                        if !self.st.adopt(old, new) {
+                            return Err(Stop::GiveUp("a link into a part of an overwritten struct"));
+                        }
+                    }
+                    // a value the state does not name: the storage keeps its symbol, with unknown fields
+                    (Some(old), _) if self.st.referable(old) => return self.fill(old, v),
+                    (Some(old), _) => self.st.obj_mut(old).dead = true,
+                    (None, _) => {}
+                }
                 self.st.set(s, v);
             }
             Loc::Elem(k, _) => self.push(k, v, false)?,
             // a bucket (a flat index) is replaced only by an empty array ([`super::index`])
             Loc::Ix(x, Part::Bucket(b)) => self.ix_empty(x, b),
             Loc::Ix(x, _) => self.st.ixs[x].tainted = true,
-            Loc::Obj(o) => {
-                // the whole object is overwritten: it has the fields of the stored value (and, as the argument of a
-                // stable function, is another object: its indexes may have another number of buckets)
-                self.st.rare.idents.remove(&o);
-                let ty = self.st.objs[o].ty;
-                for i in 0..field_count(self.rel(), ty) {
-                    self.cut(o, i)?;
-                }
-                for i in 0..field_count(self.rel(), ty) {
-                    let field = match v {
-                        V::Agg(n) if n != o => self.st.val(n, i).unwrap_or(V::Unknown),
-                        _ => V::Unknown,
-                    };
-                    // (the index of a new value goes with what it links to, which the object owns now; any other
-                    // index is not followed)
-                    let field = match field {
-                        V::Ix(x) if matches!(v, V::Agg(n) if self.st.objs[n].kind == Kind::New) => {
-                            self.st.ixs[x].holder = o;
-                            field
-                        }
-                        V::Ix(_) => V::Unknown,
-                        other => other,
-                    };
-                    self.st.obj_mut(o).cur.insert(i, field);
-                }
-                if let V::Agg(n) = v
-                    && n != o
-                {
-                    self.st.obj_mut(n).dead = true;
-                }
-            }
+            Loc::Obj(o) => self.fill(o, v)?,
             Loc::Unmodeled => {
                 self.unfollowed(dest)?;
                 let ty = self.rel().place_ty(&self.w.body.locals, dest).map(PTy::Ty);
@@ -1451,6 +1460,53 @@ impl<'w, 'r> Exec<'w, 'r> {
                 }
                 self.escape(v);
             }
+        }
+        Ok(())
+    }
+
+    /// The whole object `o` is overwritten through a pointer to it: it has the fields of the stored value (and, as
+    /// the argument of a stable function, is another object: its indexes may have another number of buckets).
+    /// Storage whose value was moved out or destroyed holds a value again. A struct stored inline that something
+    /// may point into is storage of its own and filled the same way, so that the pointers keep their target.
+    fn fill(&mut self, o: Sym, v: V) -> Res<()> {
+        self.st.rare.idents.remove(&o);
+        let ty = self.st.objs[o].ty;
+        for i in 0..field_count(self.rel(), ty) {
+            self.cut(o, i)?;
+        }
+        let obj = self.st.obj_mut(o);
+        (obj.vacant, obj.dead) = (false, false);
+        let unseen = self.st.objs[o].kind != Kind::New || self.st.objs[o].escaped;
+        for i in 0..field_count(self.rel(), ty) {
+            let field = match v {
+                V::Agg(n) if n != o => self.st.val(n, i).unwrap_or(V::Unknown),
+                _ => V::Unknown,
+            };
+            match (self.st.val(o, i), field) {
+                (Some(V::Agg(part)), _) if field != V::Agg(part) && self.st.referable(part) => {
+                    self.fill(part, field)?;
+                    continue;
+                }
+                // (what is not seen may point into the inline struct from now on)
+                (_, V::Agg(stored)) if unseen => self.st.expose(stored, self.st.objs[o].escaped),
+                _ => {}
+            }
+            // (the index of a new value goes with what it links to, which the object owns now; any other
+            // index is not followed)
+            let field = match field {
+                V::Ix(x) if matches!(v, V::Agg(n) if self.st.objs[n].kind == Kind::New) => {
+                    self.st.ixs[x].holder = o;
+                    field
+                }
+                V::Ix(_) => V::Unknown,
+                other => other,
+            };
+            self.st.obj_mut(o).cur.insert(i, field);
+        }
+        if let V::Agg(n) = v
+            && n != o
+        {
+            self.st.obj_mut(n).dead = true;
         }
         Ok(())
     }

@@ -1,0 +1,52 @@
+//@ panic: runtime check L0001 in Sched::step failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (link to a box that is named only between the move-out and the refill of its value):
+// `*w = W(..)` moves the old value out, destroys it and stores the new one; `this.last` links to the box and is
+// first read by the proof of that destruction. It denotes the box, not the value that left it, so the box
+// is still linked when it is freed at the end of `step`: the check must stay and fail.
+use std.io
+
+struct Leaf(i64 v)
+struct W(i64 id, *mut Leaf payload)
+struct Sched(?*mut W slot, ?&mut W last)
+
+impl Sched {
+    // takes the object out of the slot (too large to be executed through by the window check of its callers)
+    ?*mut W mut.take(i64 n) {
+        mut i64 s = n
+        if s > 100 { s -= 3 } else { s += 1 }
+        if s > 200 { s -= 5 } else { s += 2 }
+        if s > 300 { s -= 7 } else { s += 3 }
+        if s > 400 { s -= 9 } else { s += 4 }
+        if s > 500 { s -= 11 } else { s += 5 }
+        if s > 600 { s -= 13 } else { s += 6 }
+        if s > 700 { s -= 15 } else { s += 7 }
+        if s > 100000 { return none }
+        w := this.slot else return none
+        this.slot = none
+        w
+    }
+
+    u0 mut.put(*mut W w) {
+        link := &mut *w
+        this.slot = w
+        this.last = link
+    }
+
+    u1 mut.step(i64 slice) {
+        w := this.take(slice) else return false
+        // replaces the value in the box: `this.last` still links to the box
+        *w = W(9, new Leaf(slice))
+        true
+        // `w` is destroyed here while `this.last` links to it
+    }
+}
+
+u8 main() {
+    mut s := Sched(none, none)
+    s.put(new W(1, new Leaf(4)))
+    discard s.step(3)
+    filler := new W(77, new Leaf(5))
+    io::println(f"last {s.last?.id else 0} {filler.id}")
+    s.last = none
+    0
+}

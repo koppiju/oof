@@ -1,0 +1,73 @@
+//@ panic: runtime check L0006 in main failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (list moved out of a box that a boxed holder owns):
+// `moved = *hb.inner` moves the list out of the box a holder owns; the holder is destroyed with the emptied
+// box. The list lives on in `moved`: destroying its head node while `moved.tail` still links to it must keep its
+// check and fail.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+
+struct List(?*mut Node head, ?&mut Node tail, i64 len)
+
+impl List {
+    List empty() { List(none, none, 0) }
+
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail {
+            t.next = some(node)
+        } else {
+            this.head = some(node)
+        }
+        this.tail = some(new_tail)
+        this.len += 1
+    }
+
+    ?i64 mut.pop_front() {
+        ?*mut Node old_head = this.head
+        if some(first) = old_head {
+            v := first.value
+            ?*mut Node next = first.next
+            if some(rest) = next {
+                rest.prev = none
+                this.head = some(rest)
+            } else {
+                this.tail = none
+            }
+            this.len -= 1
+            return some(v)
+        }
+        none
+    }
+
+    i64 .backward() {
+        mut i64 h = 0
+        mut ?&Node cur = this.tail
+        while some(n) = cur {
+            h = h * 10 + n.value
+            cur = n.prev
+        }
+        h
+    }
+}
+struct Holder(*mut List inner, i64 k)
+u8 main() {
+    bl := new List::empty()
+    bl.push_back(7)
+    mut i64 x = 0
+    mut moved := List::empty()
+    {
+        hb := new Holder(bl, 1)
+        moved = *hb.inner
+    }
+    {
+        ?*mut Node _h = moved.head
+        moved.head = none
+    }
+    if some(t) = moved.tail { x = t.value }
+    moved.tail = none
+    moved.len = 0
+    io::println(f"{x} {moved.backward()}")
+    0
+}

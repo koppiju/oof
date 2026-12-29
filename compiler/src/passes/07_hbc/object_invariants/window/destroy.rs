@@ -88,7 +88,8 @@ impl<'r> Exec<'_, 'r> {
                         Some(V::None) => continue,
                         _ if owned.is_empty() && !is_struct => {}
                         Some(V::Ptr(g)) if self.is_owner(t) => roots.push(g),
-                        Some(V::Agg(o)) => {
+                        // (a variable whose value was moved out holds none, [`State::vacate`])
+                        Some(V::Agg(o)) if !st.objs[o].vacant => {
                             roots.push(o);
                             root_types.insert(t);
                         }
@@ -101,6 +102,11 @@ impl<'r> Exec<'_, 'r> {
                 (Some(PartialMember::Shell), Loc::Slot(Slot::Local(l))) => {
                     match st.get(Slot::Local(l)) {
                         Some(V::None) => {}
+                        // Storage that the whole value was moved out of and no place of which was named since
+                        // ([`State::vacate`], [`State::occupy`]): no link points into it. The move was preceded by
+                        // the check of exactly this storage (`mir_build::elaborate::move_checks`), and a link to
+                        // a place in it, or a store there, names the place.
+                        Some(V::Ptr(g)) if self.is_owner(t) && st.objs[g].vacant => {}
                         Some(V::Ptr(g)) if self.is_owner(t) => roots.push(g),
                         _ => return Err(Gap::default()),
                     }
@@ -110,7 +116,7 @@ impl<'r> Exec<'_, 'r> {
                 // the frame storage of a variable
                 (Some(PartialMember::Storage), Loc::Slot(Slot::Local(l))) => {
                     match st.get(Slot::Local(l)) {
-                        Some(V::Agg(o)) => roots.push(o),
+                        Some(V::Agg(o)) if !st.objs[o].vacant => roots.push(o),
                         _ if is_struct => return Err(Gap::default()),
                         _ => {}
                     }
@@ -130,12 +136,21 @@ impl<'r> Exec<'_, 'r> {
         let mut members = roots.clone();
         let mut open = false;
         let mut next = 0;
-        while let Some(&q) = members.get(next).filter(|_| !moved) {
+        let holds_struct = |t: TyId| rel.inline_types(t).iter().any(|x| matches!(rel.kind(*x), TyKind::Struct { .. }));
+        while let Some(&q) = members.get(next) {
             next += 1;
             let ty = st.objs[q].ty;
             for i in 0..field_count(rel, ty) {
                 let owner = self.w.owner(ty, i);
                 match st.val(q, i) {
+                    // only the storage of the roots is given up: the structs stored inline are a part of it,
+                    // what the roots own is not
+                    Some(V::Agg(c)) if moved => {
+                        if !members.contains(&c) {
+                            members.push(c);
+                        }
+                    }
+                    _ if moved => open |= field_ty(rel, ty, i).is_some_and(holds_struct),
                     Some(V::Ptr(c) | V::Agg(c)) if members.contains(&c) => {}
                     Some(V::Ptr(c)) if owner => members.push(c),
                     Some(V::Agg(c)) => members.push(c),
@@ -157,7 +172,7 @@ impl<'r> Exec<'_, 'r> {
         }
         if moved {
             // only the storage of the roots is given up
-            root_types = roots.iter().map(|o| st.objs[*o].ty).collect();
+            root_types = members.iter().map(|o| st.objs[*o].ty).collect();
         }
         let group = Group { roots, members, open, moved };
         // the links held by the locals of this function
@@ -390,9 +405,10 @@ impl<'r> Exec<'_, 'r> {
                 if st.objs[g].kind == Kind::New {
                     continue;
                 }
-                // the one holder above the root at the start: its link is the only unwritten one that pointed into
-                // the group. A root that is a variable, or that a variable owned, has nothing above it; then no
-                // holder may have been below it
+                // the holders above the root at the start: their links are the only unwritten ones that pointed
+                // into the group (`Owned` is proposed only where a holder owns no object of its own struct, so
+                // there is one; all are examined all the same). A root that is a variable, or that a variable
+                // owned, has nothing above it; then no holder may have been below it
                 let Some(slot) = st.parent(&owner, g, When::Start) else {
                     let below = self.w.owned(st.objs[g].ty);
                     if (st.objs[g].home.is_some() || st.objs[g].rooted) && !below.contains(&class.strukt) {
@@ -401,8 +417,8 @@ impl<'r> Exec<'_, 'r> {
                     return Err(None);
                 };
                 let above = st.above_at_start(&owner, slot);
-                let Some(&x) = above.iter().find(|x| st.objs[**x].ty == class.strukt) else { return Err(None) };
-                if !elsewhere(x) {
+                let mut holders = above.iter().copied().filter(|x| st.objs[*x].ty == class.strukt).peekable();
+                if holders.peek().is_none() || !holders.all(elsewhere) {
                     return Err(None);
                 }
             }
