@@ -231,9 +231,11 @@ fn writes_establish_the_conditions_of_variables() {
     assert!(variable_errors(ok).is_empty(), "{:?}", variable_errors(ok));
     let src = "u8 main() {\n mut u32 y: y > 3 = 4\n y -= 1\n 0\n}";
     assert_eq!(variable_errors(src), vec!["the condition `y > 3` of `y` never holds after this assignment"]);
-    let src = "u32 any() { 7 }\nu8 main() {\n mut u32 y: y > 3 = 4\n y = any()\n 0\n}";
+    let src = "u32 any(u32 n) { n }\nu8 main() {\n mut u32 y: y > 3 = 4\n y = any(7)\n 0\n}";
     assert_eq!(variable_errors(src), vec!["the condition `y > 3` of `y` is not known to hold after this assignment"]);
-    let src = "u32 any() { 7 }\nu8 main() {\n mut u32 y: y > 3 = 4\n v := any()\n if v > 5 { y = v }\n 0\n}";
+    // (the result range summary of a function returning 7 proves it)
+    assert!(variable_errors(&src.replace("u32 any(u32 n) { n }", "u32 any(u32 n) { 7 }")).is_empty());
+    let src = "u32 any(u32 n) { n }\nu8 main() {\n mut u32 y: y > 3 = 4\n v := any(7)\n if v > 5 { y = v }\n 0\n}";
     assert!(variable_errors(src).is_empty());
     assert_eq!(variable_errors("u32 g: g > 1 = 0\nu8 main() { 0 }"), vec!["the condition `g > 1` of `g` never holds after this assignment"]);
 }
@@ -541,4 +543,45 @@ fn resizes_end_the_lengths_of_links_that_may_reach_the_array() {
     assert_eq!(divisions(&out, "f"), vec![true]);
     assert_eq!(divisions(&out, "g"), vec![true]);
     assert_eq!(divisions(&out, "h"), vec![false]);
+}
+
+const DAY: &str = "u32 day(u32 d: d < 7) { d }\n";
+
+/// A call's result is in the range its callee's result range summary gives (`ranges::result_ranges`): the values
+/// the callee returns on every path, with the summaries of its own callees.
+#[test]
+fn results_of_calls_are_in_the_range_their_callee_returns() {
+    proven(&format!("{DAY}u32 two() {{ 2 }}\nu8 main() {{ discard day(two())\n 0 }}"));
+    // the range reaches callers of callers, and through branches and remainders
+    proven(&format!("{DAY}u32 two() {{ 2 }}\nu32 next() {{ two() + 1 }}\nu8 main() {{ discard day(next())\n 0 }}"));
+    proven(&format!("{DAY}u32 pick(u1 b) {{ if b {{ 1 }} else {{ 6 }} }}\nu8 main() {{ discard day(pick(true))\n 0 }}"));
+    proven(&format!("{DAY}u32 wd(u32 n) {{ n % 7 }}\nu8 main() {{ discard day(wd(100))\n 0 }}"));
+    // a constant outside the range refutes the precondition
+    rejected(&format!("{DAY}u32 nine() {{ 9 }}\nu8 main() {{ discard day(nine())\n 0 }}"), "never holds");
+}
+
+/// A result that depends on a parameter is any value of the type (the summary is not specialised to the
+/// arguments), and so is that of a recursion whose rounds of summaries do not bound it.
+#[test]
+fn results_without_a_summary_prove_nothing() {
+    let unproven = "is not known to hold";
+    rejected(&format!("{DAY}u32 id(u32 x) {{ x }}\nu8 main() {{ discard day(id(2))\n 0 }}"), unproven);
+    rejected(&format!("{DAY}u32 r(u32 n) {{ if n == 0 {{ 2 }} else {{ r(n - 1) + 1 }} }}\nu8 main() {{ discard day(r(3))\n 0 }}"), unproven);
+    // a summary is an over-approximation of every path, not of the path taken by the call
+    rejected(&format!("{DAY}u32 pick(u1 b) {{ if b {{ 1 }} else {{ 9 }} }}\nu8 main() {{ discard day(pick(true))\n 0 }}"), unproven);
+}
+
+/// A recursion whose every path returns a bounded value has a summary (each round of summaries assumes those of the
+/// previous one, which hold).
+#[test]
+fn bounded_recursions_have_result_ranges() {
+    proven(&format!("{DAY}u32 r(u32 n) {{ if n == 0 {{ 2 }} else {{ r(n - 1).min(5) }} }}\nu8 main() {{ discard day(r(3))\n 0 }}"));
+}
+
+/// The result range summaries also prove divisors (`t / count()` of a `count` that returns at least 1).
+#[test]
+fn results_of_calls_prove_divisors() {
+    let out = run("u32 count() { 3 }\nu32 any(u32 n) { n }\nu32 fa(u32 t) { t / count() }\nu32 fb(u32 t) { t / any(3) }\nu8 main() { 0 }");
+    assert_eq!(divisions(&out, "fa"), vec![false]);
+    assert_eq!(divisions(&out, "fb"), vec![true]);
 }

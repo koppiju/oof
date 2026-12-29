@@ -132,9 +132,31 @@ impl BodyResults {
     }
 }
 
+/// The *result range summaries* of a program: for functions returning an integer (or `char`, or an optional
+/// integer), an interval containing every value (every payload) the function returns. They are the
+/// [`Summaries::returns`] of the analysis and hold in every execution in which every call established the
+/// preconditions of its callee (see [`summaries_with_results`]); the conditions pass ([`super::conditions`]) reads
+/// them at calls.
+#[derive(Debug, Default)]
+pub(crate) struct ResultRanges(HashMap<DefId, Interval>);
+
+impl ResultRanges {
+    /// The bounds `(lo, hi)` of the values `f` returns (of the payloads, for an optional), if more is known than
+    /// its return type.
+    pub(crate) fn of(&self, f: DefId) -> Option<(i128, i128)> {
+        self.0.get(&f).map(|r| (r.lo, r.hi))
+    }
+}
+
+/// The result range summaries of the program `bodies`.
+pub(crate) fn result_ranges(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> ResultRanges {
+    ResultRanges(summaries_with_results(rel, bodies).0.returns)
+}
+
 /// Turns every integer `Add`, `Sub` and `Mul` of the bodies that is proven not to overflow, and every shift whose
-/// amount is proven in range, into [`Rvalue::UncheckedBinary`].
-pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) {
+/// amount is proven in range, into [`Rvalue::UncheckedBinary`]. Returns the result range summaries it used (for
+/// the division checks, [`super::conditions::elide_division_checks`]).
+pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> ResultRanges {
     let (summaries, mut results) = summaries_with_results(rel, bodies);
     for (def, body) in bodies.iter_mut() {
         let sites = match results.remove(def) {
@@ -155,6 +177,7 @@ pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId,
             }
         }
     }
+    ResultRanges(summaries.returns)
 }
 
 /// The errors of the operations of the bodies that always fail ([`failures`]), in the order of the bodies and of the

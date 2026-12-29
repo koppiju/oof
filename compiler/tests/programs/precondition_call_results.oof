@@ -1,0 +1,19 @@
+//@ run
+// The result of a call is in the range its callee returns on every path (the result range summary): `two()` is 2
+// and `weekday(n)` is below 7, which proves the precondition of `day_name` without a test or `assume`.
+use std.io
+
+[]char day_name(u32 d: d < 7) {
+    names := ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    names[d as usize]
+}
+
+u32 two() { 2 }
+
+u32 weekday(u32 days) { (days + 3) % 7 }
+
+u8 main() {
+    io::println(day_name(two()))
+    for n in 0u32..3 { io::println(day_name(weekday(n * 10))) }
+    0
+}

@@ -37,6 +37,7 @@ use std::collections::HashMap;
 use self::entail::{Known, Num, Truth};
 use self::facts::{Facts, State, Val, negated, relation};
 use super::dataflow::{forward_at, loop_heads, on_all_edges};
+use super::ranges::{self, ResultRanges};
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::StaticMode;
 use crate::datastructures::ir::ast::BinOp;
@@ -54,43 +55,62 @@ use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::def_module;
 
 /// The diagnostics of the unproven and refuted condition obligations of all bodies.
+///
+/// A body whose obligations the facts of the body alone do not all prove is analysed again with the result range
+/// summaries of the program ([`ranges::result_ranges`], computed on the first such body): `day_name(two())` with a
+/// `two` that returns 2. They cost an analysis of the whole program, which a program whose obligations hold by the
+/// facts of their bodies never pays.
 pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, Body>) -> Vec<Diag> {
     let mut diags = Vec::new();
     let entries = OnceCell::new();
+    let results = OnceCell::new();
     for d in super::sorted_defs(bodies) {
         let body = &bodies[&d];
         if !has_obligations(body) {
             continue;
         }
-        let cx = Facts::new(rel, body);
-        let mut ins = solve(&cx, entry_of(&entries, rel, bodies, d));
-        let is_obligation = |st: &Statement| matches!(st.kind, StatementKind::CondObligation(_));
-        for (b, bb) in body.blocks.iter().enumerate() {
-            // (only up to the last obligation of the block)
-            let Some(last) = bb.statements.iter().rposition(is_obligation) else { continue };
-            let Some(mut s) = ins[b].take() else { continue };
-            for st in &bb.statements[..=last] {
-                if let StatementKind::CondObligation(o) = &st.kind {
-                    let truth = decide(&cx, &s, &o.cond, written(o).as_ref());
-                    if truth != Truth::Holds {
-                        diags.push(diagnostic(rel, program, d, st.origin.span, o, truth));
-                    }
-                }
-                statement(&cx, &mut s, &st.kind);
-            }
+        let entry = || entry_of(&entries, rel, bodies, d);
+        let mut failed = failed_obligations(&Facts::new(rel, body), entry());
+        if !failed.is_empty() {
+            let results = results.get_or_init(|| ranges::result_ranges(rel, bodies));
+            failed = failed_obligations(&Facts::new(rel, body).with_result_ranges(results), entry());
         }
+        diags.extend(failed.into_iter().map(|(span, o, truth)| diagnostic(rel, program, d, span, o, truth)));
     }
     diags
 }
 
+/// The obligations of the body of `cx` that are not proven, with their spans and whether they are refuted.
+fn failed_obligations<'b>(cx: &Facts<'b>, entry: State) -> Vec<(Span, &'b CondObligation, Truth)> {
+    let mut failed = Vec::new();
+    let mut ins = solve(cx, entry);
+    let is_obligation = |st: &Statement| matches!(st.kind, StatementKind::CondObligation(_));
+    for (b, bb) in cx.body.blocks.iter().enumerate() {
+        // (only up to the last obligation of the block)
+        let Some(last) = bb.statements.iter().rposition(is_obligation) else { continue };
+        let Some(mut s) = ins[b].take() else { continue };
+        for st in &bb.statements[..=last] {
+            if let StatementKind::CondObligation(o) = &st.kind {
+                let truth = decide(cx, &s, &o.cond, written(o).as_ref());
+                if truth != Truth::Holds {
+                    failed.push((st.origin.span, &**o, truth));
+                }
+            }
+            statement(cx, &mut s, &st.kind);
+        }
+    }
+    failed
+}
+
 /// Turns every integer division and remainder whose divisor is known not to be zero (and, for signed integers, not
 /// `-1` or the dividend not the smallest value) into [`Rvalue::UncheckedBinary`]: the facts that prove
-/// preconditions also remove the checks of divisions (`b: b != 0` → `a / b` unchecked).
-pub(crate) fn elide_division_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) {
+/// preconditions also remove the checks of divisions (`b: b != 0` → `a / b` unchecked), with the result range
+/// summaries `results` (`n / count()` of a `count` that returns at least 1).
+pub(crate) fn elide_division_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, results: &ResultRanges) {
     let entries = OnceCell::new();
     let proven: Vec<(DefId, Vec<(usize, usize)>)> = bodies
         .iter()
-        .map(|(d, body)| (*d, proven_divisions(rel, body, || entry_of(&entries, rel, bodies, *d))))
+        .map(|(d, body)| (*d, proven_divisions(rel, body, Some(results), || entry_of(&entries, rel, bodies, *d))))
         .collect();
     for (d, proven) in proven {
         let body = bodies.get_mut(&d).expect("a body of the program");
@@ -106,12 +126,17 @@ pub(crate) fn elide_division_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId,
 /// Whether the division (or remainder) of the statement `statement` of the block `block` of `body` cannot fail, by
 /// the facts of the body alone (for the search of missing preconditions, D242).
 pub(crate) fn proves_division(rel: &TypeRel, body: &Body, block: usize, statement: usize) -> bool {
-    proven_divisions(rel, body, State::default).contains(&(block, statement))
+    proven_divisions(rel, body, None, State::default).contains(&(block, statement))
 }
 
-/// The divisions and remainders of the body (block, statement) that cannot fail; `entry`: the facts the body starts
-/// with, asked for only if the body is analysed.
-fn proven_divisions(rel: &TypeRel, body: &Body, entry: impl FnOnce() -> State) -> Vec<(usize, usize)> {
+/// The divisions and remainders of the body (block, statement) that cannot fail, with the result range summaries
+/// `results` if given; `entry`: the facts the body starts with, asked for only if the body is analysed.
+fn proven_divisions(
+    rel: &TypeRel,
+    body: &Body,
+    results: Option<&ResultRanges>,
+    entry: impl FnOnce() -> State,
+) -> Vec<(usize, usize)> {
     let is_division = |st: &Statement| matches!(st.kind, StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, ..)));
     // the divisions with their positions (block, statement) and operands
     let divisions = || {
@@ -126,11 +151,15 @@ fn proven_divisions(rel: &TypeRel, body: &Body, entry: impl FnOnce() -> State) -
         return Vec::new();
     }
     let cx = Facts::new(rel, body);
+    let cx = &match results {
+        Some(results) => cx.with_result_ranges(results),
+        None => cx,
+    };
     // (a body whose divisions cannot fail in any state is not analysed: the analysis would prove all of them)
-    if divisions().all(|(_, x, y)| division_cannot_fail_anywhere(&cx, x, y)) {
+    if divisions().all(|(_, x, y)| division_cannot_fail_anywhere(cx, x, y)) {
         return divisions().map(|(at, ..)| at).collect();
     }
-    let mut ins = solve(&cx, entry());
+    let mut ins = solve(cx, entry());
     let mut proven = Vec::new();
     for (b, bb) in body.blocks.iter().enumerate() {
         // (only up to the last division of the block)
@@ -144,11 +173,11 @@ fn proven_divisions(rel: &TypeRel, body: &Body, entry: impl FnOnce() -> State) -
         };
         for (i, st) in bb.statements[..=last].iter().enumerate() {
             if let StatementKind::Assign(_, Rvalue::Binary(BinOp::Div | BinOp::Rem, x, y)) = &st.kind
-                && division_cannot_fail(&cx, &s, x, y)
+                && division_cannot_fail(cx, &s, x, y)
             {
                 proven.push((b, i));
             }
-            statement(&cx, &mut s, &st.kind);
+            statement(cx, &mut s, &st.kind);
         }
     }
     proven
@@ -481,8 +510,8 @@ fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, span: Span, o: &Co
             .hint(fix),
         _ => Diag::error(module, span, format!("{subject} is not known to hold {at}")).note(format!(
             "the compiler proves a condition from the tests before it (`if`, `while`, `assume`) on every path, from \
-             the conditions of the function's parameters and variables, and from copies and arithmetic with \
-             constants; none of them shows `{text}` here, and conditions are never checked implicitly at run time"
+             the conditions of the function's parameters and variables, from copies and arithmetic with constants, and \
+             from the ranges of the values functions return; none of them shows `{text}` here, and conditions are never checked implicitly at run time"
         )),
     };
     let d = match o.cond.has_arithmetic() && truth != Truth::Fails {
