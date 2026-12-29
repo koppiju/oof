@@ -188,12 +188,8 @@ impl<V> LocalMap<V> {
     /// The locals with a value and their values, by increasing local.
     pub(crate) fn iter(&self) -> impl Iterator<Item = (Local, &V)> + '_ {
         match &self.0 {
-            Repr::Small(v) => Either::Small(v.iter().map(|(l, x)| (*l, x))),
-            Repr::Chunked(chunks) => Either::Chunked(chunks.iter().enumerate().flat_map(|(c, slot)| {
-                slot.iter().flat_map(move |chunk| {
-                    chunk.iter().enumerate().filter_map(move |(k, x)| Some((Local((c * CHUNK + k) as u32), x.as_ref()?)))
-                })
-            })),
+            Repr::Small(v) => Iter::Small(v.iter()),
+            Repr::Chunked(chunks) => Iter::chunked(chunks),
         }
     }
 
@@ -218,19 +214,72 @@ fn chunk_slot<V: Clone>(chunks: &mut Vec<Option<Rc<Chunk<V>>>>, l: Local) -> &mu
     &mut Rc::make_mut(chunk)[k]
 }
 
-/// The iterator of one of the two representations.
-enum Either<S, C> {
-    Small(S),
-    Chunked(C),
+/// The iterator of the entries of a map ([`LocalMap::iter`]). The chunks are walked by hand: maps with thousands
+/// of entries are iterated at every point of some analyses, and nested iterator adapters cost several times more
+/// instructions per entry.
+enum Iter<'m, V> {
+    Small(std::slice::Iter<'m, (Local, V)>),
+    Chunked {
+        /// the chunks after the current one
+        rest: &'m [Option<Rc<Chunk<V>>>],
+        /// the slots of the current chunk not looked at yet
+        slots: std::slice::Iter<'m, Option<V>>,
+        /// the local of the next slot in `slots`
+        next: usize,
+    },
 }
 
-impl<T, S: Iterator<Item = T>, C: Iterator<Item = T>> Iterator for Either<S, C> {
-    type Item = T;
+impl<'m, V> Iter<'m, V> {
+    fn chunked(chunks: &'m [Option<Rc<Chunk<V>>>]) -> Iter<'m, V> {
+        Iter::Chunked { rest: chunks, slots: [].iter(), next: 0 }
+    }
+}
 
-    fn next(&mut self) -> Option<T> {
+impl<'m, V> Iterator for Iter<'m, V> {
+    type Item = (Local, &'m V);
+
+    fn next(&mut self) -> Option<(Local, &'m V)> {
         match self {
-            Either::Small(s) => s.next(),
-            Either::Chunked(c) => c.next(),
+            Iter::Small(v) => v.next().map(|(l, x)| (*l, x)),
+            Iter::Chunked { rest, slots, next } => loop {
+                for x in slots.by_ref() {
+                    *next += 1;
+                    if let Some(x) = x {
+                        return Some((Local((*next - 1) as u32), x));
+                    }
+                }
+                // the current chunk is done (so `next` is the first local of the next chunk)
+                let (chunk, after) = rest.split_first()?;
+                *rest = after;
+                match chunk {
+                    Some(chunk) => *slots = chunk.iter(),
+                    None => *next += CHUNK,
+                }
+            },
+        }
+    }
+
+    fn fold<B, F: FnMut(B, (Local, &'m V)) -> B>(self, init: B, mut f: F) -> B {
+        match self {
+            Iter::Small(v) => v.fold(init, |acc, (l, x)| f(acc, (*l, x))),
+            Iter::Chunked { rest, slots, next } => {
+                let mut acc = init;
+                for (k, x) in slots.enumerate() {
+                    if let Some(x) = x {
+                        acc = f(acc, (Local((next + k) as u32), x));
+                    }
+                }
+                // (the first local of the chunks in `rest`: `slots` is a suffix of the chunk before them)
+                let start = next.next_multiple_of(CHUNK);
+                for (c, chunk) in rest.iter().enumerate() {
+                    for (k, x) in chunk.iter().flat_map(|chunk| chunk.iter().enumerate()) {
+                        if let Some(x) = x {
+                            acc = f(acc, (Local((start + c * CHUNK + k) as u32), x));
+                        }
+                    }
+                }
+                acc
+            }
         }
     }
 }
@@ -360,6 +409,21 @@ mod tests {
         assert_eq!(a.get(&Local(1)), Some(&100));
         assert_eq!((a.get(&Local(2)), b.get(&Local(2))), (None, Some(&1)));
         assert_eq!(a.iter().count(), b.iter().count());
+    }
+
+    #[test]
+    fn iteration_by_steps_and_by_folding_agree() {
+        // entries in scattered chunks, with whole chunks empty in between
+        let entries: Vec<(Local, u32)> = (0..2 * SMALL as u32).map(|i| (Local(i * 7 + i % 3), i)).collect();
+        let a: LocalMap<u32> = entries.iter().copied().collect();
+        let stepped: Vec<(Local, u32)> = a.iter().map(|(l, x)| (l, *x)).collect();
+        assert_eq!(stepped, entries);
+        for taken in [0, 1, 5, SMALL] {
+            let mut it = a.iter();
+            let mut out: Vec<(Local, u32)> = it.by_ref().take(taken).map(|(l, x)| (l, *x)).collect();
+            it.for_each(|(l, x)| out.push((l, *x)));
+            assert_eq!(out, entries, "after {taken} steps");
+        }
     }
 
     #[test]
