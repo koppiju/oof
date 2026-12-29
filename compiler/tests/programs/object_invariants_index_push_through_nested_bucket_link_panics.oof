@@ -1,0 +1,40 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (as `..._push_through_bucket_link_panics`, through a link to a bucket of a nested index).
+use std.io
+
+struct Entry(i64 key, i64 value, ?*mut Entry next)
+struct Cache([[&mut Entry]] buckets, ?*mut Entry head)
+
+impl Cache {
+    Self with(usize n) {
+        mut bs := new [[&mut Entry]]
+        for _ in 0..n { bs.push(new [&mut Entry]) }
+        Cache(bs, none)
+    }
+    u0 mut.add(i64 key) {
+        e := new Entry(key, key * 10, this.head)
+        this.buckets[0].push(&mut *e)
+        this.head = some(e)
+    }
+    i64 .total() {
+        mut i64 t = 0
+        for e in this.buckets[0][..] { t += e.value }
+        t
+    }
+}
+u8 main() {
+    mut a := Cache::with(2)
+    a.add(1)
+    mut i64 x = 0
+    {
+        mut b := Cache::with(2)
+        b.add(2)
+        bk := &mut a.buckets[0]
+        if some(h) = &mut b.head { bk.push(&mut *h) }
+        x += b.total()
+    }
+    filler := new Entry(77, 770, none)
+    x += a.total()
+    io::println(f"{x} {filler.value}")
+    0
+}

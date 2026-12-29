@@ -1395,10 +1395,7 @@ impl<'w, 'r> Exec<'w, 'r> {
 
     /// The bucket type (a flat array of index links) the type links to, if it is a link to a bucket.
     pub(super) fn bucket_link(&self, t: TyId) -> Option<TyId> {
-        match self.w.rel.kind(t) {
-            TyKind::Link { target, .. } if self.w.inv.indexes.buffers.contains(target) => Some(*target),
-            _ => None,
-        }
+        self.w.bucket_link(t)
     }
 
     /// Writes `v` to the place.

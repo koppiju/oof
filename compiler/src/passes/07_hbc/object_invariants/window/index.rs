@@ -863,6 +863,34 @@ impl Window<'_> {
         false
     }
 
+    /// The bucket a `push` or `pop` works on, if its first argument is index storage: a place that reaches an index
+    /// field, or a link to a bucket (a bucket parameter or a link taken of a bucket, [`super::super::index`]),
+    /// dereferenced. (Not in the body of `swap_remove`, which implements the one operation its callers execute
+    /// instead of a call: [`Exec::ix_swap_remove`].)
+    fn bucket_arg(&self, arg: &Operand) -> Option<Place> {
+        let (Operand::Copy(p) | Operand::Move(p)) = arg else { return None };
+        if self.place_reaches_index(p) {
+            return Some(p.clone());
+        }
+        if self.inv.indexes.swap_remove.contains(&self.body.owner) {
+            return None;
+        }
+        let link = p.global.is_none() && self.body.locals.get(p.local.0 as usize).is_some_and(|d| self.bucket_link(d.ty).is_some());
+        match p.projection[..] {
+            [] if link => Some(p.clone().project(Projection::Deref)),
+            [Projection::Deref] if link => Some(p.clone()),
+            _ => None,
+        }
+    }
+
+    /// The bucket type (a flat array of index links) the type links to, if it is a link to a bucket.
+    pub(super) fn bucket_link(&self, t: TyId) -> Option<TyId> {
+        match self.rel.kind(t) {
+            TyKind::Link { target, .. } if self.inv.indexes.buffers.contains(target) => Some(*target),
+            _ => None,
+        }
+    }
+
     /// Executes a call that is an operation on an index — `push` or `pop` on a bucket, `swap_remove` through a link
     /// to a bucket — or a call of a stable function, whose result is a term of its arguments: the state behind it.
     /// `None` if the call is none of these.
@@ -874,7 +902,7 @@ impl Window<'_> {
         let mut exec = Exec::new(self, st, at);
         match callee {
             Callee::Intrinsic { kind: kind @ (Intrinsic::Push | Intrinsic::Pop), .. } => {
-                let Some(place) = args.first().and_then(place_of).filter(|p| self.place_reaches_index(p)) else { return Ok(None) };
+                let Some(place) = args.first().and_then(|a| self.bucket_arg(a)) else { return Ok(None) };
                 let Loc::Ix(x, Part::Bucket(b)) = exec.resolve(&place)?.0 else {
                     return Err(Stop::GiveUp("an operation on an index that is not followed"));
                 };
@@ -889,9 +917,7 @@ impl Window<'_> {
             }
             Callee::Fn(f) if self.inv.indexes.swap_remove.contains(f) => {
                 let arg_ty = args.first().and_then(place_of).and_then(|p| self.rel.place_ty(&self.body.locals, &p));
-                let to_bucket = arg_ty.is_some_and(|t| {
-                    matches!(self.rel.kind(t), TyKind::Link { target, .. } if self.inv.indexes.buffers.contains(target))
-                });
+                let to_bucket = arg_ty.is_some_and(|t| self.bucket_link(t).is_some());
                 // on an array of owners the state follows: one operation too
                 let to_array = arg_ty.and_then(|t| match self.rel.kind(t) {
                     TyKind::Link { target, .. } if super::super::owner_array(self.rel, *target).is_some() => Some(*target),
