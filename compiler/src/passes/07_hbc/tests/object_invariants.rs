@@ -155,6 +155,128 @@ fn a_replace_that_leaves_a_link_to_the_taken_node_keeps_the_check() {
     assert_eq!(checks(&run(&list(&POP_FRONT.replace("EMPTIED", "this.tail = none"), twice)), "pop_front"), 0);
 }
 
+/// `take_all` empties the list by exchanging its head with an empty variable; `TAIL` is what it does to the tail.
+const TAKE_ALL: &str = "?*mut Node mut.take_all() {\n\
+    mut ?*mut Node all = none\n\
+    swap(&mut this.head, &mut all)\n\
+    TAIL\n\
+    all\n}";
+
+/// `swap` of a slot with a variable is followed like the moves between two different places: the list stays
+/// consistent, no destruction is checked and no link counted (the ownership checks of the swap itself stay), and
+/// the chain is destroyed in `main` without a check. A `tail` that is left on the chain keeps the check of its
+/// destruction.
+#[test]
+fn a_swap_of_a_slot_with_a_variable_is_followed() {
+    let main = "discard l.take_all()\nl.push(3)";
+    let o = run(&list(&TAKE_ALL.replace("TAIL", "this.tail = none"), main));
+    assert_eq!((checks(&o, "push"), checks(&o, "take_all"), checks(&o, "main")), (0, 0, 0));
+    assert!(!o.remaining_ops("take_all").contains(&RtKind::LinkCount), "{:?}", o.remaining_ops("take_all"));
+    let o = run(&list(&TAKE_ALL.replace("TAIL", "discard 0"), main));
+    assert!(checks(&o, "main") + checks(&o, "push") >= 1, "`l.tail` still links into the chain that is destroyed");
+}
+
+/// A binary tree with parent links. `helpers` are further functions, `main` the statements of `main` after the
+/// tree `1 → (2 → (4, 5), 3 → (6, 7))` is built.
+fn parent_tree(helpers: &str, main: &str) -> String {
+    let template = r#"struct Node(i64 key, ?*mut Node left, ?*mut Node right, ?&mut Node parent)
+u0 grow(&mut Node n, i64 key) {
+    n.left = new Node(key, none, none, n)
+    n.right = new Node(key + 1, none, none, n)
+}
+u0 cut(&mut Node n) { n.left = none }
+HELPERS
+u8 main() {
+    root := new Node(1, none, none, none)
+    grow(&mut *root, 2)
+    if some(l) = &mut root.left { grow(l, 4) }
+    if some(r) = &mut root.right { grow(r, 6) }
+MAIN
+    cut(&mut *root)
+    0
+}
+"#;
+    template.replace("HELPERS", helpers).replace("MAIN", main)
+}
+
+/// Two fields of one object that are swapped hold the same children as before: every child still links to its
+/// parent, and the subtree that `cut` destroys needs no check. Also when both links name one field.
+#[test]
+fn a_swap_of_two_fields_of_one_object_keeps_the_invariants() {
+    for mirror in ["swap(&mut n.left, &mut n.right)", "swap(&mut n.left, &mut n.left)"] {
+        let helper = format!("u0 mirror(&mut Node n) {{ {mirror} }}");
+        let o = run(&parent_tree(&helper, "    mirror(&mut *root)\n    if some(l) = &mut root.left { mirror(l) }"));
+        assert_eq!((checks(&o, "cut"), checks(&o, "mirror"), checks(&o, "main")), (0, 0, 0), "{mirror}");
+        assert!(!o.remaining_ops("cut").contains(&RtKind::LinkCount), "{mirror}: {:?}", o.remaining_ops("cut"));
+    }
+}
+
+/// Children swapped between two parents keep their old parent links unless the function sets them: the subtree
+/// that is destroyed may then be linked from a node that lives on.
+#[test]
+fn a_swap_between_two_objects_is_judged_like_two_assignments() {
+    let trade = "u0 trade(&mut Node a, &mut Node b) {\n    swap(&mut a.left, &mut b.left)\nFIX}";
+    let main = "    if some(l) = &mut root.left { if some(r) = &mut root.right { trade(l, r) } }";
+    let fixed = "    if some(c) = &mut a.left { c.parent = a }\n    if some(c) = &mut b.left { c.parent = b }\n";
+    let o = run(&parent_tree(&trade.replace("FIX", fixed), main));
+    assert_eq!((checks(&o, "cut"), checks(&o, "trade")), (0, 0));
+    let o = run(&parent_tree(&trade.replace("FIX", ""), main));
+    assert!(checks(&o, "cut") >= 1, "a child of the node that lives on links up into the destroyed subtree");
+}
+
+/// Two elements of one array that are swapped (possibly one element with itself) are still children of the node
+/// that holds the array: the tree needs no check. Elements swapped between the arrays of two nodes are not.
+#[test]
+fn a_swap_of_two_elements_of_one_array_keeps_the_invariants() {
+    let rotate = "u0 rotate(&mut Node p, usize i, usize j) { if i < p.kids.len && j < p.kids.len { swap(&mut p.kids[i], &mut p.kids[j]) } }";
+    let main = "    rotate(&mut *t.root, 0, 1)\n    rotate(&mut *t.root, 1, 1)\n    drop_first(&mut *t.root)\n    if some(n) = t.root.find(2) { discard take_first(n) }";
+    let o = run(&kids_tree(rotate, main));
+    assert_eq!((tree_checks(&o), checks(&o, "rotate")), (0, 0));
+    for f in ["rotate", "drop_first", "take_first", "main"] {
+        assert!(!o.remaining_ops(f).contains(&RtKind::LinkCount), "{f}: {:?}", o.remaining_ops(f));
+    }
+    let trade = "u0 trade(&mut Node a, &mut Node b) { if a.kids.len > 0 && b.kids.len > 0 { swap(&mut a.kids[0], &mut b.kids[0]) } }";
+    let main = "    spare := new Node(9, new [*mut Node], none)\n    spare.add(8)\n    if some(n) = t.root.find(2) { trade(&mut *spare, n) }\n    drop_first(&mut *t.root)";
+    let o = run(&kids_tree(trade, main));
+    assert!(checks(&o, "drop_first") >= 1, "the child that came from `spare` still links to it");
+}
+
+/// Both links of a `swap` may name the one element of an array: nothing happens, and the path goes on. What the
+/// function does afterwards is judged: a tail taken from another list keeps the checks of `pop`.
+#[test]
+fn a_swap_of_one_element_with_itself_changes_nothing() {
+    let steal = "u0 mut.steal(&mut List other, usize i, usize j) {\n\
+        mut v := new [*mut Item]\n\
+        v.push(new Item(1))\n\
+        swap(&mut v[i], &mut v[j])\n\
+        TAIL\n}";
+    let main = "mut o := List::empty()\no.push(7)\nl.steal(&mut o, 0, 0)\ndiscard o.pop()";
+    let program = |tail: &str| format!("struct Item(i64 id)\n{}", list(&format!("{POP}\n{}", steal.replace("TAIL", tail)), main));
+    let o = run(&program("discard other.tail"));
+    assert_eq!((checks(&o, "push"), checks(&o, "pop"), checks(&o, "steal"), checks(&o, "main")), (0, 0, 0, 0));
+    let o = run(&program("this.tail = other.tail"));
+    assert!(checks(&o, "pop") + checks(&o, "main") >= 1, "`l.tail` links to the node that `o` pops");
+}
+
+/// What a path read at a position of an array says nothing once two elements were swapped: the leaf of the first
+/// item is `none` before the swap, the leaf that is overwritten afterwards is that of the other item.
+#[test]
+fn a_swap_of_two_elements_forgets_what_was_read_at_positions() {
+    let src = |swap: &str| {
+        format!(
+            "struct Leaf(i64 v)\nstruct Item(i64 id, ?*mut Leaf leaf)\nstruct Box([*mut Item] items, ?&mut Leaf cur)\n\
+             impl Box {{\n    u0 mut.put() {{\n        if this.items.len < 2 {{ return }}\n        this.items[0].leaf = none\n        \
+             if some(l) = &mut this.items[1].leaf {{ this.cur = some(l) }}\n        {swap}\n        \
+             this.items[0].leaf = new Leaf(7)\n    }}\n}}\n\
+             u8 main() {{\n    mut b := Box(new [*mut Item], none)\n    b.items.push(new Item(1, new Leaf(1)))\n    \
+             b.items.push(new Item(2, new Leaf(2)))\n    b.put()\n    0\n}}\n"
+        )
+    };
+    assert_eq!(checks(&run(&src("discard 0")), "put"), 0, "the leaf of the first item is known to be `none`");
+    assert!(checks(&run(&src("swap(&mut this.items[0], &mut this.items[1])")), "put") >= 1);
+    assert_eq!(checks(&run(&src("swap(&mut this.items[1], &mut this.items[1])")), "put"), 1, "any two elements may have been swapped");
+}
+
 /// A link that a caller holds across the call is no stored link: the check in the callee stays.
 #[test]
 fn a_link_held_by_a_caller_keeps_the_check_of_the_callee() {
@@ -688,6 +810,22 @@ fn an_owner_taken_from_below_its_destination_needs_no_ownership_check() {
     let by_slot = REMOVE.replace("r.prev = at.prev }", "r.prev = none; slot := &mut r.next; *slot = this.head }");
     let o = run(&list(&by_slot, main));
     assert!(ownership_checks(&o, "remove") >= 1, "the same through a link to the slot");
+}
+
+/// A `swap` between two objects stores owners: the list that is swapped below the rest may hold the predecessor
+/// the rest is then hung behind, so the check stays. A swap of one slot with itself, or of two variables, stores no
+/// owner in an object, and the check is proven as without it.
+#[test]
+fn a_swap_between_two_holders_keeps_the_ownership_check_of_a_later_store() {
+    let main = "l.push(3)\nif some(n) = l.tail { if some(m) = n.prev { l.remove(m) } }";
+    let with = |swap: &str| REMOVE.replace("r.prev = at.prev }", &format!("r.prev = at.prev; {swap} }}"));
+    let hung_below = with("r.prev = none; swap(&mut r.next, &mut this.head)");
+    let o = run(&list(&hung_below, main));
+    assert!(ownership_checks(&o, "remove") >= 3, "the two checks of the swap and that of the store");
+    for harmless in ["swap(&mut this.head, &mut this.head)", "mut ?*mut Node a = none; mut ?*mut Node b = none; swap(&mut a, &mut b)"] {
+        let o = run(&list(&with(harmless), main));
+        assert_eq!(ownership_checks(&o, "remove"), 0, "{harmless}");
+    }
 }
 
 /// `append` hangs a node it is given behind the tail.

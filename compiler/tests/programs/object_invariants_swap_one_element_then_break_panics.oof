@@ -1,0 +1,48 @@
+//@ panic: runtime check L
+// NEGATIVE: both links of the `swap` name the one element of a new array, whose elements are all known. The
+// call changes nothing and the function goes on: it points the tail of the list to a node of another list,
+// which pops that node in another function.
+use std.io
+
+struct Item(i64 id)
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+impl List {
+    Self empty() { List(none, none) }
+    u0 mut.push(i64 value) {
+        if some(t) = this.tail { t.next = new Node(value, none, t); this.tail = t.next }
+        else { this.head = new Node(value, none, none); this.tail = this.head }
+    }
+    ?i64 mut.pop() {
+        if some(last) = this.tail {
+            if some(pre) = last.prev { v := last.value; this.tail = some(pre); pre.next = none; v }
+            else { v := last.value; this.tail = none; this.head = none; v }
+        }
+    }
+    u0 mut.steal(&mut List other, usize i, usize j) {
+        mut v := new [*mut Item]
+        v.push(new Item(1))
+        swap(&mut v[i], &mut v[j])
+        this.tail = other.tail
+    }
+}
+u0 drain(&mut List l, i64 n) {
+    if n == 0 { return }
+    discard l.pop()
+    drain(l, n - 1)
+}
+u1 flag(i64 n) {
+    if n == 0 { return true }
+    flag(n - 1)
+}
+u8 main() {
+    mut a := List::empty()
+    a.push(1)
+    mut b := List::empty()
+    b.push(2)
+    b.push(3)
+    if flag(2) { a.steal(&mut b, 0, 0) }
+    drain(&mut b, 1)
+    if some(t) = a.tail { io::println(f"tail {t.value}") }
+    0
+}

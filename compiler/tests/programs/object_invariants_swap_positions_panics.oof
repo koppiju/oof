@@ -1,0 +1,25 @@
+//@ panic: runtime check L
+// NEGATIVE: the leaf of the first item is `none` and a link to the leaf of the second is stored; then the two
+// items are swapped, and the leaf of the item that is first now is overwritten.
+use std.io
+
+struct Leaf(i64 v)
+struct Item(i64 id, ?*mut Leaf leaf)
+struct Box([*mut Item] items, ?&mut Leaf cur)
+impl Box {
+    u0 mut.evil() {
+        if this.items.len < 2 { return }
+        this.items[0].leaf = none
+        if some(l) = &mut this.items[1].leaf { this.cur = some(l) }
+        swap(&mut this.items[0], &mut this.items[1])
+        this.items[0].leaf = new Leaf(7)
+    }
+}
+u8 main() {
+    mut b := Box(new [*mut Item], none)
+    b.items.push(new Item(1, new Leaf(1)))
+    b.items.push(new Item(2, new Leaf(2)))
+    b.evil()
+    if some(c) = b.cur { io::println(f"cur {c.v}") }
+    0
+}

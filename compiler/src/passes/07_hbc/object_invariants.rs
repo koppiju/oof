@@ -69,6 +69,10 @@
 //! variable of a caller, an element), and each case is executed. [`scan`] keeps dropping the candidates about
 //! fields that only overlap with such storage.
 //!
+//! `swap` on two slots that hold pointers to structs is followed the same way ([`swap`]): the window executes the
+//! call as a statement, after deciding whether its two links name one slot, two elements of one array, or two
+//! different places.
+//!
 //! # Destructions
 //!
 //! With the final set, the window check decides for every destruction check whether a link stored in a struct
@@ -105,6 +109,7 @@ mod index;
 mod lower;
 mod scan;
 mod state;
+mod swap;
 mod through;
 mod window;
 mod writes;
@@ -1592,8 +1597,22 @@ impl Candidates {
         })
     }
 
-    /// Whether the body works on elements of arrays in a way an `Up` candidate may depend on: it pushes, pops or
-    /// replaces, or writes or moves an indexed place.
+    /// Whether the body has a `swap` the window check follows ([`swap`]) on slots of the type of a field an invariant
+    /// speaks about, or of the elements of such a field: the call writes such slots without a statement that names
+    /// them.
+    fn swaps_slots(&self, rel: &TypeRel, body: &Body) -> bool {
+        if self.is_empty() || !body.blocks.iter().any(|bb| swap::swap_args(&bb.terminator.kind).is_some()) {
+            return false;
+        }
+        let links = scan::Links::of(rel, body);
+        let swapped = |bb: &crate::datastructures::ir::mir::BasicBlock| {
+            swap::swap_args(&bb.terminator.kind).and_then(|args| swap::followed(rel, &body.locals, &links, args))
+        };
+        body.blocks.iter().filter_map(swapped).any(|slot| self.slot_types.contains(&slot))
+    }
+
+    /// Whether the body works on elements of arrays in a way an `Up` candidate may depend on: it pushes, pops,
+    /// replaces or swaps, or writes or moves an indexed place.
     fn touches_elements(&self, body: &Body) -> bool {
         use crate::datastructures::ir::hir::Intrinsic;
         if self.up.is_empty() {
@@ -1609,7 +1628,7 @@ impl Candidates {
             });
             statements
                 || matches!(&bb.terminator.kind, TerminatorKind::Call {
-                    callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace, .. }, ..
+                    callee: Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap, .. }, ..
                 })
         })
     }

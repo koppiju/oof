@@ -1,0 +1,49 @@
+//@ run
+//@ report: 1 check (1 ownership)
+// `op` empties a list by swapping its head with an empty variable and clears the tail: the list stays
+// consistent, and the chain is destroyed without a check.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+impl List {
+    Self empty() { List(none, none) }
+    u0 mut.push(i64 value) {
+        if some(t) = this.tail { t.next = new Node(value, none, t); this.tail = t.next }
+        else { this.head = new Node(value, none, none); this.tail = this.head }
+    }
+    ?i64 mut.pop() {
+        if some(last) = this.tail {
+            if some(pre) = last.prev { v := last.value; this.tail = some(pre); pre.next = none; v }
+            else { v := last.value; this.tail = none; this.head = none; v }
+        }
+    }
+    u0 .show([]char name) {
+        mut i64 n = 0
+        mut ?&Node cur = this.head
+        while some(c) = cur { n = n * 10 + c.value + (c.prev?.value else 0); cur = c.next }
+        io::println(f"{name}: {n} tail {this.tail?.value else -1}")
+    }
+    ?*mut Node mut.op(&mut List o) {
+        mut ?*mut Node all = none
+        swap(&mut this.head, &mut all)
+        this.tail = none
+        all
+    }
+}
+u8 main() {
+    mut a := List::empty()
+    for i in 1..4 { a.push(i) }
+    mut ?*mut Node kept = none
+    {
+        mut b := List::empty()
+        for i in 5..7 { b.push(i) }
+        kept = a.op(&mut b)
+        b.show("b")
+    }
+    a.show("a")
+    a.push(9)
+    a.show("a")
+    if some(k) = &kept { io::println(f"kept {k.value} {k.next?.value else -1}") }
+    0
+}

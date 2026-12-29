@@ -1,0 +1,61 @@
+//@ run
+//@ report: 0 bookkeeping operations
+// The left children of two nodes of a tree with parent links are swapped and their parent links set; one of
+// the nodes is destroyed afterwards, without a check.
+use std.io
+
+struct Node(i64 key, ?*mut Node left, ?*mut Node right, ?&mut Node parent)
+struct Tree(?*mut Node root)
+u0 fix(&mut Node n) {
+    if some(l) = &mut n.left { l.parent = n }
+    if some(r) = &mut n.right { r.parent = n }
+}
+impl Tree {
+    u0 mut.insert(i64 key) {
+        if this.root == none {
+            this.root = new Node(key, none, none, none)
+            return
+        }
+        mut &mut Node cur = this.root?!
+        loop {
+            if key == cur.key { return }
+            if key < cur.key {
+                if some(l) = &mut cur.left { cur = l } else {
+                    cur.left = new Node(key, none, none, cur)
+                    return
+                }
+            } else {
+                if some(r) = &mut cur.right { cur = r } else {
+                    cur.right = new Node(key, none, none, cur)
+                    return
+                }
+            }
+        }
+    }
+    ?&mut Node mut.find(i64 key) {
+        mut ?&mut Node cur = this.root
+        while some(n) = cur {
+            if key == n.key { return n }
+            cur = if key < n.key { n.left } else { n.right }
+        }
+        none
+    }
+}
+u0 show(&Node n, i64 depth) {
+    io::println(f"{depth}: {n.key} up {n.parent?.key else -1}")
+    if some(l) = &n.left { show(l, depth + 1) }
+    if some(r) = &n.right { show(r, depth + 1) }
+}
+u0 op(&mut Node a, &mut Node b) {
+    swap(&mut a.left, &mut b.left)
+    fix(a)
+    fix(b)
+}
+u8 main() {
+    mut t := Tree(none)
+    for k in [8, 4, 12, 2, 6, 10, 14, 1, 3] { t.insert(k) }
+    if some(a) = t.find(4) { if some(b) = t.find(12) { op(a, b) } }
+    if some(b) = t.find(12) { if some(p) = b.parent { if p.key > b.key { p.left = none } else { p.right = none } } }
+    if some(r) = &t.root { show(r, 0) }
+    0
+}

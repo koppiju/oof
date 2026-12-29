@@ -23,6 +23,7 @@ mod index;
 mod keyed;
 mod ownership;
 mod places;
+mod swap;
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -226,13 +227,13 @@ impl Gap {
 /// A destruction check on one path: the premises if no stored link points into its group, else why not.
 type Proof = Result<Premises, Gap>;
 
-/// Whether the body may write a field a candidate of `c` speaks about, or move elements of arrays that an `Up`
-/// candidate of `c` may depend on.
+/// Whether the body may write a field a candidate of `c` speaks about (by a statement, a call or a `swap` of two
+/// slots), or move elements of arrays that an `Up` candidate of `c` may depend on.
 fn disturbs(rel: &TypeRel, body: &Body, c: &Candidates) -> bool {
     // (a body that may hold an object with a `Detached` candidate in a variable has to show its link `none` at
     // its sync points)
     let passes = !c.detached.is_empty() && body.locals.iter().any(|l| !c.detached_free(rel, l.ty).is_empty());
-    passes || c.touches_elements(body) || c.touches_keyed(body) || body.blocks.iter().any(|bb| {
+    passes || c.touches_elements(body) || c.touches_keyed(body) || c.swaps_slots(rel, body) || body.blocks.iter().any(|bb| {
         bb.statements.iter().any(|st| c.disturbs(rel, body, &st.kind))
             || matches!(&bb.terminator.kind, TerminatorKind::Call { destination, args, .. }
                 if c.call_disturbs(rel, body, destination, args))
@@ -278,6 +279,7 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
         viewed_views: BTreeSet::new(),
         viewed_candidates: BTreeMap::new(),
         head_facts: BTreeMap::new(),
+        links: std::cell::OnceCell::new(),
     };
     if let Err(why) = window.run() {
         return Outcome { exploded: why == TOO_MANY_PATHS, ..given_up(rel, body, inv, why) };
@@ -342,6 +344,8 @@ struct Window<'r> {
     viewed_candidates: BTreeMap<Candidate, String>,
     /// the assumed facts of the loop heads the paths have reached ([`Window::head_facts`])
     head_facts: BTreeMap<usize, std::rc::Rc<HeadFacts>>,
+    /// what the links in the locals of the body were taken of, found when the first `swap` is met ([`swap`])
+    links: std::cell::OnceCell<super::scan::Links>,
 }
 
 /// The assumed facts of a loop head: about owners, fields and indexes, and those that speak about locals the body
@@ -690,6 +694,14 @@ impl Window<'_> {
                 {
                     let mut exec = Exec::new(self, st, Some(self.body.blocks[b].terminator.origin.span));
                     exec.array_op(*kind, args, destination)?;
+                    return Ok(vec![(target.0 as usize, *exec.done().0)]);
+                }
+                // so is a `swap` of two slots. It may make an object hold an owner it did not hold before
+                if let Some((one, other, owners)) = self.followed_swap(&self.body.blocks[b].terminator.kind) {
+                    let mut exec = Exec::new(self, st, span);
+                    let other_holder = exec.swap(&one, &other)?;
+                    exec.st.owner_stored |= owners && other_holder;
+                    exec.store(destination, V::Unknown)?;
                     return Ok(vec![(target.0 as usize, *exec.done().0)]);
                 }
                 let quiet = is_transparent(callee)

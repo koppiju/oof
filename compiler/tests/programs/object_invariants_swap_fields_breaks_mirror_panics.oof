@@ -1,0 +1,31 @@
+//@ panic: runtime check L
+// NEGATIVE: the `next` of a node is swapped with a spare owner field of the same node: the node that a `prev`
+// points to no longer reaches it through `next`. The spare chain is destroyed while the `last` link stays.
+use std.io
+
+struct Node(i64 v, ?*mut Node next, ?*mut Node spare, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node last)
+impl List {
+    u0 mut.push(i64 v) {
+        if some(t) = this.last {
+            t.next = new Node(v, none, none, t)
+            this.last = t.next
+        } else {
+            this.head = new Node(v, none, none, none)
+            this.last = this.head
+        }
+    }
+    u0 mut.hide() {
+        if some(h) = &mut this.head {
+            swap(&mut h.next, &mut h.spare)
+            h.spare = none
+        }
+    }
+}
+u8 main() {
+    mut l := List(none, none)
+    for i in 0..3 { l.push(i) }
+    l.hide()
+    if some(t) = l.last { io::println(f"stale last {t.v}") }
+    0
+}

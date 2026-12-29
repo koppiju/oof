@@ -1,0 +1,25 @@
+//@ panic: runtime check L
+// NEGATIVE: two children of different parents are exchanged through links to their slots; the parent links are
+// not set, one parent is destroyed, and the stale parent link is read.
+use std.io
+
+struct Node(i64 id, ?&mut Node parent, [*mut Node] kids)
+impl Node {
+    u0 mut.add(i64 id) {
+        c := new Node(id, none, new [*mut Node])
+        c.parent = some(this)
+        this.kids.push(c)
+    }
+}
+u0 sw(&mut *mut Node x, &mut *mut Node y) { swap(x, y) }
+u8 main() {
+    a := new Node(1, none, new [*mut Node])
+    a.add(10)
+    {
+        b := new Node(2, none, new [*mut Node])
+        b.add(20)
+        sw(&mut a.kids[0], &mut b.kids[0])
+    }
+    if some(p) = a.kids[0].parent { io::println(f"stale parent {p.id}") }
+    0
+}

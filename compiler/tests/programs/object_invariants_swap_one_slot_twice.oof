@@ -1,0 +1,26 @@
+//@ run
+// A function that swaps is given links to one element twice: nothing happens.
+use std.io
+
+struct Node(i64 id, ?&mut Node parent, [*mut Node] kids)
+impl Node {
+    u0 mut.add(i64 id) {
+        c := new Node(id, none, new [*mut Node])
+        c.parent = some(this)
+        this.kids.push(c)
+    }
+    ?*mut Node mut.take() {
+        gone := this.kids.pop() else return none
+        gone.parent = none
+        some(gone)
+    }
+}
+u0 sw(&mut *mut Node x, &mut *mut Node y) { swap(x, y) }
+u8 main() {
+    a := new Node(1, none, new [*mut Node])
+    a.add(10)
+    sw(&mut a.kids[0], &mut a.kids[0])
+    if some(g) = a.take() { io::println(f"took {g.id}") }
+    io::println(f"{a.kids.len}")
+    0
+}

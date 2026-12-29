@@ -1,0 +1,30 @@
+//@ run
+//@ report: 0 bookkeeping operations
+// Both links of the `swap` name the one element of the array: nothing happens. The child is then taken out with
+// its parent link cleared, which needs no check.
+use std.io
+
+struct Node(i64 id, ?&mut Node parent, [*mut Node] kids)
+impl Node {
+    u0 mut.add(i64 id) {
+        c := new Node(id, none, new [*mut Node])
+        c.parent = some(this)
+        this.kids.push(c)
+    }
+    u0 mut.shuffle(usize i, usize j) {
+        swap(&mut this.kids[i], &mut this.kids[j])
+    }
+    ?*mut Node mut.take() {
+        gone := this.kids.pop() else return none
+        gone.parent = none
+        some(gone)
+    }
+}
+u8 main() {
+    root := new Node(0, none, new [*mut Node])
+    root.add(1)
+    root.shuffle(0, 0)
+    if some(g) = root.take() { io::println(f"took {g.id}") }
+    io::println(f"{root.kids.len}")
+    0
+}

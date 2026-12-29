@@ -60,7 +60,7 @@ fn lowered(rel: &TypeRel, body: &Body) -> Option<Body> {
     if !body.blocks.iter().any(|block| replaces(&block.terminator.kind)) {
         return None;
     }
-    let element_links = super::scan::element_links(rel, body);
+    let element_links = super::scan::Links::of(rel, body).elements;
     let calls: Vec<(usize, Local, TyId)> =
         (0..body.blocks.len()).filter_map(|b| replaced_slot(rel, body, b, &element_links).map(|(l, t)| (b, l, t))).collect();
     if calls.is_empty() {
