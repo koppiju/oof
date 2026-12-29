@@ -1,6 +1,8 @@
 //! End-to-end tests of the language server: `oofc lsp` is spawned and driven over stdin/stdout like an editor
 //! would.
 
+mod common;
+
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Command, Stdio};
@@ -160,7 +162,7 @@ impl Client {
 
 /// A fresh directory for the files of one test (the documents need not exist on disk).
 fn workspace(name: &str) -> PathBuf {
-    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("lsp").join(name);
+    let dir = common::target_tmp().join("lsp").join(name);
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     dir

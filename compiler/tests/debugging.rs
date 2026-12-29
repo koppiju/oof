@@ -5,6 +5,8 @@
 //! programs of `tests/debugging/`. Each test is skipped (with a note on stderr) when its tool is missing or does not
 //! start.
 
+mod common;
+
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -15,7 +17,7 @@ const PROGRAMS: &str = "tests/debugging";
 
 /// The build directory of these tests.
 fn out_dir() -> PathBuf {
-    let dir = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("debugging");
+    let dir = common::target_tmp().join("debugging");
     std::fs::create_dir_all(&dir).unwrap();
     dir
 }

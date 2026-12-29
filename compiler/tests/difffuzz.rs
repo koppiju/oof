@@ -1,5 +1,7 @@
 //! Smoke tests of the differential fuzzer in `tools/fuzz`, so that its generators do not rot as the language changes.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 
@@ -38,7 +40,7 @@ fn generators_are_deterministic_and_well_formed() {
 #[test]
 #[ignore]
 fn every_family_runs_three_seeds_without_findings() {
-    let tmp = PathBuf::from(env!("CARGO_TARGET_TMPDIR")).join("difffuzz");
+    let tmp = common::target_tmp().join("difffuzz");
     std::fs::create_dir_all(&tmp).unwrap();
     let (out_dir, work_dir) = (tmp.join("findings"), tmp.join("work"));
     let args = [
