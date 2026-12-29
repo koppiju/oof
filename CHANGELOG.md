@@ -8,6 +8,9 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- A data race in safe code is fixed: the compiler could leave out an inner lock that is needed. It happened if a function locked
+  parts of several `sync` variables one after the other and only one task used some of them: the locks of those can be left
+  out, but the compiler left out that of another variable. Two tasks could then write the same part at the same time.
 - The language server also runs in the WebAssembly build, step by step on calls of the host, for editors in the browser
   (compiler reference, "The WebAssembly build"). It has two new settings: `flags`, the options with which programs are
   checked (`oof.flags` in VS Code), and `solverAvailable`.

@@ -1,0 +1,25 @@
+//@ run
+// As in `hierlocks_kept_beside_erased`: without the inner lock on `a`, two tasks would grow one array at the same time.
+use std.io
+use std.thread
+struct Leaf(u64 n, u64 m)
+struct Tree(Leaf l, [u64] v)
+sync Tree a = Tree(Leaf(0, 0), new [u64])
+sync Tree c = Tree(Leaf(0, 0), new [u64])
+u0 one() {
+    for _ in 0..100000 {
+        lock c as frame y { lock y.l as mut p { p.n +%= 1 } }
+        lock a as frame x { lock x.v as mut p { p.push(1) } }
+        lock c as frame y { lock y.l as mut p { p.n +%= 1 } }
+        lock c as frame y { lock y.l as mut p { p.n +%= 1 } }
+    }
+}
+u0 two() { for _ in 0..100000 { lock a as frame x { lock x.v as mut p { p.push(1) } } } }
+u8 main() {
+    s := thread::spawn one()
+    t := thread::spawn two()
+    s->join()
+    t->join()
+    lock a as r { io::println(f"{r.v.len}") }
+    0
+}

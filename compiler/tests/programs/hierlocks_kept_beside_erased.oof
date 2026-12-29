@@ -1,0 +1,25 @@
+//@ run
+// Only the frames on `c` need no lock, since one task uses it. The inner lock on `a`, between them, must stay.
+use std.io
+use std.thread
+struct Leaf(u64 n, u64 m)
+struct Tree(Leaf l, Leaf r)
+sync Tree a = Tree(Leaf(0, 0), Leaf(0, 0))
+sync Tree c = Tree(Leaf(0, 0), Leaf(0, 0))
+u0 one() {
+    for _ in 0..100000 {
+        lock c as frame y { lock y.l as mut p { p.n +%= 1 } }
+        lock a as frame x { lock x.l as mut p { p.n +%= 1 } }
+        lock c as frame y { lock y.l as mut p { p.n +%= 1 } }
+        lock c as frame y { lock y.l as mut p { p.n +%= 1 } }
+    }
+}
+u0 two() { for _ in 0..100000 { lock a as frame x { lock x.l as mut p { p.n +%= 1 } } } }
+u8 main() {
+    s := thread::spawn one()
+    t := thread::spawn two()
+    s->join()
+    t->join()
+    lock a as r { io::println(f"{r.l.n}") }
+    0
+}

@@ -5,6 +5,7 @@
 //!   from the acquisition and from its releases: no other thread can be inside a conflicting block, so the
 //!   acquisition would never wait and nothing would ever wait for it. Accesses in blocks that never overlap are
 //!   ordered by the start and the join of the contexts in between. A block without remaining targets is *proven*.
+//!   A frame whose inner blocks have to compare the places they lock stays ([`compares_places`]).
 //! - **Atomic.** A shared-mutable global of one machine word whose contended blocks all consist of one access —
 //!   a read block that only computes on locals, or a write block with a single assignment to the variable — needs
 //!   no lock: a read block works on a copy loaded at its start, a write block becomes a compare-and-swap loop
@@ -116,9 +117,12 @@ pub(crate) fn lower(
     // 1. contention
     let mut plan: BTreeMap<InstrId, Vec<Lowering>> = BTreeMap::new();
     for site in &alive.sites {
+        let compares = compares_places(&bodies[&site.id.item], site.id);
         let lowered = targets[&site.id]
             .iter()
-            .map(|t| match contenders(&alive, &targets, site.id, t).as_slice() {
+            .zip(&site.targets)
+            .map(|(t, (_, mode))| match contenders(&alive, &targets, site.id, t).as_slice() {
+                [] if compares && *mode == LockMode::Frame => Lowering::Kept(vec![places_reason(t)]),
                 [] => Lowering::Erased,
                 others => Lowering::Kept(contention_reasons(t, site.id, others, &alive, &locate)),
             })
@@ -262,6 +266,41 @@ fn contention_reasons(
         reasons.push(Reason::new(ReasonKind::Threads, why));
     }
     reasons
+}
+
+/// Whether an inner `lock` block in the frame lock `frame` locks places together that may be the same one, as in
+/// `lock v[i] as mut a, v[j] as mut b`. Its acquisition also tests that they are different, without which two bindings would
+/// lead to the same place, so the frame and its inner locks stay even if no other task uses the storage.
+fn compares_places(body: &Body, frame: InstrId) -> bool {
+    body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| match &st.kind {
+        StatementKind::Rt(op) => match &op.kind {
+            RtOpKind::InnerLock { frame: f, targets, .. } if *f == frame => {
+                let mut pairs = targets.iter().enumerate().flat_map(|(i, a)| targets[..i].iter().map(move |b| (a, b)));
+                pairs.any(|(a, b)| !are_apart(&a.place, &b.place))
+            }
+            _ => false,
+        },
+        _ => false,
+    })
+}
+
+/// Whether the places `a` and `b` lie in different fields, or in elements with different constant indices, of one value, and
+/// not behind something these hold: two links may lead to the same place.
+fn are_apart(a: &Place, b: &Place) -> bool {
+    let shared = a.projection.iter().zip(&b.projection).take_while(|(x, y)| x == y).count();
+    let parting = a.projection.get(shared).zip(b.projection.get(shared));
+    let leaves = |p: &Place| p.projection[shared..].contains(&Projection::Deref);
+    let differ = matches!(
+        parting,
+        Some((Projection::Field(_), Projection::Field(_)) | (Projection::ConstIndex(_), Projection::ConstIndex(_)))
+    );
+    differ && !leaves(a) && !leaves(b) && a.local == b.local && a.global == b.global
+}
+
+/// Why the frame lock of `t` stays although no other task locks its storage ([`compares_places`]).
+fn places_reason(t: &Target) -> Reason {
+    let why = format!("a block inside of it locks several parts of {} together, which must be different places", t.name);
+    Reason::new(ReasonKind::Threads, why)
 }
 
 /// The ids of the inner locks and marks (D142) nested in the frame lock `frame`; with `erase`, they and their

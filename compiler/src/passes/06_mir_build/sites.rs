@@ -111,6 +111,12 @@ pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<Ins
             beside.iter_mut().for_each(|id| id.ordinal = map[&id.ordinal]);
         }
     }
+    // the frame locks that inner locks lie in (an inner lock is only reached through the acquisition of its frame)
+    for st in body.blocks.iter_mut().flat_map(|b| &mut b.statements) {
+        if let Some(frame) = frame_of(&mut st.kind) {
+            frame.ordinal = map[&frame.ordinal];
+        }
+    }
     // the registrations of the lenders' views (each is that of the binding's arm or block: it is gone only if they
     // are unreachable, and the binding with them)
     body.lenders.retain(|_, id| renumbered(id));
@@ -141,6 +147,18 @@ pub(super) fn renumber(body: &mut mir::Body, sites: &Sites, instrs: &mut Vec<Ins
         .collect();
     entries.sort_by_key(|i| i.id);
     instrs.extend(entries);
+}
+
+/// The acquisition of the frame lock that the operation on inner locks `st` belongs to.
+fn frame_of(st: &mut mir::StatementKind) -> Option<&mut InstrId> {
+    match st {
+        mir::StatementKind::ReleaseInner { frame, .. } => Some(frame),
+        mir::StatementKind::Rt(op) => match &mut op.kind {
+            mir::RtOpKind::InnerMark { frame, .. } | mir::RtOpKind::InnerLock { frame, .. } => Some(frame),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// Calls `f` on every instrumentation id in the body: runtime operations, lifetime checks of destruction groups
