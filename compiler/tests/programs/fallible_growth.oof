@@ -17,7 +17,7 @@ u32 collect([]u8 bytes) !HeapErr {
 struct Node(u32 v)
 
 u8 main() {
-    n := collect([1, 2, 3]) catch { return 1 }
+    n := collect(&[1, 2, 3]) catch { return 1 }
     io::println(f"{n}")
     mut [Node] nodes = new [Node]
     nodes.try_push(Node(7)) catch { return 2 }

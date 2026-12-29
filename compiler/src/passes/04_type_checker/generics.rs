@@ -154,8 +154,9 @@ impl<'p> Checker<'p> {
     /// Matches `pattern` (a type of a callee's signature, whose type parameters are the unknowns `subst`) against
     /// the type `actual` of an argument (or the expected type of the result), binding the unknowns it determines.
     /// Mismatches are ignored here: they are reported when the arguments are converted to the parameter types.
-    /// Implicit conversions are looked through (an owner passed for a link, an array for a slice, a value for an
-    /// optional), and `never` (from `none` or an empty list) determines nothing.
+    /// Implicit conversions are looked through (an owner passed for a link, a link to an array for a slice, a value
+    /// for an optional), and `never` (from `none` or an empty list) determines nothing. An array passed for a slice
+    /// without `&` determines the element type too, so that the mismatch is reported with its fix.
     pub(super) fn match_ty(&mut self, pattern: TyId, actual: TyId, subst: &mut [Option<TyId>]) {
         let actual = self.resolve(actual);
         let (pk, ak) = (self.types.kind(pattern).clone(), self.types.kind(actual).clone());

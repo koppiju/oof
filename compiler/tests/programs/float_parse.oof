@@ -68,9 +68,9 @@ u8 main() {
     show64("1e-99999999999999999999")
     // 2^53 + 1 is halfway between two doubles: ties to even, unless a far digit breaks the tie
     show64("9007199254740993")
-    show64_as("9007199254740993.0..01 (1000 zeros)", long_number("9007199254740993.", 1000, "1"))
-    show64_as("90071992547409930..0e-1000 (1000 zeros)", long_number("9007199254740993", 1000, "e-1000"))
-    show64_as("0.0..01e401 (400 zeros)", long_number("0.", 400, "1e401"))
+    show64_as("9007199254740993.0..01 (1000 zeros)", &long_number("9007199254740993.", 1000, "1"))
+    show64_as("90071992547409930..0e-1000 (1000 zeros)", &long_number("9007199254740993", 1000, "e-1000"))
+    show64_as("0.0..01e401 (400 zeros)", &long_number("0.", 400, "1e401"))
     show64("Infinity")
     show64("-INF")
     io::println(f"{(f64::parse("nan") catch { 0.0 }).is_nan()} {(f64::parse("-NaN") catch { 0.0 }).is_nan()}")

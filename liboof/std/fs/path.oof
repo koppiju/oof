@@ -10,8 +10,9 @@ use sal.fs as sal_fs
 /// The separator of path components, `/`.
 pub char SEPARATOR = '/'
 
-/// A borrowed path: a `[]char` of its own type. String literals, slices and growable arrays `[char]` convert to it
-/// implicitly, without a copy, and it converts back to `[]char`. A view: it lives as long as the text it was made from.
+/// A borrowed path: a `[]char` of its own type. String literals, slices and links to growable arrays (`&name` for a
+/// `[char]`) convert to it implicitly, without a copy, and it converts back to `[]char`. A view: it lives as long as
+/// the text it was made from.
 ///
 ///     Path p = "dir/file.txt"
 ///     io::println(p.parent() else "")
@@ -149,16 +150,16 @@ impl DirEntry {
     /// (`symlink_metadata`), which fails like that (`NotFound` for an entry removed since the listing).
     pub FileKind .kind() !FsErr {
         if some(kind) = this.listed { return kind }
-        sal_fs::symlink_metadata(this.path)!.kind
+        sal_fs::symlink_metadata(&this.path)!.kind
     }
 
     /// The size, kind, permissions and modification time of the file the entry names, following symbolic links,
     /// looked up by its path. Errors: those of `Path::metadata`.
-    pub Metadata .metadata() !FsErr { sal_fs::metadata(this.path)! }
+    pub Metadata .metadata() !FsErr { sal_fs::metadata(&this.path)! }
 
     /// The metadata of the entry itself, not following a symbolic link, looked up by its path. Errors: those of
     /// `Path::metadata`.
-    pub Metadata .symlink_metadata() !FsErr { sal_fs::symlink_metadata(this.path)! }
+    pub Metadata .symlink_metadata() !FsErr { sal_fs::symlink_metadata(&this.path)! }
 }
 
 /// Whether `p` starts with `/`.
@@ -372,7 +373,7 @@ u0 empty(sal_fs::DirHandle root) !FsErr {
         mut frame := frames.pop() else return
         mut dir := dirs.pop() else return
         if some(name) = frame.subdirs.pop() {
-            opened := open_or_remove(&mut dir, name)!
+            opened := open_or_remove(&mut dir, &name)!
             dirs.push(dir)
             frames.push(frame)
             if some(child) = opened { descend(child, name, &mut dirs, &mut frames)! }
@@ -380,7 +381,7 @@ u0 empty(sal_fs::DirHandle root) !FsErr {
             // emptied: close it and remove it from its parent (the root is removed by the caller)
             dir->try_close()!
             mut up := dirs.pop() else return
-            up.remove_dir(frame.name)!
+            up.remove_dir(&frame.name)!
             dirs.push(up)
         }
     }
@@ -418,7 +419,7 @@ u0 remove_files(&mut sal_fs::DirHandle dir, &mut [[char]] subdirs) !FsErr {
     read_names(&mut stream, &mut names)!
     stream->try_close()!
     for name in names {
-        dir.remove_file(name) catch e {
+        dir.remove_file(&name) catch e {
             if e != FsErr::IsDir { oof e }
             subdirs.push(name)
         }

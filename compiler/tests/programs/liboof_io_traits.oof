@@ -28,7 +28,7 @@ u0 greet[W: Write](&mut W to, []char name) !IoErr {
 
 u0 run(Path dir) !IoErr {
     a_name := dir.join("a.txt")
-    Path a = a_name
+    Path a = &a_name
     mut f := File::create(a)!
     greet(&mut f, "file") catch e {
         oof e
@@ -83,9 +83,9 @@ u0 run(Path dir) !IoErr {
 
 u8 main() {
     tmp := env::var("TMPDIR") else "/tmp"
-    Path base = tmp
+    Path base = &tmp
     dir_name := base.join(f"oof-io-{process::pid()}")
-    Path dir = dir_name
+    Path dir = &dir_name
     dir.create_dir() catch e {
         io::println(f"cannot create the directory: {e}")
         return 1

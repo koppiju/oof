@@ -30,7 +30,7 @@ u8 main() {
         state = next(state)
         x := from_bits64(state)
         if x.is_finite() {
-            back := f64::parse(x.to_str()) catch { 0.0 }
+            back := f64::parse(&x.to_str()) catch { 0.0 }
             // compare -0 and 0 by their text, everything else by value
             if back != x || f"{back}".to_str() != x.to_str() {
                 io::println(f"f64 mismatch: {x} read back as {back}")
@@ -40,7 +40,7 @@ u8 main() {
         }
         y := from_bits32((state >> 32) as u32)
         if y.is_finite() {
-            back := f32::parse(f"{y}".to_str()) catch { 0.0 }
+            back := f32::parse(&f"{y}".to_str()) catch { 0.0 }
             if back != y || back.to_str() != y.to_str() {
                 io::println(f"f32 mismatch: {y} read back as {back}")
                 failed += 1

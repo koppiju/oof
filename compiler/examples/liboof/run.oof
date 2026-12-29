@@ -12,9 +12,9 @@ u8 main() {
         io::eprintln("usage: run PROGRAM [ARGUMENT...]")
         return 2
     }
-    mut cmd := Command(program)
+    mut cmd := Command(&program)
     for i in 2..env::arg_count() {
-        if some(a) = env::arg(i) { cmd.arg(a) }
+        if some(a) = env::arg(i) { cmd.arg(&a) }
     }
     start := Instant::now()
     status := cmd.status() catch e {

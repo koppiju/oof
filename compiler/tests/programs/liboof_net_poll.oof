@@ -124,9 +124,9 @@ u8 main() {
     names(&l) catch e { io::println(f"names: {e}") }
     l->close()
     tmp := env::var("TMPDIR") else "/tmp"
-    Path base = tmp
+    Path base = &tmp
     name := base.join(f"oof-net-{process::pid()}.sock")
-    Path file = name
+    Path file = &name
     unix(file) catch e { io::println(f"unix: {e}") }
     file.remove_file() catch {}
     io::println(f"socket file removed: {!file.exists()}")

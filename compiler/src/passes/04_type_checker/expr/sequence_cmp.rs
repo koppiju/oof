@@ -67,7 +67,7 @@ impl<'p> Checker<'p> {
             }
             return Some(self.add_expr(ExprKind::Error, bool_ty, span, origin));
         };
-        let args = vec![self.coerce(l, slice), self.coerce(r, slice)];
+        let args = vec![self.operand_as_slice(l, slice), self.operand_as_slice(r, slice)];
         let call = ExprKind::Call { callee, ty_args: vec![elem], args };
         Some(match op {
             BinOp::Eq => self.add_expr(call, bool_ty, span, origin),
