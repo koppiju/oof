@@ -6,6 +6,11 @@ at (bounds_hints.oof:10)
          How to remove it: add the precondition `i < a.len` to the parameter `i` of `at` (`usize i: i < a.len`); the callers then show it where they call `at`. Or, if callers may pass `i >= a.len`, return an optional (`?i64`): test `i < a.len` and return `none` otherwise.
 
 first_three (bounds_hints.oof:12)
+  V0001  check           arithmetic      bounds_hints.oof:15:21
+         `s += a[i]` may overflow, and the compiler cannot prove that the result fits in `i64`
+         What is checked: the program checks at run time that the result of `s += a[i]` fits in `i64` (from -9223372036854775808 to 9223372036854775807); otherwise it panics.
+         Why it can't be proven: the compiler follows the ranges of integer values through constants, conversions, masks, remainders and the tests and preconditions before an operation, and nothing there bounds the operands of `s += a[i]` so that the result fits.
+         How to remove it: bound the operands by a test before the operation or by preconditions of the function (`if a <= 1000 && b <= 1000`) or use the wrapping `+%` or the saturating `+|` if that result is intended.
   B0001  check           bounds          bounds_hints.oof:15:26
          index into `a`, and the compiler cannot prove that the index is smaller than the length
          What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
@@ -18,6 +23,11 @@ twice (bounds_hints.oof:19)
          What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
          Why it can't be proven: the index is computed at run time and not known to be smaller than the length.
          How to remove it: iterate with `for x in a` or `for i in 0..a.len`, or index with constants.
+  V0001  check           arithmetic      bounds_hints.oof:19:29
+         `a[k as usize] + a[k as usize]` may overflow, and the compiler cannot prove that the result fits in `i64`
+         What is checked: the program checks at run time that the result of `a[k as usize] + a[k as usize]` fits in `i64` (from -9223372036854775808 to 9223372036854775807); otherwise it panics.
+         Why it can't be proven: the compiler follows the ranges of integer values through constants, conversions, masks, remainders and the tests and preconditions before an operation, and nothing there bounds the operands of `a[k as usize] + a[k as usize]` so that the result fits.
+         How to remove it: bound the operands by a test before the operation or by preconditions of the function (`if a <= 1000 && b <= 1000`) or use the wrapping `+%` or the saturating `+|` if that result is intended.
   B0002  check           bounds          bounds_hints.oof:19:45
          index into `a`, and the compiler cannot prove that the index is smaller than the length
          What is checked: before the element is accessed, the program checks at run time that the index is smaller than the length; if it is not, it stops with a panic instead of accessing memory outside the array.
@@ -38,4 +48,4 @@ note_all (bounds_hints.oof:29)
          Why it can't be proven: the loop calls `Log::note`, which may change the length of `p.nodes` (it may resize or replace arrays of its type that it reaches through links), so the length known before does not hold at the access.
          How to remove it: keep calls that resize or replace arrays of the type of `p.nodes` out of the loop, or index a slice of `p.nodes` taken before the loop: no call changes the length of a slice.
 
-6 checks (6 bounds), 0 bookkeeping operations, 0 unsafe contexts, in 5 functions; 9 of 15 runtime operations eliminated statically
+8 checks (2 arithmetic, 6 bounds), 0 bookkeeping operations, 0 unsafe contexts, in 5 functions; 9 of 15 runtime operations eliminated statically

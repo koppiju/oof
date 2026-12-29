@@ -1,5 +1,5 @@
 //@ run
-//@ report: 2 checks (2 stack), 0 bookkeeping operations, 0 unsafe contexts, in 2 functions
+//@ report: 11 checks (9 arithmetic, 2 stack), 0 bookkeeping operations, 0 unsafe contexts, in 5 functions
 // Slots known to be `none` (`hbc::facts`): a slot that was emptied, or tested empty, stays `none` across the writes
 // and calls that cannot reach it by type, so overwriting it destroys nothing and needs no lifetime check.
 // `rotate_right` empties `y.right` and calls `adopt_left`, which writes only `parent` fields through its link;

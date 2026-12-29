@@ -1,4 +1,18 @@
-0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions; 11 of 11 runtime operations eliminated statically
+Advice: runtime check V0001 in `adapt`: `*x += i` may overflow, and the compiler cannot prove that the result fits in `usize`
+   ╭─[ tests/programs/concurrency_own_view_owner.oof:6:45 ]
+   │
+ 6 │ u0 adapt(&mut usize x) { for i in 0 .. 20 { *x += i } }
+   │                                             ───┬───  
+   │                                                ╰───── arithmetic check
+   │ 
+   │ Note 1: What is checked: the program checks at run time that the result of `*x += i` fits in `usize` (from 0 to 18446744073709551615); otherwise it panics.
+   │ 
+   │ Note 2: Why it can't be proven: the compiler follows the ranges of integer values through constants, conversions, masks, remainders and the tests and preconditions before an operation, and nothing there bounds the operands of `*x += i` so that the result fits.
+   │ 
+   │ Note 3: How to remove it: bound the operands by a test before the operation or by preconditions of the function (`if a <= 1000 && b <= 1000`) or use the wrapping `+%` or the saturating `+|` if that result is intended.
+───╯
+
+1 check (1 arithmetic), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 11 of 11 runtime operations eliminated statically
 Warning: the module `std.io` is imported as `io` but `io` is never used
    ╭─[ tests/programs/concurrency_own_view_owner.oof:4:1 ]
    │

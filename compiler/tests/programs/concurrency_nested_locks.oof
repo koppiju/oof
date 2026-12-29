@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 3 checks (3 arithmetic)
 // D142: nested `lock` blocks in the lock order. `rate` is locked around `total` (directly and through `add`), so
 // `rate` comes before `total` although it is declared after it; a `sync` local comes after every global. Every
 // nesting is proven: no lock-order check remains.

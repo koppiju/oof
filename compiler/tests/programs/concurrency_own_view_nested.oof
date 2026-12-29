@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 3 checks (3 arithmetic)
 // D243: a task may start nested tasks on its own variables; it is then the enclosing code of those tasks. The
 // accesses of all tasks through their own links need no check.
 use std.io

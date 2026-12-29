@@ -1,5 +1,5 @@
 //@ run
-//@ report: 3 checks (3 lifetime), 1 bookkeeping operation
+//@ report: 5 checks (2 arithmetic, 3 lifetime), 1 bookkeeping operation
 //@ report: destroying `task` at the end of the scope
 // `step` clears `this.last` before it destroys the finished task. The destruction keeps its check: the task comes
 // out of the storage behind `this`, into which the callers may have stored other links (see

@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 2 checks (2 arithmetic)
 // Methods called on the binding of a `lock` block on `sync` storage and on ordinary values need no access check:
 // no link into `sync` storage outlives the block that took it, so every access through one holds the lock.
 use std.io

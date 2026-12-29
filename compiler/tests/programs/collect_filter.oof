@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts
+//@ report: 2 checks (2 arithmetic), 0 bookkeeping operations, 0 unsafe contexts
 // An `if` without `else` whose block has a value yields an optional (`none` when the branch is not taken), and a
 // collecting `for` stores only the values that are not `none` into a growable array (D65); `continue` skips an
 // element, `break` ends the collection. With optional elements expected, the `none`s are kept.

@@ -1,7 +1,9 @@
 //! Static and strict mode (book: `hbc/static-mode.md`): residual checks in code that requires their absence are
 //! compile errors. Strict mode (`@strict`, `--strict`, D104) forbids the checks the compiler inserts but allows the
 //! checks of `assume` statements, so that every runtime check is written in the source; static mode (`@static`,
-//! `--static`) forbids both. Neither forbids bounds checks, unless `@static(bounds)` or `--static=bounds` does.
+//! `--static`) forbids both. Neither forbids bounds checks, unless `@static(bounds)` or `--static=bounds` does, nor
+//! the arithmetic checks of the report (integer operations that may panic, D-2026-12-17a), unless `--static=arith`
+//! does ([`arithmetic_violations`]; for the whole program only).
 //!
 //! An entry of the instrumentation table belongs to the item that contains the operation, so the static mode of that
 //! item decides: the mode declared with `@static` or `@strict` on the function, its `impl` block or its module, raised
@@ -15,17 +17,19 @@
 //! Checks in a callee are attributed to the callee, not to a static caller: making a function static constrains
 //! the code written in it, and the report entries of its callees are listed under their own names.
 
-use crate::datastructures::instrumentation::{Classified, InstrTable, SiteRole, StaticMode, Verdict};
-use crate::datastructures::ir::mir::RtKind;
+use crate::datastructures::instrumentation::{Classified, InstrTable, ReportEntry, SiteRole, StaticMode, Verdict};
+use crate::datastructures::ir::mir::{Body, RtKind};
 use crate::datastructures::span::Span;
+use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Fix, Severity};
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items::item_path;
 
-use super::entry_diag;
 use super::held_views::Registrations;
+use super::{checked_operations, entry_diag, with_fixes};
 
 /// One error per residual entry of `table` that the static mode of its item forbids; `program_mode` is the mode
 /// requested for the whole program (`--static`).
@@ -48,6 +52,38 @@ pub fn violations(program: &Program, typed: &Typed, table: &InstrTable, program_
             Some(violation(program, &registrations, e, by))
         })
         .collect()
+}
+
+/// One error per integer operation of the program's own functions whose check remains in the final `bodies` (the
+/// arithmetic checks of the report): `--static=arith` requires that none of them can panic. The instances of a
+/// generic function share their errors.
+pub fn arithmetic_violations(
+    program: &Program,
+    typed: &Typed,
+    bodies: &FxHashMap<DefId, Body>,
+    table: &InstrTable,
+    stack: &StackPlan,
+) -> Vec<Diag> {
+    let mut seen = FxHashSet::default();
+    checked_operations::arithmetic_entries(program, typed, bodies, table, stack)
+        .into_iter()
+        .filter(|(_, _, e)| seen.insert(e.site))
+        .map(|(item, _, e)| arithmetic_violation(&item_path(program, item), &e))
+        .collect()
+}
+
+/// The error for the arithmetic check `e` of `item`: its headline, explanation and hint, with the quick fix of a
+/// precondition where there is one.
+fn arithmetic_violation(item: &str, e: &ReportEntry) -> Diag {
+    let (module, span) = e.site;
+    let msg = format!("static mode forbids the runtime arithmetic check {} in `{item}`: {}", e.id, e.message);
+    let d = Diag::new(Severity::Error, module, span, msg).label(module, span, "checked at run time: it may panic");
+    let d = e.explanation.iter().fold(d, |d, n| d.note(n.clone()));
+    let d = d.note(
+        "static mode for arithmetic, requested for the whole program (`--static=arith`), requires every integer \
+         operation to be proven at compile time not to panic",
+    );
+    with_fixes(e.hints.iter().fold(d, |d, h| d.hint(h)), e)
 }
 
 /// The error for the residual entry `e`, forbidden by the mode `by.0`, declared by the attribute `by.1` (`None`: by

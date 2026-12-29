@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts
+//@ report: 3 checks (3 arithmetic), 0 bookkeeping operations, 0 unsafe contexts
 // Links kept in local structs, enums and arrays, and in heap storage that a local owns, are followed like link
 // variables (book: hbc/lifetime.md, "Links in local values"): every destruction, `push` and `pop` below happens
 // when the values that hold links into the affected storage are gone.

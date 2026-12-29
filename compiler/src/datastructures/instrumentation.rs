@@ -670,7 +670,8 @@ pub struct ItemReport {
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ReportSummary {
     pub mode: String,
-    /// checks, including the assumed ones
+    /// checks, including the assumed ones and the arithmetic ones (integer operations that may panic, D-2026-12-17a),
+    /// which are no instrumentation sites and therefore not among `instrumented`
     pub checks: usize,
     /// checks of `assume` statements
     pub assumed: usize,
@@ -700,7 +701,7 @@ pub struct ReportSummary {
     pub disabled_cycle_checks: usize,
     /// stack checks (`P`), counted among the checks
     pub stack_checks: usize,
-    /// the checks by category (`lifetime`, `relocation`, `bounds`, `stack`, ...), adding up to `checks`
+    /// the checks by category (`lifetime`, `relocation`, `bounds`, `stack`, `arithmetic`, ...), adding up to `checks`
     pub by_category: BTreeMap<String, usize>,
     /// the lowering of the `lock` blocks on shared-mutable storage (only with the operations the program writes
     /// itself, `--report=all`, and if there are such blocks)
@@ -713,6 +714,10 @@ pub struct ReportSummary {
 pub struct Report {
     pub items: Vec<ItemReport>,
     pub summary: ReportSummary,
+    /// whether the text forms show the arithmetic checks of a function as one group (the default report; with
+    /// `--report=all` each has a group of its own; not part of the JSON form, which lists every entry)
+    #[serde(skip)]
+    pub group_arithmetic: bool,
     /// the stack bounds, once the program is built with a C compiler that reports frame sizes
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stack: Option<StackUse>,

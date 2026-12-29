@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 3 checks (3 arithmetic)
 // As `object_invariants_index_pop_then_overwrite`, with the popped links used before the holders are overwritten:
 // no link outlives its target, and all of it is proven.
 use std.io

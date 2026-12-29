@@ -20,4 +20,32 @@ Advice: runtime check A0002 in `bump`: write to `a.total` while a view may be he
     │     Note 3: How to remove it: join the task's future before this access, or give the task a copy of the value or move the value into it instead of a link.
 ────╯
 
-1 check (1 access), 1 bookkeeping operation, 0 unsafe contexts, in 2 functions; 15 of 17 runtime operations eliminated statically
+Advice: runtime check V0001 in `bump`: `a.total += 1` may overflow, and the compiler cannot prove that the result fits in `i32`
+    ╭─[ tests/programs/concurrency_write_conflict.oof:12:23 ]
+    │
+ 12 │ u0 bump(&mut Acc a) { a.total += 1 }
+    │                       ──────┬─────  
+    │                             ╰─────── arithmetic check
+    │ 
+    │ Note 1: What is checked: the program checks at run time that the result of `a.total += 1` fits in `i32` (from -2147483648 to 2147483647); otherwise it panics.
+    │ 
+    │ Note 2: Why it can't be proven: the compiler follows the ranges of integer values through constants, conversions, masks, remainders and the tests and preconditions before an operation, and nothing there bounds the operands of `a.total += 1` so that the result fits.
+    │ 
+    │ Note 3: How to remove it: bound the operands by a test before the operation or by preconditions of the function (`if a <= 1000 && b <= 1000`), compute in a wider type (`a as i64 + b as i64`) or use the wrapping `+%` or the saturating `+|` if that result is intended.
+────╯
+
+Advice: runtime check V0001 in `main::task#1`: `s += a.total` may overflow, and the compiler cannot prove that the result fits in `i32`
+    ╭─[ tests/programs/concurrency_write_conflict.oof:24:28 ]
+    │
+ 24 │         for _ in 0..1000 { s += a.total }
+    │                            ──────┬─────  
+    │                                  ╰─────── arithmetic check
+    │ 
+    │ Note 1: What is checked: the program checks at run time that the result of `s += a.total` fits in `i32` (from -2147483648 to 2147483647); otherwise it panics.
+    │ 
+    │ Note 2: Why it can't be proven: the compiler follows the ranges of integer values through constants, conversions, masks, remainders and the tests and preconditions before an operation, and nothing there bounds the operands of `s += a.total` so that the result fits.
+    │ 
+    │ Note 3: How to remove it: bound the operands by a test before the operation or by preconditions of the function (`if a <= 1000 && b <= 1000`), compute in a wider type (`a as i64 + b as i64`) or use the wrapping `+%` or the saturating `+|` if that result is intended.
+────╯
+
+3 checks (1 access, 2 arithmetic), 1 bookkeeping operation, 0 unsafe contexts, in 3 functions; 15 of 17 runtime operations eliminated statically

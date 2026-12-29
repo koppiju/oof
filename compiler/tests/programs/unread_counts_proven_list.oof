@@ -1,5 +1,5 @@
 //@ run
-//@ report: 1 check (1 ownership)
+//@ report: 3 checks (2 arithmetic, 1 ownership)
 // Unread counts (`hbc/runtime-checks.md`, "Count fusion"): no check reads the link count of a node and no link to
 // one is counted, so ending a link to a node (the overwritten `tail`, the `prev` of a destroyed node, the cursor of
 // `sum_back`) releases nothing, although the nodes keep metadata for the ownership check of `splice`.

@@ -3,9 +3,14 @@
 //! the report resolves to reported operations: a test in an `assume` to the assumption). A bookkeeping operation
 //! needed by several checks belongs to each of them; one whose checks are not in the report (full instrumentation
 //! keeps everything without analysing who reads it) stands on its own, like unsafe contexts and blocking operations.
+//!
+//! The arithmetic checks of a function (integer operations that may panic, D-2026-12-17a) are one group in the
+//! default report ([`Report::group_arithmetic`]): the first one heads it, the others follow it as `arithmetic`, so
+//! that a function full of arithmetic does not flood the report; `--report=all` gives each a group of its own.
 
 use std::collections::{HashMap, HashSet};
 
+use super::checked_operations::CATEGORY as ARITHMETIC;
 use crate::datastructures::instrumentation::{CheckRef, EntryKind, Report, ReportEntry};
 
 /// A check with its bookkeeping, or an entry on its own (`bookkeeping` empty).
@@ -15,6 +20,14 @@ pub struct Group<'r> {
     pub head: &'r ReportEntry,
     /// the bookkeeping operations the check needs, with their items, in report order
     pub bookkeeping: Vec<(&'r str, &'r ReportEntry)>,
+    /// for the first arithmetic check of a function in the default report: the further arithmetic checks of the
+    /// function, in report order
+    pub arithmetic: Vec<&'r ReportEntry>,
+}
+
+/// Whether the entry `e` is an arithmetic check of the item that lists it (not one of a library function).
+fn is_arithmetic(e: &ReportEntry) -> bool {
+    e.category == ARITHMETIC && e.inside.is_none()
 }
 
 /// Whether the entry `e` heads a group: a check or the test of a memory predicate.
@@ -35,15 +48,26 @@ pub fn groups(report: &Report) -> Vec<Group<'_>> {
     let mut heads: HashMap<(&str, &str), usize> = HashMap::new();
     let mut needed: Vec<(&str, &ReportEntry)> = Vec::new();
     for item in &report.items {
+        // the group of the item's arithmetic checks, once it has one
+        let mut arithmetic: Option<usize> = None;
         for e in &item.entries {
             if e.kind == EntryKind::Bookkeeping && e.observed_by.iter().any(present) {
                 needed.push((&item.item, e));
                 continue;
             }
+            if report.group_arithmetic && is_arithmetic(e) {
+                match arithmetic {
+                    Some(g) => {
+                        out[g].arithmetic.push(e);
+                        continue;
+                    }
+                    None => arithmetic = Some(out.len()),
+                }
+            }
             if is_head(e) {
                 heads.insert(e.key(&item.item), out.len());
             }
-            out.push(Group { item: &item.item, head: e, bookkeeping: Vec::new() });
+            out.push(Group { item: &item.item, head: e, bookkeeping: Vec::new(), arithmetic: Vec::new() });
         }
     }
     for (item, b) in needed {

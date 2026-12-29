@@ -1,5 +1,5 @@
 //@ run
-//@ report: 1 check (1 ownership)
+//@ report: 4 checks (3 arithmetic, 1 ownership)
 // `op` empties a list by swapping its head with an empty variable and clears the tail: the list stays
 // consistent, and the chain is destroyed without a check.
 use std.io

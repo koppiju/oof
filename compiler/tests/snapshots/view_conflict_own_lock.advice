@@ -38,4 +38,26 @@ Advice: runtime check A0002 in `twice`: write to `b.total` while a view may be h
    │ Note 3: How to remove it: access the value through the binding of the `lock` block while the block runs, not through other paths.
 ───╯
 
-2 checks (2 access), 0 bookkeeping operations (+2 for explicit operations, see --report=all), 0 unsafe contexts, in 1 function; 6 of 8 runtime operations eliminated statically
+Advice: runtime check V0001 in `twice`: `b.total += 1` may overflow, and the compiler cannot prove that the result fits in `i32`
+   ╭─[ tests/programs/view_conflict_own_lock.oof:8:9 ]
+   │
+ 8 │         b.total += 1
+   │         ──────┬─────  
+   │               ╰─────── arithmetic check
+   │
+   ├─[ tests/programs/view_conflict_own_lock.oof:9:9 ]
+   │
+ 9 │         v.total += 1
+   │         ──────┬─────  
+   │               ╰─────── arithmetic check V0002: `v.total += 1` may overflow, and the compiler cannot prove that the result fits in `i32`
+   │ 
+   │ Note 1: What is checked: the program checks at run time that the result of `b.total += 1` fits in `i32` (from -2147483648 to 2147483647); otherwise it panics.
+   │ 
+   │ Note 2: Why it can't be proven: the compiler follows the ranges of integer values through constants, conversions, masks, remainders and the tests and preconditions before an operation, and nothing there bounds the operands of `b.total += 1` so that the result fits.
+   │ 
+   │ Note 3: How to remove it: bound the operands by a test before the operation or by preconditions of the function (`if a <= 1000 && b <= 1000`), compute in a wider type (`a as i64 + b as i64`) or use the wrapping `+%` or the saturating `+|` if that result is intended.
+   │ 
+   │ Note 4: Details of the further arithmetic checks: --report=all
+───╯
+
+4 checks (2 access, 2 arithmetic), 0 bookkeeping operations (+2 for explicit operations, see --report=all), 0 unsafe contexts, in 1 function; 6 of 8 runtime operations eliminated statically

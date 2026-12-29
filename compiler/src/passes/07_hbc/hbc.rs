@@ -740,8 +740,8 @@ impl Hbc<'_, '_> {
         self.diags.extend(warnings);
         self.erase(mir);
 
-        // 6. overflow, division and slice bounds checks (not instrumentation sites: they have no verdicts and are not
-        //    reported)
+        // 6. overflow, division and slice bounds checks (not instrumentation sites: they have no verdicts; the report
+        //    lists the arithmetic ones that remain from the final bodies)
         let results = timing::time("6. overflow ranges", || ranges::elide_overflow_checks(rel, &mut mir.bodies));
         let phase = timing::phase("6. division, ordered overflow and slice checks");
         timing::time("divisions", || conditions::elide_division_checks(rel, &mut mir.bodies, &results));

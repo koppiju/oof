@@ -1,5 +1,5 @@
 //@ run
-//@ report: 2 checks (2 lifetime), 3 bookkeeping operations, 0 unsafe contexts, in 2 functions
+//@ report: 4 checks (2 arithmetic, 2 lifetime), 3 bookkeeping operations, 0 unsafe contexts, in 2 functions
 //@ report: overwriting `prev.next` destroys
 //@ report: overwriting `this.head` destroys
 // D163: `pop` of the list in `modules/node_list_addresses.oof` compares the addresses of its head and its tail

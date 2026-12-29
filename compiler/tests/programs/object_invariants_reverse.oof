@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations
+//@ report: 2 checks (2 arithmetic), 0 bookkeeping operations
 // A singly linked list with a tail link whose `reverse` takes the list apart in a loop: while it runs, the part
 // that is done hangs in the variable `done` and the list's `head` is `none`. The loop head is checked as if
 // `done` were stored in `this.head` (a view), so the invariants of the list ("head and tail are none together",

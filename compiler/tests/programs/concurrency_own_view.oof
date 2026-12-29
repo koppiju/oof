@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 1 check (1 arithmetic)
 // D243: a task's accesses through its own link need no access check. The task holds the only view on `n` while it
 // runs; the accesses in `adapt` (and in `step`, which it passes the link to) are the ones that view protects. The same
 // holds for the block form and for tasks of an executor, and for two tasks with links to different variables.

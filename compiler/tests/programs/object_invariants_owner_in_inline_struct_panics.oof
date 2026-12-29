@@ -1,5 +1,5 @@
 //@ panic: runtime check L0003 in work failed
-//@ report: 1 check (1 lifetime)
+//@ report: 6 checks (5 arithmetic, 1 lifetime)
 // NEGATIVE: `Hdr` is stored inline in `Node` and owns a `Node` there, next to the owner field `Node.extra` of the
 // same type: a `Hdr` owns a `Hdr`, so its `link` is not bounded by what it owns (no `Owned(Hdr.link)`). `l0.link`
 // still links to the last node when the work is done, after `extra` took over the nodes below the first one.

@@ -1,5 +1,5 @@
 //@ panic: runtime check L
-//@ report: 13 checks (3 lifetime
+//@ report: 19 checks (6 arithmetic, 3 lifetime
 //@ warning: the function `fix` is never used
 //@ warning: the function `idE` is never used
 //@ warning: the function `idO` is never used

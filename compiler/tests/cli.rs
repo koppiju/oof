@@ -251,7 +251,8 @@ fn check_prints_errors_pretty_or_plain() {
 #[test]
 fn check_report_shows_the_sites_of_the_remaining_checks() {
     let file = std::path::Path::new("tests/programs/static_mode.oof");
-    let (code, stdout, _) = check_with(file, &["--report", "--color=never"]);
+    // without the arithmetic checks (`report.rs` tests them), which come first here
+    let (code, stdout, _) = check_with(file, &["--report", "--color=never", "--no-arith-report"]);
     assert_eq!(code, Some(0));
     let header = "Advice: runtime check B0001 in `at`: index into `values`, and the compiler cannot prove that the \
                   index is smaller than the length\n";

@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts
+//@ report: 4 checks (4 arithmetic), 0 bookkeeping operations, 0 unsafe contexts
 // Links into heap storage owned by locals are tracked like links into locals: every destruction, `push` and `pop`
 // below happens while no link points into the affected region, although the program links into objects and arrays
 // of the same types elsewhere (book: hbc/lifetime.md, "Links into owned storage").

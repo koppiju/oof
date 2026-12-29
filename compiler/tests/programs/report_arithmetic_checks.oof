@@ -1,0 +1,34 @@
+// The arithmetic checks of the report (D-2026-12-17a): `V` for an overflow, `Z` for a division by zero. A
+// function's further arithmetic checks follow its first one; operations that cannot panic have none.
+//@ report: Z0001  check           arithmetic      report_arithmetic_checks.oof:9:39
+//@ report: Also: V0002
+//@ report: 4 checks (4 arithmetic), 0 bookkeeping operations, 0 unsafe contexts, in 3 functions
+//@ run
+use std.io
+
+u32 average(u32 points, u32 rounds) { points / rounds }
+
+u32 checksum([]u32 ids) {
+    mut u32 h = 7
+    for id in ids { h = h * 31 + id }
+    h
+}
+
+u8 louder(u8 volume) { volume + 10 }
+
+// none of these can panic
+u32 hash([]u32 ids) {
+    mut u32 h = 7
+    for id in ids { h = h *% 31 +% id }
+    h
+}
+u8 quieter(u8 volume) { volume -| 10 }
+u32 bonus(u32 score, u32 b) { score.checked_add(b) else score }
+u16 roll(u8 a, u8 b) { a as u16 + b as u16 }
+u32 share(u32 total, u32 parts: parts > 0) { total / parts }
+
+u8 main() {
+    io::println(f"{average(120, 4)} {checksum(&[3u32, 1, 4])} {louder(5)}")
+    io::println(f"{hash(&[3u32, 1, 4])} {quieter(5)} {bonus(10, 5)} {roll(200, 100)} {share(9, 3)}")
+    0
+}

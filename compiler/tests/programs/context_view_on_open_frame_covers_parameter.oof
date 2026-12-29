@@ -1,5 +1,5 @@
 //@ run
-//@ report: 3 checks (2 access, 1 lifetime)
+//@ report: 5 checks (2 access, 2 arithmetic, 1 lifetime)
 // A context view on a frame whose link escaped before the start (`keep` stores `&mut p` in `s`) lies in the shared
 // root: it may cover the target of any link parameter. So the call `inc(q)` while the task runs passes `q` under a
 // foreign view, and the accesses in `inc` stay checked (the view is a candidate through the open frame of `p`).

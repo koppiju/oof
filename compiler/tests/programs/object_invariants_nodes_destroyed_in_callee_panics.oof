@@ -1,5 +1,5 @@
 //@ panic: runtime check L0001 in rob failed
-//@ report: 1 check (1 lifetime)
+//@ report: 5 checks (4 arithmetic, 1 lifetime)
 // NEGATIVE: like `object_invariants_nodes_moved_to_other_list_panics`, inside a function that is given the robbed
 // list: what `from.tail` links to is not known, and the nodes hung below `from` at the start of the window.
 use std.io

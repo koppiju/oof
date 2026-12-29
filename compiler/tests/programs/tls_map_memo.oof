@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
+//@ report: 1 check (1 arithmetic), 0 bookkeeping operations, 0 unsafe contexts, in 1 function
 // A memo table in a thread-local map: the only link into its entries is the one `get` returns, which ends in its
 // arm, and `insert` runs in the other branch, after the recursive calls. No caller of `fib` holds a link into the
 // map either, so the relocation check of `Map::insert` is proven (and the stack use of the recursion is bounded by

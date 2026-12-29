@@ -1,6 +1,7 @@
 //! The missing precondition of an integer operation that may panic (D242): an overflow of `+`, `-` or `*`, a
-//! division by zero, a shift by an amount out of range. These checks are no report entries; the operations are the
-//! sites that `--report=panics` lists and that `@nopanic` forbids, and they get the advice there.
+//! division by zero, a shift by an amount out of range. The operations are the arithmetic checks of the report
+//! (D-2026-12-17a) and the sites that `--report=panics` lists and that `@nopanic` forbids, and they get the advice
+//! there.
 //!
 //! The candidates, for an operand that is a parameter the body never assigns:
 //!

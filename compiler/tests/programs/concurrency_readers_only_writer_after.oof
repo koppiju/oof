@@ -1,5 +1,5 @@
 //@ run
-//@ report: 3 checks (3 bounds)
+//@ report: 5 checks (2 arithmetic, 3 bounds)
 // The second reader starts while the first holds a slice of the array: only readers link into it, so the start's
 // isolation check is proven (the running reader's links are not counted by it). A writer started after both joins
 // does not change that: it cannot run before the readers' starts.

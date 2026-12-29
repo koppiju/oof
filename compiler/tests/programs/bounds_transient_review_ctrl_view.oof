@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 check
+//@ report: 1 check (1 arithmetic)
 // A callee given a read-only link shortens a slice in the local through a raw pointer derived from it; the caller
 // still knows the old length.
 use std.io

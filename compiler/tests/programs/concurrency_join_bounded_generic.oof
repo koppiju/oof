@@ -1,5 +1,5 @@
 //@ run
-//@ report: 3 checks (2 bounds, 1 stack)
+//@ report: 5 checks (2 arithmetic, 2 bounds, 1 stack)
 // Generic and recursive context functions are bounded by their join like any other: the instances have the
 // summaries of ordinary functions. After the joins, the arrays are changed without checks.
 use std.io

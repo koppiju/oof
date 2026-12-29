@@ -1,5 +1,5 @@
 //@ panic: runtime check L0002 in main failed
-//@ report: 1 check (1 lifetime)
+//@ report: 5 checks (4 arithmetic, 1 lifetime)
 // NEGATIVE: the second and third node move below another list while the first stays in `a`: the chain of their
 // owners at the start of the window leads to `a` through a node that is neither destroyed nor a member of the
 // destroyed group. `a.tail` still links to the third node when the other list is destroyed.

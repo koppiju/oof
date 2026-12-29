@@ -1,5 +1,5 @@
 //@ panic: runtime check L0002 in main failed
-//@ report: 1 check (1 lifetime)
+//@ report: 5 checks (4 arithmetic, 1 lifetime)
 // NEGATIVE: the nodes of `a` move below `b`, which is destroyed while `a.tail` still links to the last node. `a` is
 // repaired before the next call, so `Owned(List.tail)` holds at every sync point; the nodes hung below `a` at the
 // start of the window, not below `b`, so the destruction keeps its check.

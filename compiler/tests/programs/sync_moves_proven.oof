@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 3 checks (3 arithmetic)
 // Values built where they are moved, or whose links ended before, move into `sync` storage without a check: into
 // a locked field, a growable array of the storage, through a method that is lent the storage, into a new `sync`
 // variable and a new `sync` object.

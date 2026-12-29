@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 2 checks (2 arithmetic)
 // Every link to `fds`, `ring` and `set` is an argument of a single call whose callee keeps nothing derived from it:
 // no link to them exists outside those calls. `add` resizes `[i32]` arrays behind links, but only a call given a link
 // to `fds` (or `ring`) can reach it, so its length stays known across the calls of `add` and the loops over it need

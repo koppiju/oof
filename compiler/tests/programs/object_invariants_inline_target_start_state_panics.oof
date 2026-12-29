@@ -1,5 +1,5 @@
 //@ panic: runtime check O0001 in evil failed
-//@ report: 3 checks (2 lifetime, 1 ownership)
+//@ report: 5 checks (2 arithmetic, 2 lifetime, 1 ownership)
 // NEGATIVE: `t.cur` links to the `List` stored inline in the `Outer` that `t.o` owns, while `t.spare` is `none`
 // (from `main`). A start state of `evil` with `t.cur` some must stay possible although the only owner field of
 // type `List` is `none`: `evil` then stores `n` in its own `next`, and that move keeps its ownership check.

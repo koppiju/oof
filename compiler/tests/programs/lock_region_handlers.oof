@@ -1,5 +1,5 @@
 //@ run
-//@ report: 1 check (1 lifetime)
+//@ report: 5 checks (4 arithmetic, 1 lifetime)
 // `sync` storage held for writing is a region of its block: the handlers are called through pointers by several
 // tasks, links into the elements are taken in other blocks (`find`, `total`) and stored elsewhere (`keep`), and
 // still the pushes, overwrites and moves in the write blocks need no check. Only `keep` has a check (its links

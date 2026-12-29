@@ -1,5 +1,5 @@
 //@ run
-//@ report: 3 checks (3 stack), 0 bookkeeping operations, 0 unsafe contexts, in 3 functions
+//@ report: 10 checks (7 arithmetic, 3 stack), 0 bookkeeping operations, 0 unsafe contexts, in 3 functions
 // D188 E: the fields of a new object built with `none` are `none` until something may write them. `build` stores
 // the children into a node it has just allocated, after calls (the recursion, `link`); nothing but `t` reaches the
 // new node, so neither store destroys anything and neither is checked, although nodes link to their siblings (before:

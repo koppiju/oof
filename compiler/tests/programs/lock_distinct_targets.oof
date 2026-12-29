@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 7 checks (7 arithmetic)
 // Targets that the compiler knows to be different storage need no check: variables named directly, links to
 // different variables, storage of different types; read-only targets may share their storage.
 use std.io

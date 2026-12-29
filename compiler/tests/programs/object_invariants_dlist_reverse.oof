@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations
+//@ report: 3 checks (3 arithmetic), 0 bookkeeping operations
 // A doubly linked list whose in-place `reverse` fixes the `prev` links through links to the variables that hold
 // the two parts (`if some(d) = &mut done`): a variable a link was taken of is known again once no link to it
 // can exist, so the loop head is seen through the view "`done` is the head".

@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations
+//@ report: 2 checks (2 arithmetic), 0 bookkeeping operations
 // A queue of tasks that are their own nodes: `push_back` hangs an owner it is given behind the tail. A variable held
 // the task at the start of the window, the tail is a task of the queue (`Owned(Queue.tail)`), and a task cannot
 // hold a queue: the tail does not hang below the task, and the move closes no cycle.

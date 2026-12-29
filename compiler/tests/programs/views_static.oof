@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks
+//@ report: 5 checks (5 arithmetic)
 // Views are attributed to storage roots, not to types: the `lock` block in `scale` holds a view on the `Cell` that
 // `c` links to, but the loop counter, the locals of `main` and the cells no view is held on need no access check
 // (book: hbc/links-views.md, "Which accesses are checked").

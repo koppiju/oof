@@ -1,8 +1,9 @@
 //! The instrumentation report (book: `hbc/report.md`).
 //!
 //! Built from the classified instrumentation table of hybrid borrow checking (every operation that is not
-//! erased becomes an entry), from the stack checks it left (`P`, [`stack`]) and from the `unsafe` contexts of the
-//! program (entries of kind *unsafe*, `U`). The entries of library functions that the program's own code reaches are
+//! erased becomes an entry), from the stack checks it left (`P`, [`stack`]), from the integer operations whose checks
+//! remain (`V`, `Z`, [`checked_operations`]) and from the `unsafe` contexts of the program (entries of kind *unsafe*,
+//! `U`). The entries of library functions that the program's own code reaches are
 //! listed at the calls that reach them ([`attribution`]). Rendered as
 //! source excerpts ([`pretty`]), text ([`text`]) or JSON ([`json`]); [`summary_line`] is printed after every build.
 
@@ -56,6 +57,16 @@ const TEST_HINT: &str = "it disappears where the compiler proves the predicate: 
 /// Order of the entries of an item: source position, category code, ordinal.
 type SortKey = (usize, u8, u32);
 
+/// What the report lists besides the runtime operations the compiler inserts for memory safety, the stack checks
+/// and the `unsafe` contexts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Contents {
+    /// the operations the program writes explicitly (D141, D157; `--report=all`)
+    pub explicit: bool,
+    /// the integer operations whose checks remain (D-2026-12-17a; left out by `--no-arith-report`)
+    pub arithmetic: bool,
+}
+
 /// An `unsafe` context: an entry of kind *unsafe* that does not come from the instrumentation table.
 struct SourceEntry {
     item: DefId,
@@ -63,17 +74,19 @@ struct SourceEntry {
     operation: String,
 }
 
-/// Builds the report of a program from the classified operations `table` and the stack checks of `stack_plan`; the
-/// operations the program writes explicitly (D141, D157) only with `explicit`. `bodies` are the bodies after hybrid
-/// borrow checking (their calls attribute the operations of library functions to the program's calls).
+/// Builds the report of a program from the classified operations `table` and the stack checks of `stack_plan`, with
+/// the further entries that `contents` asks for. `bodies` are the bodies after hybrid borrow checking (their calls
+/// attribute the operations of library functions to the program's calls; their integer operations are the
+/// arithmetic checks).
 pub fn build(
     program: &Program,
     typed: &Typed,
     table: &InstrTable,
     stack_plan: &StackPlan,
     bodies: &FxHashMap<DefId, Body>,
-    explicit: bool,
+    contents: Contents,
 ) -> Report {
+    let explicit = contents.explicit;
     let graph = CallGraph::new(program, typed, bodies);
     // (item) -> entries with their sort key
     let mut items: BTreeMap<DefId, Vec<(SortKey, ReportEntry)>> = BTreeMap::new();
@@ -135,6 +148,13 @@ pub fn build(
     // a function's stack check is a runtime operation like the others: a recursion proven bounded eliminates it
     summary.instrumented += stack_plan.checks.len() + stack_plan.bounded.len();
     summary.eliminated += stack_plan.bounded.len();
+    // the checks of integer operations are no instrumentation sites: they are counted among the checks only
+    if contents.arithmetic {
+        for (item, key, entry) in checked_operations::arithmetic_entries(program, typed, bodies, table, stack_plan) {
+            summary.checks += 1;
+            items.entry(item).or_default().push((key, entry));
+        }
+    }
     attribute_library_entries(&graph, &mut items);
     for e in items.values_mut().flatten().map(|(_, e)| e) {
         if matches!(e.kind, EntryKind::Check | EntryKind::AssumedCheck | EntryKind::InvariantCheck) {
@@ -149,7 +169,10 @@ pub fn build(
     summary.functions = items.len();
     let subsumed = subsumed_checks(program, table);
     summary.subsumed = subsumed.len();
-    Report { items, summary, stack: None, locks: lock_blocks(program, table), subsumed, error_releases: Vec::new() }
+    let locks = lock_blocks(program, table);
+    // the full list of the arithmetic checks comes with the full report
+    let group_arithmetic = !explicit;
+    Report { items, summary, group_arithmetic, stack: None, locks, subsumed, error_releases: Vec::new() }
 }
 
 /// The report entry of the operation `e` of the instrumentation table that the report lists; `readers` are the
@@ -460,12 +483,23 @@ pub(super) fn group_note(g: &groups::Group) -> Diag {
         None => (module, d),
     };
     let d = e.related.iter().fold(d, |d, (s, m)| d.label(operation_module, *s, m.clone()));
+    let further = |a: &ReportEntry| format!("arithmetic check {}: {}", a.id, a.message);
+    let d = g.arithmetic.iter().fold(d, |d, a| d.label(a.site.0, a.site.1, further(a)));
     let label = |item: &str, b: &ReportEntry| format!("{} ({})", wording::purpose(b, e), entry_ref(item, g.item, b));
     let d = g.bookkeeping.iter().fold(d, |d, (item, b)| d.label(b.site.0, b.site.1, label(item, b)));
     let d = e.explanation.iter().fold(d, |d, n| d.note(n.clone()));
     let d = e.hints.iter().fold(d, |d, h| d.note(wording::how_to_remove(h)));
+    let d = if g.arithmetic.is_empty() { d } else { d.note(ARITHMETIC_DETAILS) };
+    with_fixes(d, e)
+}
+
+/// `d` with the quick fixes of the entry `e`.
+fn with_fixes(d: Diag, e: &ReportEntry) -> Diag {
     e.fixes.iter().fold(d, |d, f| d.fix(Fix::replace(f.title.clone(), f.span(), f.insert.clone())))
 }
+
+/// The line after the further arithmetic checks of a group.
+const ARITHMETIC_DETAILS: &str = "Details of the further arithmetic checks: --report=all";
 
 /// The insertions of the remedies among `reasons` (quick fixes).
 fn insertions(reasons: &[Reason]) -> Vec<Insertion> {

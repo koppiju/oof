@@ -96,7 +96,8 @@ The keys of `[settings]` and of every `[mode.<name>]` table ([Modes](modes.md)):
 |---|---|---|---|
 | `report` | `"off"`, `"text"`, `"json"`, `"all"` (*since 0.0.7*) | `--report[=text\|json\|all]` | `"off"` |
 | `hbc` | `"optimized"`, `"full"` | `--hbc=...` | `"optimized"` |
-| `static` | `"off"` (or `false`), `"strict"`, `"on"` (or `true`), `"bounds"` | none, `--strict`, `--static`, `--static=bounds` | `"off"` |
+| `static` | `"off"` (or `false`), `"strict"`, `"on"` (or `true`), `"bounds"`, `"arith"`, `"bounds,arith"` (the last two *since 0.0.9-preview*) | none, `--strict`, `--static`, `--static=bounds`, `--static=arith`, `--static=bounds,arith` | `"off"` |
+| `arith-report` | `true`, `false` (*since 0.0.9-preview*) | `--no-arith-report` for `false`: the report leaves out the arithmetic checks | `true` |
 | `ownership-repr` | `"parent"`, `"label"`, `"descent"`, `"interleaved"` | `--ownership-repr=...` | `"descent"` |
 | `metadata` | `"table"`, `"header"` | `--metadata=...` (*preview, D191*) | `"table"` |
 | `cycle-checks` | `true`, `false` | `false`: `--no-cycle-checks` | `true` |

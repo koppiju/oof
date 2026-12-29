@@ -1,5 +1,5 @@
 //@ run
-//@ report: 0 checks, 0 bookkeeping operations
+//@ report: 2 checks (2 arithmetic), 0 bookkeeping operations
 // A document tree as a JSON library builds it: objects own their members, lists their items. Every install moves
 // a value that nothing else links into a tree it is no part of, so no install needs an ownership check:
 // `Node::insert` and `Tree::push` by the regions of their parameters, `Tree::set` because the node it puts back
