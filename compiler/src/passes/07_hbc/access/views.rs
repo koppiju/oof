@@ -18,6 +18,7 @@
 //! start and those it runs under ([`under_views`] argues why no other thread's view matters). Functions whose
 //! callers are not all known (called through a pointer) run under every view of the program: `everything`.
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::place_roots;
@@ -140,14 +141,14 @@ pub(crate) struct Held {
 
 impl Held {
     /// The indices of the views.
-    pub(crate) fn views(&self) -> ViewSet {
+    fn views(&self) -> ViewSet {
         let mut out: ViewSet = self.lexical_views().chain(self.loose.iter().copied()).collect();
         self.promised.values().flat_map(|vs| &vs.0).for_each(|v| out.insert(*v));
         out
     }
 
     /// The indices of the lexical views (those of `lock` blocks and match arms, [`View::is_lexical`]).
-    pub(crate) fn lexical_views(&self) -> impl Iterator<Item = usize> + '_ {
+    fn lexical_views(&self) -> impl Iterator<Item = usize> + '_ {
         self.lexical.iter().filter(|(_, n)| **n > 0).map(|(v, _)| *v)
     }
 
@@ -179,6 +180,26 @@ impl Held {
             }
             Step::Lost(l) => self.loose.extend(self.promised.remove(&l).unwrap_or_default().0),
         }
+    }
+}
+
+/// The state of [`Held`] at a point of a body ([`BodyViews::for_each_point`]). A body that starts many contexts
+/// holds many views at once: the set of their indices is computed at the first request and kept for the following
+/// points of the block, until the state changes.
+pub(crate) struct HeldAt<'a> {
+    held: &'a Held,
+    views: &'a OnceCell<ViewSet>,
+}
+
+impl HeldAt<'_> {
+    /// The indices of the views ([`Held::views`]).
+    pub(crate) fn views(&self) -> &ViewSet {
+        self.views.get_or_init(|| self.held.views())
+    }
+
+    /// The indices of the lexical views ([`Held::lexical_views`]).
+    pub(crate) fn lexical_views(&self) -> impl Iterator<Item = usize> + '_ {
+        self.held.lexical_views()
     }
 }
 
@@ -226,7 +247,7 @@ impl<'b> BodyViews<'b> {
         let join = |acc: &mut Held, new: &Held| acc.join(new);
         let transfer = |b: usize, s: &Held| {
             let mut s = s.clone();
-            out.block(b, &mut s, &mut |_, _| {});
+            out.block(b, &mut s, &mut |_, _, _| {});
             same_on_all_edges(body, b, Some(s))
         };
         out.ins = forward(body, Held::default(), &join, &transfer);
@@ -245,18 +266,20 @@ impl<'b> BodyViews<'b> {
         self.lexical.len() - 1
     }
 
-    /// Runs block `b` from the state `s`; `at(k, held)` sees the state before every statement `k` and before the
-    /// terminator.
-    fn block(&self, b: usize, s: &mut Held, at: &mut dyn FnMut(usize, &Held)) {
+    /// Runs block `b` from the state `s`; `at(k, held, changed)` sees the state before every statement `k` and before
+    /// the terminator, and whether it may differ from the state of the previous call (always at the first).
+    fn block(&self, b: usize, s: &mut Held, at: &mut dyn FnMut(usize, &Held, bool)) {
         let bb = &self.body.blocks[b];
+        let mut changed = true;
         for (k, st) in bb.statements.iter().enumerate() {
-            at(k, s);
+            at(k, s, std::mem::take(&mut changed));
             if let StatementKind::Rt(op) = &st.kind {
                 match &op.kind {
                     RtOpKind::EnterView { place, mutable, .. } => {
                         if let Some(v) = self.lexical.iter().position(|(p, m)| p == place && m == mutable) {
                             let n = s.lexical.entry(v).or_insert(0);
                             *n = (*n + 1).min(MAX_NESTING);
+                            changed = true;
                         }
                     }
                     RtOpKind::ExitView { place, mutable } => {
@@ -264,14 +287,17 @@ impl<'b> BodyViews<'b> {
                             && let Some(n) = s.lexical.get_mut(&v).filter(|n| **n < MAX_NESTING)
                         {
                             *n = n.saturating_sub(1);
+                            changed = true;
                         }
                     }
                     _ => {}
                 }
             }
-            self.futures.statement(&st.kind).into_iter().for_each(|step| s.step(step));
+            let steps = self.futures.statement(&st.kind);
+            changed |= !steps.is_empty();
+            steps.into_iter().for_each(|step| s.step(step));
         }
-        at(bb.statements.len(), s);
+        at(bb.statements.len(), s, changed);
         self.futures.terminator(&bb.terminator.kind).into_iter().for_each(|step| s.step(step));
         if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind
             && let Some(views) = self.started.get(&b)
@@ -300,10 +326,16 @@ impl<'b> BodyViews<'b> {
 
     /// Calls `visit(location, held)` with the views that may be held before every statement and terminator of the
     /// reached blocks (`held.views()`, which the visitor computes only at the points it is interested in).
-    pub(crate) fn for_each_point(&self, visit: &mut dyn FnMut(Location, &Held)) {
+    pub(crate) fn for_each_point(&self, visit: &mut dyn FnMut(Location, &HeldAt)) {
         for (b, s) in self.ins.iter().enumerate() {
             let Some(s) = s else { continue };
-            self.block(b, &mut s.clone(), &mut |k, held| visit((b, k), held));
+            let mut views = OnceCell::new();
+            self.block(b, &mut s.clone(), &mut |k, held, changed| {
+                if changed {
+                    views = OnceCell::new();
+                }
+                visit((b, k), &HeldAt { held, views: &views });
+            });
         }
     }
 }
@@ -406,15 +438,15 @@ pub(crate) fn calls_under_views(rel: &TypeRel, views: &BodyViews) -> Vec<CallUnd
                 let Some((places, _)) = destroyed_places(&st.kind) else { return };
                 for p in places {
                     match rel.place_ty(&body.locals, p) {
-                        Some(t) => out.extend(rel.destructors(t).into_iter().map(|d| (Some(d), held.views()))),
-                        None => out.push((None, held.views())),
+                        Some(t) => out.extend(rel.destructors(t).into_iter().map(|d| (Some(d), held.views().clone()))),
+                        None => out.push((None, held.views().clone())),
                     }
                 }
             }
             None => match &bb.terminator.kind {
-                TerminatorKind::Call { callee: Callee::Fn(f), .. } => out.push((Some(*f), held.views())),
-                TerminatorKind::Call { callee: Callee::Spawn(s), .. } => out.push((Some(s.func), held.views())),
-                TerminatorKind::Call { callee: Callee::Indirect(_), .. } => out.push((None, held.views())),
+                TerminatorKind::Call { callee: Callee::Fn(f), .. } => out.push((Some(*f), held.views().clone())),
+                TerminatorKind::Call { callee: Callee::Spawn(s), .. } => out.push((Some(s.func), held.views().clone())),
+                TerminatorKind::Call { callee: Callee::Indirect(_), .. } => out.push((None, held.views().clone())),
                 _ => {}
             },
         }

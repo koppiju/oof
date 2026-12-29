@@ -710,7 +710,7 @@ pub(crate) fn erasable_context_views<S: BuildHasher>(
             let Some(readers) = at_point.get(&(d, at)) else { return };
             let held = held.views();
             for r in readers {
-                held_at.entry(r.id).or_default().union_with(&held);
+                held_at.entry(r.id).or_default().union_with(held);
             }
         });
         for (i, _, view) in views.context_views() {
