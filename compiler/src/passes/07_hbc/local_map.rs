@@ -244,6 +244,46 @@ impl<V> LocalMap<V> {
     }
 }
 
+/// Values computed from the entries of chunks of maps ([`LocalMap::for_each_summary`]), each kept with a clone of the
+/// chunk's pointer: as with [`SeenChunks`], the chunk at an address seen before still holds the entries it held then.
+pub(crate) struct ChunkSummaries<V, T>(FxHashMap<*const Chunk<V>, (Rc<Chunk<V>>, T)>);
+
+impl<V, T> Default for ChunkSummaries<V, T> {
+    fn default() -> ChunkSummaries<V, T> {
+        ChunkSummaries(FxHashMap::default())
+    }
+}
+
+impl<V> LocalMap<V> {
+    /// Calls `f` with a summary of every part of the map, computed by `summarize` from the entries of the part: of
+    /// each chunk, computed at the first visit and kept in `summaries` for the later ones (the chunk holds the same
+    /// entries then, see [`ChunkSummaries`]); of a map that keeps its entries in the sorted vector, of all of them,
+    /// computed anew. For a computation that only accumulates summaries (a union), the result is the same as from
+    /// the entries one by one; the states of the blocks of a body share most chunks, so most summaries are reused.
+    pub(crate) fn for_each_summary<T>(
+        &self,
+        summaries: &mut ChunkSummaries<V, T>,
+        summarize: impl Fn(&mut dyn Iterator<Item = (Local, &V)>) -> T,
+        mut f: impl FnMut(&T),
+    ) {
+        match &self.0 {
+            Repr::Small(v) => f(&summarize(&mut v.iter().map(|(l, x)| (*l, x)))),
+            Repr::Chunked(chunks) => {
+                for (c, chunk) in chunks.iter().enumerate() {
+                    let Some(chunk) = chunk else { continue };
+                    let (_, summary) = summaries.0.entry(Rc::as_ptr(chunk)).or_insert_with(|| {
+                        let mut entries = chunk.iter().enumerate();
+                        let mut entries =
+                            entries.by_ref().filter_map(|(k, x)| Some((Local((c * CHUNK + k) as u32), x.as_ref()?)));
+                        (Rc::clone(chunk), summarize(&mut entries))
+                    });
+                    f(summary);
+                }
+            }
+        }
+    }
+}
+
 /// The slot of `l` among the chunks (made writable, copied if shared).
 fn chunk_slot<V: Clone>(chunks: &mut Vec<Option<Rc<Chunk<V>>>>, l: Local) -> &mut Option<V> {
     let (c, k) = position(l);
@@ -464,6 +504,26 @@ mod tests {
             it.for_each(|(l, x)| out.push((l, *x)));
             assert_eq!(out, entries, "after {taken} steps");
         }
+    }
+
+    #[test]
+    fn summaries_of_chunks_are_reused_while_the_chunk_is_shared() {
+        let mut a = chunked();
+        let mut summaries = super::ChunkSummaries::default();
+        let sum = |m: &LocalMap<u32>, summaries: &mut super::ChunkSummaries<u32, u32>| {
+            let mut total = 0;
+            m.for_each_summary(summaries, |entries| entries.map(|(_, x)| *x).sum(), |s| total += s);
+            total
+        };
+        let all: u32 = (0..=SMALL as u32).sum();
+        assert_eq!(sum(&a, &mut summaries), all);
+        let chunks = summaries.0.len();
+        a.insert(Local(1), 100);
+        assert_eq!(sum(&a, &mut summaries), all + 100);
+        // the written chunk was copied and summarized anew; the others were reused
+        assert_eq!(summaries.0.len(), chunks + 1);
+        let small: LocalMap<u32> = [(Local(3), 7)].into_iter().collect();
+        assert_eq!(sum(&small, &mut summaries), 7);
     }
 
     #[test]
