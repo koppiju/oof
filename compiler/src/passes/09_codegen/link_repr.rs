@@ -14,7 +14,9 @@
 //! types counted until no creation of an uncounted link has a root. A link created to the target of a raw pointer
 //! has the root that contains its address, looked up at run time ([`Cx::with_exposed_root`]). Target types are
 //! counted outright if links of them cross the boundary to C (an extern function's parameter or result stores
-//! one) or the program starts a context (context environments and isolation glue read the roots of links).
+//! one) or the program starts a context (context environments and isolation glue read the roots of links). The
+//! links to shared-mutable storage `&sync T` and `&mut sync T` take the decision of `&T`: the writable one converts
+//! to the read-only one, so both need the same representation.
 //!
 //! *Soundness.* Every link value is made by a link creation and then copied, moved or projected. By induction over
 //! the execution of the program, every value of an uncounted link type has no root: a creation of an uncounted
@@ -33,7 +35,7 @@
 //! well; only uncounted links are plain pointers (*thin links*, D135).
 
 use std::cell::RefCell;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use super::Cx;
 use crate::datastructures::ir::mir::{Callee, TerminatorKind};
@@ -51,19 +53,35 @@ pub(crate) const EMPTY_BUFFER: &str = "oofrt_empty_buffer";
 pub(crate) struct LinkRepr {
     /// every link is counted (no decision has been made, or the program starts contexts)
     all_counted: bool,
+    /// the counted target types, as their [`LinkRepr::decided`] types
     counted: HashSet<TyId>,
+    /// the shared-mutable types `sync T` / `mut sync T` of the program, each with the type `T` in it
+    shared: HashMap<TyId, TyId>,
     metadata: Metadata,
 }
 
 impl LinkRepr {
     /// Every link is counted.
     pub(crate) fn all_counted(metadata: Metadata) -> LinkRepr {
-        LinkRepr { all_counted: true, counted: HashSet::new(), metadata }
+        LinkRepr { all_counted: true, metadata, ..LinkRepr::default() }
+    }
+
+    /// The type whose decision applies to links with target type `target`: `T` for `sync T` and `mut sync T`. A
+    /// writable link to shared-mutable storage converts to a read-only one, and a lock binding links the `T` inside,
+    /// so these links must agree on being counted (and on their C representation).
+    fn decided(&self, target: TyId) -> TyId {
+        self.shared.get(&target).copied().unwrap_or(target)
     }
 
     /// Whether links with target type `target` may have a root.
     pub(crate) fn is_counted(&self, target: TyId) -> bool {
-        self.all_counted || self.counted.contains(&target)
+        self.all_counted || self.counted.contains(&self.decided(target))
+    }
+
+    /// Marks links with target type `target` as counted; whether that is new.
+    fn count(&mut self, target: TyId) -> bool {
+        let t = self.decided(target);
+        self.counted.insert(t)
     }
 
     /// Whether links with target type `target` are plain C pointers.
@@ -81,19 +99,37 @@ pub(crate) fn decide(cx: &mut Cx) -> LinkRepr {
     if defs.iter().any(|d| starts_context(cx, *d)) {
         return LinkRepr::all_counted(metadata);
     }
-    cx.link_repr = LinkRepr { all_counted: false, counted: extern_link_targets(cx, &defs), metadata };
+    cx.link_repr = LinkRepr { all_counted: false, shared: shared_types(cx), metadata, ..LinkRepr::default() };
+    for target in extern_link_targets(cx, &defs) {
+        cx.link_repr.count(target);
+    }
     loop {
         let mut grown = false;
         for d in &defs {
             let body = &cx.bodies[d];
             for target in cx.rooted_link_targets(body) {
-                grown |= cx.link_repr.counted.insert(target);
+                grown |= cx.link_repr.count(target);
             }
         }
         if !grown {
             return std::mem::take(&mut cx.link_repr);
         }
     }
+}
+
+/// The shared-mutable types of the program, each with the type of the value in it (`T` for `mut sync T`).
+fn shared_types(cx: &Cx) -> HashMap<TyId, TyId> {
+    let peel = |mut t: TyId| {
+        while let TyKind::Sync { inner, .. } = cx.kind(t) {
+            t = *inner;
+        }
+        t
+    };
+    (0..cx.typed.types.len())
+        .map(|i| TyId(i as u32))
+        .filter(|t| matches!(cx.kind(*t), TyKind::Sync { .. }))
+        .map(|t| (t, peel(t)))
+        .collect()
 }
 
 /// Whether the body of `def` starts a context.
