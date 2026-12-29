@@ -2,7 +2,7 @@
 // Each instance of a `@static` generic function is checked on its own: `replace[i32]` needs no check.
 struct Node(i32 value, ?*Node next, ?&mut Node prev)
 
-@static
+@static(memory)
 u0 replace[T](mut ?T slot, T value) { slot = some(value) }
 
 u8 main() {

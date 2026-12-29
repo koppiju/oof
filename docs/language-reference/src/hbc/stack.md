@@ -52,7 +52,7 @@ The numbers come from the finished machine code. With `--report=json`, they are 
 
 A recursion needs no check if the compiler knows how deep it can go. The simplest way is a parameter that counts down:
 
-```oof,static_all
+```oof,static
 struct Tree(u32 value, ?*Tree left, ?*Tree right)
 
 u32 depth(&Tree t, u32 fuel: fuel <= 64) {
@@ -210,9 +210,9 @@ u32 sum(&Tree t) {                          // error: the depth is not known
 }
 ```
 
-Stack checks are a [category](static-mode.md#categories) of their own. Plain `--static` allows them, because recursion
-over trees and in parsers is common in programs that are otherwise free of checks. `--static=all` and `@static(all)`
-include them.
+Stack checks are a [category](static-mode.md#categories) of their own. `--static` and `@static` without arguments include
+them. Recursion over trees and in parsers is common in programs that are otherwise free of checks; such a program names
+the other categories: `--static=memory,bounds,arith,contract`.
 
 ## What the bound covers
 

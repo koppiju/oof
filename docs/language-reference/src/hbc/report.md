@@ -378,7 +378,7 @@ call [checks it](../conditions.md#checked-preconditions).
 other tasks may change the length before the function gets the lock. Test the index inside the `lock` block instead. While
 the block runs, the length stays the same:
 
-```oof,static_all
+```oof,static
 sync [u32] scores = new [0u32, 0]
 
 u0 reward(usize i) {

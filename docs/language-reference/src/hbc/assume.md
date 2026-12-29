@@ -3,7 +3,7 @@
 Sometimes you know something about your program that the compiler cannot find out. An `assume` statement says it. The
 program checks the condition when it runs, and the compiler relies on it from there on:
 
-```oof,static_all
+```oof,static
 u32 ends([]u32 values: values.len > 0) {
     values[0] +% values[values.len - 1]
 }

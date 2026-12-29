@@ -10,7 +10,7 @@ u0 link(*mut Node a, *mut Node b) {
     a.next = some(b)
 }
 
-@static
+@static(memory)
 i32 build() {
     p := thread::spawn {
         link(new Node(1, none, none), new Node(2, none, none))

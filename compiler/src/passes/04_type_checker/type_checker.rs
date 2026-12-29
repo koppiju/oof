@@ -695,16 +695,17 @@ impl<'p> Checker<'p> {
     }
 
     /// The static mode declared by the `@static` and `@strict` attributes among `attrs` (book: `hbc/static-mode.md`),
-    /// with the categories named by their arguments (`@static(bounds, arith)`, `@strict(all)`) and the attribute.
+    /// for the categories named by their arguments (`@static(bounds, arith)`), or for all of them without arguments.
     /// Reports arguments that name no category.
     fn static_mode(&mut self, attrs: &[ast::Attribute]) -> StaticDecl {
         let mut decl = StaticDecl::default();
-        for mode in [StaticMode::Strict, StaticMode::Checks] {
+        for mode in StaticMode::ALL {
             for a in attrs.iter().filter(|a| a.name.name == mode.keyword()) {
                 let categories = a.args.iter().fold(CheckCategories::default(), |set, arg| {
                     set.union(self.static_category_arg(mode, a, arg).unwrap_or_default())
                 });
-                decl = decl.max(StaticDecl::new(mode, categories, StaticOrigin::Attribute(self.module, a.span)));
+                let named = (!a.args.is_empty()).then_some(categories);
+                decl = decl.max(StaticDecl::new(mode, named, StaticOrigin::Attribute(self.module, a.span)));
             }
         }
         decl
@@ -728,20 +729,20 @@ impl<'p> Checker<'p> {
         if categories.is_none() {
             let keyword = mode.keyword();
             let forbids = match mode {
-                StaticMode::Strict => "every memory-safety check the compiler would insert",
-                _ => "every remaining memory-safety check",
+                StaticMode::Strict => "every check the compiler would insert",
+                StaticMode::Checks => "every remaining check",
             };
             let msg = format!("the arguments of `@{keyword}` are {}", CheckCategories::EXPECTED);
             let d = Diag::error(self.module, arg.span, msg)
                 .label(self.module, arg.span, "this names no category of runtime checks")
                 .local_label(attr.span, format!("{} is declared here", mode.name()))
                 .note(format!(
-                    "`@{keyword}` forbids {forbids}; its arguments add the bounds checks (`bounds`), the integer \
-                     operations that may panic (`arith`), the stack checks of unbounded recursion (`stack`), or all \
-                     of them (`all`)"
+                    "`@{keyword}` forbids {forbids}; its arguments limit it to the checks of memory safety (`memory`), \
+                     the bounds checks (`bounds`), the integer operations that may panic (`arith`), the stack checks of \
+                     unbounded recursion (`stack`) or the unproven preconditions, measures and `unreachable` (`contract`)"
                 ))
                 .hint(format!(
-                    "write `@{keyword}`, or name the categories to forbid as well, e.g. `@{keyword}(bounds, arith)`"
+                    "write `@{keyword}` for all checks, or name the categories to forbid, e.g. `@{keyword}(memory, bounds)`"
                 ));
             let names = CheckCategory::ALL.map(CheckCategory::name);
             let d = match name.and_then(|n| closest(n, names.into_iter().chain(["all"]))) {

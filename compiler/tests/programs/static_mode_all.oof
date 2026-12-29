@@ -1,5 +1,5 @@
 //@ compile-fail: static mode forbids the runtime arithmetic check V0001 in `next`
-// `@!static(all)` (docs/language-reference/src/hbc/static-mode.md, D-2026-12-17e): every category of checks is an
+// `@!static(all)` (docs/language-reference/src/hbc/static-mode.md, D-2026-12-25y): every category of checks is an
 // error in the module, also the overflow of an integer operation.
 @!static(all)
 

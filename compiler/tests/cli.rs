@@ -156,7 +156,7 @@ fn the_c_backend_is_a_usage_error_with_a_hint() {
     assert!(stderr.contains("the C backend was removed") && stderr.contains("hint: drop `--backend=c`"), "{stderr}");
 }
 
-/// `oofc check --static` makes the whole program static; `--static=bounds` forbids bounds checks too
+/// `oofc check --static` forbids every check in the whole program, `--static=<categories>` those of the categories
 /// (docs/language-reference/src/hbc/static-mode.md).
 #[test]
 fn check_static_applies_static_mode_to_the_whole_program() {
@@ -175,13 +175,18 @@ fn check_static_applies_static_mode_to_the_whole_program() {
     assert!(stderr.contains("static mode forbids the runtime lifetime check L0001 in `main`"), "{stderr}");
     assert!(stderr.contains("static mode is requested for the whole program (`--static`)"), "{stderr}");
     // `static_mode.oof` keeps only bounds checks
-    assert_eq!(check("static_mode.oof", Some("--static")).0, Some(0));
-    let (code, stderr) = check("static_mode.oof", Some("--static=bounds"));
-    assert_eq!(code, Some(1));
-    assert!(stderr.contains("bounds check B0001 in `at`"), "{stderr}");
+    assert_eq!(check("static_mode.oof", Some("--static=memory,contract")).0, Some(0));
+    for flag in ["--static=bounds", "--static"] {
+        let (code, stderr) = check("static_mode.oof", Some(flag));
+        assert_eq!(code, Some(1));
+        assert!(stderr.contains("bounds check B0001 in `at`"), "{stderr}");
+        // (the flag without categories may not say what it covers, so the error does)
+        let explained = stderr.contains("`--static` without categories covers all of them") && stderr.contains("e.g. `--static=memory`");
+        assert_eq!(explained, flag == "--static", "{stderr}");
+    }
 }
 
-/// `oofc check --strict` forbids the checks the compiler inserts (except bounds checks) and allows `assume` (D104).
+/// `oofc check --strict` forbids the checks the compiler inserts and allows `assume` (D104).
 #[test]
 fn check_strict_forbids_implicit_checks_and_allows_assume() {
     let check = |file: &str, flag: &str| {
@@ -195,8 +200,8 @@ fn check_strict_forbids_implicit_checks_and_allows_assume() {
     assert_eq!(code, Some(1));
     assert!(stderr.contains("strict mode forbids the runtime lifetime check L0001 in `main`"), "{stderr}");
     assert!(stderr.contains("strict mode is requested for the whole program (`--strict`)"), "{stderr}");
-    assert_eq!(check("static_mode.oof", "--strict").0, Some(0), "bounds checks are allowed");
-    assert_eq!(check("assume_condition.oof", "--strict").0, Some(0), "assumptions are allowed");
+    assert_eq!(check("static_mode.oof", "--strict=memory,contract").0, Some(0), "bounds checks are not covered");
+    assert_eq!(check("assume_condition.oof", "--strict=memory,contract").0, Some(0), "assumptions are allowed");
     let (code, stderr) = check("assume_condition.oof", "--static");
     assert_eq!(code, Some(1));
     assert!(stderr.contains("static mode forbids the assumption S0001 in `main`"), "{stderr}");
@@ -210,7 +215,7 @@ fn check_strict_forbids_implicit_checks_and_allows_assume() {
 }
 
 /// `--strict=<categories>` forbids the checks of the categories that the compiler inserts and allows those the program
-/// writes with `assume`; plain `--strict` allows them all, and `--static` with it forbids the `assume` too.
+/// writes with `assume`; `--strict=memory` allows them all, and `--static` with it forbids the `assume` too.
 #[test]
 fn check_strict_forbids_the_requested_categories() {
     let check = |file: &str, flags: &[&str]| {
@@ -218,8 +223,8 @@ fn check_strict_forbids_the_requested_categories() {
         let (code, _, stderr) = check_with(file.as_ref(), &[&["--diagnostics=plain"], flags].concat());
         (code, stderr)
     };
-    assert_eq!(check("strict_mode_plain.oof", &["--strict"]).0, Some(0));
-    let (code, stderr) = check("strict_mode_plain.oof", &["--strict=bounds,arith"]);
+    assert_eq!(check("strict_mode_memory.oof", &["--strict=memory"]).0, Some(0));
+    let (code, stderr) = check("strict_mode_memory.oof", &["--strict=bounds,arith"]);
     assert_eq!(code, Some(1));
     for error in ["bounds check B0001 in `at`", "arithmetic check Z0001 in `ratio`"] {
         assert!(stderr.contains(&format!("strict mode forbids the runtime {error}")), "{stderr}");
@@ -243,6 +248,23 @@ fn mixed_declarations_are_both_named() {
     assert!(!stderr.contains("assume"), "static mode offers no `assume`: {stderr}");
 }
 
+/// The error of a check that a declaration without arguments forbids says that it covers every category, and how to
+/// name fewer, with the attribute as it is written; that of a memory-safety check does not propose to give it up.
+#[test]
+fn a_declaration_without_arguments_explains_what_it_covers() {
+    for (program, hint) in [
+        ("static_mode_bare", "`@static` without categories covers all of them; name those that it should cover to allow the bounds checks, e.g. `@static(memory)` for memory safety only"),
+        ("strict_mode_bare", "`@!strict` without categories covers all of them; name those that it should cover to allow the arithmetic checks, e.g. `@!strict(memory)` for memory safety only"),
+    ] {
+        let file = format!("tests/programs/{program}.oof");
+        let (_, _, stderr) = check_with(file.as_ref(), &["--diagnostics=plain"]);
+        assert!(stderr.contains(hint), "{stderr}");
+    }
+    let file = std::path::Path::new("tests/programs/static_mode_check.oof");
+    let (_, _, stderr) = check_with(file, &["--diagnostics=plain", "--no-object-invariants", "--static"]);
+    assert!(!stderr.contains("to allow the memory-safety checks"), "{stderr}");
+}
+
 /// A static-mode error names the `@static` attribute and the field its reason is about, and proposes a fix.
 #[test]
 fn static_mode_errors_name_the_attribute_and_the_reason() {
@@ -250,7 +272,7 @@ fn static_mode_errors_name_the_attribute_and_the_reason() {
     // (the object invariants would prove the check the program is about)
     let (code, _, stderr) = check_with(file, &["--diagnostics=plain", "--no-object-invariants"]);
     assert_eq!(code, Some(1));
-    assert!(stderr.contains("static_mode_check.oof:5:1: note: static mode is declared here"), "{stderr}");
+    assert!(stderr.contains("static_mode_check.oof:5:1: note: static mode for memory-safety checks (`memory`) is declared here"), "{stderr}");
     assert!(stderr.contains("note: `Node.prev` is declared here; the reason above is about it"), "{stderr}");
     assert!(stderr.contains("note: hint: clear the links into the object"), "{stderr}");
 }

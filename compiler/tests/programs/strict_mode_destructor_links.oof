@@ -8,7 +8,7 @@ impl Parent {
     @implicit pub u0 drop(Self self) { LAST = some(&*self.child) }
 }
 
-@strict
+@strict(memory)
 u0 destroy(*mut Parent b) {
     assume unlinked(b)
 }

@@ -102,35 +102,39 @@ These options turn what is normally a runtime check or an advice into an error.
 
 ### `--strict`, `--strict=<categories>` {#strict}
 
-Rejects a program with runtime checks that you have not written yourself. Every check that the compiler would insert for
-memory safety is an error. If you know that such a check never fails, state it with
+Rejects a program with runtime checks that you have not written yourself: every check that the compiler would insert is an
+error. If you know that such a check never fails, state it with
 [`assume`](../../language-reference/book/hbc/assume.html): this is then checked when the program runs.
 
-Bounds checks, arithmetic and the stack are not included. To include them, name their categories:
+Without a list, all checks are covered. To cover only some of them, name their categories:
 
-| Category | Also an error |
+| Category | An error |
 |---|---|
+| `memory` | a check of [memory safety](../../language-reference/book/hbc/runtime-checks.html#checks), or against deadlocks |
 | `bounds` | indexing or a slice `a[lo..hi]` that may be outside of an array |
 | `arith` | [arithmetic](../../language-reference/book/hbc/report.html#arithmetic-checks) that may overflow or divide by zero |
 | `stack` | a recursion whose depth is not known, see [the stack](../../language-reference/book/hbc/stack.html) |
-| `all` | all of these |
+| `contract` | a precondition, a measure (`decreases`) or an `unreachable` that is not proven |
+| `all` | all of these, like `--strict` without a list |
 
-Several categories are separated by commas: `--strict=bounds,arith`. For `stack`, an `assume` does not help: the depth of the
-recursion must be proven.
+Several categories are separated by commas: `--strict=memory,bounds`. For `stack`, for measures and for `unreachable`, an
+`assume` does not help: they must be proven.
 
 ### `--static`, `--static=<categories>` {#static}
 
 Goes further than `--strict`: the checks of `assume` are errors too, so everything must be proven. The categories are the same.
-With `--static=all`, no runtime check remains in the program.
+With `--static`, no runtime check remains in the program, and `oofc build` fails if it cannot compute how much stack the finished
+program needs.
 
-If `--strict` and `--static` are both given, or one of them several times, the stricter mode applies, with all categories
-named. To demand proofs only for a part of the program, put the attribute `@static` or `@strict` in front of a function, or
-`@!static` or `@!strict` at the start of a file. They accept the same categories: `@strict(bounds)`. See
-[static and strict mode](../../language-reference/book/hbc/static-mode.html).
+If `--strict` and `--static` are both given, or one of them several times, the stricter mode applies to each category. An
+`assume` is an error as soon as `--static` is given for any category. To demand proofs only for a part of the program, put the
+attribute `@static` or `@strict` in front of a function, or `@!static` or `@!strict` at the start of a file. They accept the same
+categories: `@strict(bounds)`. See [static and strict mode](../../language-reference/book/hbc/static-mode.html).
 
 ### `--static-stack` {#static-stack}
 
-The same as `--static=stack`. `oofc build` then also fails if it cannot compute how much stack the finished program needs.
+The same as `--static=stack`: only the stack must be proven. `oofc build` then also fails if it cannot compute how much stack the
+finished program needs.
 
 ### `--halts=<what>` {#halts}
 

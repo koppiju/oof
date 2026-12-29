@@ -60,7 +60,7 @@ panic: runtime check L0001 in clear failed: the object is destroyed or relocated
 A link in a local variable ends after the **last use** of the variable, not at the end of its scope. So a value may
 change as soon as the links to it are not needed any more:
 
-```oof,static
+```oof,static_memory
 # use std.io
 struct Shape(u32 id)
 
@@ -205,7 +205,7 @@ A local variable and all heap storage it owns, directly or through other objects
 all links into the region as long as they are in variables of the function. So it can see that nothing links into an
 array when the array grows, or into an object when it is overwritten:
 
-```oof,static
+```oof,static_memory
 # use std.io
 struct Shape(u32 id)
 
@@ -293,7 +293,7 @@ blocks have ended with their blocks, and a value that links point into cannot
 [move into the variable](../concurrency.md#values-that-move-in-are-unlinked). So the compiler treats the storage like
 that of a local variable, and most changes need no check:
 
-```oof,static
+```oof,static_memory
 struct Todo(u64 id, [char] title)
 struct Todos([Todo] items, u64 next)
 
@@ -365,7 +365,7 @@ A local variable may hold links without being a link itself: a struct with link 
 compiler follows it as a whole. It knows where the links in the variable may point, and forgets them when the variable
 ends:
 
-```oof,static
+```oof,static_memory
 struct Token(u32 kind)
 struct Cursor([]Token rest, u32 moves)
 

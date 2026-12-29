@@ -11,7 +11,7 @@
 
 use super::entail::Truth;
 use super::{Failed, OpenCondition, UnprovenPrecondition};
-use crate::datastructures::instrumentation::{Insertion, Reason, ReasonKind, Remedy, StaticMode};
+use crate::datastructures::instrumentation::{Insertion, Reason, ReasonKind, Remedy};
 use crate::datastructures::ir::mir::{
     Body, Change, CondObligation, InvariantSite, ObligationReason, Place, TerminatorKind,
 };
@@ -179,7 +179,7 @@ pub(super) fn unproven_precondition(
         .map(|(span, code)| Insertion { title: guard_title(text), at: span.lo, text: code, replaced: span.hi - span.lo });
     let hint = format!(
         "test the condition before the call (`if {text} {{ .. }}`), or add it to the preconditions of `{}` so that \
-         its callers establish it; `@static` on `{}` turns the check into an error that requires a proof.",
+         its callers establish it; `@static(contract)` on `{}` turns the check into an error that requires a proof.",
         owner_name(program, owner),
         owner_name(program, owner),
     );
@@ -189,7 +189,9 @@ pub(super) fn unproven_precondition(
         Some(note) => error.note(note),
         None => error,
     };
-    let reason = Reason::new(ReasonKind::UnprovenPrecondition, detail).remedy(Some(Remedy { hint, insertion }));
+    // (an `assume` of a call would not speak about the value that the argument then has)
+    let condition = (!text.contains('(')).then(|| text.clone());
+    let reason = Reason::new(ReasonKind::UnprovenPrecondition, detail).remedy(Some(Remedy { hint, insertion })).condition(condition);
     UnprovenPrecondition { reason, error: error.note(CHECKED_OTHERWISE) }
 }
 
@@ -329,7 +331,7 @@ fn unknown_hints(rel: &TypeRel, program: &Program, owner: DefId, failed: &Failed
     let (span, text) = (*span, &o.text);
     let module = def_module(program, owner);
     let source = &program.module(module).source;
-    let static_mode = rel.tcx.typed.fns.get(&owner).is_some_and(|s| s.static_mode.mode >= StaticMode::Checks);
+    let static_mode = rel.tcx.typed.fns.get(&owner).is_some_and(|s| s.static_mode.forbids_assume());
     // a postcondition or a loop invariant can be checked at run time instead (D-2026-12-21j)
     let clause_fix = |declared: (ModuleId, Span)| {
         let source = &program.module(declared.0).source;

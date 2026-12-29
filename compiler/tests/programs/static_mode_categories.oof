@@ -1,5 +1,5 @@
 //@ run
-// `@static(all)` (docs/language-reference/src/hbc/static-mode.md, D-2026-12-17e): code whose memory safety, bounds,
+// `@static(all)` (docs/language-reference/src/hbc/static-mode.md, D-2026-12-25y): code whose memory safety, bounds,
 // arithmetic and stack use the compiler proves compiles in static mode for every category.
 use std.io
 

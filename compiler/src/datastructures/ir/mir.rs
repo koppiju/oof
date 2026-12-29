@@ -1088,6 +1088,26 @@ pub enum RtKind {
 }
 
 impl RtKind {
+    /// Every kind.
+    pub const ALL: [RtKind; 16] = [
+        RtKind::LifetimeCheck,
+        RtKind::RelocationCheck,
+        RtKind::AccessCheck,
+        RtKind::OwnershipCheck,
+        RtKind::BoundsCheck,
+        RtKind::LinkCount,
+        RtKind::ViewRegistration,
+        RtKind::ParentUpdate,
+        RtKind::IsolationCheck,
+        RtKind::LockAcquire,
+        RtKind::DeadlockCheck,
+        RtKind::Assumption,
+        RtKind::Unreachable,
+        RtKind::MeasureCheck,
+        RtKind::PreconditionCheck,
+        RtKind::FrozenCheck,
+    ];
+
     /// The letter of the kind in instrumentation ids (`L0003`).
     pub fn code(self) -> char {
         match self {

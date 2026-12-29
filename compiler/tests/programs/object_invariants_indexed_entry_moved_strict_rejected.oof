@@ -16,7 +16,7 @@ u0 steal(&mut C c, &mut H h, &mut ?i64 p) {
     *p = some(3)
     h.e = c.head
 }
-@strict
+@strict(memory)
 u0 clear(&mut H h) {
     for i in 0..2 { spin(i) }
     h.e = none

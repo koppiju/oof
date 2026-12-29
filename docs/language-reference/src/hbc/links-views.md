@@ -136,7 +136,7 @@ value, such as containers, and for code that calls unknown functions in the midd
 Helper functions may work on what a block or an arm holds. A link made from the bound name, such as `&v` or
 `&mut v.field`, belongs to the view. Accesses through it, also in called functions, do not conflict with the view:
 
-```oof,static
+```oof,static_memory
 struct Member([char] key, i64 value)
 enum Json(Null, Obj([Member]))
 

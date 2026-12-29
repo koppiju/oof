@@ -1,25 +1,25 @@
 //@ run
-// Static mode (docs/language-reference/src/hbc/static-mode.md): `@static` code compiles because the analysis proves all of its
-// memory safety; bounds checks are allowed unless `@static(bounds)` is given.
+// Static mode (docs/language-reference/src/hbc/static-mode.md): `@static(memory, contract)` code
+// compiles because the analysis proves all of its memory safety; bounds checks are allowed, since `bounds` is not named.
 use std.io
 use std.thread
 
 @copy
 struct Counter(u64 total)
 
-@static
+@static(memory, contract)
 impl Counter {
     u0 mut.add([]u32 values) {
         for v in values { this.total += v as u64 }
     }
 }
 
-// a dynamic index keeps a bounds check, which plain `@static` allows
-@static
+// a dynamic index keeps a bounds check, which `@static(memory, contract)` allows
+@static(memory, contract)
 u32 at([]u32 values, usize i) { values[i] }
 
 // the instance `largest[u32]` is static like its generic function
-@static
+@static(memory, contract)
 &T largest[T: Ord]([]T xs) {
     mut &T best = &xs[0]
     for &x in xs {
@@ -29,7 +29,7 @@ u32 at([]u32 values, usize i) { values[i] }
 }
 
 // the lifted context block belongs to `sum_parallel` and is static as well
-@static
+@static(memory, contract)
 u64 sum_parallel(u64 n) {
     p := thread::spawn {
         mut s := 0u64

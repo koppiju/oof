@@ -1,14 +1,14 @@
 //@ compile-fail: without static (or strict) mode, the compiler would check this precondition at run time before the call
-// In static mode an unproven precondition is an error rather than a runtime check (D-2026-12-22l): the error says
+// In static mode for contracts an unproven precondition is an error rather than a runtime check (D-2026-12-22l): the error says
 // so, and its hints test the condition or require it of the callers.
-@static
+@static(contract)
 u32 quot(u32 a, u32 b: b != 0) { a / b }
 
 // (the value comes from a call whose result the compiler does not know: a parameter would be refuted with b = 0)
-@static
+@static(contract)
 u32 id(u32 x) { x }
 
-@static
+@static(contract)
 u32 use_it(u32 b) {
     c := id(b)
     quot(1, c)

@@ -1,0 +1,13 @@
+//@ panic: c != 0
+// `@strict(contract)` allows the check of a precondition that the program writes as an `assume` before the call.
+u32 quot(u32 a, u32 b: b != 0) { a / b }
+u32 id(u32 x) { x }
+
+@strict(contract)
+u32 use_it(u32 b) {
+    c := id(b)
+    assume c != 0
+    quot(12, c)
+}
+
+u8 main() { use_it(0) as u8 }

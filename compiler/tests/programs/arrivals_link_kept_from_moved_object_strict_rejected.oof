@@ -25,7 +25,7 @@ u0 share(&mut N t, &mut N b) {
     gn = l.other
 }
 
-@strict
+@strict(memory)
 u8 main() {
     {
         y := new Y(41)

@@ -116,7 +116,7 @@ x := 200u8 + 100         // error: 300 does not fit `u8`
 of values that a variable can have: through constants, conversions (`b as i64` of a `u8` is from 0 to 255), masks,
 remainders and comparisons. Here, no check remains:
 
-```oof,static_all
+```oof,static
 u32 checksum([]u8 bytes) {
     mut h := 0u32
     for b in bytes { h = (h * 131 + b as u32) % 65521 }

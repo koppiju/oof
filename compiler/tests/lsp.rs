@@ -1619,7 +1619,7 @@ fn strict_mode_errors_offer_to_insert_an_assume() {
     let main = uri(&workspace("strict_assume").join("main.oof"));
     // `f` may be any function of its type (memory reinterpreted by `cast` may hold one), so the wait of `add_one`
     // under the lock in `main` is not definite: a check that strict mode forbids
-    let text = "sync i64 total = 0\n@strict\nu0 add_one() {\n    lock total as mut t { t += 1 }\n}\n\
+    let text = "sync i64 total = 0\n@strict(memory)\nu0 add_one() {\n    lock total as mut t { t += 1 }\n}\n\
                 extern \"C\" { #mut u8 malloc(usize n) }\n@copy struct Cb(fn u0 () f)\n\
                 u0 cast() { p := unsafe malloc(8) as #mut Cb\n g := unsafe (*p).f\n g() }\n\
                 u0 apply(fn u0 () f) { f() }\n\
@@ -2360,16 +2360,16 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
     let destructor = [
         "allow", "diverges", "halts", "halts(input)", "implicit", "implicit(on_error)", "implicit_discardable", "noalloc", "nopanic",
-        "nowait", "pure", "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict",
-        "strict(all)", "strict(arith)", "strict(bounds)", "strict(stack)",
+        "nowait", "pure", "static", "static(all)", "static(arith)", "static(bounds)", "static(contract)", "static(memory)", "static(stack)", "strict",
+        "strict(all)", "strict(arith)", "strict(bounds)", "strict(contract)", "strict(memory)", "strict(stack)",
     ];
     assert_eq!(labels(&mut client, text, "    @"), destructor);
     // a constructor's result is never discarded
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    Self init(u8 a) { Self(1) }\n}\nu8 main() { 0 }\n";
     let constructor = [
         "allow", "diverges", "halts", "halts(input)", "implicit", "implicit(on_error)", "noalloc", "nopanic", "nowait", "pure",
-        "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict",
-        "strict(all)", "strict(arith)", "strict(bounds)", "strict(stack)",
+        "static", "static(all)", "static(arith)", "static(bounds)", "static(contract)", "static(memory)", "static(stack)", "strict",
+        "strict(all)", "strict(arith)", "strict(bounds)", "strict(contract)", "strict(memory)", "strict(stack)",
     ];
     assert_eq!(labels(&mut client, text, "    @"), constructor);
     // capabilities (D170): on functions, and as qualifiers of function types (only those, and each once)
@@ -2388,17 +2388,17 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     assert!(labels(&mut client, text, "    @").contains(&"noescape".to_string()));
     let text = "@!\nu8 main() { 0 }\n";
     let module = [
-        "allow", "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict", "strict(all)",
-        "strict(arith)", "strict(bounds)", "strict(stack)",
+        "allow", "static", "static(all)", "static(arith)", "static(bounds)", "static(contract)", "static(memory)", "static(stack)", "strict", "strict(all)",
+        "strict(arith)", "strict(bounds)", "strict(contract)", "strict(memory)", "strict(stack)",
     ];
     assert_eq!(labels(&mut client, text, "@!"), module);
     let text = "u8 main() { 0 }\n@!\n";
     assert!(labels(&mut client, text, "@!").is_empty(), "inner attributes only at the start of a module");
     // the categories of a mode that are not written yet
     let text = "@strict(\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@strict("), ["all", "arith", "bounds", "stack"]);
+    assert_eq!(labels(&mut client, text, "@strict("), ["all", "arith", "bounds", "contract", "memory", "stack"]);
     let text = "@strict(bounds, )\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@strict(bounds, "), ["all", "arith", "stack"]);
+    assert_eq!(labels(&mut client, text, "@strict(bounds, "), ["all", "arith", "contract", "memory", "stack"]);
     let text = "@impl(\nstruct P(i32 x)\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@impl("), ["Clone", "Eq", "Fmt", "Hash", "Ord"]);
     // the traits already listed are not offered again, nor `Clone` for a type with link fields (D138)

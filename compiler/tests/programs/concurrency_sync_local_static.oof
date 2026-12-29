@@ -1,7 +1,7 @@
 //@ run
 // A local `sync` variable used by contexts that are all joined in its scope needs no lifetime check where it is
 // destroyed: the links the contexts were given ended at their joins, and the links of the `lock` blocks with them.
-// `main` is static: no runtime check is left.
+// `main` is static for memory safety: none of these checks is left.
 use std.io
 use std.thread
 
@@ -9,7 +9,7 @@ u0 add(&mut sync i64 c, i64 n) {
     for _ in 0..n { lock *c as mut v { v += 1 } }
 }
 
-@static
+@static(memory)
 u8 main() {
     sync i64 counter = 0
     mut workers := new [Future[u0]]

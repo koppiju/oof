@@ -18,9 +18,9 @@
 //! | `report` | as without a word | lines of its instrumentation report |
 //! | `report_all` | as without a word | lines of its report with the explicit operations (`--report=all`) |
 //! | `test` | its `@test` functions pass (`oofc test`) | lines of what `oofc test` prints |
-//! | `static` | compiled with `--static`: no check remains except bounds, arithmetic and stack checks | its output |
-//! | `static_all` | compiled with `--static=all`: no check remains | its output |
-//! | `strict` | compiled with `--strict` | its output |
+//! | `static` | compiled with `--static`: no check remains | its output |
+//! | `static_memory` | compiled with `--static=memory,contract`: no check remains except bounds, arithmetic and stack checks | its output |
+//! | `strict` | compiled with `--strict=memory,contract` | its output |
 //! | `file=PATH` | another module of the next example of the page, whose root module is `main.oof` | anything |
 //! | `item` | no program: signatures, declarations without bodies or parts left out; not compiled | anything |
 //!
@@ -40,7 +40,7 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
-use oof::datastructures::instrumentation::{CheckCategories, StaticMode};
+use oof::datastructures::instrumentation::{CheckCategories, CheckCategory, StaticMode};
 use oof::driver::{Compiled, Options, compile};
 use oof::passes::report;
 
@@ -174,6 +174,7 @@ fn parse_info(info: &str) -> Option<Result<Info, String>> {
         _ => return None,
     }
     let mut parsed = Info::default();
+    let memory_and_contracts = CheckCategories::default().with(CheckCategory::Memory).with(CheckCategory::Contract);
     for word in words {
         match word {
             "error" => parsed.expect = Expect::Errors,
@@ -186,9 +187,9 @@ fn parse_info(info: &str) -> Option<Result<Info, String>> {
                 parsed.options.report_explicit = true;
             }
             "test" => parsed.expect = Expect::Tests,
-            "static" => parsed.options.request_static(StaticMode::Checks, CheckCategories::default()),
-            "static_all" => parsed.options.request_static(StaticMode::Checks, CheckCategories::all()),
-            "strict" => parsed.options.request_static(StaticMode::Strict, CheckCategories::default()),
+            "static" => parsed.options.request_static(StaticMode::Checks, None),
+            "static_memory" => parsed.options.request_static(StaticMode::Checks, Some(memory_and_contracts)),
+            "strict" => parsed.options.request_static(StaticMode::Strict, Some(memory_and_contracts)),
             "item" => parsed.is_item = true,
             _ => match word.strip_prefix("file=") {
                 Some(path) => parsed.file = Some(path.to_string()),

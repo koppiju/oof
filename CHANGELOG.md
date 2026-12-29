@@ -8,6 +8,22 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- **Breaking:** `@static` and `@strict` without arguments cover every kind of runtime check, like `@static(all)`. Arguments
+  name exactly what is covered, so `@static(bounds)` no longer includes memory safety. There are two new categories:
+  `memory`, and `contract` for preconditions, measures and `unreachable` that are not proven. The same holds for
+  `@!static`, `@!strict`, `--static`, `--strict` and the keys `static` and `strict` in `poof.toml`; `--static-stack`
+  is only about the stack again. To keep the old meaning, write:
+
+  | Before | Now |
+  |---|---|
+  | `@static`, `--static`, `static = true` | `@static(memory, contract)`, `--static=memory,contract`, `static = "memory,contract"` |
+  | `@strict` | `@strict(memory, contract)` |
+  | `@static(bounds)` | `@static(memory, contract, bounds)` |
+  | `@static(all)` | `@static` or `@static(all)` |
+  | `--static-stack` | `--static=memory,contract,stack` |
+
+  If several declarations apply to a function, each category has the strictest mode that is requested for it. An
+  `assume` is an error if any of them is static, as before.
 - **Breaking:** the block around inner write locks says that it is a frame: `lock w as frame f { lock f.players[i] as mut p
   { .. } }`. A frame keeps only the structure of the value (the lengths of arrays, which object is where), so that several
   tasks write different parts at the same time. A read lock (`lock w as r`) now always keeps everything unchanged: an

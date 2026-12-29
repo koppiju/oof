@@ -95,7 +95,7 @@ pub(super) fn remaining_entries(
     include: impl Fn(DefId, CheckCategory) -> bool,
 ) -> Vec<CheckedEntry> {
     let mut out: Vec<CheckedEntry> = Vec::new();
-    let any = |f| CheckCategory::ALL.into_iter().any(|c| include(f, c));
+    let any = |f| [CheckCategory::Bounds, CheckCategory::Arith].into_iter().any(|c| include(f, c));
     each_remaining(program, typed, bodies, hbc, any, |sites, op| {
         let (item, category) = (op.body.owner, op.category());
         if include(item, category) {

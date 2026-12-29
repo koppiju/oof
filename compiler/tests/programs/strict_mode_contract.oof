@@ -1,0 +1,13 @@
+//@ compile-fail: the precondition `c != 0` of `quot` is not known to hold here
+// `@strict(contract)`: the compiler inserts no check of a precondition; the program may write it
+// (`strict_mode_contract_assume.oof`).
+u32 quot(u32 a, u32 b: b != 0) { a / b }
+u32 id(u32 x) { x }
+
+@strict(contract)
+u32 use_it(u32 b) {
+    c := id(b)
+    quot(12, c)
+}
+
+u8 main() { use_it(4) as u8 }

@@ -126,7 +126,7 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "assume",
         "assume condition  ·  R f(params) assume c { .. }  ·  while c assume inv { .. }",
         "States a condition the compiler cannot prove: it is checked at run time (a panic if it fails) and is a fact \
-         for the compiler afterwards. The only runtime checks allowed in `@strict` code. It stands wherever `ensure` \
+         for the compiler afterwards. The only checks allowed at run time in `@strict` code. It stands wherever `ensure` \
          can: after a signature it is a postcondition checked at every return, after a loop head an invariant checked \
          before every iteration.",
         "drain(&mut workers)\nassume workers.len == 0",
@@ -809,7 +809,7 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
     attr("intrinsic", "", "language-reference/src/stdlib/cix.md#declarations", "since 0.0.8"),
     attr(
         "static",
-        "@static\nu0 sum([]u32 values, &mut u64 total) { .. }",
+        "@static(memory)\nu0 sum([]u32 values, &mut u64 total) { .. }",
         "language-reference/src/hbc/static-mode.md",
         "",
     ),

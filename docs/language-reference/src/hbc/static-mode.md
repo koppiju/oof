@@ -7,7 +7,7 @@ checks into compile errors, so that a program cannot gain a check unnoticed:
 - **Strict mode** (`@strict`) is for code in which every runtime check must be *visible*. The compiler inserts none.
   Where a proof is missing, the program states the condition with [`assume`](assume.md), and that statement is the
   check.
-- **Static mode** (`@static`) is for code in which no such check may *run*. Everything must be proven at compile time,
+- **Static mode** (`@static`) is for code in which no check may *run*. Everything must be proven at compile time,
   and `assume` is an error, too.
 
 ```oof
@@ -34,19 +34,19 @@ u8 main() {
 6 5
 ```
 
-Both modes are about memory safety. Checks of other kinds, such as the bounds checks above, are errors only where the
-program asks for their [category](#categories), here with `bounds`:
+Without arguments, as in `@strict` and `@static`, a mode covers every kind of check. Arguments name the
+[categories](#categories) that it covers instead, here `bounds`; the checks of the other categories stay allowed:
 
-| Mode | Memory-safety checks of the compiler | Checks written with `assume` | Bounds checks of the compiler |
-|---|---|---|---|
-| default | allowed, reported | allowed, reported | allowed, reported |
-| `@strict`, `--strict` | errors | allowed, reported | allowed, reported |
-| `@strict(bounds)`, `--strict=bounds` | errors | allowed, reported | errors |
-| `@static`, `--static` | errors | errors | allowed, reported |
-| `@static(bounds)`, `--static=bounds` | errors | errors | errors |
+| Mode | Checks of the compiler | Checks written with `assume` |
+|---|---|---|
+| default | allowed, reported | allowed, reported |
+| `@strict`, `--strict` | errors | allowed, reported |
+| `@strict(bounds)`, `--strict=bounds` | bounds checks are errors, others are allowed | allowed, reported |
+| `@static`, `--static` | errors | errors |
+| `@static(bounds)`, `--static=bounds` | bounds checks are errors, others are allowed | errors |
 
 A mode is declared on a function, on an `impl` block for all of its methods, or for a whole module: `@!strict` or
-`@!static(bounds)` as the first item. A flag of the compiler declares it for the whole program: `--strict`,
+`@!static(memory)` as the first item. A flag of the compiler declares it for the whole program: `--strict`,
 `--static`, `--strict=bounds,arith`.
 
 ## Strict mode
@@ -72,7 +72,7 @@ check it at run time. Editors offer the precondition and the `assume` as quick f
 `--strict` and `--static` rely on what the declarations of [`extern` functions](../items/extern.md#noescape) promise:
 they do not find a false `@noescape`.
 
-Plain `@strict` does the same for the checks of memory safety. Their conditions are
+`@strict(memory)` does the same for the checks of memory safety. Their conditions are
 [memory predicates](assume.md#memory-predicates), such as `unlocked` (this thread holds no lock) or `unlinked(x)`
 (nothing links to `x`). In the following program, `add_one` may be called by code that already holds another lock, so
 taking the lock of `total` could lead to a [deadlock](../concurrency.md#deadlock-freedom):
@@ -80,7 +80,7 @@ taking the lock of `total` could lead to a [deadlock](../concurrency.md#deadlock
 ```oof
 sync i64 total = 0
 
-@strict
+@strict(memory)
 u0 add_one() {
     assume unlocked             // allowed: the check is written in the source
     lock total as mut t { t += 1 }
@@ -118,7 +118,7 @@ struct Selection(?&Shape current)
 
 u0 select(&mut Selection sel, &Shape s) { sel.current = some(s) }
 
-@static
+@static(memory)
 u0 clear(&mut [*mut Shape] shapes) {
     while some(s) = shapes.pop() {
         discard s
@@ -136,19 +136,50 @@ u8 main() {
 
 ## Categories
 
-The arguments of `@static` and `@strict` add categories of checks that are not about memory safety. Their checks are
-then errors as well:
+The arguments of `@static` and `@strict` name the categories of checks that the mode covers, and only those:
+`@static(bounds)` says nothing about memory safety. Every check has a letter in the [report](report.md), and every
+letter belongs to one category:
 
-| Category | Checks | Written in strict mode as |
-|---|---|---|
-| `bounds` | the bounds checks of indexing (`B`) and of slices `xs[lo..hi]` | `assume i < xs.len`, `assume lo <= hi && hi <= xs.len` |
-| `arith` | the [arithmetic checks](report.md#arithmetic-checks) (`V`, `Z`): operations that may overflow or divide by zero | `assume d != 0`, `assume b <= a`, .. |
-| `stack` | the [stack checks](stack.md#requiring-a-proven-stack) (`P`) of recursions without a proven depth | nothing: the depth must be proven |
-| `all` | all categories, also those that are added later | |
+| Category | Letters | Checks | Written in strict mode as |
+|---|---|---|---|
+| `memory` | `L`, `R`, `A`, `O`, `T`, `D`, `F` | [memory safety](runtime-checks.md#checks) and freedom from deadlocks | `assume unlinked(x)`, `assume unlocked`, .. |
+| `bounds` | `B` | the bounds checks of indexing and of slices `xs[lo..hi]` | `assume i < xs.len`, `assume lo <= hi && hi <= xs.len` |
+| `arith` | `V`, `Z` | the [arithmetic checks](report.md#arithmetic-checks): operations that may overflow or divide by zero | `assume d != 0`, `assume b <= a`, .. |
+| `stack` | `P` | the [stack checks](stack.md#requiring-a-proven-stack) of recursions without a proven depth | nothing: the depth must be proven |
+| `contract` | `C`, `M`, `N` | what the program claims and the compiler cannot prove: a [precondition](../conditions.md#checked-preconditions) at a call (`C`), a [measure](../items/capabilities.md#measures-decreases) (`M`), an [`unreachable`](../expr/control-flow.md#unreachable) (`N`) | a precondition: its condition, `assume b != 0` before the call; the others: nothing, they must be proven |
+| `all` | all of these | all categories, also those that are added later; the same as no argument | |
 
-The bounds checks of slices are not in the report, but `--report=panics` lists them.
+The bounds checks of slices have no letter, because they are not in the report, but `--report=panics` lists them.
+
+The check of an `assume` (`S`) belongs to no category, because the program wrote it. It is an error in every function
+that is static, whatever categories the declaration names.
 
 No condition can say how deep a recursion goes. So `stack` means the same in both modes.
+
+In the following program, `share` calls a function with a precondition. `contract` requires the proof, or in strict mode
+an `assume` in the place of the check:
+
+```oof
+use std.io
+
+u32 ratio(u32 a, u32 b: b != 0) { a / b }
+
+@strict(contract)
+u32 share(u32 a, []u32 divisors: divisors.len > 0) {
+    d := divisors[0]
+    assume d != 0           // without this line: an error, because `d` may be 0
+    ratio(a, d)
+}
+
+u8 main() {
+    io::println(f"{share(8, &[2u32])}")
+    0
+}
+```
+
+```text
+4
+```
 
 ```oof,error
 @static(arith)
@@ -157,9 +188,9 @@ u32 average(u32 points, u32 rounds) {
 }
 ```
 
-Categories combine, as in `@strict(bounds, arith)`. The flags for the whole program take the same names
-(`--strict=bounds,arith`, `--static=all`), and `poof.toml` has the keys `strict` and `static`
-(`strict = ["bounds", "stack"]`, `static = "all"`). `--static-stack` is short for `--static=stack`. For the whole
+Categories combine, as in `@strict(memory, bounds)`. The flags for the whole program take the same names
+(`--strict=bounds,arith`; `--static` is the same as `--static=all`), and `poof.toml` has the keys `strict` and `static`
+(`strict = ["bounds", "stack"]`, `static = true`). `--static-stack` is short for `--static=stack`. For the whole
 program, `stack` also rejects a build whose machine code has no proven stack bound
 ([The stack](stack.md#requiring-a-proven-stack)).
 
@@ -167,8 +198,13 @@ program, `stack` also rejects a build whose machine code has no proven stack bou
 
 Several declarations may apply to one function: its own, that of its `impl` block, that of its module and the flags.
 
-1. The strictest mode applies: static is stricter than strict, and strict is stricter than the default.
-2. The categories add up: a category that any of them asks for applies to the function.
+1. Each category is looked at on its own. The categories add up: one that any of the declarations names is covered.
+2. If several declarations name the same category, the strictest one applies to it: static is stricter than strict, and
+   strict is stricter than the default.
+3. `assume` belongs to no category. It is an error if any of the declarations is static.
+
+So a `@static(memory)` function in a module declared `@!strict(bounds)` is static for memory safety and strict for
+bounds checks. It contains no `assume`, because it is static, so it must prove its bounds.
 
 In this module, bounds checks are errors everywhere. `first` is strict and may write its check. `second` is static, so
 it must prove the bound:
@@ -182,7 +218,7 @@ u32 first([]u32 xs) {
     xs[0]
 }
 
-@static
+@static(bounds)
 u32 second([]u32 xs: xs.len > 1) { xs[1] }
 
 u8 main() {
@@ -198,18 +234,17 @@ u8 main() {
 
 A declaration cannot relax another one: `@strict` on a function of a module declared `@!static` changes nothing.
 
-## Checks that are errors in both modes
+## What the modes do not decide
 
-- An [`unreachable`](../expr/control-flow.md#unreachable) that the compiler cannot prove. It is a claim of the program,
-  and both modes require claims to be proven. For a point that may be reached, write a panic: `oof "..."!!`.
-- The [check of a precondition](../conditions.md#checked-preconditions) at a call (`C`).
+Some mistakes are errors in every mode, also without a declaration: a precondition that is false whenever the call is
+reached, and a check in a function that promises [`@nopanic`](../items/capabilities.md).
 
 Two kinds of report entries are never errors:
 
 - *Bookkeeping*. It remains in static code only if a check *outside* of it needs it. Make that code static as well to
   get rid of it.
 - *Waiting for a lock* (`K`). It is no check, and code that uses `sync` storage cannot avoid it. The deadlock check
-  (`D`) is a check and an error.
+  (`D`) is a check of the category `memory`.
 
 ## Which code is static
 
@@ -242,4 +277,5 @@ A typical way of developing a program in oof:
 2. Read the report (`--report`). Start with the checks inside loops, which are the most expensive.
 3. Follow the hints: change who owns what, keep linked objects in a common owner, store indices instead of links, or
    give functions preconditions.
-4. Mark finished parts `@static`, so that a change that would bring a check back is rejected.
+4. Mark finished parts, so that a change that would bring a check back is rejected: `@static(memory)` first, and
+   `@static` where the bounds, the arithmetic and the stack are proven, too.

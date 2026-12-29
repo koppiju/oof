@@ -151,7 +151,7 @@ pub(crate) struct OpenCondition {
 pub(crate) struct UnprovenPrecondition {
     /// why the check is not proven, for the report
     pub reason: Reason,
-    /// the error where the calling function requires static mode (`@static`, `--static`), in place of the check
+    /// the error where the calling function requires static or strict mode for contracts (`@static(contract)`), in place of the check
     pub error: Diag,
 }
 

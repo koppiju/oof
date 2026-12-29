@@ -20,7 +20,7 @@ const INVARIANT: &str = "What kind of check: an invariant of your data structure
 
 /// How to remove a precondition check whose reasons carry no remedy of their own.
 const PRECONDITION_HINT: &str = "test the condition before the call (`if .. { .. }`), or add it to the preconditions of \
-                                 the calling function, so that its callers establish it; `@static` on the calling \
+                                 the calling function, so that its callers establish it; `@static(contract)` on the calling \
                                  function turns the check into an error that requires a proof.";
 
 /// What a check (or the test of a memory predicate) of kind `kind` with these reasons verifies at run time; `None`

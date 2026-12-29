@@ -1,0 +1,10 @@
+//@ compile-fail: strict mode forbids the runtime arithmetic check Z0001 in `ratio`
+// `@!strict` without arguments covers every category like `@!strict(all)`.
+@!strict
+
+u32 ratio(u32 a, u32 b) { a / b }
+
+u8 main() {
+    discard ratio(6, 2)
+    0
+}

@@ -15,7 +15,7 @@ struct N(?*mut N next, ?&Y y)
     l.y?!
 }
 
-@strict
+@strict(memory)
 u8 main() {
     mut t := N(none, none)
     mut b := N(some(new N(none, none)), none)

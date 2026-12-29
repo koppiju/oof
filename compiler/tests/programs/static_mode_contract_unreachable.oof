@@ -1,0 +1,10 @@
+//@ compile-fail: static mode forbids the unproven `unreachable` N0001 in `sign`
+// `contract` covers every claim of the program that is not proven, also that a point is never reached.
+@static(contract)
+i32 sign(i32 x) {
+    if x > 0 { return 1 }
+    if x < 0 { return -1 }
+    unreachable
+}
+
+u8 main() { sign(3) as u8 }

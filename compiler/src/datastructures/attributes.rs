@@ -63,8 +63,8 @@ impl AttrSpec {
     }
 }
 
-/// The arguments of `@static` and `@strict`: the categories of checks they forbid in addition.
-const CATEGORIES: &[&str] = &["all", "bounds", "arith", "stack"];
+/// The arguments of `@static` and `@strict`: the categories of checks they cover.
+const CATEGORIES: &[&str] = &["all", "memory", "bounds", "arith", "stack", "contract"];
 
 /// Every attribute of the language.
 pub const ATTRIBUTES: &[AttrSpec] = &[
@@ -189,19 +189,21 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         targets: &[AttrTarget::Fn, AttrTarget::Impl, AttrTarget::Module],
         args: CATEGORIES,
         optional_args: true,
-        doc: "static mode: every remaining runtime memory-safety check is a compile error; the arguments add further \
-              checks: `bounds` (bounds checks), `arith` (integer operations that may panic), `stack` (stack checks of \
-              unbounded recursion), `all` (every category)",
+        doc: "static mode: every remaining runtime check is a compile error, also that of an `assume`; the arguments \
+              name the checks it covers: `memory` (memory safety), `bounds` (bounds checks), `arith` (integer \
+              operations that may panic), `stack` (stack checks of unbounded recursion), `contract` (unproven \
+              preconditions, measures and `unreachable`), `all` (every category, as without arguments)",
     },
     AttrSpec {
         name: "strict",
         targets: &[AttrTarget::Fn, AttrTarget::Impl, AttrTarget::Module],
         args: CATEGORIES,
         optional_args: true,
-        doc: "strict mode: every runtime memory-safety check the compiler would insert is a compile error; checks \
-              written as `assume` are allowed; the arguments add further checks: `bounds` (bounds checks), `arith` \
-              (integer operations that may panic), `stack` (stack checks of unbounded recursion), `all` (every \
-              category)",
+        doc: "strict mode: every runtime check the compiler would insert is a compile error; checks written as \
+              `assume` are allowed; the arguments name the checks it covers: `memory` (memory safety), `bounds` \
+              (bounds checks), `arith` (integer operations that may panic), `stack` (stack checks of unbounded \
+              recursion), `contract` (unproven preconditions, measures and `unreachable`), `all` (every category, as \
+              without arguments)",
     },
     AttrSpec {
         name: "nowait",

@@ -119,41 +119,27 @@ impl OwnershipRepr {
     }
 }
 
-/// Static mode of a function (book: `hbc/static-mode.md`): which residual memory-safety checks attributed to it are
-/// compile errors. Ordered by strictness, so that the mode of a function is the maximum of the modes declared on it,
-/// its `impl` block and its module. The checks of the [`CheckCategory`]s are errors only where a category is
-/// requested in addition; the mode then still decides whether the program may write such a check itself (`assume`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Default)]
+/// How code states that runtime checks are not acceptable in it (book: `hbc/static-mode.md`): the checks of the
+/// [`CheckCategory`]s it names are compile errors where they remain. Ordered by strictness: where several declarations
+/// request a category, the stricter one applies.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum StaticMode {
-    /// every residual check is allowed (the default)
-    #[default]
-    Off,
-    /// `@strict` / `--strict` (D104): every residual memory-safety check the compiler inserted is an error; the
-    /// checks of `assume` statements are allowed (every runtime check is written in the source)
+    /// `@strict` / `--strict` (D104): the checks the compiler inserts are errors, the checks of `assume` statements
+    /// are allowed (every runtime check is written in the source)
     Strict,
-    /// `@static` / `--static`: every residual memory-safety check is an error, assumptions included
+    /// `@static` / `--static`: the checks of `assume` statements are errors, too
     Checks,
 }
 
 impl StaticMode {
-    /// Whether a residual operation of kind `kind` is a compile error in this mode, without the categories of
-    /// [`CheckCategory`] (bounds checks are [`CheckCategory::Bounds`]). Bookkeeping and blocking operations never
-    /// are: bookkeeping only remains while some check observes it, and waiting for a lock is not a memory-safety
-    /// check.
-    pub fn forbids(self, kind: RtKind) -> bool {
-        match self {
-            StaticMode::Off => false,
-            _ if !kind.is_check() || kind == RtKind::BoundsCheck => false,
-            StaticMode::Strict => kind != RtKind::Assumption,
-            StaticMode::Checks => true,
-        }
-    }
+    /// Every mode, the strictest last.
+    pub const ALL: [StaticMode; 2] = [StaticMode::Strict, StaticMode::Checks];
 
     /// The name of the mode in diagnostics.
     pub fn name(self) -> &'static str {
         match self {
             StaticMode::Strict => "strict mode",
-            _ => "static mode",
+            StaticMode::Checks => "static mode",
         }
     }
 
@@ -161,7 +147,7 @@ impl StaticMode {
     pub fn keyword(self) -> &'static str {
         match self {
             StaticMode::Strict => "strict",
-            _ => "static",
+            StaticMode::Checks => "static",
         }
     }
 }
@@ -227,29 +213,44 @@ pub struct UnprovenClaim {
     pub refuted: bool,
 }
 
-/// A category of runtime checks besides memory safety that static and strict mode forbid only where it is requested, as
-/// an argument of `@static` or `@strict`, `--static=` or `--strict=` (D-2026-12-17e). `all` requests every category,
-/// also those added later.
+/// A category of runtime checks, which static and strict mode forbid where it is requested: by an argument of `@static`
+/// or `@strict`, `--static=` or `--strict=` (D-2026-12-25y). `all`, or no argument, requests every category, also those
+/// added later. Every kind of check belongs to exactly one category, except the check of an `assume`: the program wrote
+/// it, and only the mode decides about it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CheckCategory {
-    /// the bounds checks of indexing (`B`)
+    /// memory safety and deadlock freedom: links into destroyed or relocated storage, conflicting views, ownership
+    /// cycles, isolation, waiting under a lock (`L`, `R`, `A`, `O`, `T`, `D`)
+    Memory,
+    /// the bounds checks of indexing (`B`) and of slices
     Bounds,
     /// the integer operations that may panic: overflows (`V`) and divisions by zero (`Z`) of the report
     Arith,
     /// the stack checks (`P`) of recursions whose depth is not proven
     Stack,
+    /// the claims of the program that are not proven: preconditions at calls (`C`), measures (`M`) and `unreachable`
+    /// (`N`)
+    Contract,
 }
 
 impl CheckCategory {
     /// Every category, in the order of their names in messages.
-    pub const ALL: [CheckCategory; 3] = [CheckCategory::Bounds, CheckCategory::Arith, CheckCategory::Stack];
+    pub const ALL: [CheckCategory; 5] = [
+        CheckCategory::Memory,
+        CheckCategory::Bounds,
+        CheckCategory::Arith,
+        CheckCategory::Stack,
+        CheckCategory::Contract,
+    ];
 
     /// The argument that requests the category (`@static(arith)`, `--strict=arith`).
     pub fn name(self) -> &'static str {
         match self {
+            CheckCategory::Memory => "memory",
             CheckCategory::Bounds => "bounds",
             CheckCategory::Arith => "arith",
             CheckCategory::Stack => "stack",
+            CheckCategory::Contract => "contract",
         }
     }
 
@@ -261,15 +262,34 @@ impl CheckCategory {
     /// The checks of the category, for messages ("bounds checks").
     pub fn checks(self) -> &'static str {
         match self {
+            CheckCategory::Memory => "memory-safety checks",
             CheckCategory::Bounds => "bounds checks",
             CheckCategory::Arith => "arithmetic checks",
             CheckCategory::Stack => "stack checks",
+            CheckCategory::Contract => "contract checks",
         }
     }
 
-    /// The category of the residual operations of kind `kind`, if they belong to one.
+    /// The category of the residual operations of kind `kind`; `None` for the check of an `assume`, which belongs to
+    /// none, and for operations that are no checks: bookkeeping only remains while some check observes it, and waiting
+    /// for a lock cannot fail.
     pub fn of_kind(kind: RtKind) -> Option<CheckCategory> {
-        (kind == RtKind::BoundsCheck).then_some(CheckCategory::Bounds)
+        match kind {
+            RtKind::LifetimeCheck
+            | RtKind::RelocationCheck
+            | RtKind::AccessCheck
+            | RtKind::OwnershipCheck
+            | RtKind::IsolationCheck
+            | RtKind::DeadlockCheck
+            | RtKind::FrozenCheck => Some(CheckCategory::Memory),
+            RtKind::BoundsCheck => Some(CheckCategory::Bounds),
+            RtKind::Unreachable | RtKind::MeasureCheck | RtKind::PreconditionCheck => Some(CheckCategory::Contract),
+            RtKind::Assumption
+            | RtKind::LinkCount
+            | RtKind::ViewRegistration
+            | RtKind::ParentUpdate
+            | RtKind::LockAcquire => None,
+        }
     }
 
     fn bit(self) -> u8 {
@@ -283,7 +303,8 @@ pub struct CheckCategories(u8);
 
 impl CheckCategories {
     /// What a list of categories may be, for messages.
-    pub const EXPECTED: &'static str = "`all` or a comma-separated list of `bounds`, `arith` and `stack`";
+    pub const EXPECTED: &'static str =
+        "`all` or a comma-separated list of `memory`, `bounds`, `arith`, `stack` and `contract`";
 
     /// Every category (`all`).
     pub fn all() -> CheckCategories {
@@ -295,6 +316,11 @@ impl CheckCategories {
         CheckCategories(self.0 | category.bit())
     }
 
+    /// The set without `category`.
+    pub fn without(self, category: CheckCategory) -> CheckCategories {
+        CheckCategories(self.0 & !category.bit())
+    }
+
     /// The categories of both sets.
     pub fn union(self, other: CheckCategories) -> CheckCategories {
         CheckCategories(self.0 | other.0)
@@ -302,6 +328,11 @@ impl CheckCategories {
 
     pub fn contains(self, category: CheckCategory) -> bool {
         self.0 & category.bit() != 0
+    }
+
+    /// The names of the categories, in the order of [`CheckCategory::ALL`].
+    pub fn names(self) -> Vec<&'static str> {
+        CheckCategory::ALL.into_iter().filter(|c| self.contains(*c)).map(CheckCategory::name).collect()
     }
 
     /// The categories named by `list`: `all`, or a comma-separated list of category names ([`Self::EXPECTED`]);
@@ -314,7 +345,7 @@ impl CheckCategories {
     }
 }
 
-/// Where a static mode or category of an item is requested.
+/// Where a static mode of an item is requested.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StaticOrigin {
     /// an attribute (`@static`, `@strict`) on the item, its `impl` block or its module
@@ -325,49 +356,73 @@ pub enum StaticOrigin {
     Library,
 }
 
-/// A declaration of a mode: which one, and where.
+/// A declaration of a mode: which one, for which categories, and where.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModeRequest {
     pub mode: StaticMode,
+    /// the categories it names; `None` for the form without arguments, which covers all
+    pub named: Option<CheckCategories>,
     pub origin: StaticOrigin,
 }
 
-/// The static mode of an item and the categories requested for it, each with where it is requested (none for the
-/// default mode).
-///
-/// The mode and the categories combine independently: a category requested by any declaration makes its checks errors,
-/// and the strictest mode of all declarations decides whether `assume` is allowed. So a `@static` function of a module
-/// declared `@!strict(bounds)` is static, bounds checks included, and may not contain `assume`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct StaticDecl {
-    pub mode: StaticMode,
-    /// where `mode` is requested
-    pub origin: Option<StaticOrigin>,
-    /// per [`CheckCategory`] (in the order of [`CheckCategory::ALL`]), the declaration that requests it
-    categories: [Option<ModeRequest>; CheckCategory::ALL.len()],
-}
-
-impl StaticDecl {
-    /// The declaration of `mode` (`@static`, `@strict`) with the categories `categories`, at `origin`.
-    pub fn new(mode: StaticMode, categories: CheckCategories, origin: StaticOrigin) -> StaticDecl {
-        let request = |c: CheckCategory| categories.contains(c).then_some(ModeRequest { mode, origin });
-        StaticDecl { mode, origin: Some(origin), categories: CheckCategory::ALL.map(request) }
+impl ModeRequest {
+    /// The categories the declaration covers.
+    pub fn categories(self) -> CheckCategories {
+        self.named.unwrap_or_else(CheckCategories::all)
     }
 
-    /// The declaration with the requests of both: the stricter mode (`self`'s if they are equally strict) and every
-    /// category of either (as `self` requests it, if both do).
-    pub fn max(self, other: StaticDecl) -> StaticDecl {
-        let (mode, origin) = if other.mode > self.mode { (other.mode, other.origin) } else { (self.mode, self.origin) };
-        let mut categories = self.categories;
-        for (mine, theirs) in categories.iter_mut().zip(other.categories) {
-            *mine = mine.or(theirs);
+    /// The flag that makes this request of `category` for the whole program: `--strict=bounds`, or `--strict` if the
+    /// request names no categories.
+    pub fn flag(self, category: CheckCategory) -> String {
+        match self.named {
+            Some(_) => format!("--{}={}", self.mode.keyword(), category.name()),
+            None => format!("--{}", self.mode.keyword()),
         }
-        StaticDecl { mode, origin, categories }
+    }
+}
+
+/// What the declarations of an item (or the flags for the whole program) require: per category the strictest mode that
+/// any of them requests for it, with that declaration.
+///
+/// The categories are independent: a `@static(memory)` function of a module declared `@!strict(bounds)` is static for
+/// memory safety and strict for bounds checks. Only `assume` belongs to no category: static code has none, so one static
+/// declaration, whatever it covers, forbids it in the whole item ([`Self::strictest`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct StaticDecl([Option<ModeRequest>; CheckCategory::ALL.len()]);
+
+impl StaticDecl {
+    /// The declaration of `mode` (`@static`, `@strict`) at `origin` for the categories `named`, or for all of them if
+    /// it names none.
+    pub fn new(mode: StaticMode, named: Option<CheckCategories>, origin: StaticOrigin) -> StaticDecl {
+        let request = ModeRequest { mode, named, origin };
+        StaticDecl(CheckCategory::ALL.map(|c| request.categories().contains(c).then_some(request)))
+    }
+
+    /// The declaration with the requests of both: for each category the stricter one (`self`'s if they are equally
+    /// strict).
+    pub fn max(self, other: StaticDecl) -> StaticDecl {
+        let mut requests = self.0;
+        for (mine, theirs) in requests.iter_mut().zip(other.0) {
+            if theirs.map(|r| r.mode) > mine.map(|r| r.mode) {
+                *mine = theirs;
+            }
+        }
+        StaticDecl(requests)
     }
 
     /// The declaration that requests `category`, if there is one.
     pub fn category(&self, category: CheckCategory) -> Option<ModeRequest> {
-        self.categories[category as usize]
+        self.0[category as usize]
+    }
+
+    /// The strictest declaration, whatever it covers, if there is one.
+    pub fn strictest(&self) -> Option<ModeRequest> {
+        self.0.into_iter().flatten().reduce(|a, b| if b.mode > a.mode { b } else { a })
+    }
+
+    /// Whether the item is static for some category, so that it may not contain `assume`.
+    pub fn forbids_assume(&self) -> bool {
+        self.strictest().is_some_and(|r| r.mode == StaticMode::Checks)
     }
 }
 

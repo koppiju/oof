@@ -1,13 +1,13 @@
 //@ run
 //@ report: B0001  check           bounds
-// Plain `@strict` (docs/language-reference/src/hbc/static-mode.md) is about memory safety only: bounds and arithmetic
+// `@strict(memory)` (docs/language-reference/src/hbc/static-mode.md) is about memory safety only: bounds and arithmetic
 // checks stay runtime checks that the report lists.
 use std.io
 
-@strict
+@strict(memory)
 u32 at([]u32 xs, usize i) { xs[i] }
 
-@strict
+@strict(memory)
 u32 ratio(u32 a, u32 b) { a / b }
 
 u8 main() {

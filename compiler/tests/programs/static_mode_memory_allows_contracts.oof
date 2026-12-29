@@ -1,0 +1,18 @@
+//@ run
+//@ report: C0001  check           precondition
+// `@static(memory)` covers memory safety only: a precondition that is not proven stays a runtime check.
+use std.io
+
+u32 quot(u32 a, u32 b: b != 0) { a / b }
+u32 id(u32 x) { x }
+
+@static(memory)
+u32 use_it(u32 b) {
+    c := id(b)
+    quot(12, c)
+}
+
+u8 main() {
+    io::println(f"{use_it(4)}")
+    0
+}

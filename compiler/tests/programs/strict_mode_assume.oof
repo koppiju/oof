@@ -1,12 +1,12 @@
 //@ run
 //@ report-all: S0001  check (assumed) deadlock
-// `@strict` allows the checks of `assume` (D104): every runtime check of `add_one` is written in its source.
+// Strict mode allows the checks of `assume` (D104): every deadlock check of `add_one` is written in its source.
 // `assume unlocked` proves the deadlock check of the `lock` that follows.
 use std.io
 
 sync i64 total = 0
 
-@strict
+@strict(memory)
 u0 add_one() {
     assume unlocked
     lock total as mut t { t += 1 }

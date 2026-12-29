@@ -89,7 +89,7 @@ fn declared_measures_prove_loops_and_recursions() {
     assert!(text.contains("loops: 3 of 3 proven (3 declared)"), "{text}");
     assert!(text.contains("0 by descent along owners, 2 by a declared measure)"), "{text}");
     // the facts prove the measures of the search and of Euclid's algorithm; the halving by a call stays a check
-    let text = errors("declared_measures.oof", &["--static"]);
+    let text = errors("declared_measures.oof", &["--static=contract"]);
     assert!(text.contains("error: static mode forbids the unproven measure M0001 in `halvings`"), "{text}");
     assert_eq!(text.matches("error: ").count(), 1, "{text}");
 }

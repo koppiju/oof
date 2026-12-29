@@ -38,6 +38,7 @@ for bookkeeping.
 | `M` | termination | a [measure](../items/capabilities.md#measures-decreases) (`decreases e`) that the compiler cannot prove to decrease, at the end of every iteration of its loop or before every recursive call | the measure did not decrease |
 | `D` | deadlock | a wait (`Future::join`, `Future::cancel`) that may happen while the thread holds a lock, or a `lock` on shared-mutable storage whose place in the [lock order](../concurrency.md#nested-locks) is not proven ([deadlock freedom](../concurrency.md#deadlock-freedom)) | the thread holds a lock on shared-mutable storage (before a join), or a lock that does not come before the new one (before a `lock`) |
 | `C` | precondition | a call of a function with a [precondition](../conditions.md#checked-preconditions) that the compiler cannot prove | the condition is false |
+| `F` | destruction | a write that changes who owns an object, in code that a destructor may run, where the compiler cannot prove that the written storage is not being destroyed ([frozen storage](destruction.md#frozen-storage)) | the destruction of the storage has begun |
 | `P` | stack | entering a function through which a recursion without a proven depth is entered ([the stack](stack.md)) | less stack remains than the code up to the next stack check can need |
 
 The report also lists the checks of integer operations that remain, which are

@@ -37,7 +37,7 @@ There are several kinds:
 What happens if the compiler cannot prove a condition depends on the kind:
 
 - For a **precondition**, the program checks it before the call and panics if it is false. The check is listed in the
-  [instrumentation report](hbc/report.md); in [static mode](hbc/static-mode.md) it is an error.
+  [instrumentation report](hbc/report.md); in [static mode](hbc/static-mode.md) for `contract` it is an error.
 - **All others** must be proven, otherwise the program does not compile. To check such a condition while the program
   runs, write [`assume`](#assume-in-place-of-ensure) instead of `ensure`.
 
@@ -94,7 +94,8 @@ proven. There are three ways to get rid of it:
 
 - **Test before the call:** `if x != 0 { div(10, x) }`.
 - **Pass the condition on:** `u32 share(u32 x: x != 0)`. Now the callers of `share` must guarantee it.
-- **Require proofs** with [static mode](hbc/static-mode.md). Then the check is an error, so none can slip in.
+- **Require proofs** with [static mode](hbc/static-mode.md): `@static(contract)`, or `@static` for all checks. Then the
+  check is an error, so none can slip in.
 
 A [`@nopanic`](items/capabilities.md) function cannot contain such a check, since the check may panic.
 
@@ -115,7 +116,7 @@ The compiler collects *facts* on the way to a call and looks whether the conditi
   result of a function (`u32 two() { 2 }`), for the elements of an array of constants, and for `min`, `max` and
   `clamp`.
 
-```oof,static_all
+```oof,static
 u32 div(u32 a, u32 b: b != 0) { a / b }
 
 u32 examples(u32 t, u32 n) {
@@ -159,7 +160,7 @@ Facts also remove the checks of ordinary operations. A division needs no check i
 difference or product needs no overflow check if the limits of its operands show that the result fits. An index needs
 no check if it is known to be less than the length:
 
-```oof,static_all
+```oof,static
 u32 last_of([]u32 xs, usize lo, usize hi: lo < hi && hi <= xs.len) {
     width := hi - lo                             // cannot overflow: `lo < hi`
     if width > 3 { xs[hi - 4] } else { xs[lo] }  // both indexes are inside `xs`
@@ -205,7 +206,7 @@ Which names a condition may use depends on where it stands:
 Preconditions may calculate with integers: `+`, `-`, `*`, `/` and `%`. A typical case is a square matrix that is
 stored in one array:
 
-```oof,static_all
+```oof,static
 u0 fill([]mut f64 m: n * n <= m.len, usize n) {
     for i in 0..n {
         for j in 0..n { m[i * n + j] = 0.0 }    // no bounds check, no overflow check
@@ -410,7 +411,7 @@ Most loops need no invariant, because the compiler finds many of them itself. Wr
 After an `if`, and at the start of each iteration of a loop, the compiler knows what is true on *every* path that leads
 there. This works for comparisons of two values such as `a <= b + 1`, also if no path says it literally:
 
-```oof,static_all
+```oof,static
 u32 best_of([]u32 xs) {
     mut best := 1u32
     for x in xs {
@@ -441,7 +442,7 @@ Because this takes compile time, it only happens in functions that use condition
 The compiler can also follow sums. If `issued + left == count` is true, and `left` becomes one smaller and `issued` one
 larger, the equation is still true:
 
-```oof,static
+```oof,static_memory
 u32 print_batch(u32 count: count <= 100) {
     mut left := count
     mut issued := 0u32
@@ -620,7 +621,7 @@ The compiler proves most conditions with a simple and fast method: it compares f
 method cannot decide goes to a second one, the solver [z3](https://github.com/Z3Prover/z3). It can work with products,
 quotients and combinations of conditions:
 
-```oof,static
+```oof,static_memory
 u32 area(u32 w, u32 h: w * h <= 10000) { w * h }
 
 u32 tile(u32 w, u32 h) {

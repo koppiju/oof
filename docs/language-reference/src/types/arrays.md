@@ -93,7 +93,7 @@ for i in 0..3 {
 The program does not check an index that the compiler can prove to be inside: that of a loop `for i in 0..a.len`, or
 one that was compared with the length before.
 
-```oof,static_all
+```oof,static
 u0 copy_into(&mut [i32] a, []i32 b) {
     for i in 0..a.len {
         if i < b.len { a[i] = b[i] }          // no check for either index

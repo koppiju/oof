@@ -15,7 +15,7 @@ i64 push(&mut L a, i64 v) {
 }
 i64 mark(&mut L a) { a.cur = a.tail
     1 }
-@strict
+@strict(memory)
 i64 after_mark(&mut L a, i64 v) {
     if some(c) = a.cur {
         c.next = new N(v, none, c)

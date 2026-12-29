@@ -2,7 +2,7 @@
 //! left ([`entries`]), the errors for them where the program requires a proven stack bound ([`violations`],
 //! [`missing_bound`]) and the line about the bounds of a built program ([`summary_line`]).
 
-use crate::datastructures::instrumentation::{CheckCategory, EntryKind, ReportEntry, StaticMode};
+use crate::datastructures::instrumentation::{CheckCategory, EntryKind, ModeRequest, ReportEntry};
 use crate::datastructures::stack::{
     CycleCall, EntryStack, MeasuredRecursion, NeedCheck, STACK_CHECK_ID as CHECK_ID, StackCheck, StackPlan, StackUse, Through,
 };
@@ -282,7 +282,7 @@ pub fn violations(requirements: &Requirements, program: &Program, plan: &StackPl
             .note(CHECKED)
             .note(why_unproven(check))
             .hint(hint(program, check));
-        Some(request.explain(diag))
+        Some(request.explain(program, diag))
     };
     let need_violation = |(k, check): (usize, &NeedCheck)| {
         let m = &plan.measured[k];
@@ -301,7 +301,7 @@ pub fn violations(requirements: &Requirements, program: &Program, plan: &StackPl
             .note(NEED_CHECKED)
             .note(need_why(program, m))
             .hint(need_hint(program, m, check));
-        Some(request.explain(diag))
+        Some(request.explain(program, diag))
     };
     plan.checks.iter().filter_map(violation).chain(plan.need_checks().filter_map(need_violation)).collect()
 }
@@ -340,20 +340,23 @@ fn source_names(program: &Program, text: &str) -> String {
     out
 }
 
-/// The error of a build that requires a proven stack bound (the flag of `mode` with `stack`: `--static=stack`,
+/// The error of a build that requires a proven stack bound for the whole program by `request` (`--static`,
 /// `--strict=stack`) and has none: an entry point of `stack` has no bound. `None` if every entry point has one.
-pub fn missing_bound(stack: &StackUse, mode: StaticMode) -> Option<String> {
-    let flag = Request::program_flag(mode, Some(CheckCategory::Stack));
+pub fn missing_bound(stack: &StackUse, request: ModeRequest) -> Option<String> {
     let (entry, why) = stack.entries.iter().find_map(|e| e.unbounded.as_ref().map(|why| (&e.entry, why)))?;
+    let others = request.categories().without(CheckCategory::Stack).names().join(",");
+    let keyword = request.mode.keyword();
+    let without = if others.is_empty() { format!("without `--{keyword}=stack`") } else { format!("with `--{keyword}={others}`") };
     Some(format!(
-        "error: a proven stack bound is requested (`{flag}`), but the generated code of `{entry}` has none: {why}\n  \
+        "error: a proven stack bound is requested (`{}`), but the generated code of `{entry}` has none: {why}\n  \
          note: the bound is computed on the generated code, which also contains the functions the compiler generates \
          (destruction, ownership walks: `oof_<what>_N`) and the runtime (`oofrt_*`); the stack checks of the program \
          cut only the recursions its own calls form, so a recursion through generated code keeps the stack use \
          unknown\n  \
          hint: the plan of the stack checks sees the calls of the program and the destructors that destruction \
          runs, so a cycle it misses is a defect of the compiler (please report it with the program); until it is \
-         fixed, build without `{flag}`, where the guard page of the system catches an overflow"
+         fixed, build {without}, where the guard page of the system catches an overflow",
+        request.flag(CheckCategory::Stack)
     ))
 }
 
@@ -392,6 +395,7 @@ pub fn summary_line(stack: &StackUse) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::datastructures::instrumentation::{CheckCategories, StaticMode, StaticOrigin};
 
     fn entry(name: &str, bytes: Option<u64>, checked: bool, unbounded: Option<&str>) -> EntryStack {
         EntryStack { entry: name.to_string(), bytes, checked, unbounded: unbounded.map(str::to_string) }
@@ -429,11 +433,16 @@ mod tests {
     fn a_missing_bound_explains_itself() {
         let why = "recursion without a stack check: oof_check_1 -> oofrt_work_run -> oof_check_1";
         let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100, budgets: Vec::new() };
-        let error = missing_bound(&stack, StaticMode::Checks).expect("no bound");
+        let request = |named| ModeRequest { mode: StaticMode::Checks, named, origin: StaticOrigin::Program };
+        let error = missing_bound(&stack, request(None)).expect("no bound");
+        assert!(error.contains("(`--static`)") && error.contains("build with `--static=memory,bounds,arith,contract`"), "{error}");
         assert!(error.contains(&format!("the generated code of `main` has none: {why}")), "{error}");
         assert!(error.contains("\n  note: ") && error.contains("\n  hint: "), "{error}");
         let proven = StackUse { entries: vec![entry("main", Some(64), false, None)], reserve: None, external: 100, budgets: Vec::new() };
-        assert_eq!(missing_bound(&proven, StaticMode::Checks), None);
+        assert_eq!(missing_bound(&proven, request(None)), None);
+        let only_stack = request(Some(CheckCategories::default().with(CheckCategory::Stack)));
+        let error = missing_bound(&stack, only_stack).expect("no bound");
+        assert!(error.contains("(`--static=stack`)") && error.contains("build without `--static=stack`"), "{error}");
     }
 
     #[test]

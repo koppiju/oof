@@ -2856,9 +2856,7 @@ fn entries(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<BTreeSet<De
     let mut out = entry_points(rel, bodies)?;
     out.extend(typed.destructors().map(|(_, d)| d.def));
     // (a function in static mode is checked on its own, without its callers: it keeps its window)
-    out.extend(bodies.keys().copied().filter(|d| {
-        typed.fns.get(d).is_some_and(|s| s.static_mode.mode >= crate::datastructures::instrumentation::StaticMode::Checks)
-    }));
+    out.extend(bodies.keys().copied().filter(|d| typed.fns.get(d).is_some_and(|s| s.static_mode.forbids_assume())));
     Some(out)
 }
 

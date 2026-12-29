@@ -292,7 +292,7 @@ fn json_lists_the_conditions_proven_by_the_solver() {
     let (stdout, stderr) = check_output("solver_bounded_product.oof", &["--solver=none", "--report"]);
     let report = stdout + &stderr;
     assert!(report.contains("calling `area`, whose precondition is `w * h <= 10000`"), "{report}");
-    let (_, stderr) = check_output("solver_bounded_product.oof", &["--solver=none", "--static", "--diagnostics=plain"]);
+    let (_, stderr) = check_output("solver_bounded_product.oof", &["--solver=none", "--static=contract", "--diagnostics=plain"]);
     assert!(stderr.contains("the precondition `w * h <= 10000` of `area` is not known to hold"), "{stderr}");
 }
 
@@ -663,11 +663,11 @@ fn arithmetic_checks_are_reported() {
     assert!(summary.starts_with("hbc: 0 checks, 0 bookkeeping operations"), "{summary}");
 }
 
-/// `--static=arith` makes every arithmetic check an error with the advice of its entry; `--static` alone does not.
+/// `--static=arith` makes every arithmetic check an error with the advice of its entry; `--static=memory` does not.
 #[test]
 fn static_arith_forbids_arithmetic_checks() {
     const PROGRAM: &str = "report_arithmetic_checks.oof";
-    let (_, errors) = check_output(PROGRAM, &["--static", "--diagnostics=plain"]);
+    let (_, errors) = check_output(PROGRAM, &["--static=memory", "--diagnostics=plain"]);
     assert!(!errors.contains("error:"), "{errors}");
     let (_, errors) = check_output(PROGRAM, &["--static=arith", "--diagnostics=plain"]);
     assert_eq!(errors.matches(": error: static mode forbids the runtime arithmetic check").count(), 4, "{errors}");
@@ -676,7 +676,7 @@ fn static_arith_forbids_arithmetic_checks() {
     assert!(errors.contains("static mode for arithmetic checks (`arith`) is requested for the whole program (`--static=arith`)"), "{errors}");
 }
 
-/// `@static(bounds, arith)` makes the arithmetic checks of the item errors (D-2026-12-17e): the error labels the
+/// `@static(bounds, arith)` makes the arithmetic checks of the item errors (D-2026-12-25y): the error labels the
 /// attribute and says how to allow them again.
 #[test]
 fn static_arith_attribute_labels_the_attribute() {
@@ -685,7 +685,7 @@ fn static_arith_attribute_labels_the_attribute() {
     assert!(errors.contains("error: static mode forbids the runtime arithmetic check Z0001 in `ratio`"), "{errors}");
     assert!(errors.contains("static_mode_arith.oof:4:1: note: static mode for arithmetic checks (`arith`) is declared here"), "{errors}");
     assert!(errors.contains("hint: add the precondition `b != 0`"), "{errors}");
-    assert!(errors.contains("hint: to allow the arithmetic checks here again, remove `arith` (or `all`) from the arguments"), "{errors}");
+    assert!(errors.contains("hint: to allow the arithmetic checks here again, write `@static(bounds)`"), "{errors}");
 }
 
 /// The budget of the test runs of preconditions in the tests that expect a finding: generous, so that a busy

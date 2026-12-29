@@ -133,15 +133,16 @@ Whether runtime checks that you have not written yourself are errors, like the o
 [`--strict`](../../compiler-reference/book/options.html#strict):
 
 - `"off"` or `false`, the default: they are allowed.
-- `"on"` or `true`: they are errors, except for bounds, arithmetic and the stack.
-- `"bounds"`, `"arith"`, `"stack"` or `"all"`: these [categories](../../language-reference/book/hbc/static-mode.html#categories)
-  are errors too. For several, write `"bounds,arith"` or `["bounds", "arith"]`.
+- `"on"`, `true` or `"all"`: they are errors.
+- `"memory"`, `"bounds"`, `"arith"`, `"stack"` or `"contract"`: only the checks of this
+  [category](../../language-reference/book/hbc/static-mode.html#categories) are errors. For several, write `"memory,bounds"` or
+  `["memory", "bounds"]`.
 
 ### `static` {#static}
 
 Whether all runtime checks are errors, also those of `assume`, like the option
 [`--static`](../../compiler-reference/book/options.html#static). The values are those of `strict`. `static = "strict"` means the same as
-`strict = "on"`. If both settings are given, the stricter mode applies, with the categories of both.
+`strict = "on"`. If both settings are given, the stricter mode applies to each category.
 
 ### `halts` {#halts}
 

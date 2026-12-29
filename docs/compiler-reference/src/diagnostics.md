@@ -252,11 +252,14 @@ u8 main() => at(&[1, 2, 3], 1) as u8
 Add the precondition that the hint proposes, here `usize i: i < xs.len`, or test the value before. In strict mode, you can also
 write `assume i < xs.len`, which is checked when the program runs.
 
+`@static` and `@strict` without arguments cover every kind of check. If only some of them matter to you, name their
+[categories](../../language-reference/book/hbc/static-mode.html#categories): `@static(memory)` is about memory safety only.
+
 ### `a proven stack bound forbids the runtime stack check` {#forbidden-stack-check}
 
-The category `stack` is demanded, but the compiler does not know how deep a recursion goes. Limit the depth, for example with a
+The category `stack` is demanded, by its name or by `@static` or `@strict` without arguments, but the compiler does not know how deep a recursion goes. Limit the depth, for example with a
 precondition; see [the stack](../../language-reference/book/hbc/stack.html).
 
 ### `static mode forbids the assumption` {#forbidden-assumption}
 
-An `assume` is checked when the program runs, and static mode does not permit this. Prove the condition, or use strict mode.
+An `assume` is checked when the program runs, and static mode does not permit this, whatever categories it names. Prove the condition, or use strict mode.

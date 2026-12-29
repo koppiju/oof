@@ -1,5 +1,5 @@
 //@ compile-fail: static mode forbids the runtime bounds check B0001 in `at`
-// `@static(bounds)` (docs/language-reference/src/hbc/static-mode.md): bounds checks are errors as well.
+// `@static(bounds)` (docs/language-reference/src/hbc/static-mode.md): a bounds check that remains is an error.
 @static(bounds)
 u32 at([]u32 values, usize i) { values[i] }
 

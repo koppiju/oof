@@ -9,7 +9,7 @@ u0 spin(i64 n) { if n > 0 { spin(n - 1) } }
     for i in 0..2 { spin(i) }
     new H(t)
 }
-@strict
+@strict(memory)
 u0 clear(&mut H h) {
     for i in 0..2 { spin(i) }
     h.t = new T(5)

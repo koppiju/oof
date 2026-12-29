@@ -1,0 +1,10 @@
+//@ compile-fail: static mode forbids the runtime bounds check B0001 in `at`
+// `@static` without arguments (docs/language-reference/src/hbc/static-mode.md, D-2026-12-25y) covers every category like
+// `@static(all)`, so the bounds check is an error; its hint names the form for memory safety only.
+@static
+u32 at([]u32 values, usize i) { values[i] }
+
+u8 main() {
+    discard at(&[1u32, 2], 1)
+    0
+}

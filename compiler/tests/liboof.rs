@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use oof::datastructures::instrumentation::{
-    CheckCategories, CheckCategory, EntryKind, Report, StaticDecl, StaticMode, StaticOrigin,
+    CheckCategory, EntryKind, Report, StaticDecl, StaticMode, StaticOrigin,
 };
 use oof::datastructures::ir::ast::{BinOp, UnOp};
 use oof::datastructures::ir::mir::{Body, Const, Operand, Rvalue, StatementKind, TerminatorKind};
@@ -120,16 +120,15 @@ fn the_library_rule_requires_static_mode_for_every_category() {
     let file = library_programs().into_iter().next().expect("a library program");
     let front = front_end(&file, &Default::default(), &DiskSources, LibraryFns::All, PreludeModules::Used);
     let typed = front.typed.as_ref().expect("type-checked");
-    let off = (StaticMode::Off, CheckCategories::default());
+    let off = StaticDecl::default();
     let requirements = Requirements::new(&front.program, typed, off, true);
     // (functions of `std` and of the program: the runtime layer is static also without the rule, see below)
     let module = |f: &DefId| front.program.module(front.program.def(*f).module);
     let find = |wanted: &dyn Fn(&DefId) -> bool| typed.fns.keys().copied().find(wanted);
     let library = find(&|f| Layer::of_module(&module(f).name) == Some(Layer::Std)).expect("a library function");
     let std_fn = requirements.of(library);
-    assert_eq!(std_fn.mode, StaticMode::Checks);
     for category in CheckCategory::ALL {
-        assert_eq!(std_fn.category(category).map(|r| r.origin), Some(StaticOrigin::Library), "{category:?}");
+        assert_eq!(std_fn.category(category).map(|r| (r.mode, r.origin)), Some((StaticMode::Checks, StaticOrigin::Library)), "{category:?}");
     }
     let own = find(&|f| !module(f).is_library()).expect("a function of the program");
     assert_eq!(requirements.of(own), StaticDecl::default());
@@ -145,14 +144,13 @@ fn the_runtime_layer_is_always_static_and_counted() {
     let file = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/programs/liboof_rt_decimal.oof");
     let front = front_end(&file, &Default::default(), &DiskSources, LibraryFns::Reached, PreludeModules::Used);
     let typed = front.typed.as_ref().expect("type-checked");
-    let off = (StaticMode::Off, CheckCategories::default());
+    let off = StaticDecl::default();
     let without_rule = Requirements::new(&front.program, typed, off, false);
     let layer = |f: &DefId| Layer::of_module(&front.program.module(front.program.def(*f).module).name);
     let runtime_fn = typed.fns.keys().copied().find(|f| layer(f) == Some(Layer::Rt)).expect("a runtime function");
     let required = without_rule.of(runtime_fn);
-    assert_eq!(required.mode, StaticMode::Checks);
     for category in CheckCategory::ALL {
-        assert_eq!(required.category(category).map(|r| r.origin), Some(StaticOrigin::Library), "{category:?}");
+        assert_eq!(required.category(category).map(|r| (r.mode, r.origin)), Some((StaticMode::Checks, StaticOrigin::Library)), "{category:?}");
     }
     let std_fn = typed.fns.keys().copied().find(|f| layer(f) == Some(Layer::Std)).expect("a std function");
     assert_eq!(without_rule.of(std_fn), StaticDecl::default());

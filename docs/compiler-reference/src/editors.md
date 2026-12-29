@@ -216,7 +216,7 @@ You can delete old copies. Changing them has no effect.
 - **Completion** offers the names that are valid at the cursor: variables, functions, types and keywords. After `.` it shows
   fields and methods, after `::` the contents of a module or type, in a `use` line the modules, and after `@` the attributes.
   In a `match`, the variants that belong to the value come first. `@impl` is inserted as `@impl(..)` with the
-  cursor between the parentheses, and `@static` and `@strict` with and without a category such as `(bounds)`.
+  cursor between the parentheses, and `@static` and `@strict` with and without a category such as `(memory)`.
 - **Functions as methods**: after `x.`, functions that take a link to `x` are offered too; choosing `show` for `p.` writes
   `show(&p)`. After `x->`, you see the functions that consume `x`, which are then called as
   [move calls](../../language-reference/book/expr/calls.html#move-calls).

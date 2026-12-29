@@ -147,7 +147,7 @@ An unknown attribute, one in a place where it has no meaning, and one written tw
 
 | Attribute | On | Meaning |
 |---|---|---|
-| `@static`, `@strict` | functions, `impl` blocks, modules | runtime checks that remain are errors ([Static mode](../hbc/static-mode.md)) |
+| `@static`, `@strict` | functions, `impl` blocks, modules | runtime checks that remain are errors, all or those of the named categories ([Static mode](../hbc/static-mode.md)) |
 | `@allow(name, ..)` | all items, modules | turns off the named [warnings](../../../compiler-reference/book/warnings.html) |
 | `@implicit`, `@explicit` | `ext` entries | how values convert ([`ext`](ext.md#conversions)) |
 
