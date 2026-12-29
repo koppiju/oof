@@ -98,7 +98,7 @@ fn pure_calls_are_uninterpreted_functions() {
 #[test]
 fn the_resource_limit_bounds_the_solver() {
     let src = program(AREA, "u32 f(u32 w, u32 h) { if w <= 100 && h <= 100 { area(w, h) } else { 0 } }");
-    let tiny = run_with_solver(&src, SolverSettings { enabled: true, rlimit: 1 });
+    let tiny = run_with_solver(&src, SolverSettings { rlimit: 1, ..SolverSettings::default() });
     assert!(tiny.errors().iter().any(|e| e.contains(UNPROVEN)), "{:?}", tiny.errors());
     assert!(run_with_solver(&src, SolverSettings::default()).hbc.diags.is_empty());
     let fermat = "u64 g(u64 a, u64 b, u64 c: a * a * a + b * b * b != c * c * c) { a }\n";

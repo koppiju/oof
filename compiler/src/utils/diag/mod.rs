@@ -96,13 +96,26 @@ pub struct Diag {
     /// so that every location is marked (see `lsp::analysis`); boxed, so that a diagnostic stays small for the many
     /// `Result`s that carry one
     pub parts: Option<Box<Vec<Diag>>>,
+    /// whether the diagnostic rests on something that only the solver can decide, while the solver is not available
+    /// (`SolverSettings::available`): it may be gone once the solver is asked, so it must not be shown as a finding
+    pub undecided: bool,
 }
 
 impl Diag {
     /// A diagnostic without labels and notes.
     pub fn new(severity: Severity, module: ModuleId, span: Span, msg: impl Into<String>) -> Diag {
-        let (labels, notes, fixes) = (Vec::new(), Vec::new(), Vec::new());
-        Diag { severity, module, span, msg: msg.into(), labels, notes, fixes, primary_first: false, parts: None }
+        Diag {
+            severity,
+            module,
+            span,
+            msg: msg.into(),
+            labels: Vec::new(),
+            notes: Vec::new(),
+            fixes: Vec::new(),
+            primary_first: false,
+            parts: None,
+            undecided: false,
+        }
     }
 
     /// An error at `span` of `module`.
@@ -136,6 +149,20 @@ impl Diag {
     /// The diagnostics an editor shows for this one: its [`Diag::parts`], or itself if it has none.
     pub fn editor_diags(&self) -> &[Diag] {
         self.parts.as_deref().map_or(std::slice::from_ref(self), Vec::as_slice)
+    }
+
+    /// Marks the diagnostic, or its parts, as [undecided](Diag::undecided) if it rests on a check at one of the
+    /// `sites`: an error if one of its locations is there. A note on several checks (the arithmetic of a function) only
+    /// loses the labels there, unless its first check is one of them.
+    pub fn settle_undecided(&mut self, sites: &[(ModuleId, Span)]) {
+        if sites.is_empty() {
+            return;
+        }
+        self.parts.iter_mut().flat_map(|parts| parts.iter_mut()).for_each(|part| part.settle_undecided(sites));
+        let labels = self.labels.len();
+        self.labels.retain(|l| !sites.contains(&(l.module, l.span)));
+        let at_label = self.severity == Severity::Error && self.labels.len() < labels;
+        self.undecided |= at_label || sites.contains(&(self.module, self.span));
     }
 
     /// Adds a note (an explanation; see [`Diag::hint`] for hints).

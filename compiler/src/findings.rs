@@ -6,7 +6,8 @@
 use crate::datastructures::capabilities::Inferred;
 use crate::datastructures::instrumentation::Report;
 use crate::datastructures::ir::mir::ErrorRelease;
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::driver::Options;
 use crate::passes::hbc::HbcOutput;
@@ -32,6 +33,8 @@ pub struct Findings {
     pub inferred: FxHashMap<DefId, Inferred>,
     /// the values given up by error-path destructors at error exits
     pub error_releases: Vec<ErrorRelease>,
+    /// where a check stays only because the solver is not available ([`HbcOutput::undecided`])
+    undecided: Vec<(ModuleId, Span)>,
 }
 
 impl Findings {
@@ -52,13 +55,21 @@ impl Findings {
         let checked = capabilities::inferred::Checked { program, typed, bodies: &mir.bodies, hbc, impure };
         let inferred = capabilities::inferred::infer(&checked, &termination);
         further.extend(termination.advice);
-        Findings { report, further, lock_waits: termination.lock_waits, inferred, error_releases: mir.error_releases }
+        Findings {
+            report,
+            further,
+            lock_waits: termination.lock_waits,
+            inferred,
+            error_releases: mir.error_releases,
+            undecided: hbc.undecided.clone(),
+        }
     }
 
     /// The notes at the runtime operations that remain and the further advice.
     pub fn advice(self) -> Vec<Diag> {
         let mut out = report::residual_diags(&self.report);
         out.extend(self.further);
+        out.iter_mut().for_each(|d| d.settle_undecided(&self.undecided));
         out
     }
 }

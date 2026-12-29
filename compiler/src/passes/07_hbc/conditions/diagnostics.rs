@@ -121,7 +121,7 @@ pub(super) fn condition_error(
     destructors: bool,
 ) -> (Diag, Option<OpenCondition>) {
     let owner = body.owner;
-    let unproven = diagnostic(rel, program, owner, failed, destructors, None);
+    let unproven = Diag { undecided: failed.undecided, ..diagnostic(rel, program, owner, failed, destructors, None) };
     // what the destructors at the end change is not seen where the condition is evaluated
     let returned = matches!(failed.o.reason, ObligationReason::Return { .. });
     if destructors && returned && !reads_only_locals(&failed.o.cond) {

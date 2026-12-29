@@ -95,7 +95,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase, TermStep};
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
@@ -113,6 +113,10 @@ pub(crate) struct Checked {
     pub unproven_claims: Vec<UnprovenClaim>,
     pub proven_assumptions: HashSet<InstrId>,
     pub unproven_preconditions: FxHashMap<InstrId, UnprovenPrecondition>,
+    /// where the runtime checks stay only because the solver is not available ([`HbcOutput::undecided`])
+    ///
+    /// [`HbcOutput::undecided`]: super::HbcOutput::undecided
+    pub undecided: Vec<(ModuleId, Span)>,
 }
 
 impl Checked {
@@ -189,6 +193,7 @@ pub(crate) fn check(
         let destructors = !decided.failed.is_empty() && runs_any_destructor(rel, body);
         for (site, f) in take_checked_preconditions(&mut decided.failed) {
             let unproven = diagnostics::unproven_precondition(rel, program, d, &f, destructors);
+            checked.undecided.extend(f.undecided.then_some((rel.tcx.def_module(d), f.span)));
             checked.unproven_preconditions.insert(site, unproven);
         }
         for f in &decided.failed {
@@ -259,6 +264,8 @@ struct Failed<'b> {
     span: Span,
     o: &'b CondObligation,
     truth: Truth,
+    /// the truth is unknown because the solver, which would have to decide it, is not available
+    undecided: bool,
     example: Option<diagnostics::Example>,
 }
 
@@ -278,16 +285,17 @@ fn decide_body<'b>(cx: &Facts<'b>, entry: State, solver: Option<SolverSettings>)
                 && !is_assumed(o)
             {
                 match decide_obligation(cx, &s, o, destructors, solver) {
-                    (Truth::Holds, false) => {}
-                    (Truth::Holds, true) => decided.by_solver.push((st.origin.span, &**o)),
-                    (truth, _) => {
+                    (Some(Truth::Holds), false) => {}
+                    (Some(Truth::Holds), true) => decided.by_solver.push((st.origin.span, &**o)),
+                    (verdict, _) => {
+                        let (truth, undecided) = (verdict.unwrap_or(Truth::Unknown), verdict.is_none());
                         // (an assumed condition is checked at run time, never an error: it needs no inputs)
                         let assumed = matches!(o.reason, ObligationReason::Assumed { .. });
                         let example = match (truth, solver) {
                             (_, Some(settings)) if !assumed => examples::example(cx, &s, o, b, settings),
                             _ => None,
                         };
-                        decided.failed.push(Failed { span: st.origin.span, o, truth, example });
+                        decided.failed.push(Failed { span: st.origin.span, o, truth, undecided, example });
                     }
                 }
             }
@@ -303,7 +311,8 @@ fn is_assumed(o: &CondObligation) -> bool {
     matches!(o.reason, ObligationReason::Invariant { site: InvariantSite::Head, .. })
 }
 
-/// Whether the obligation `o` holds in the state `s`, and whether the solver decided it (the facts did not). A
+/// Whether the obligation `o` holds in the state `s` (`None`: only the solver can tell, and it is not available), and
+/// whether the solver decided it (the facts did not). A
 /// postcondition must also hold after the destructors the function runs at its end, if it runs any
 /// (`destructors`): they may change what is reached through links.
 fn decide_obligation(
@@ -312,7 +321,7 @@ fn decide_obligation(
     o: &CondObligation,
     destructors: bool,
     solver: Option<SolverSettings>,
-) -> (Truth, bool) {
+) -> (Option<Truth>, bool) {
     let at_exit;
     let s = match destructors && matches!(o.reason, ObligationReason::Return { .. }) {
         true => {
@@ -331,10 +340,10 @@ fn decide_obligation(
             // (in order and once each: the query's text is the key of the solver's cache)
             facts.sort();
             facts.dedup();
-            let truth = solver::decide(cx, s, &facts, &o.cond, settings);
-            (truth, truth != Truth::Unknown)
+            let verdict = solver::decide(cx, s, &facts, &o.cond, settings);
+            (verdict, verdict.is_some_and(|truth| truth != Truth::Unknown))
         }
-        _ => (truth, false),
+        _ => (Some(truth), false),
     }
 }
 

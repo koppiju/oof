@@ -46,7 +46,7 @@ use crate::testing;
 use crate::utils::timing;
 
 /// Options of the pipeline.
-#[derive(Debug, Clone, Copy, Default)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Options {
     /// `-g` / `--debug-info`: build for a debugger (D245): debug information that maps the code
     /// to the `.oof` lines and shows the variables, without optimizing (unless the C flags ask for it). Changes no
@@ -448,6 +448,7 @@ pub(crate) fn requirement_violations(
         let code = (&mir.bodies, &hbc.stack);
         report::termination::violations(program, typed, code, options.halts, options.termination_assumptions())
     }));
+    diags.iter_mut().for_each(|d| d.settle_undecided(&hbc.undecided));
     diags
 }
 
@@ -1521,7 +1522,7 @@ mod tests {
         assert_eq!(job.options.solver, SolverSettings::default());
         assert_eq!(job.apply_flag("--solver-rlimit=5000"), Ok(true));
         assert_eq!(job.apply_flag("--solver=none"), Ok(true));
-        assert_eq!(job.options.solver, SolverSettings { enabled: false, rlimit: 5000 });
+        assert_eq!(job.options.solver, SolverSettings { enabled: false, rlimit: 5000, available: true });
         assert_eq!(job.apply_flag("--solver=z3"), Ok(true));
         assert!(job.options.solver.enabled);
         assert!(job.apply_flag("--solver=cvc5").unwrap_err().contains("`z3` or `none`"));

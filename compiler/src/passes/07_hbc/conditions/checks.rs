@@ -51,7 +51,8 @@ use crate::datastructures::ir::mir::{
     Body, Callee, Const, InstrId, Local, Operand, Place, Projection, RtOp, RtOpKind, Rvalue, Statement, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::conditions::{ArithOp, CmpOp, CondExpr, Term};
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::utils::cancel;
 use crate::utils::fx_hash::FxHashMap;
@@ -173,6 +174,10 @@ pub(crate) struct ProvenChecks {
     pub sites: Vec<InstrId>,
     /// the checks that only the solver proved (D216), for the report
     pub by_solver: Vec<SolverProof>,
+    /// the checks that stay only because the solver is not available ([`HbcOutput::undecided`])
+    ///
+    /// [`HbcOutput::undecided`]: super::super::HbcOutput::undecided
+    pub undecided: Vec<(ModuleId, Span)>,
 }
 
 /// A check that the facts prove: its position (block, statement), and whether only the solver proved it.
@@ -180,6 +185,14 @@ pub(crate) struct ProvenChecks {
 struct Proven {
     at: (usize, usize),
     by_solver: bool,
+}
+
+/// What is known about a check in the end.
+enum Settled {
+    Proven(Proven),
+    /// the check at this position may be proven once the solver is available
+    Undecided((usize, usize)),
+    Unproven,
 }
 
 /// A check that the facts prove, or that the solver may prove ([`proven_checks`]): the queries of all bodies are
@@ -198,15 +211,17 @@ impl Candidate {
         Candidate { at, query: None, by_paths: false }
     }
 
-    /// The check as proven, with the verdict on its query taken from `verdicts` (in the order of the queries); `None`
-    /// if it is not.
-    fn proven(&self, verdicts: &mut impl Iterator<Item = Truth>) -> Option<Proven> {
-        if self.query.is_none() {
-            return Some(Proven { at: self.at, by_solver: false });
-        }
-        match verdicts.next() {
-            Some(Truth::Holds) => Some(Proven { at: self.at, by_solver: true }),
-            _ => self.by_paths.then_some(Proven { at: self.at, by_solver: false }),
+    /// Whether the check is proven, with the verdict on its query taken from `verdicts` (in the order of the queries).
+    fn settle(&self, verdicts: &mut impl Iterator<Item = Option<Truth>>) -> Settled {
+        let verdict = match self.query {
+            None => return Settled::Proven(Proven { at: self.at, by_solver: false }),
+            Some(_) => verdicts.next().expect("a verdict for every query"),
+        };
+        match verdict {
+            Some(Truth::Holds) => Settled::Proven(Proven { at: self.at, by_solver: true }),
+            _ if self.by_paths => Settled::Proven(Proven { at: self.at, by_solver: false }),
+            None => Settled::Undecided(self.at),
+            Some(_) => Settled::Unproven,
         }
     }
 }
@@ -241,7 +256,14 @@ pub(crate) fn elide_checks(
         let d = *d;
         let body = &bodies[&d];
         let module = rel.tcx.def_module(d);
-        let sites: Vec<Proven> = candidates.iter().filter_map(|c| c.proven(&mut verdicts)).collect();
+        let mut sites: Vec<Proven> = Vec::new();
+        for settled in candidates.iter().map(|c| c.settle(&mut verdicts)) {
+            match settled {
+                Settled::Proven(p) => sites.push(p),
+                Settled::Undecided((b, i)) => found.undecided.push((module, body.blocks[b].statements[i].origin.span)),
+                Settled::Unproven => {}
+            }
+        }
         for p in &sites {
             let st = &body.blocks[p.at.0].statements[p.at.1];
             let Some(check) = Check::of(st) else { continue };

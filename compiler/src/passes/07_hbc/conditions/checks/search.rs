@@ -51,7 +51,7 @@ pub(crate) fn search_checks(
     for o in &open {
         let verdict = match (&o.state, &o.query) {
             (None, _) => CheckSearch::Holds { by_solver: false },
-            (Some(_), Some(_)) if verdicts.next() == Some(Truth::Holds) => {
+            (Some(_), Some(_)) if verdicts.next() == Some(Some(Truth::Holds)) => {
                 CheckSearch::Holds { by_solver: true }
             }
             (Some(s), _) => failing_inputs(&cx, s, o.check, settings, &inputs)

@@ -17,6 +17,9 @@
 //! checks the same bodies again and again). As no verdict depends on another query, the queries of the runtime checks
 //! are decided at the same time, on a thread per core ([`decide_all`], `OOFC_THREADS`).
 //!
+//! *Unavailable.* While z3 cannot be asked yet ([`SolverSettings::available`]), a query has no verdict (`None`), which
+//! is not cached: unlike [`Truth::Unknown`], it says nothing about what the solver can prove.
+//!
 //! *Floats.* Only the search for counterexamples translates floats ([`float`], with their IEEE 754 semantics): a
 //! counterexample is shown, never trusted for a proof, so no obligation or check is proven from floats.
 //!
@@ -55,10 +58,17 @@ static CACHE: LazyLock<Mutex<FxHashMap<u32, FxHashMap<String, Truth>>>> = LazyLo
 const CACHE_CAPACITY: usize = 4096;
 
 /// Whether the obligation `cond` holds, fails or is unknown under `facts` (those of the state `s` and the
-/// conditions of the values it reads), as z3 decides it within the resource limit of `settings`.
-pub(super) fn decide(cx: &Facts, s: &State, facts: &[Fact], cond: &CondExpr<Place>, settings: SolverSettings) -> Truth {
+/// conditions of the values it reads), as z3 decides it within the resource limit of `settings`; `None` if z3 would
+/// have to decide it but is not available.
+pub(super) fn decide(
+    cx: &Facts,
+    s: &State,
+    facts: &[Fact],
+    cond: &CondExpr<Place>,
+    settings: SolverSettings,
+) -> Option<Truth> {
     if !settings.enabled {
-        return Truth::Unknown;
+        return Some(Truth::Unknown);
     }
     run(translate::query(cx, s, facts, cond, false), settings)
 }
@@ -87,7 +97,7 @@ pub(super) fn counterexample(
     inputs: &[(String, Term<Place>)],
     shown: &[(String, Term<Place>)],
 ) -> Option<Counterexample> {
-    if !settings.enabled {
+    if !settings.enabled || !settings.available {
         return None;
     }
     let terms: Vec<Term<Place>> = inputs.iter().chain(shown).map(|(_, t)| t.clone()).collect();
@@ -199,10 +209,14 @@ pub(super) fn check_query(cx: &Facts, s: &State, facts: &[Fact], goal: CheckGoal
 
 /// The verdicts of the queries `queries` (from [`check_query`]) in their order, the same as deciding them one by one:
 /// every query runs in a fresh context of its own ([`backend`]), so its verdict does not depend on the others. Those
-/// not in the cache are decided at the same time, each distinct text once ([`decide_each`]).
-pub(super) fn decide_all(queries: &[&str], settings: SolverSettings) -> Vec<Truth> {
+/// not in the cache are decided at the same time, each distinct text once ([`decide_each`]). `None` while z3 is not
+/// available, as for [`decide`].
+pub(super) fn decide_all(queries: &[&str], settings: SolverSettings) -> Vec<Option<Truth>> {
     if !settings.enabled {
-        return vec![Truth::Unknown; queries.len()];
+        return vec![Some(Truth::Unknown); queries.len()];
+    }
+    if !settings.available {
+        return vec![None; queries.len()];
     }
     let mut verdicts: FxHashMap<&str, Truth> = FxHashMap::default();
     let mut missing: Vec<&str> = Vec::new();
@@ -221,7 +235,7 @@ pub(super) fn decide_all(queries: &[&str], settings: SolverSettings) -> Vec<Trut
         remember(settings.rlimit, q, truth);
         verdicts.insert(q, truth);
     }
-    queries.iter().map(|q| verdicts[q]).collect()
+    queries.iter().map(|q| Some(verdicts[q])).collect()
 }
 
 /// z3's verdicts on the queries `queries` in their order, decided at the same time ([`parallel::map`]; on one
@@ -230,14 +244,15 @@ fn decide_each(queries: &[&str], rlimit: u32) -> Vec<Truth> {
     parallel::map(queries, |q| backend::decide(q, rlimit))
 }
 
-/// The verdict of the query (unknown without one), from the cache or from z3.
-fn run(query: Option<String>, settings: SolverSettings) -> Truth {
-    let Some(query) = query else { return Truth::Unknown };
-    cached(settings.rlimit, &query).unwrap_or_else(|| {
+/// The verdict of the query (unknown without one), from the cache or from z3; `None` if z3 is not available.
+fn run(query: Option<String>, settings: SolverSettings) -> Option<Truth> {
+    let Some(query) = query else { return Some(Truth::Unknown) };
+    let ask = || {
         let truth = backend::decide(&query, settings.rlimit);
         remember(settings.rlimit, &query, truth);
         truth
-    })
+    };
+    settings.available.then(|| cached(settings.rlimit, &query).unwrap_or_else(ask))
 }
 
 /// The cached verdict of the query `query` with the resource limit `rlimit`.
@@ -272,7 +287,9 @@ mod tests {
         let queries: Vec<&str> = texts.iter().map(String::as_str).collect();
         let one_by_one: Vec<Truth> = queries.iter().map(|q| backend::decide(q, settings.rlimit)).collect();
         assert_eq!(one_by_one, [Truth::Holds, Truth::Fails, Truth::Unknown, Truth::Holds]);
-        assert_eq!(decide_all(&queries, settings), one_by_one);
-        assert_eq!(decide_all(&queries, SolverSettings { enabled: false, ..settings }), [Truth::Unknown; 4]);
+        assert_eq!(decide_all(&queries, settings), one_by_one.into_iter().map(Some).collect::<Vec<_>>());
+        assert_eq!(decide_all(&queries, SolverSettings { enabled: false, ..settings }), [Some(Truth::Unknown); 4]);
+        // (also those in the cache: what is undecided must not depend on what was checked before)
+        assert_eq!(decide_all(&queries, SolverSettings { available: false, ..settings }), [None; 4]);
     }
 }

@@ -161,6 +161,10 @@ pub struct SolverSettings {
     /// z3's resource limit (`rlimit`) of each check of a query (`--solver-rlimit=N`): counted in z3's own steps, so
     /// that a verdict never depends on the load of the machine; an exhausted limit means "not known to hold"
     pub rlimit: u32,
+    /// whether z3 can be asked now. Where it is not loaded yet (the language server on the website loads it with the
+    /// first run of a program), what it would decide stays undecided, and so do the diagnostics that rest on it
+    /// ([`crate::utils::diag::Diag::undecided`]).
+    pub available: bool,
 }
 
 impl SolverSettings {
@@ -176,7 +180,7 @@ impl SolverSettings {
 
 impl Default for SolverSettings {
     fn default() -> SolverSettings {
-        SolverSettings { enabled: true, rlimit: SolverSettings::DEFAULT_RLIMIT }
+        SolverSettings { enabled: true, rlimit: SolverSettings::DEFAULT_RLIMIT, available: true }
     }
 }
 

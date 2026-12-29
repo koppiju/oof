@@ -148,7 +148,8 @@ use crate::datastructures::followed_run::Follower;
 use crate::datastructures::ir::mir::{Body, Callee, InstrId, RtKind, RtOpKind, Statement, StatementKind, TerminatorKind};
 use crate::datastructures::layout::{Metadata, MirrorPlan, MirrorTier, OwnershipPlan, RootHeaders};
 use crate::datastructures::stack::StackPlan;
-use crate::datastructures::types::def::DefId;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::mir_build::{MirOutput, TyCx, pretty};
 use crate::passes::resolver::Program;
@@ -195,6 +196,9 @@ pub struct HbcOutput {
     pub mirrors: MirrorPlan,
     /// the conditions only the solver proved (D216), which the report lists as their own class
     pub solver_proofs: Vec<SolverProof>,
+    /// where a runtime check stays only because the solver, which may prove it, is not available
+    /// ([`SolverSettings::available`]): the diagnostics there are undecided ([`Diag::settle_undecided`])
+    pub undecided: Vec<(ModuleId, Span)>,
     /// the `ensure` statements of tests that are not proven, which fail their tests instead of the build
     pub unproven_claims: Vec<UnprovenClaim>,
     /// the precondition checks that remain (D-2026-12-22l), with the error that static mode reports for each
@@ -391,6 +395,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
             diags: &mut diags,
             solver_proofs: &mut conditions.solver_proofs,
             followed: &mut followed,
+            undecided: &mut conditions.undecided,
         };
         let (counted, prover);
         (counted, locks, prover, assertions) =
@@ -471,6 +476,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         diags,
         open_conditions,
         solver_proofs: conditions.solver_proofs,
+        undecided: conditions.undecided,
         unproven_claims: conditions.unproven_claims,
         precondition_errors: conditions.unproven_preconditions.into_iter().map(|(id, u)| (id, u.error)).collect(),
         headers: root_headers.stored(metadata),
@@ -540,6 +546,8 @@ struct Hbc<'h, 'r> {
     solver_proofs: &'h mut Vec<SolverProof>,
     /// the solution for a run that is followed
     followed: &'h mut Option<Box<object_invariants::Followed>>,
+    /// see [`HbcOutput::undecided`]
+    undecided: &'h mut Vec<(ModuleId, Span)>,
 }
 
 /// The items of the bodies, sorted (the analyses visit bodies in a deterministic order).
@@ -647,6 +655,7 @@ impl Hbc<'_, '_> {
     /// erased check as its reason.
     fn prove_by_conditions(&mut self, proven: conditions::ProvenChecks) {
         self.solver_proofs.extend(proven.by_solver);
+        self.undecided.extend(proven.undecided);
         for id in &proven.sites {
             if matches!(self.verdicts.get(id), Some(Verdict::Residual(_))) {
                 self.verdicts.insert(*id, Verdict::Proven);
