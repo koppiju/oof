@@ -598,6 +598,20 @@ fn always_failing_needs_every_value_to_fail() {
     assert!(always_failing("u32 f() { x := u32::MAX\n if false { return x + 1 }\n 0 }\nu8 main() { f() as u8 }").is_empty());
 }
 
+/// An operation whose operands have the same values in every state (the elements of a constant array) fails or not
+/// regardless of the paths to it, but it is reported only where it is reachable.
+#[test]
+fn always_failing_operations_on_values_known_in_every_state() {
+    let src = "u8 f() { a := [200u8, 100]\n a[0] + a[1] }\nu8 main() { f() }";
+    assert_eq!(always_failing(src), vec!["this arithmetic always overflows: the result 300 does not fit `u8`"]);
+    let src = "u8 f(usize i) { a := [200u8, 250]\n a[i] + a[1] }\nu8 main() { f(0) }";
+    let at_least = "this arithmetic always overflows: the result is at least 450 and does not fit `u8`";
+    assert_eq!(always_failing(src), vec![at_least]);
+    let unreachable = "u8 f() { a := [200u8, 100]\n if false { return a[0] + a[1] }\n 0 }\nu8 main() { f() }";
+    assert!(always_failing(unreachable).is_empty());
+    assert!(always_failing("u8 f(usize i) { a := [20u8, 100]\n a[i] + a[1] }\nu8 main() { f(0) }").is_empty());
+}
+
 /// The elements of an array local assigned only literals of constants, and of the slices of it, are in the range of
 /// the constants (`elements`): a sum of two of them, or a running sum over a constant number of them in a narrow
 /// type, cannot overflow.

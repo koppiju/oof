@@ -92,6 +92,45 @@ impl Ranges<'_> {
         let operands = operands.into_iter().filter_map(|o| Some((o.clone(), known(o)?.1))).collect();
         Some(Failure { block, statement, kind, operands })
     }
+
+    /// Whether [`Self::failure`] may find a failure at the statement `statement` of the block `block` in some state.
+    /// The state enters it only through the intervals of the operands that are tracked locals or payloads (the order
+    /// facts a `Sub` uses need two tracked locals): an operation without such operands fails in every state or in
+    /// none, and the default state tells which.
+    fn may_fail(&self, block: usize, statement: usize) -> bool {
+        let StatementKind::Assign(_, rv) = &self.body.blocks[block].statements[statement].kind else { return false };
+        use BinOp::{Add, Div, Mul, Rem, Shl, Shr, Sub};
+        let operands = match rv {
+            Rvalue::Binary(Add | Sub | Mul | Div | Rem | Shl | Shr, a, b) => vec![a, b],
+            Rvalue::Unary(UnOp::Neg, o) => vec![o],
+            _ => return false,
+        };
+        operands.into_iter().any(|o| self.reads_state(o)) || self.failure(&State::default(), block, statement).is_some()
+    }
+
+    /// The operations of the reachable blocks that always fail, in the order of the blocks and statements.
+    ///
+    /// Only the failures are computed, not the other results ([`Ranges::results`]), and the analysis is skipped
+    /// for a body in which no operation may fail in any state ([`Self::may_fail`]): its result is empty then.
+    pub(super) fn failures(&self) -> Vec<Failure> {
+        let blocks = &self.body.blocks;
+        // the last statement of each block that may fail
+        let last: Vec<Option<usize>> = (0..blocks.len())
+            .map(|b| (0..blocks[b].statements.len()).rposition(|i| self.may_fail(b, i)))
+            .collect();
+        if last.iter().all(Option::is_none) {
+            return Vec::new();
+        }
+        let mut failures = Vec::new();
+        for (b, s) in self.solve().into_iter().enumerate() {
+            let (Some(mut s), Some(last)) = (s, last[b]) else { continue };
+            for (i, st) in blocks[b].statements[..=last].iter().enumerate() {
+                failures.extend(self.failure(&s, b, i));
+                self.statement(&mut s, &st.kind);
+            }
+        }
+        failures
+    }
 }
 
 impl Failure {

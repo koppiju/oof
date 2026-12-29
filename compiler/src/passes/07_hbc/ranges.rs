@@ -61,7 +61,6 @@ mod refined;
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
-use self::failures::Failure;
 use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
 use self::lookups::{Lookups, Reads};
@@ -127,15 +126,13 @@ struct BodyResults {
     summary: BodySummary,
     /// the positions (block, statement) of the operations that cannot overflow
     sites: Vec<(usize, usize)>,
-    /// the operations that always fail
-    failures: Vec<Failure>,
 }
 
 impl BodyResults {
     fn of(rel: &TypeRel, body: &Body, summaries: &Summaries) -> BodyResults {
         let ranges = Ranges::new(rel, body, summaries);
-        let (summary, sites, failures) = ranges.results();
-        BodyResults { reads: ranges.summaries.reads(), summary, sites, failures }
+        let (summary, sites) = ranges.results();
+        BodyResults { reads: ranges.summaries.reads(), summary, sites }
     }
 }
 
@@ -211,7 +208,8 @@ pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId,
 /// never compiled; the operations not reported (in the library) are left as they are.
 ///
 /// Each body is analysed once, without the summaries of returned values and fields (they cost several rounds over
-/// the program, and an error needs no more precision than a body alone gives).
+/// the program, and an error needs no more precision than a body alone gives), and only if one of its operations may
+/// fail in some state ([`Ranges::failures`]).
 pub(crate) fn report_always_failing(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> Vec<Diag> {
     let program = rel.tcx.program;
     let none = Summaries::default();
@@ -222,7 +220,7 @@ pub(crate) fn report_always_failing(rel: &TypeRel, bodies: &mut FxHashMap<DefId,
         if program.module(module).is_library() {
             continue;
         }
-        let failures = BodyResults::of(rel, &bodies[&def], &none).failures;
+        let failures = Ranges::new(rel, &bodies[&def], &none).failures();
         let body = bodies.get_mut(&def).expect("a body of the program");
         let source = &program.module(module).source;
         let mut found: Vec<Diag> = failures.iter().map(|f| f.error(body, module, source)).collect();
@@ -590,6 +588,12 @@ impl<'r> Ranges<'r> {
     fn tracked_local(&self, p: &Place) -> Option<(Local, IntTy)> {
         let l = p.whole_local()?;
         Some((l, self.tracked[l.0 as usize]?))
+    }
+
+    /// Whether the interval [`Self::operand`] gives an operand depends on the state: it is a tracked local or the
+    /// payload of an optional local with an interval.
+    fn reads_state(&self, o: &Operand) -> bool {
+        o.place().is_some_and(|p| self.tracked_local(p).or(self.payload_of(p)).is_some())
     }
 
     /// The interval of a tracked local of type `int`.
@@ -1140,10 +1144,9 @@ impl<'r> Ranges<'r> {
     /// What the body contributes to the summaries — the values it returns (if it returns an integer in a tracked
     /// return place) and the values it stores to fields, in its reachable blocks — and the positions (block,
     /// statement) of the operations that cannot overflow.
-    fn results(&self) -> (BodySummary, Vec<(usize, usize)>, Vec<Failure>) {
+    fn results(&self) -> (BodySummary, Vec<(usize, usize)>) {
         let mut summary = BodySummary::default();
         let mut sites = Vec::new();
-        let mut failures = Vec::new();
         let returns = self.tracked[RETURN_PLACE.0 as usize].or(self.payloads[RETURN_PLACE.0 as usize]);
         for (b, s) in self.solve().into_iter().enumerate() {
             let (Some(mut s), bb) = (s, &self.body.blocks[b]) else { continue };
@@ -1151,7 +1154,6 @@ impl<'r> Ranges<'r> {
                 if self.cannot_overflow(&s, &st.kind) {
                     sites.push((b, i));
                 }
-                failures.extend(self.failure(&s, b, i));
                 self.stores(&s, &st.kind, &mut summary.stores);
                 self.statement(&mut s, &st.kind);
             }
@@ -1169,7 +1171,7 @@ impl<'r> Ranges<'r> {
             }
         }
         summary.returned = summary.returned.filter(|r| returns.is_some_and(|int| !Interval::of(int).within(*r)));
-        (summary, sites, failures)
+        (summary, sites)
     }
 }
 
