@@ -106,6 +106,11 @@ point of a function:
   `n % 7` is below 7), with the ranges of the functions it calls, so `day_name(two())` needs no test. The range
   is the same for every call: a result that depends on an argument (`u32 id(u32 x) { x }`) is any value of its type,
   and so is the result of a recursion the compiler cannot bound;
+- the elements of a constant array (since 0.0.9, in the preview): an array variable that is only ever assigned
+  literals of constants, with no element assigned and no `mut` link or `[]mut` slice taken of it, holds values in
+  the range of those constants; so does every shared slice or link of it (`slots := [3u32, 5, 6]`: `slots[0]` is 3,
+  and `s` of `for s in slots` and of `for s in slots[1..]` is between 3 and 6). A parameter slice says nothing about
+  its elements;
 - for a `context` block: the facts about the values it captures by value at its start.
 
 A fact holds until an action that *might* change a value it mentions: an assignment to (a part of) the variable, a

@@ -1,0 +1,22 @@
+//@ compile-fail: the precondition `a[0] >= 1` of `chk` is not known to hold here
+// `h as #Holder` points to storage holding the link `h.r`; `volatile::read` returns its bits, and `poke` writes
+// `a[0]` through them: `a` has no element range.
+use std.io
+use cix.volatile
+u32 chk(u32 d: d >= 1) { 100 / d }
+struct Holder(&[u32; 3] r)
+u0 poke(&Holder h) {
+    unsafe {
+        src := h as #Holder
+        addr := volatile::read(src as #usize)
+        p := addr as #mut u32
+        *p = 0
+    }
+}
+u8 main() {
+    a := [1u32, 2, 3]
+    h := Holder(&a)
+    poke(&h)
+    io::println(f"{chk(a[0])}")
+    0
+}

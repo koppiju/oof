@@ -1,0 +1,10 @@
+//@ panic: integer overflow
+// `a[69]` is `u32::MAX` after the repeat literal: `a[69] + 1` keeps its overflow check, which fails.
+use std.io
+u8 main() {
+    mut a := [4294967295u32; 70]
+    x := a[69] + 1
+    a = [1u32, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    io::println(f"{x} {a[0]}")
+    0
+}

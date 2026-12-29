@@ -1,0 +1,239 @@
+//! Element ranges of constant arrays: the values a read of an element of an array local can yield, when every value
+//! the array ever holds comes from literals.
+//!
+//! An *element range* is a flow-insensitive invariant of a local: every element the local holds, at every point of
+//! every execution, lies in an interval. A local gets one if
+//!
+//! - it is an array local (`slots := [3u32, 5, 6]`) of integers or characters that is not a parameter, not
+//!   shared-mutable and not changed through links ([`TypeRel::writable_through_links`]: no `mut` link, `mut` slice or
+//!   raw address is taken of it, and no shared link that unsafe code may write through), and every assignment to it
+//!   assigns the whole local a literal array of constants (`[3, 5, 6]`, `[0; 8]`): no element is assigned, no call
+//!   result is stored in it; the range is the hull of the constants of all these literals, and for each constant
+//!   index the hull of the constants at that index (`slots[0]` is 3);
+//! - or it is a *view* of such arrays: a shared slice (`[]u32`) or shared link to an array (`&[u32; 3]`) local, not a
+//!   parameter, every assignment to which takes it of a whole array local with an element range (`slots[1..]`,
+//!   `&slots`) or copies another view; its range is the hull of those of the arrays.
+//!
+//! *Soundness.* Every value an element of such an array holds was written by one of the assignments of the body to
+//! the local, since nothing else can change its storage: the only writes that do not name the local are writes
+//! through links, slices or raw addresses taken of it, which the condition on links excludes (safe code cannot write
+//! through a shared link or slice, and unsafe code that may write through a shared one counts as writing, see
+//! [`super::shared_writes`]); a call cannot write it except through such links; the local is not `sync` (no other
+//! thread writes it); and a parameter is excluded, since its value comes from the caller. Every such assignment
+//! stores constants of the literal into all elements, so every element is in the hull. A storage cycle
+//! (`StorageDead`, then `StorageLive`) leaves the elements uninitialized until the next assignment, and safe code
+//! cannot read them before (definite initialization). A view is assigned only links and slices into such arrays,
+//! so every element read through it is an element of one of them (a slice `a[i..j]` names a part of `a`; the array
+//! outlives the view, which memory safety of links guarantees). The analyses read the range only for a read of an
+//! element (a place with an index projection directly on the local, or on the target of a view link), whose value is
+//! an element at the time of the read.
+
+use super::types::TypeRel;
+use crate::datastructures::ir::mir::{
+    Body, Const, Local, Operand, Place, Projection, RtOp, Rvalue, StatementKind, TerminatorKind,
+};
+use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::utils::fx_hash::FxHashMap;
+
+/// The most indices of a `Repeat` literal that get an entry of their own (the others read the hull of all elements).
+const MAX_INDICES: u64 = 64;
+
+/// An inclusive interval of integers (`char` constants by their code).
+pub(crate) type Bounds = (i128, i128);
+
+/// The element ranges of the locals of one body (see the module documentation).
+#[derive(Debug, Default)]
+pub(crate) struct Elements {
+    /// for each local with an element range: the hull of all its elements, and for an array local the hull of the
+    /// elements at each constant index
+    ranges: FxHashMap<Local, Range>,
+}
+
+/// The element range of one local.
+#[derive(Debug, Clone, Default)]
+struct Range {
+    all: Option<Bounds>,
+    /// (arrays only) the hull at each of the first indices, for as many as every literal assigned records; a read
+    /// of a later index uses `all`. Empty for views
+    at: Vec<Bounds>,
+}
+
+/// What a local may hold, as far as element ranges go.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    /// an array of integers or characters
+    Array,
+    /// a shared slice of, or shared link to an array of, integers or characters
+    View,
+}
+
+impl Elements {
+    /// The element ranges of the locals of `body`.
+    pub(crate) fn of(rel: &TypeRel, body: &Body) -> Elements {
+        let kinds: Vec<Option<Kind>> = body.locals.iter().map(|d| kind(rel, d.ty)).collect();
+        if kinds.iter().all(Option::is_none) {
+            return Elements::default();
+        }
+        let writable = rel.writable_through_links(body);
+        let mut candidate: Vec<bool> = (0..body.locals.len())
+            .map(|i| {
+                let l = Local(i as u32);
+                kinds[i].is_some() && i > body.arg_count && !body.locals[i].sync && !writable.contains(&l)
+            })
+            .collect();
+        let mut arrays: FxHashMap<Local, Range> = FxHashMap::default();
+        // the views with the locals they are taken of (arrays or other views)
+        let mut sources: FxHashMap<Local, Vec<Local>> = FxHashMap::default();
+        let mut assigned = vec![false; body.locals.len()];
+        let drop_local = |candidate: &mut Vec<bool>, l: Local| candidate[l.0 as usize] = false;
+        for bb in &body.blocks {
+            for st in &bb.statements {
+                let (dest, rv) = match &st.kind {
+                    StatementKind::Assign(dest, rv) => (dest, rv),
+                    StatementKind::SetNone(p) | StatementKind::Rt(RtOp { test: Some(p), .. }) => {
+                        if p.global.is_none() {
+                            drop_local(&mut candidate, p.local);
+                        }
+                        continue;
+                    }
+                    _ => continue,
+                };
+                if dest.global.is_some() || !candidate[dest.local.0 as usize] {
+                    continue;
+                }
+                let l = dest.local;
+                assigned[l.0 as usize] = true;
+                let whole = dest.whole_local().is_some();
+                match (kinds[l.0 as usize], rv) {
+                    (Some(Kind::Array), _) if whole => match literal(rv) {
+                        Some(range) => {
+                            let joined = arrays.get(&l).map_or_else(|| range.clone(), |old| old.hull(&range));
+                            arrays.insert(l, joined);
+                        }
+                        None => drop_local(&mut candidate, l),
+                    },
+                    (Some(Kind::View), _) if whole => match viewed(rv) {
+                        Some(source) => sources.entry(l).or_default().push(source),
+                        None => drop_local(&mut candidate, l),
+                    },
+                    _ => drop_local(&mut candidate, l),
+                }
+            }
+            if let TerminatorKind::Call { destination, .. } = &bb.terminator.kind
+                && destination.global.is_none()
+            {
+                drop_local(&mut candidate, destination.local);
+            }
+        }
+        let mut ranges: FxHashMap<Local, Range> = arrays
+            .into_iter()
+            .filter(|(l, _)| candidate[l.0 as usize] && assigned[l.0 as usize])
+            .collect();
+        // views: the hull of their sources, as long as some source has no range yet (a view of a view)
+        let mut changed = true;
+        while changed {
+            changed = false;
+            for (view, from) in &sources {
+                if ranges.contains_key(view) || !candidate[view.0 as usize] {
+                    continue;
+                }
+                let alls: Option<Vec<Option<Bounds>>> = from.iter().map(|s| ranges.get(s).map(|r| r.all)).collect();
+                if let Some(alls) = alls {
+                    let all = alls.into_iter().reduce(hull).flatten();
+                    ranges.insert(*view, Range { all, at: Vec::new() });
+                    changed = true;
+                }
+            }
+        }
+        Elements { ranges }
+    }
+
+    /// The range of the value read from `p`, if it is an element of a local with an element range: `a[i]` or `a[k]`
+    /// of an array local, `s[i]` of a slice view, `(*l)[i]` of a link view.
+    pub(crate) fn of_read(&self, p: &Place) -> Option<Bounds> {
+        if p.global.is_some() {
+            return None;
+        }
+        let range = self.ranges.get(&p.local)?;
+        match p.projection.as_slice() {
+            [Projection::ConstIndex(k)] => range.at.get(*k as usize).copied().or(range.all),
+            [Projection::Index(_)] | [Projection::Deref, Projection::Index(_) | Projection::ConstIndex(_)] => range.all,
+            _ => None,
+        }
+    }
+}
+
+impl Range {
+    /// The hull of two ranges (index by index).
+    ///
+    /// An index one side records no entry for (a `Repeat` records at most [`MAX_INDICES`]) may hold any value of
+    /// that side's elements: its hull there is the side's `all`, never nothing. Only indices both sides record
+    /// keep an entry; the others fall back to the joined `all` when read.
+    fn hull(&self, o: &Range) -> Range {
+        let n = self.at.len().min(o.at.len());
+        let at = (0..n).map(|i| hull_of(self.at[i], o.at[i])).collect();
+        Range { all: hull(self.all, o.all), at }
+    }
+}
+
+/// The hull of two intervals.
+fn hull_of(a: Bounds, b: Bounds) -> Bounds {
+    (a.0.min(b.0), a.1.max(b.1))
+}
+
+/// The hull of two optional intervals (`None` is empty).
+fn hull(a: Option<Bounds>, b: Option<Bounds>) -> Option<Bounds> {
+    match (a, b) {
+        (Some(a), Some(b)) => Some(hull_of(a, b)),
+        (x, None) | (None, x) => x,
+    }
+}
+
+/// The kind of a local of type `ty` for element ranges, if any.
+fn kind(rel: &TypeRel, ty: TyId) -> Option<Kind> {
+    let scalar = |t: TyId| matches!(rel.kind(t), TyKind::Int(_) | TyKind::Char);
+    match rel.kind(ty) {
+        TyKind::Array { elem, .. } if scalar(*elem) => Some(Kind::Array),
+        TyKind::Slice { mutable: false, elem } if scalar(*elem) => Some(Kind::View),
+        TyKind::Link { mutable: false, target, .. } => match rel.kind(*target) {
+            TyKind::Array { elem, .. } if scalar(*elem) => Some(Kind::View),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+/// The range of a literal array of constants (`[3, 5, 6]`, `[0; 8]`).
+fn literal(rv: &Rvalue) -> Option<Range> {
+    match rv {
+        Rvalue::Aggregate(_, ops) => {
+            let at: Vec<Bounds> = ops.iter().map(|o| constant(o).map(|c| (c, c))).collect::<Option<_>>()?;
+            let all = at.iter().copied().reduce(hull_of);
+            Some(Range { all, at })
+        }
+        Rvalue::Repeat(o, n) => {
+            let c = constant(o)?;
+            Some(Range { all: (*n > 0).then_some((c, c)), at: vec![(c, c); (*n).min(MAX_INDICES) as usize] })
+        }
+        _ => None,
+    }
+}
+
+/// The value of an integer or character constant (negative integers are stored in two's complement).
+fn constant(o: &Operand) -> Option<i128> {
+    match o {
+        Operand::Const(Const::Int { value, .. }) => Some(*value as i128),
+        Operand::Const(Const::Char(c)) => Some(i128::from(*c)),
+        _ => None,
+    }
+}
+
+/// The local a view is taken of by `rv`: a shared link or slice of a whole local, or a copy of another view.
+fn viewed(rv: &Rvalue) -> Option<Local> {
+    let place = match rv {
+        Rvalue::Link { mutable: false, place } | Rvalue::SliceOf { mutable: false, place, .. } => place,
+        Rvalue::Use(Operand::Copy(place) | Operand::Move(place)) => place,
+        _ => return None,
+    };
+    place.whole_local().filter(|_| place.global.is_none())
+}

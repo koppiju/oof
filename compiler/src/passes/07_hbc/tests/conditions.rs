@@ -585,3 +585,37 @@ fn results_of_calls_prove_divisors() {
     assert_eq!(divisions(&out, "fa"), vec![false]);
     assert_eq!(divisions(&out, "fb"), vec![true]);
 }
+
+/// The elements of an array local that only literals are assigned to, and of the shared slices and links taken of
+/// it, are in the range of the literals' constants (`elements`): indexing, iteration and slices.
+#[test]
+fn elements_of_constant_arrays_are_in_the_range_of_their_literals() {
+    let main = |body: &str| format!("{DAY}u8 main() {{\n slots := [3u32, 5, 6]\n {body}\n 0\n}}");
+    proven(&main("discard day(slots[0])"));
+    proven(&main("for i in 0..slots.len { discard day(slots[i]) }"));
+    proven(&main("for s in slots { discard day(s) }"));
+    proven(&main("tail := slots[1..]\n for s in tail { discard day(s) }"));
+    proven(&main("[]u32 all = &slots\n for s in all { discard day(s) }"));
+    // an array assigned literals on two paths has the hull of both
+    proven(&format!("{DAY}u32 f(u1 b) {{ mut a := [1u32, 2]\n if b {{ a = [4, 6] }}\n day(a[1]) }}\nu8 main() {{ 0 }}"));
+    // the constant index reads the constant at that index
+    rejected(&main("x := [3u32, 9]\n discard day(x[1])"), "never holds");
+    proven(&main("x := [3u32, 9]\n discard day(x[0])"));
+}
+
+/// An array whose elements may change by anything but a literal assigned to the whole local has no element range:
+/// an element written, a `mut` link or slice taken, a call result stored, a parameter.
+#[test]
+fn elements_of_arrays_that_may_change_are_unknown() {
+    let unproven = "is not known to hold";
+    let main = |body: &str| format!("{DAY}u0 poke([]mut u32 s) {{ s[0] = 9 }}\nu8 main() {{\n {body}\n 0\n}}");
+    rejected(&main("mut slots := [3u32, 5, 6]\n slots[2] = 9\n discard day(slots[0])"), unproven);
+    rejected(&main("mut slots := [3u32, 5, 6]\n poke(slots[..])\n discard day(slots[0])"), unproven);
+    rejected(&main("mut slots := [3u32, 5, 6]\n s := &mut slots\n discard day(slots[1])"), unproven);
+    rejected(&format!("{DAY}[u32; 2] two() {{ [1, 2] }}\nu8 main() {{ a := two()\n discard day(a[0])\n 0 }}"), unproven);
+    rejected(&format!("{DAY}u32 f([u32; 2] a) {{ day(a[0]) }}\nu8 main() {{ 0 }}"), unproven);
+    // a parameter slice says nothing about the elements of the arrays its callers pass
+    rejected(&format!("{DAY}u32 f([]u32 s) {{ day(s[0]) }}\nu8 main() {{ 0 }}"), unproven);
+    // an element that is not a constant
+    rejected(&format!("{DAY}u32 f(u32 x) {{ a := [1u32, x]\n day(a[0]) }}\nu8 main() {{ 0 }}"), unproven);
+}

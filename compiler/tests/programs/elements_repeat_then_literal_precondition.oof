@@ -1,0 +1,12 @@
+//@ compile-fail: the precondition `a[69] >= 1` of `chk` is not known to hold here
+// A `Repeat` literal records the constants of its first 64 indices only: `a[69]` may hold any constant of every
+// literal assigned to `a` (0 here, from `[0u32; 70]`), not only those of the literal that records index 69.
+use std.io
+u32 chk(u32 d: d >= 1) { 100 / d }
+u8 main() {
+    mut a := [0u32; 70]
+    x := chk(a[69])
+    a = [1u32, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1]
+    io::println(f"{x} {a[0]}")
+    0
+}

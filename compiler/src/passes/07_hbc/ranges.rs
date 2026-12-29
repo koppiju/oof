@@ -9,7 +9,8 @@
 //! Intervals come from constants (immutable constant globals included), copies, casts (`u8 as i64` is in
 //! `0..=255`), interval arithmetic, remainders and divisions by positive divisors, masks, right shifts, the lengths
 //! of arrays (constant) and of other sequences (at most `isize::MAX` for elements that occupy memory:
-//! [`super::length_bound`]), the ranges of the values functions return and of the values of fields ([`Summaries`]),
+//! [`super::length_bound`]), the elements of constant arrays and of the slices of them ([`super::elements`]), the
+//! ranges of the values functions return and of the values of fields ([`Summaries`]),
 //! the results of the compiler-known functions `max`, `min`, `clamp` and `saturating_pow`
 //! ([`super::known_results`]), and from branches. Characters are bytes: a `char` has the interval of a `u8`
 //! (`c <= 'Z'` bounds `c as u8 + 32`; no arithmetic is defined on `char` itself).
@@ -66,6 +67,7 @@ use self::lookups::{Lookups, Reads};
 use self::refined::{Intervals, Refined};
 pub(crate) use self::reach::{CallSite, Reach, reach};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
+use super::elements::Elements;
 use super::known_results::{KnownResult, known_result};
 use super::length_bound::{MAX_LEN, bounded_length};
 use super::local_map::LocalMap;
@@ -502,6 +504,8 @@ struct Ranges<'r> {
     /// the locals that change only by assignments to the whole local: the tracked locals and the booleans that may
     /// hold comparison facts
     stable: Vec<bool>,
+    /// the element ranges of the body's constant arrays and of the views of them ([`Elements`])
+    elements: Elements,
     /// widening targets, see the module documentation
     landmarks: BTreeSet<i128>,
     /// the widening targets that remain after [`WIDENING_STEPS`]: the bounds of the integer types and their
@@ -527,7 +531,8 @@ impl<'r> Ranges<'r> {
         let mut landmarks = body_landmarks(rel, body, &summaries);
         landmarks.extend(&type_landmarks);
         let loop_heads = loop_heads(body);
-        Ranges { rel, body, summaries, tracked, payloads, stable, landmarks, type_landmarks, loop_heads }
+        let elements = Elements::of(rel, body);
+        Ranges { rel, body, summaries, tracked, payloads, stable, elements, landmarks, type_landmarks, loop_heads }
     }
 
     // ---- values ----
@@ -588,8 +593,12 @@ impl<'r> Ranges<'r> {
         if let Some(loaded) = field.and_then(|(field, _)| self.summaries.field(field)) {
             return Some((int, loaded));
         }
-        // nothing is assumed about a constant outside the range of its type
         let all = Interval::of(int);
+        let element = o.place().and_then(|p| self.elements.of_read(p));
+        if let Some(element) = element.and_then(|(lo, hi)| Interval::new(lo, hi)?.meet(all)) {
+            return Some((int, element));
+        }
+        // nothing is assumed about a constant outside the range of its type
         let known = constant(self.rel, o).map(Interval::point).filter(|v| v.within(all));
         Some((int, known.unwrap_or(all)))
     }

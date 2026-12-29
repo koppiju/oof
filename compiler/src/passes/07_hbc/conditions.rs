@@ -352,10 +352,13 @@ fn conjunct_facts(cx: &Facts, s: &State, c: &CondExpr<Place>) -> Vec<facts::Fact
     };
     let float = is_float(cx, a);
     let op = if positive { Some(op) } else { negated(op, float) };
-    match (op, term_val(cx, s, a), term_val(cx, s, b)) {
+    let mut facts = match (op, term_val(cx, s, a), term_val(cx, s, b)) {
         (Some(op), Some(va), Some(vb)) => relation(op, va, vb, float),
         _ => Vec::new(),
-    }
+    };
+    // (a fact about `a[i]` would outlive a change of `i`: states never mention places with index projections)
+    facts.retain(|f| f.vals().all(|v| cx.is_tracked(v)));
+    facts
 }
 
 /// Whether the condition holds, fails or is unknown in the state; the condition of the variable `exclude` (just
@@ -385,7 +388,7 @@ fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: Option<&Place>) -
             k.compare_offset(*op, &va.val, &vb.val, vb.offset - va.offset, is_float(cx, a))
         }
         CondExpr::Test(t) => {
-            let Some(v) = term_val(cx, s, t) else { return Truth::Unknown };
+            let Some(v) = query_val(cx, s, t) else { return Truth::Unknown };
             known(cx, s, &[&v], exclude).compare(CmpOp::Eq, &v, &Val::Int(1), false)
         }
     }
@@ -393,7 +396,8 @@ fn decide(cx: &Facts, s: &State, c: &CondExpr<Place>, exclude: Option<&Place>) -
 
 /// The facts of the state prepared for queries about `query`.
 fn known(cx: &Facts, s: &State, query: &[&Val], exclude: Option<&Place>) -> Known {
-    let facts: Vec<facts::Fact> = s.iter().cloned().chain(axiom_facts(cx, s, query, exclude)).collect();
+    let elements = query.iter().filter_map(|v| cx.element_facts(v)).flatten();
+    let facts: Vec<facts::Fact> = s.iter().cloned().chain(axiom_facts(cx, s, query, exclude)).chain(elements).collect();
     let mut nums = FxHashMap::default();
     let vals = facts.iter().flat_map(|f| match f {
         facts::Fact::Same(a, b) | facts::Fact::Le { a, b, .. } | facts::Fact::Ne(a, b) => vec![a, b],
@@ -461,13 +465,27 @@ fn num(cx: &Facts, v: &Val) -> Option<Num> {
     }
 }
 
-/// The value of a term without arithmetic in the state (see [`terms::resolve`] for arithmetic).
+/// The value of a term without arithmetic in a query of the state: that of [`term_val`], or an element of a local
+/// with an element range ([`Facts::element_val`]), which only queries may name (see [`terms::resolve`] for
+/// arithmetic).
+fn query_val(cx: &Facts, s: &State, t: &Term<Place>) -> Option<Val> {
+    term_val(cx, s, t).or_else(|| match t {
+        Term::Place { base, path, .. } if path.last() != Some(&TermStep::Len) => cx.element_val(&base.with_steps(path)),
+        _ => None,
+    })
+}
+
+/// The value of a term without arithmetic that facts of a state may mention: never a place with an index projection.
 fn term_val(cx: &Facts, s: &State, t: &Term<Place>) -> Option<Val> {
     match t {
         Term::Arith { .. } => None,
         Term::Place { base, path, .. } => {
             let place = base.with_steps(path);
-            if path.last() == Some(&TermStep::Len) { cx.len_val(s, &place) } else { cx.place_val(s, &place) }
+            if path.last() == Some(&TermStep::Len) {
+                cx.len_val(s, &place)
+            } else {
+                cx.place_val(s, &place)
+            }
         }
         Term::Int { value, .. } => Some(Val::Int(*value)),
         Term::Float { bits, .. } => Some(Val::Float(*bits)),
@@ -510,8 +528,8 @@ fn diagnostic(rel: &TypeRel, program: &Program, owner: DefId, span: Span, o: &Co
             .hint(fix),
         _ => Diag::error(module, span, format!("{subject} is not known to hold {at}")).note(format!(
             "the compiler proves a condition from the tests before it (`if`, `while`, `assume`) on every path, from \
-             the conditions of the function's parameters and variables, from copies and arithmetic with constants, and \
-             from the ranges of the values functions return; none of them shows `{text}` here, and conditions are never checked implicitly at run time"
+             the conditions of the function's parameters and variables, from copies and arithmetic with constants, from \
+             the ranges of the values functions return and from the elements of constant arrays; none of them shows `{text}` here, and conditions are never checked implicitly at run time"
         )),
     };
     let d = match o.cond.has_arithmetic() && truth != Truth::Fails {
