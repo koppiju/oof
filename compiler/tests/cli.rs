@@ -188,6 +188,21 @@ fn linear_errors_name_local_consumers() {
     assert!(stderr.contains("  note: hint: consume `b` by passing it to `modules.orders::cancel`"), "{stderr}");
 }
 
+/// A linear value consumed on some paths only: the error labels the branch on which it escapes and, for an `if`
+/// without `else`, hints at an `else` that consumes it. Removing `@linear` is suggested only in the type's module.
+#[test]
+fn linear_errors_label_the_unconsuming_branch() {
+    let file = std::path::Path::new("tests/programs/linear_consumed_on_some_paths.oof");
+    let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    let label = "linear_consumed_on_some_paths.oof:10:5: note: `b` is not consumed if this condition is false\n";
+    assert!(stderr.contains(label), "{stderr}");
+    let hint = "  note: hint: add `else { modules.orders::cancel(b) }` to consume `b` there too\n";
+    assert!(stderr.contains(hint), "{stderr}");
+    assert!(stderr.contains("  note: hint: consume `b` by passing it to `modules.orders::cancel`\n"), "{stderr}");
+    assert!(!stderr.contains("remove `@linear`"), "{stderr}");
+}
+
 /// Runs `oofc check <file> <flags>`; returns the exit code, stdout and stderr.
 fn check_with(file: &std::path::Path, flags: &[&str]) -> (Option<i32>, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_oofc"))
