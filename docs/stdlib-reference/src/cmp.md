@@ -151,7 +151,7 @@ integers, `char`, `u1`, and your own `@copy` types with an `Ord` implementation.
 
 Two groups of types have methods of the same name with another meaning: `f32` and `f64` treat NaN specially
 ([std.math](math.md)), and for a sequence, `s.max()` and `s.min()` are its largest and its smallest element
-([std.slice](slice.md)). For types that are not copied, write `if a > b { a } else { b }`, which moves the chosen
+([std.array](array.md)). For types that are not copied, write `if a > b { a } else { b }`, which moves the chosen
 value.
 
 ### `max` {#ord-max}

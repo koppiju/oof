@@ -48,7 +48,7 @@ type: `File::open("notes.txt")`, `u32::parse("42")`.
 | numbers: limits, conversion from text, overflow | [std.num](num.md) |
 | mathematics | [std.math](math.md) |
 | text | [std.str](str.md) |
-| sort and search arrays | [std.slice](slice.md) |
+| sort and search arrays | [std.array](array.md) |
 | maps, sets and queues | [std.collections](collections.md) |
 | files and directories | [std.fs](fs.md) |
 | command-line arguments, environment variables | [std.env](env.md) |

@@ -54,8 +54,8 @@ impl Checker<'_> {
             self.explain_unmet(d, ty, tr).unwrap_or_else(|d| d)
         } else if is_builtin_receiver(&kind) {
             d.note(format!(
-                "the methods of `{ts}` are those the standard library declares for it (in `std.str`, `std.slice`, \
-                 `std.mem`, `std.num`, `std.bits`, `std.math` and `std.cmp`), and the methods of the traits it implements"
+                "the methods of `{ts}` are those the standard library declares for it (in `std.str`, `std.array`, \
+                 `std.num`, `std.bits`, `std.math` and `std.cmp`), and the methods of the traits it implements"
             ))
             .hint("check the spelling; the standard library reference lists the methods of every built-in type")
         } else if let Some((all, unmet)) = self.unmet_blanket_bounds(ty, &name.name) {

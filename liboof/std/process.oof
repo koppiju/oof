@@ -8,7 +8,6 @@
 
 use sal.fs
 use sal.process
-use .mem
 use .io::{ Read }
 
 // From `sal.process`: `ProcessErr`, why starting or waiting for a program failed; `ExitStatus`, how a process

@@ -952,7 +952,7 @@ pub enum Intrinsic {
     Push,
     /// `buf.pop()`; `args[0]` is `&mut buf`; the result has type `?T`
     Pop,
-    /// `buffer_reserve(&mut buf, n)`, internal to `std.mem` (the fallible growth of `try_push`, `try_reserve`,
+    /// `buffer_reserve(&mut buf, n)`, internal to `std.array` (the fallible growth of `try_push`, `try_reserve`,
     /// `try_append`): makes room for `n` more elements, relocating the element storage like `push` (with its
     /// relocation check); the result (`u1`) is whether that succeeded, `false` when no memory is left (the array is
     /// unchanged then). It never changes the length.

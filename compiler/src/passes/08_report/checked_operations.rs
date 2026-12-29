@@ -12,7 +12,7 @@
 //! - as the sites of a `@nopanic` function that break it (`super::capabilities`, through [`note`]).
 //!
 //! The library keeps integer checks only where they depend on the values of the program (the sum of `xs.sum()` in
-//! `std.slice`); the report lists them at the program's calls, like the other checks in library functions
+//! `std.array`); the report lists them at the program's calls, like the other checks in library functions
 //! (`super::attribution`). The slices of library functions are left out of the notes: their files get no diagnostics
 //! in the editor, and the program cannot change their code.
 

@@ -44,7 +44,7 @@ The methods only read their receiver and their arguments, and none of them fails
 To put values into a text, use an [f-string](../../language-reference/book/expr/format.html): `[char] s = f"x = {x}"`.
 More methods for text:
 
-- `starts_with`, `ends_with`, `get` and others are methods of every slice, see [`std.slice`](slice.md).
+- `starts_with`, `ends_with`, `get` and others are methods of every slice, see [`std.array`](array.md).
 - Numbers are read from text with `u32::parse(s)`, see [`std.num`](num.md#int-parse).
 - `a == b` and `a < b` compare text byte by byte, see [`std.cmp`](cmp.md).
 

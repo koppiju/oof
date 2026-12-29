@@ -34,7 +34,7 @@ u8 main() {
 ```
 
 All three have the field `len`, the number of elements, of type `usize`. The library adds methods for searching, sorting
-and more; see [std.slice](../../../stdlib-reference/book/slice.html).
+and more; see [std.array](../../../stdlib-reference/book/array.html).
 
 ## Arrays
 
@@ -198,7 +198,7 @@ The basic methods:
 | `v.swap_remove(i)` | removes the element at `i` and puts the last element in its place; `none` if `i` is not below `v.len` |
 
 `swap_remove` takes the same time for every length, but changes the order. More methods are described under
-[std.mem](../../../stdlib-reference/book/mem.html).
+[std.array](../../../stdlib-reference/book/array.html).
 
 **Growing moves the elements.** When the block is full, `push` allocates a larger one and moves the elements there. A
 link or slice to an element would then point to freed memory. So while such a link is in use, a `push` is a compile
@@ -218,7 +218,7 @@ io::println(f"{*first}")
 See [Address stability](../hbc/address-stability.md).
 
 **When memory runs out,** `push` panics. The methods `try_push`, `try_reserve` and `try_append` of
-[std.mem](../../../stdlib-reference/book/mem.html) report the error `HeapErr::OutOfMemory` instead and leave the array
+[std.array](../../../stdlib-reference/book/array.html) report the error `HeapErr::OutOfMemory` instead and leave the array
 as it was. In a function marked [`@nopanic`](../items/capabilities.md), arrays can only grow in this way:
 
 ```oof

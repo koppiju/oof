@@ -49,7 +49,7 @@ part of liboof.
 | `std.str` | the methods of texts: `s.trim()`, `parts.join(", ")` |
 | `std.collections`, `std.hash` | `Map`, `Set`, `Deque`, `Heap`, and hashing |
 | `std.num`, `std.bits`, `std.math` | [numeric bounds](numeric-bounds.md), arithmetic with overflow handling, parsing, bit operations, functions for floats |
-| `std.slice`, `std.range`, `std.mem` | searching and sorting, ranges as values, copying and filling memory |
+| `std.array`, `std.range`, `std.mem` | searching, sorting, copying and growing arrays; ranges as values; sizes of types |
 | `std.thread`, `std.atomic` | [tasks](../concurrency.md) and executors, atomic integers |
 | `std.net` | addresses, TCP, UDP and Unix domain sockets, name resolution, event loops |
 | `std.term` | terminals: size, raw mode, waiting for input |

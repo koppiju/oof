@@ -5,7 +5,7 @@ overflow, atomic and volatile memory accesses, copying raw memory. The compiler 
 `std` are built on them.
 
 Most programs should use `std` instead: [`std.num`](num.md) and [`std.bits`](bits.md) for integers, [`std.math`](math.md)
-for floating point numbers, [`std.mem`](mem.md) for memory and [`std.atomic`](atomic.md) for atomics. They offer the same
+for floating point numbers, [`std.array`](array.md) for copying and filling memory and [`std.atomic`](atomic.md) for atomics. They offer the same
 operations as methods. `cix` is for code that needs exactly these operations, such as device drivers and allocators.
 
 ```oof
@@ -320,7 +320,8 @@ The logarithms to the base e, 2 and 10.
 
 ## cix.mem
 
-Copying and filling raw memory. The safe counterparts are in [`std.mem`](mem.md).
+Copying and filling raw memory. The safe counterparts are the methods
+[`copy_from`](array.md#copy_from) and [`fill`](array.md#fill) of arrays.
 
 `count` is a number of values of the type `T`, not of bytes. If their size does not fit into a `usize`, the functions
 panic. They copy the bytes of the values and nothing else; for values that contain links or own memory, this has

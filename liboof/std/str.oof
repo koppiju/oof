@@ -12,8 +12,7 @@
 // `.to_str()`.
 
 // `starts_with` and `ends_with` of text are those of every slice, `append` and `to_array` those of every array
-use std.slice
-use std.mem
+use std.array
 
 /// Looking at text. Nothing here allocates; the trimmed texts are slices of the text.
 impl []char {

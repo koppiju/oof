@@ -1,11 +1,11 @@
 //@ run
-// The methods of slices that take a function (`std.slice`), with lambdas whose types are inferred: `any`, `all`, `find`,
+// The methods of slices that take a function (`std.array`), with lambdas whose types are inferred: `any`, `all`, `find`,
 // `position`, `count`, `min` and `max` with a key, `fold`, `reduce`, `map`, `filter`,
 // `sort_by` and `keep`, on arrays, growable arrays and slices, for no element, one element, equal keys, elements that are
 // moved instead of copied, and lambdas that capture variables.
 // `tests/liboof.rs` checks that the methods need no runtime checks.
 use std.io
-use std.slice
+use std.array
 
 struct Player([char] name, u32 points)
 

@@ -8,6 +8,7 @@ use crate::utils::diag::Diag;
 /// The former modules, each with the module it is part of now, and how a program is adapted.
 const MOVED: &[(&str, &str, &str)] = &[
     ("std.fs.path", "std.fs", "write `use std.fs::{ Path }`"),
+    ("std.slice", "std.array", "remove this `use`: the methods of arrays and slices need none"),
     ("std.string", "std.str", "remove this `use`: the methods of texts need none"),
 ];
 

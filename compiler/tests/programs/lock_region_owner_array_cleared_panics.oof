@@ -1,4 +1,4 @@
-//@ panic: runtime check L0001 in mem::[*mut sync Box]::clear failed
+//@ panic: runtime check L0001 in array::[*mut sync Box]::clear failed
 // Clearing the array that owns the locked object destroys it while its block runs: the lifetime check of `clear` stays.
 use std.io
 struct Box([i64] items)

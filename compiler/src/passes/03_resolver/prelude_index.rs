@@ -109,7 +109,7 @@ impl PreludeIndex {
     }
 
     /// The index as text, one entry per line (`deferrable std.io`, `name Read std.io`, `member trim std.str`,
-    /// `needs std.io std.mem std.slice`), for [`PreludeIndex::from_text`].
+    /// `needs std.io std.array`), for [`PreludeIndex::from_text`].
     #[allow(dead_code, reason = "the build script writes the index of the embedded library with it")]
     pub fn to_text(&self) -> String {
         let mut out = String::new();

@@ -9,6 +9,7 @@
 
 # Standard library (`std`)
 
+- [std.array](array.md)
 - [std.atomic](atomic.md)
 - [std.bits](bits.md)
 - [std.cmp](cmp.md)
@@ -26,7 +27,6 @@
 - [std.process](process.md)
 - [std.random](random.md)
 - [std.range](range.md)
-- [std.slice](slice.md)
 - [std.str](str.md)
 - [std.term](term.md)
 - [std.test](test.md)

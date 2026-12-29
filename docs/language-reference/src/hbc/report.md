@@ -96,7 +96,7 @@ the types:
 
 | Item | Name in the report |
 |---|---|
-| generic function | `max[i32]`, `slice::max[Version]` (from the module `std.slice`) |
+| generic function | `max[i32]`, `array::max[Version]` (from the module `std.array`) |
 | function of a generic type | `Stack[*Item]::push`, `Pair[u8, u1]::left` |
 | function of a trait with a body | `cmp::Version::lt` (from the module of the trait) |
 | function that the compiler generates | `*Tree::clone` |
@@ -399,7 +399,7 @@ u8 main() {
 |---|---|
 | the index is below a variable that is not the length (`for i in 0..n { a[i] }`) | use `for i in 0..a.len`, or test `n <= a.len` first |
 | the same index expression was checked before (`a[x as usize]` twice) | store the index in a variable |
-| the index comes from memory, a call or a remainder | test it, or use [`get`](../../../stdlib-reference/book/slice.html), which returns `none` instead of panicking |
+| the index comes from memory, a call or a remainder | test it, or use [`get`](../../../stdlib-reference/book/array.html), which returns `none` instead of panicking |
 | a loop over the array calls a function that may change its length | move the call out of the loop, or take a slice before the loop: the length of a slice never changes |
 
 In all other cases the advice is to write `for x in a` or `for i in 0..a.len`.

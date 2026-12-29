@@ -119,7 +119,7 @@ pub fn intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
             ("unlocked", Intrinsic::Unlocked),
         ],
         // the fallible growth behind `try_push`, `try_reserve` and `try_append`
-        "std.mem" => &[("buffer_reserve", Intrinsic::Reserve)],
+        "std.array" => &[("buffer_reserve", Intrinsic::Reserve)],
         _ => &[],
     }
 }

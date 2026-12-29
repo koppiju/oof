@@ -1,14 +1,26 @@
-// Algorithms on slices (`docs/stdlib-reference/src/slice.md`): access by index without a panic (`s.get(i)`),
-// searching, reversing and sorting in place, as methods of the slice types (`s.index_of(&x)`, `a.sort()`), which
-// arrays and growable arrays have too. Nothing fails. Only `map` and `filter` (their results), `reduce` (clones) and
-// `sort_by` (the keys) allocate. The prelude loads this module, so the methods need no `use`.
+// Arrays (`docs/stdlib-reference/src/array.md`), as methods of the slice types (`s.index_of(&x)`, `a.sort()`), which
+// arrays and growable arrays have too, and of growable arrays (`v.append(items)`, `v.clear()`): access by index without a
+// panic (`s.get(i)`), searching, reversing and sorting in place, copying and filling, methods that take a function, and
+// growing. The prelude loads this module, so the methods need no `use`.
 //
 // The methods that take a function (`xs.any(x => *x > 3)`) call it once per element, in order, with a link to the
 // element. They have no `@pure`, because the function may have side effects; the compiler follows the calls for each
 // function that is passed, so a `@pure` function may use them with a pure one.
+//
+// Copying, filling and appending mean exactly the element-wise assignments they are described by (`dst[i] = src[i]`,
+// `out.push(x)`), including the link counts of elements that are links; the C compiler turns the loops over plain data
+// into `memcpy`/`memset`. An operation on slices of different lengths works on the common prefix and says how many
+// elements it touched. Comparing slices needs no function: `a == b` and `a < b` compare element by element (D167).
+//
+// Nothing fails, apart from the `try_` forms. `to_array`, `map`, `filter`, `reduce` (clones), `sort_by` (the keys) and
+// the methods that grow an array allocate. Growing panics when no memory is left (`push`, `append`); `try_push`,
+// `try_reserve` and `try_append` report it as `HeapErr::OutOfMemory` instead (D-2026-12-12d). Like `push`, they check
+// that no link points into the elements when the buffer moves (the relocation check): they are not `@nopanic`
+// themselves, but a `@nopanic` caller whose relocation checks are proven may call them.
 
 use cix.arith
-use cix.num::{num}
+use cix.num::{ num }
+use std.mem::{ HeapErr }
 
 /// Access by index that cannot fail: `none` where the index is not below the length. Indexing with `s[i]` panics there
 /// instead (and keeps a bounds check where the compiler cannot prove the index); `get` makes the test part of the
@@ -243,6 +255,68 @@ impl []mut T: Ord {
     pub u0 mut.sort() { sort(*this) }
 }
 
+/// Copying out of a slice.
+impl []T: Copy {
+    /// A new growable array with copies of the elements, owned by the caller: `s.to_array()`.
+    pub [T] .to_array() { to_array(*this) }
+}
+
+/// Writing into a slice.
+impl []mut T: Copy {
+    /// Copies `src[i]` to `this[i]` for every index of the shorter slice; returns the number of elements copied. The
+    /// slices cannot overlap: a `[]mut T` excludes every other link to its elements.
+    pub usize mut.copy_from([]T src) { copy(*this, src) }
+
+    /// Sets every element to `value`.
+    pub u0 mut.fill(T value) { fill(*this, value) }
+
+    /// Exchanges `this[i]` and `other[i]` for every index of the shorter slice; returns the number exchanged.
+    pub usize mut.swap_with([]mut T other) { swap_elements(*this, other) }
+}
+
+/// Growing a growable array.
+impl [T: Copy] {
+    /// Appends copies of the elements of `items`, in order. May relocate the buffer, so no link into the array may be
+    /// alive.
+    pub u0 mut.append([]T items) { append(this, items) }
+
+    /// `append` that does not panic when no memory is left: `OutOfMemory`, and the array is unchanged (the room for
+    /// all elements is made before the first one is appended).
+    pub u0 mut.try_append([]T items) !HeapErr {
+        this.try_reserve(items.len)!
+        for x in items { this.try_push(x)! }
+    }
+}
+
+/// Growing a growable array without panicking when no memory is left.
+impl [T] {
+    /// `push` that does not panic when no memory is left: `OutOfMemory`, and the array is unchanged (`value` is
+    /// dropped). May relocate the buffer, so no link into the array may be alive.
+    pub u0 mut.try_push(T value) !HeapErr {
+        // the `push` has room, so it neither allocates nor panics
+        if buffer_reserve(this, 1) {
+            this.push(value)
+            return
+        }
+        oof HeapErr::OutOfMemory
+    }
+
+    /// Makes room for `n` more elements, so that the next `n` pushes do not grow the buffer: `OutOfMemory` if no
+    /// memory is left (the array is unchanged then). The capacity at least doubles when it grows. May relocate the
+    /// buffer, so no link into the array may be alive.
+    pub u0 mut.try_reserve(usize n) !HeapErr {
+        if !buffer_reserve(this, n) { oof HeapErr::OutOfMemory }
+    }
+}
+
+/// Emptying a growable array.
+impl [T] {
+    /// Removes and drops all elements, keeping the buffer for new ones.
+    pub u0 mut.clear() {
+        while this.len > 0 { discard this.pop() }
+    }
+}
+
 /// The index of the first element equal to `x`, or `none`.
 @pure
 ?usize index_of[T: Eq]([]T s, &T x) {
@@ -448,4 +522,45 @@ u1 less_at[T: Ord]([]T s, usize a, usize b) {
         if b < s.len { return s[a] < s[b] }
     }
     false
+}
+
+/// Copies `src[i]` to `dst[i]` for every index of the shorter slice; returns the number of elements copied. The slices
+/// cannot overlap: a `[]mut T` excludes every other link to its elements.
+usize copy[T: Copy]([]mut T dst, []T src) {
+    for i in 0..dst.len {
+        if i < src.len { dst[i] = src[i] } else { return i }
+    }
+    dst.len
+}
+
+/// Appends copies of the elements of `items` to `out`, in order. May relocate `out`'s buffer, so no link into `out` may
+/// be alive.
+u0 append[T: Copy](&mut [T] out, []T items) {
+    for x in items { out.push(x) }
+}
+
+/// A new growable array with copies of the elements of `items`, owned by the caller (for text: `s.copy()`).
+[T] to_array[T: Copy]([]T items) {
+    mut [T] out = new [T]
+    append(&mut out, items)
+    out
+}
+
+/// Sets every element of `dst` to `value`.
+u0 fill[T: Copy]([]mut T dst, T value) {
+    for i in 0..dst.len { dst[i] = value }
+}
+
+/// Exchanges the elements of `a` and `b` for every index of the shorter slice; returns the number exchanged.
+usize swap_elements[T: Copy]([]mut T a, []mut T b) {
+    for i in 0..a.len {
+        if i < b.len {
+            t := a[i]
+            a[i] = b[i]
+            b[i] = t
+        } else {
+            return i
+        }
+    }
+    a.len
 }

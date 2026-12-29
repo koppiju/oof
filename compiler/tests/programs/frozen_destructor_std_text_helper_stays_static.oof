@@ -3,7 +3,6 @@
 // An ordinary destructor builds a text in a local array with a helper of the standard library: no frozen check, also
 // none inside the library.
 use std.io
-use std.mem
 struct Conn([char] name, i64 id)
 impl Conn {
     @implicit pub u0 drop(Self self) {

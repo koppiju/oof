@@ -2123,7 +2123,7 @@ fn completion_offers_members_and_path_items_in_half_written_code() {
 fn completion_offers_the_methods_of_built_in_and_ext_types() {
     let main = uri(&workspace("completion_builtin").join("main.oof"));
     let mut client = Client::start();
-    let program = "use std.num\nuse std.str\nuse std.slice\nuse std.fs::{ Path }\n\
+    let program = "use std.num\nuse std.str\nuse std.array\nuse std.fs::{ Path }\n\
                    u8 main() {\n    x := 5u32\n    mut [i32; 3] a = [3, 1, 2]\n    Path p = \"a/b\"\n";
     let labels = |client: &mut Client, text: &str, needle: &str| -> Vec<String> {
         let items = client.completions_after(&main, text, needle, 0);
@@ -2405,8 +2405,8 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     assert_eq!(labels(&mut client, text, "use src.geo."), ["shapes"]);
     let text = "use std.\nu8 main() { 0 }\n";
     let std = [
-        "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "hash", "io", "math", "mem", "meta", "net", "num",
-        "prelude", "process", "random", "range", "slice", "str", "term", "test", "thread", "time",
+        "array", "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "hash", "io", "math", "mem", "meta", "net", "num",
+        "prelude", "process", "random", "range", "str", "term", "test", "thread", "time",
     ];
     assert_eq!(labels(&mut client, text, "use std."), std);
     let text = "use \nu8 main() { 0 }\n";

@@ -1,7 +1,7 @@
-# std.slice
+# std.array
 
-Methods for the elements of slices and arrays: access that cannot panic, searching, sorting and reversing, and methods
-that take a [function](#functions), such as `map` and `filter`.
+Methods for arrays and slices: access that cannot panic, searching, sorting, copying and filling, methods that take a
+[function](#functions), such as `map` and `filter`, and methods for [growing](#growable-arrays) an array.
 
 ```oof
 use std.io
@@ -32,9 +32,10 @@ The methods need no `use`. They are declared for the slice types `[]T` and `[]mu
 arrays (`[T]`) have them too, because a call on an array uses the slice of its elements. Text is a slice of `char`, so
 `"hello".starts_with("he")` works as well; [`std.str`](str.md) adds methods that only make sense for text.
 
-The methods do not copy or move the elements, unless their description says so. None of them fails, and only
-[`sum`](#sum) can panic, if the sum is too large. Only `map` and `filter` allocate memory, for the array they return,
-`reduce` for the clone of an element that owns memory, and `sort_by` for the keys.
+The methods do not copy or move the elements, unless their description says so. Only the `try_` methods can fail. Of the
+others, [`sum`](#sum) panics if the sum is too large. The methods that allocate memory panic if none is left: those that
+return a new array (`to_array`, `map`, `filter`), those that grow one (`append`), `reduce` for the clone of an element
+that owns memory, and `sort_by` for the keys.
 Values to search for are passed as a link: `a.index_of(&x)`.
 
 ## Access by index
@@ -141,6 +142,82 @@ A copy of the smallest and of the largest element, `none` for an empty slice. Th
 [copy type](../../language-reference/book/ownership/copy-move.html) (`T: Ord + Copy`).
 
 The [methods with a key](#min_key) compare the elements by a value computed from them.
+
+## Reversing
+
+### `reverse` {#reverse}
+
+```oof,item
+pub u0 mut.reverse()
+```
+
+Reverses the order of the elements in place. The receiver must be mutable.
+
+## Copying and filling
+
+The elements must be of a [copy type](../../language-reference/book/ownership/copy-move.html), such as numbers.
+
+```oof
+use std.io
+
+u8 main() {
+    mut a := [1, 2, 3, 4]
+    mut b := [0, 0]
+    copied := b.copy_from(&a)
+    io::println(f"{copied} copied: {b}")
+
+    a.fill(7)
+    io::println(a)
+
+    mut v := b.to_array()       // a growable copy
+    v.append(&a)
+    io::println(v)
+    v.clear()
+    io::println(v.len)
+    0
+}
+```
+
+```text
+2 copied: [1, 2]
+[7, 7, 7, 7]
+[1, 2, 7, 7, 7, 7]
+0
+```
+
+### `to_array` {#to_array}
+
+```oof,item
+pub [T] .to_array()
+```
+
+A new growable array with copies of the elements.
+
+### `copy_from` {#copy_from}
+
+```oof,item
+pub usize mut.copy_from([]T src)
+```
+
+Copies the elements of `src` to the same positions of `this` and returns how many it copied. If the lengths differ, the
+shorter one counts.
+
+### `fill` {#fill}
+
+```oof,item
+pub u0 mut.fill(T value)
+```
+
+Sets every element to `value`.
+
+### `swap_with` {#swap_with}
+
+```oof,item
+pub usize mut.swap_with([]mut T other)
+```
+
+Exchanges the elements at the same positions of `this` and `other` and returns how many it exchanged. If the lengths
+differ, the shorter one counts.
 
 ## Methods that take a function {#functions}
 
@@ -333,12 +410,63 @@ pub u0 mut.keep(fn u1 (&T) pred)
 Keeps the elements for which `pred` holds, in their order, and destroys the others: `xs.keep(x => *x > 0)`. It changes the
 array itself, while [`filter`](#filter) makes a new one. Only growable arrays have this method.
 
-## Reversing
+## Growable arrays {#growable-arrays}
 
-### `reverse` {#reverse}
+A growable array keeps its elements in one block of memory. When the block is full, growing the array moves the elements
+to a larger one, so there must be no link to an element at that time. The compiler proves this or inserts a check, see
+[address stability](../../language-reference/book/hbc/address-stability.html).
+
+`push` and `append` panic if no memory is left. The `try_` methods return the error [`HeapErr::OutOfMemory`](mem.md#HeapErr) instead, and
+the array stays as it was.
+
+### `append`, `try_append` {#append}
 
 ```oof,item
-pub u0 mut.reverse()
+pub u0 mut.append([]T items)
+pub u0 mut.try_append([]T items) !HeapErr
 ```
 
-Reverses the order of the elements in place. The receiver must be mutable.
+Adds copies of all elements of `items` at the end. The elements must be of a copy type.
+
+### `try_push` {#try_push}
+
+```oof,item
+pub u0 mut.try_push(T value) !HeapErr
+```
+
+Adds `value` at the end, like the built-in [`push`](builtin-types.md#push). If no memory is left, `value` is destroyed.
+
+### `try_reserve` {#try_reserve}
+
+```oof,item
+pub u0 mut.try_reserve(usize n) !HeapErr
+```
+
+Makes room for `n` more elements, so that the next `n` calls of `push` need no new memory.
+
+```oof
+use std.io
+
+u8 main() {
+    mut v := new [u32]
+    v.try_reserve(3) catch e {
+        io::eprintln(f"cannot store the numbers: {e}")
+        return 1
+    }
+    for i in 0..3 { v.push(i) }
+    io::println(v)
+    0
+}
+```
+
+```text
+[0, 1, 2]
+```
+
+### `clear` {#clear}
+
+```oof,item
+pub u0 mut.clear()
+```
+
+Removes and destroys all elements. The memory is kept for new ones.

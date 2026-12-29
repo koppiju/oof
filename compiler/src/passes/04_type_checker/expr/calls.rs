@@ -742,7 +742,7 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Intrinsic { kind, args: vec![first, second] }, result, span, origin)
     }
 
-    /// `buffer_reserve(&mut buf, n)` (internal to `std.mem`): room for `n` more elements of the growable array
+    /// `buffer_reserve(&mut buf, n)` (internal to `std.array`): room for `n` more elements of the growable array
     /// `buf`, whether that succeeded.
     fn call_reserve(&mut self, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
         if args.len() != 2 || args.iter().any(|a| a.name.is_some()) {

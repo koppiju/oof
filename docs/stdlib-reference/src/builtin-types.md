@@ -33,7 +33,7 @@ Ada
 | integers | `u32::MAX`, `u32::parse("42")`, `x.try_add(y)`, `x.count_ones()` | [std.num](num.md), [std.bits](bits.md) |
 | `f32`, `f64` | `f64::EPSILON`, `x.sqrt()`, `x.floor()` | [std.math](math.md) |
 | `char` | `c.is_digit()`, `c.digit_value(16)` | [std.str](str.md), [std.num](num.md) |
-| arrays, slices, growable arrays | `a.sort()`, `a.contains(&x)`, `a.fill(0)` | [std.slice](slice.md), [std.mem](mem.md) |
+| arrays, slices, growable arrays | `a.sort()`, `a.contains(&x)`, `a.fill(0)` | [std.array](array.md) |
 | text | `s.trim()`, `s.split(',')`, `s.to_upper()` | [std.str](str.md) |
 | numbers, `char` and other ordered copy types | `a.max(b)`, `a.clamp(lo, hi)` | [std.cmp](cmp.md) |
 
@@ -59,7 +59,7 @@ Where a slice is expected, an array and a growable array convert to one: `[]u32 
 
 A growable array owns its elements and can change its length. `new [T]` is an empty one, `new [1, 2, 3]` has the given
 elements, and `new [0; 100]` contains 100 copies of a value. It can do everything arrays can, and in addition what
-follows. More methods, such as `append` and `clear`, are in [std.mem](mem.md#growable-arrays).
+follows. More methods, such as `append` and `clear`, are in [std.array](array.md#growable-arrays).
 
 ### `push` {#push}
 
@@ -70,7 +70,7 @@ u0 mut.push(T x)
 Adds `x` at the end. When there is no room left, the elements move to a larger block of memory, so there must be no link
 to an element at that time; the compiler proves this or adds a check
 ([address stability](../../language-reference/book/hbc/address-stability.html)). Panics if no memory is left;
-[`try_push`](mem.md#try_push) returns an error instead.
+[`try_push`](array.md#try_push) returns an error instead.
 
 ### `pop` {#pop}
 
@@ -112,7 +112,7 @@ user Ada 3
 ```
 
 A slice does not convert by itself, because copying it could take long without anyone noticing. Copy it with
-[`s.to_array()`](mem.md#to_array), or `s.copy()` for text. See
+[`s.to_array()`](array.md#to_array), or `s.copy()` for text. See
 [conversions](../../language-reference/book/types/conversions.html#growable-arrays).
 
 ## Text
