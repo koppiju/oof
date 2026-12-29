@@ -2981,6 +2981,88 @@ fn completion_offers_the_names_of_the_parameters_left() {
     client.shutdown();
 }
 
+/// The hover of a variable shows its condition, at its declaration and at every use: the one of a parameter
+/// is written in the signature, the one of a lambda's parameter comes from the function type.
+#[test]
+fn hover_shows_the_condition_of_every_kind_of_variable() {
+    let main = uri(&workspace("hover_conditions").join("main.oof"));
+    let text = "u32 LIMIT: LIMIT > 1 = 4\nsync u32 SHARED: SHARED < 90 = 7\n\
+                @copy struct Span(u32 lo = 0, u32 hi: lo <= hi = 9)\n\
+                impl Span {\n    u32 .scaled(mut u32 by: by > 2 = 3) { by |= 1\n this.hi / by }\n}\n\
+                u32 half[T: Copy](T _t, u32 whole: whole > 5) { whole / 2 }\n\
+                u32 foo(u32 x: x > 10) ensure foo >= 1 { y := x / 3\n if y > 1 { y } else { 1 } }\n\
+                u32 call(fn u32 (u32 a: a > 3) f) { f(8) }\n\
+                u8 main() {\n    mut u32 own: own < 50 = 5\n    own = 6\n    s := Span()\n    \
+                n := call(v => v / 2) + lock SHARED as c { c }\n    \
+                (foo(20) + half('c', 6) + s.scaled() + own + LIMIT + n) as u8\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let cases = [
+        ("x: x", 0, "u32 x: x > 10\n"),
+        ("x / 3", 0, "u32 x: x > 10\n"),
+        ("by: by", 0, "mut u32 by: by > 2 = 3\n"),
+        ("by }", 0, "mut u32 by: by > 2 = 3\n"),
+        ("whole / 2", 0, "u32 whole: whole > 5\n"),
+        ("v => v", 0, "u32 v: v > 3\n"),
+        ("v / 2", 0, "u32 v: v > 3\n"),
+        ("own:", 0, "mut u32 own: own < 50\n"),
+        ("own +", 0, "mut u32 own: own < 50\n"),
+        ("LIMIT + n", 0, "u32 LIMIT: LIMIT > 1\n"),
+        ("SHARED as", 0, "sync u32 SHARED: SHARED < 90\n"),
+        ("hi / by", 0, "u32 hi: lo <= hi"),
+        ("foo(20", 0, "u32 foo(u32 x: x > 10) ensure foo >= 1\n"),
+        ("this", 0, "&Span this\n"),
+    ];
+    for (needle, n, declaration) in cases {
+        let hover = client.hover(&main, text, needle, n).unwrap_or_default();
+        assert!(hover.contains(declaration), "{needle}: {hover}");
+    }
+    client.shutdown();
+}
+
+/// Completion and the outline show conditions like hover does, also those of another module.
+#[test]
+fn completion_and_outline_show_conditions() {
+    let dir = workspace("conditions_elsewhere");
+    let util_text = "pub u32 LIMIT: LIMIT > 1 = 4\npub u32 half(u32 whole: whole > 5) {\n    whole / 2\n}\n";
+    std::fs::write(dir.join("util.oof"), util_text).unwrap();
+    let (main, util) = (uri(&dir.join("main.oof")), uri(&dir.join("util.oof")));
+    let text = "use .util\n\nu32 foo(u32 x: x > 10) {\n    y := x * 3\n    y\n}\nu8 main() { (util::half(8) + util::LIMIT) as u8 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let hover = client.hover(&main, text, "half", 0).unwrap();
+    assert!(hover.contains("u32 half(u32 whole: whole > 5)\n"), "{hover}");
+    let hover = client.hover(&main, text, "LIMIT", 0).unwrap();
+    assert!(hover.contains("u32 LIMIT: LIMIT > 1"), "{hover}");
+    let items = client.completions_after(&main, text, "    y", 1);
+    assert!(items.contains(&"x: u32 x: x > 10".to_string()), "{items:#?}");
+    let symbols = client.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": main } }));
+    assert_eq!(symbols[0]["detail"], json!("u32 foo(u32 x: x > 10)"), "{symbols}");
+    client.open(&util, util_text);
+    let hover = client.hover(&util, util_text, "whole / 2", 0).unwrap();
+    assert!(hover.contains("u32 whole: whole > 5\n"), "{hover}");
+    client.shutdown();
+}
+
+/// A declaration too long for a line is shown as the formatter would write it.
+#[test]
+fn hover_breaks_long_declarations_like_the_formatter() {
+    let main = uri(&workspace("hover_long").join("main.oof"));
+    let text = "u32 clamp(u32 value, u32 lowest_accepted: lowest_accepted <= highest_accepted, u32 highest_accepted: \
+                highest_accepted < 1000, u32 step = 1) { value / step | lowest_accepted | highest_accepted }\n\
+                u8 main() { clamp(1, 2, 3) as u8 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let hover = client.hover(&main, text, "clamp", 1).unwrap();
+    let expected = "u32 clamp(\n    u32 value,\n    u32 lowest_accepted: lowest_accepted <= highest_accepted,\n    \
+                    u32 highest_accepted: highest_accepted < 1000,\n    u32 step = 1,\n)\n";
+    assert!(hover.contains(expected), "{hover}");
+    client.shutdown();
+}
+
 #[test]
 fn tuple_elements_have_hover_completion_and_tokens() {
     let main = uri(&workspace("tuples").join("main.oof"));

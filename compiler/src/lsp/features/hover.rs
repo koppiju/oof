@@ -14,6 +14,7 @@ use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
 use crate::testing::space::Space;
 use crate::testing::sut;
 use crate::utils::diag::Diag;
+use crate::utils::formatter::{Config, break_declaration};
 
 use super::FileView;
 
@@ -114,7 +115,8 @@ impl FileView<'_> {
                 format!("```oof\n{}\n```\n\n{}", view.declaration, view.kind_text())
             }
             _ => {
-                let mut text = format!("```oof\n{}\n```\n\n*{}*", self.signature(id), kind_name(symbol.kind));
+                let declaration = break_declaration(&self.signature(id), &Config::default());
+                let mut text = format!("```oof\n{declaration}\n```\n\n*{}*", kind_name(symbol.kind));
                 if let Some(parent) = symbol.parent {
                     text.push_str(&format!(" in `{}`", self.table().symbol(parent).name));
                 }

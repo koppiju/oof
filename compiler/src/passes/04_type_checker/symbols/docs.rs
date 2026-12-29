@@ -2,7 +2,6 @@
 //! completion, signature help).
 
 use crate::datastructures::ir::ast::{self, ItemKind};
-use crate::datastructures::ir::hir;
 use crate::datastructures::symbols::{Entity, ItemPath, SymbolId, SymbolTable};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::{FieldSig, Typed};
@@ -31,8 +30,8 @@ impl<'a> SymbolDocs<'a> {
         let signatures = Signatures::new(self.program, self.typed, symbol.module);
         match (self.table.entity(id), symbol.item) {
             (Entity::Module(_), _) => format!("module {}", symbol.name),
-            (Entity::Local { owner, local }, _) => match self.local(owner, local) {
-                Some(l) => signatures.local(l),
+            (Entity::Local { owner, local }, _) => match self.typed.body(owner) {
+                Some(body) => signatures.local(owner, body, local),
                 None => symbol.name.clone(),
             },
             (Entity::Def(def), Some(path)) => Item { signatures, module: self.program.module(symbol.module), def }.signature(path),
@@ -44,14 +43,6 @@ impl<'a> SymbolDocs<'a> {
     pub fn docs(&self, id: SymbolId) -> Option<String> {
         let symbol = self.table.symbol(id);
         symbol.item.and_then(|_| doc_comment(&self.program.module(symbol.module).source, symbol.span.lo))
-    }
-
-    /// The declaration of the local `local` of the body of `owner`.
-    fn local(&self, owner: DefId, local: hir::LocalId) -> Option<&'a hir::LocalDecl> {
-        let typed = self.typed;
-        let body = typed.bodies.get(&owner).or_else(|| typed.generic.bodies.get(&owner));
-        let body = body.or_else(|| typed.statics.get(&owner).map(|(_, b)| b))?;
-        body.locals.get(local.0 as usize)
     }
 }
 

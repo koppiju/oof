@@ -353,6 +353,13 @@ pub struct Typed {
 }
 
 impl Typed {
+    /// The type-checked body of `def`: a function, generic or not, the initializer of a global or a default value.
+    pub fn body(&self, def: DefId) -> Option<&hir::Body> {
+        let of_fn = self.bodies.get(&def).or_else(|| self.generic.bodies.get(&def));
+        let of_default = || self.defaults.bodies.get(&def);
+        of_fn.or_else(of_default).or_else(|| self.statics.get(&def).map(|(_, b)| b))
+    }
+
     /// Whether values of the type are copied (rather than moved) on transfer, after type checking: by the sigs of
     /// structs and enums. Tuple types (which only the language server still sees, monomorphization replaces them by
     /// structs) are copied if their elements are.

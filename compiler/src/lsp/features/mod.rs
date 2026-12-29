@@ -102,9 +102,7 @@ impl<'a> FileView<'a> {
 
     /// The typed body of the function or global `owner` (generic or not).
     fn typed_body(&self, owner: DefId) -> Option<&'a Body> {
-        let typed = self.analysis.typed.as_ref()?;
-        let body = typed.bodies.get(&owner).or_else(|| typed.generic.bodies.get(&owner));
-        body.or_else(|| typed.statics.get(&owner).map(|(_, b)| b))
+        self.analysis.typed.as_ref()?.body(owner)
     }
 
     /// The inlay hints of this file in `range`, in source order: the values given up at error exits and, if the

@@ -1,12 +1,12 @@
 //! The declarations of symbols in source syntax (what hover shows) and their doc comments.
 
-use crate::datastructures::types::conditions::Condition;
+use crate::datastructures::types::conditions::{Condition, TermBase};
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::display::{render_ty, render_ty_aliased};
 use crate::datastructures::types::sigs::{Destructor, FieldSig, FnSig, Typed, VariantSig};
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Program;
 use crate::passes::type_checker::path_str;
 
@@ -132,11 +132,46 @@ impl<'a> Signatures<'a> {
         format!("{}{ty} {}{}", modifier(s.modifier), s.name.name, cond(self.typed.static_conds.get(&def)))
     }
 
-    /// `mut u32 x`, `sync Counter c`, `&mut List this`; the condition of a variable, but not one that a link carries.
-    pub fn local(&self, l: &hir::LocalDecl) -> String {
-        let own = l.cond.as_deref().filter(|c| c.derefs == 0).map(|c| &c.cond);
+    /// The variable `local` of `body`, which belongs to `owner`: `mut u32 x`, `sync Counter c`, `&mut List this`, and
+    /// with its condition and default value `u32 x: x > 0 = 1`.
+    pub fn local(&self, owner: DefId, body: &hir::Body, local: hir::LocalId) -> String {
+        let l = body.local(local);
         let modifier = if l.sync { "sync " } else if l.mutable { "mut " } else { "" };
-        format!("{modifier}{} {}{}", self.ty(l.ty), l.name, cond(own))
+        // (a condition that a link carries is that of its target)
+        let own = l.cond.as_deref().filter(|c| c.derefs == 0).map(|c| &c.cond);
+        let declared = match own {
+            Some(_) => Some(cond(own)),
+            None => self.param_suffix(owner, body, local).or_else(|| self.lambda_param_cond(body, local)),
+        };
+        format!("{modifier}{} {}{}", self.ty(l.ty), l.name, declared.unwrap_or_default())
+    }
+
+    /// The condition and the default value of `local` if it is a parameter of the function `owner`: they are part of
+    /// the signature, not of the variable. `None` for other variables and `this`.
+    fn param_suffix(&self, owner: DefId, body: &hir::Body, local: hir::LocalId) -> Option<String> {
+        let sig = self.typed.fns.get(&owner).or_else(|| self.typed.generic.fns.get(&owner))?;
+        let position = body.params.iter().position(|p| *p == local)?;
+        let index = position.checked_sub(usize::from(sig.receiver.is_some()))?;
+        Some(format!("{}{}", cond(sig.params.get(index)?.cond.as_ref()), self.default(owner, index)))
+    }
+
+    /// The condition of `local` if it is a parameter of a lambda in `body` whose function type has one for it, with the
+    /// names of the lambda's parameters.
+    fn lambda_param_cond(&self, body: &hir::Body, local: hir::LocalId) -> Option<String> {
+        let (params, position, ty) = body.exprs.iter().find_map(|e| match &e.kind {
+            hir::ExprKind::Lambda { params, .. } => {
+                params.iter().position(|p| *p == local).map(|position| (params, position, e.ty))
+            }
+            _ => None,
+        })?;
+        let TyKind::Fn(f) = self.typed.types.kind(ty) else { return None };
+        let name = |b: &TermBase| match *b {
+            TermBase::Arg(i) => params.get(i as usize).map(|p| body.local(*p).name.clone()).unwrap_or_default(),
+            TermBase::Global(d) => self.program.def(d).name.clone(),
+            TermBase::Var | TermBase::Result => String::new(),
+        };
+        let condition = f.conds.get(position)?.as_ref()?;
+        Some(format!(": {}", condition.render(&name)))
     }
 }
 

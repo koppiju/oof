@@ -64,13 +64,29 @@ pub fn format(src: &str, config: &Config) -> Result<String, FormatError> {
     let mut doc = Doc::new(src, &tokens);
     layout::normalize(&mut doc);
     rules::apply(&mut doc, &config.rules, Phase::Source);
-    loop {
-        breaking::break_long_lines(&mut doc, config);
-        if !rules::apply(&mut doc, &config.rules, Phase::Layout) {
-            break;
-        }
-    }
-    let text = print::print(&doc, config).text;
+    let text = laid_out(&mut doc, config);
     check::verify(src, &tokens, &text, &doc).map_err(FormatError::Internal)?;
     Ok(text)
+}
+
+/// The declaration `src` with its over-long lines broken as [`format`] would, for showing it: it need not be a whole
+/// item (`u32 f(u32 x)` without a body). Unchanged if every line fits.
+pub fn break_declaration(src: &str, config: &Config) -> String {
+    let (tokens, errors) = lex(src);
+    if !errors.is_empty() || src.lines().all(|l| l.chars().count() <= config.line_length) {
+        return src.to_string();
+    }
+    let mut doc = Doc::new(src, &tokens);
+    layout::normalize(&mut doc);
+    laid_out(&mut doc, config).trim_end().to_string()
+}
+
+/// The text of `doc` after its over-long lines are broken and the rules about the layout applied.
+fn laid_out(doc: &mut Doc, config: &Config) -> String {
+    loop {
+        breaking::break_long_lines(doc, config);
+        if !rules::apply(doc, &config.rules, Phase::Layout) {
+            return print::print(doc, config).text;
+        }
+    }
 }

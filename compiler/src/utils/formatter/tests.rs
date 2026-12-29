@@ -30,6 +30,15 @@ fn prefix_operators_keep_no_space() {
 }
 
 #[test]
+fn declarations_are_broken_without_a_body() {
+    let config = Config { line_length: 40, ..Config::default() };
+    assert_eq!(break_declaration("u32 f(u32 x: x > 10)", &config), "u32 f(u32 x: x > 10)");
+    let long = "u32 f(u32 first: first > 10, u32 second = 1) !E ensure f > 0";
+    let expected = "u32 f(\n    u32 first: first > 10,\n    u32 second = 1,\n) !E ensure f > 0";
+    assert_eq!(break_declaration(long, &config), expected);
+}
+
+#[test]
 fn default_values_have_spaces_around_the_equals_sign() {
     let src = "u32 f(u32 a=1,?u32 b: b!=0=none , []char s=\",\") { a }\nstruct P(pub u32 x=0, u32 y : y>0 =1)\nenum E(R(u32 w=2), D)\n";
     let expected = "u32 f(u32 a = 1, ?u32 b: b != 0 = none, []char s = \",\") { a }\nstruct P(pub u32 x = 0, u32 y: y > 0 = 1)\nenum E(R(u32 w = 2), D)\n";

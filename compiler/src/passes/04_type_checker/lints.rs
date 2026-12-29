@@ -238,13 +238,7 @@ impl<'a> Lints<'a> {
 
     /// The type-checked body of `def` (a function, generic or not, the initializer of a global or a default value).
     fn body(&self, def: DefId) -> Option<&'a hir::Body> {
-        let typed = self.typed;
-        typed
-            .bodies
-            .get(&def)
-            .or_else(|| typed.generic.bodies.get(&def))
-            .or_else(|| typed.defaults.bodies.get(&def))
-            .or_else(|| typed.statics.get(&def).map(|(_, b)| b))
+        self.typed.body(def)
     }
 
     fn check_body(&mut self, def: DefId, body: &hir::Body) {
