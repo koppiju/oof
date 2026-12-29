@@ -1,0 +1,30 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: `replace(&mut this.tail, other.tail)` stores a link to a node of another list, which is destroyed
+// while the link is still there.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail { t.next = some(node) } else { this.head = some(node) }
+        this.tail = some(new_tail)
+    }
+    u0 mut.steal_tail(&mut List other) {
+        _ := replace(&mut this.tail, other.tail)
+    }
+}
+u8 main() {
+    mut List a = List(none, none)
+    a.push_back(1)
+    {
+        mut List b = List(none, none)
+        b.push_back(2)
+        a.steal_tail(&mut b)
+    }
+    if some(t) = a.tail { io::println(f"tail {t.value}") }
+    0
+}

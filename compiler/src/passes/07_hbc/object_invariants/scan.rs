@@ -350,7 +350,7 @@ impl Scan<'_> {
 
 /// The locals that only ever hold a link taken of an element (of a buffer, a slice or an array; [`Written::Element`]):
 /// every assignment to them is such a link.
-fn element_links(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
+pub(super) fn element_links(rel: &TypeRel, body: &Body) -> BTreeSet<Local> {
     let mut links = BTreeSet::new();
     let mut others: BTreeSet<Local> = (1..=body.arg_count as u32).map(Local).collect();
     for bb in &body.blocks {

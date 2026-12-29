@@ -1,0 +1,29 @@
+//@ panic: runtime check L0002 in List::cut_after_head failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: `replace(&mut h.next, none)` cuts the chain behind the head and destroys the rest, while `tail`
+// still links to its last node.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail { t.next = some(node) } else { this.head = some(node) }
+        this.tail = some(new_tail)
+    }
+    u0 mut.cut_after_head() {
+        if some(h) = this.head {
+            _rest := replace(&mut h.next, none)
+            // BUG: tail still links into `_rest`
+        }
+    }
+}
+u8 main() {
+    mut List l = List(none, none)
+    for i in 0..3 { l.push_back(i) }
+    l.cut_after_head()
+    if some(t) = l.tail { io::println(f"tail {t.value}") }
+    0
+}

@@ -1,0 +1,38 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// `replace` on the slots `this.head` and `node.next` is followed like the moves it stands for: `pop_front`
+// written with it keeps the invariants of the list, and no check is left.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail { t.next = some(node) } else { this.head = some(node) }
+        this.tail = some(new_tail)
+    }
+    ?i64 mut.pop_front() {
+        if some(node) = replace(&mut this.head, none) {
+            if some(h) = replace(&mut node.next, none) {
+                h.prev = none
+                this.head = some(h)
+            } else {
+                this.tail = none
+            }
+            some(node.value)
+        } else { none }
+    }
+}
+u8 main() {
+    mut List l = List(none, none)
+    for i in 0..5 { l.push_back(i) }
+    mut i64 s = 0
+    while some(v) = l.pop_front() { s = s * 10 + v }
+    io::println(f"{s}")
+    l.push_back(7)
+    if some(t) = l.tail { io::println(f"tail {t.value}") }
+    0
+}

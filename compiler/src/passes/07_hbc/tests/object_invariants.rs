@@ -115,6 +115,46 @@ fn a_write_through_a_link_to_the_field_is_followed() {
     assert_eq!((checks(&o, "put"), checks(&o, "push")), (0, 0));
 }
 
+/// `pop_front` with the head and its successor taken out of their slots by `replace`; `EMPTIED` is what it does
+/// when the list becomes empty.
+const POP_FRONT: &str = "?i64 mut.pop_front() {\n\
+    if some(node) = replace(&mut this.head, none) {\n\
+    if some(h) = replace(&mut node.next, none) { h.prev = none; this.head = some(h) } else { EMPTIED }\n\
+    some(node.value)\n\
+    } else { none }\n}";
+
+/// Whether some body of the program calls `replace`.
+fn calls_replace(o: &Out) -> bool {
+    use crate::datastructures::ir::hir::Intrinsic;
+    use crate::datastructures::ir::mir::{Callee, TerminatorKind};
+    let replace = |kind: &TerminatorKind| {
+        matches!(kind, TerminatorKind::Call { callee: Callee::Intrinsic { kind: Intrinsic::Replace, .. }, .. })
+    };
+    o.mir.bodies.values().any(|body| body.blocks.iter().any(|block| replace(&block.terminator.kind)))
+}
+
+/// `replace` on a slot is the moves it stands for: the node it takes out of `this.head` is destroyed without a
+/// check, as if the function had moved it out and stored `none`. Only the inference sees the moves.
+#[test]
+fn a_replace_on_a_slot_is_followed_as_moves() {
+    let src = list(&POP_FRONT.replace("EMPTIED", "this.tail = none"), "discard l.pop_front()");
+    assert!(checks(&without_invariants(&src), "pop_front") >= 1, "the destruction is checked without the invariants");
+    let o = run(&src);
+    assert_eq!((checks(&o, "push"), checks(&o, "pop_front")), (0, 0));
+    assert!(o.remaining_ops("pop_front").is_empty(), "{:?}", o.remaining_ops("pop_front"));
+    assert!(calls_replace(&o), "the bodies keep the call");
+}
+
+/// The moves of a `replace` are judged like written ones: a `tail` left on the last node that is taken out (the
+/// second call empties the list) keeps the check of its destruction.
+#[test]
+fn a_replace_that_leaves_a_link_to_the_taken_node_keeps_the_check() {
+    let twice = "discard l.pop_front()\ndiscard l.pop_front()";
+    let o = run(&list(&POP_FRONT.replace("EMPTIED", "discard 0"), twice));
+    assert!(checks(&o, "pop_front") >= 1, "`tail` still links to the node");
+    assert_eq!(checks(&run(&list(&POP_FRONT.replace("EMPTIED", "this.tail = none"), twice)), "pop_front"), 0);
+}
+
 /// A link that a caller holds across the call is no stored link: the check in the callee stays.
 #[test]
 fn a_link_held_by_a_caller_keeps_the_check_of_the_callee() {

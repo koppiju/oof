@@ -1,0 +1,26 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: `take` empties a slot it is given (`replace(slot, none)`); called with the head of a list whose tail
+// links to a node of the chain, the chain is destroyed while the tail still links into it.
+use std.io
+
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail { t.next = some(node) } else { this.head = some(node) }
+        this.tail = some(new_tail)
+    }
+}
+?*mut Node take(&mut ?*mut Node slot) { replace(slot, none) }
+u8 main() {
+    mut List l = List(none, none)
+    l.push_back(1)
+    l.push_back(2)
+    old := take(&mut l.head)
+    if some(o) = old { io::println(f"{o.value}") }
+    if some(t) = l.tail { io::println(f"tail {t.value}") }
+    0
+}
