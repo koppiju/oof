@@ -1,0 +1,36 @@
+//@ panic: runtime check O0001 in Queue::append failed
+// A splice keeps its ownership check: `append` hangs the tasks of `other` behind the tail of this queue, and two
+// queues given by `&mut` are not apart. Here the tail of `a` is a task of `b`, so the last task of `b` would come
+// to own the first.
+use std.io
+
+struct Task(i64 id, ?*mut Task next)
+struct Queue(?*mut Task head, ?&mut Task tail)
+
+impl Queue {
+    u0 mut.push_back(*mut Task task) {
+        link := &mut *task
+        if some(t) = this.tail { t.next = task } else { this.head = task }
+        this.tail = link
+    }
+
+    u0 mut.append(&mut Queue other) {
+        chain := other.head
+        last := other.tail
+        other.tail = none
+        if some(t) = this.tail { t.next = chain } else { this.head = chain }
+        if last != none { this.tail = last }
+    }
+}
+
+struct Pair(Queue a, Queue b)
+
+u8 main() {
+    mut p := Pair(Queue(none, none), Queue(none, none))
+    for i in 0..3 { p.a.push_back(new Task(i, none)) }
+    for i in 3..6 { p.b.push_back(new Task(i, none)) }
+    p.a.tail = p.b.tail
+    p.a.append(&mut p.b)
+    io::println("unreachable")
+    0
+}

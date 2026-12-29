@@ -749,6 +749,11 @@ pub(super) struct State {
     pub came_from: Option<usize>,
     /// a statement of the window has run: what is assumed now is no longer known of the start of the window
     pub started: bool,
+    /// A statement of the window may have stored an owner somewhere else than in a pointer variable of the function
+    /// (`Window::stores_owner`). Until then no object owns anything it did not own at the start of the window: what
+    /// an object owns changes only where an owner is stored. The proof of an ownership check rests on that
+    /// ([`super::window`], `Exec::closes_no_cycle`).
+    pub owner_stored: bool,
 }
 
 /// The parts of a [`State`] that few statements write. They are shared as one part, so that copying a state, which
@@ -1501,6 +1506,24 @@ impl State {
                 return true;
             }
             if chain.contains(&q) || !(members.contains(&q) || self.objs[q].dead) {
+                return false;
+            }
+            chain.push(q);
+            cur = q;
+        }
+        false
+    }
+
+    /// Whether `above` owned `p` at the start of the window (strictly: it is another object), as far as the state
+    /// names the owners between them: the chain of the parents of [`When::Start`] leads from `p` up to `above`.
+    pub(super) fn below_at_start(&self, owner: &dyn Fn(TyId, u32) -> bool, p: Sym, above: Sym) -> bool {
+        let mut chain = vec![p];
+        let mut cur = p;
+        while let Some(q) = self.parent(owner, cur, When::Start) {
+            if q == above {
+                return true;
+            }
+            if chain.contains(&q) {
                 return false;
             }
             chain.push(q);

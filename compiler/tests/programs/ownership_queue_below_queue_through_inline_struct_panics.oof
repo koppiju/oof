@@ -1,0 +1,57 @@
+//@ panic: runtime check O0001 in Queue::push_back failed
+// An ownership check that the invariants must not prove. A queue lies below a queue: `Aux` holds one inline, and its
+// own owner fields have the types of the fields of the queue. The tail of the outer queue points at a task of the
+// inner one; the chain of the inner queue is taken out and pushed onto the outer one, whose tail is a task of the
+// pushed chain. The tail of a queue is not known to be owned by it here.
+use std.io
+
+struct Task(i64 id, ?*mut Task next)
+struct Aux(Queue inner, ?*mut Task t2, ?*mut Aux u2)
+struct Queue(?*mut Task head, ?&mut Task tail, ?*mut Aux aux)
+
+impl Queue {
+    u0 mut.push_back(*mut Task task) {
+        link := &mut *task
+        if some(t) = this.tail { t.next = task } else { this.head = task }
+        this.tail = link
+    }
+
+    ?*mut Task mut.take_all() {
+        chain := this.head
+        this.tail = none
+        chain
+    }
+}
+
+u0 share_tail(&mut Queue outer) {
+    if some(x) = &mut outer.aux { outer.tail = x.inner.tail }
+}
+
+?*mut Task take_inner(&mut Queue outer) {
+    if some(x) = &mut outer.aux { return x.inner.take_all() }
+    none
+}
+
+u0 fill(&mut Queue q, i64 n) {
+    mut i := 0
+    while i < n { q.push_back(new Task(i, none)); i += 1 }
+}
+
+u8 main() {
+    mut a := Queue(none, none, new Aux(Queue(none, none, none), none, none))
+    if some(x) = &mut a.aux {
+        b := &mut x.inner
+        fill(b, 2)
+    }
+    share_tail(&mut a)
+    chain := take_inner(&mut a)
+    mut k := 0
+    mut ?*mut Task rest = chain
+    while k < 1 {
+        if some(c) = rest { a.push_back(c) }
+        rest = none
+        k += 1
+    }
+    io::println("unreachable")
+    0
+}

@@ -661,3 +661,64 @@ fn a_list_popped_and_destroyed_in_one_window_needs_no_check() {
     let o = run(&list(POP_FRONT_BY_MOVES, &format!("discard l.pop_front()\n{moved}")));
     assert!(checks(&o, "main") >= 1, "the nodes hung below `l` at the start, and `l.tail` links to the last one");
 }
+
+/// The number of ownership checks of `f` that stay.
+fn ownership_checks(o: &Out, f: &str) -> usize {
+    o.verdicts(f, RtKind::OwnershipCheck).iter().filter(|v| matches!(v, Verdict::Residual(_))).count()
+}
+
+/// `remove` unlinks a node of the list: the rest of the list is taken from below the node and hung behind its
+/// predecessor.
+const REMOVE: &str = "u0 mut.remove(&mut Node at) {\n\
+    mut rest := at.next\n\
+    if some(r) = &mut rest { r.prev = at.prev } else { this.tail = at.prev }\n\
+    if some(p) = at.prev { p.next = rest } else { this.head = rest }\n}";
+
+/// An owner that is hung behind an object which owned it at the start of the window closes no cycle, as long as no
+/// owner was stored in the window before: the rest of a list behind the predecessor of the unlinked node. Once the
+/// list was hung below the rest, the predecessor may hang below it too, and the check stays.
+#[test]
+fn an_owner_taken_from_below_its_destination_needs_no_ownership_check() {
+    let main = "l.push(3)\nif some(n) = l.tail { if some(m) = n.prev { l.remove(m) } }";
+    let o = run(&list(REMOVE, main));
+    assert_eq!(ownership_checks(&o, "remove"), 0);
+    let hung_below = REMOVE.replace("r.prev = at.prev }", "r.prev = none; r.next = this.head }");
+    let o = run(&list(&hung_below, main));
+    assert!(ownership_checks(&o, "remove") >= 1, "the list hangs below `rest` when `rest` is hung behind `p`");
+    let by_slot = REMOVE.replace("r.prev = at.prev }", "r.prev = none; slot := &mut r.next; *slot = this.head }");
+    let o = run(&list(&by_slot, main));
+    assert!(ownership_checks(&o, "remove") >= 1, "the same through a link to the slot");
+}
+
+/// `append` hangs a node it is given behind the tail.
+const APPEND: &str = "u0 mut.append(*mut Node node) {\n\
+    link := &mut *node\n\
+    if some(t) = this.tail { t.next = node } else { this.head = node }\n\
+    this.tail = link\n}";
+
+/// An owner that a variable held at the start of the window, hung behind the target of a link with an `Owned`
+/// invariant, closes no cycle if its type cannot hold the holder of that link: a node behind the tail of a list. A
+/// caller that points the tail into the nodes of the appended chain breaks the invariant, and the check stays.
+#[test]
+fn an_unowned_owner_hung_behind_the_tail_needs_no_ownership_check() {
+    let o = run(&list(APPEND, "l.append(new Node(3, none, none))"));
+    assert_eq!(ownership_checks(&o, "append"), 0);
+    let stale = "mut inner := new Node(8, none, none)\nl.tail = &mut *inner\nl.append(new Node(9, inner, none))";
+    let o = run(&list(APPEND, stale));
+    assert!(ownership_checks(&o, "append") >= 1, "the tail may be a node of the appended chain");
+}
+
+/// The type test of the rule above: a task that holds a queue may be the object above the tail it is hung behind
+/// (`Owned(Queue.tail)` holds here too).
+#[test]
+fn an_owner_that_may_hold_the_queue_keeps_its_ownership_check() {
+    let append = APPEND.replace("Node", "Task").replace('\n', "\n    ");
+    let src = format!(
+        "struct Task(i64 id, ?*mut Task next, Queue sub)\nstruct Queue(?*mut Task head, ?&mut Task tail)\n\
+         impl Queue {{\n    {append}\n}}\n\
+         u8 main() {{\n    mut a := new Task(1, none, Queue(none, none))\n    \
+         a.sub.append(new Task(2, none, Queue(none, none)))\n    \
+         mut q := Queue(none, none)\n    q.append(a)\n    0\n}}\n"
+    );
+    assert!(ownership_checks(&run(&src), "append") >= 1);
+}

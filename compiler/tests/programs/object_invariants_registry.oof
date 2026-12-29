@@ -1,5 +1,5 @@
 //@ run
-//@ report: 1 check (1 ownership)
+//@ report: 0 checks
 // A registry of items with a cursor link `cur` that is set through a link to its slot (`set`) and cleared by key
 // before an item is taken out and destroyed: `OwnedOrFree(Reg.cur)`, the key of the item `take` returns, and what
 // `discard_item` knows of `cur` over the call of `take` prove the destruction. No lifetime check is left.

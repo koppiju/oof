@@ -1,0 +1,24 @@
+//@ panic: runtime check O
+// An ownership check that the invariants must not prove: a task holds a queue, so the pushed task may be the
+// object above the queue it is pushed onto — and above its tail, which would come to own it.
+use std.io
+
+struct Task(i64 id, ?*mut Task next, Queue sub)
+struct Queue(?*mut Task head, ?&mut Task tail)
+
+impl Queue {
+    u0 mut.push_back(*mut Task task) {
+        link := &mut *task
+        if some(t) = this.tail { t.next = task } else { this.head = task }
+        this.tail = link
+    }
+}
+
+u8 main() {
+    a := new Task(1, none, Queue(none, none))
+    a.sub.push_back(new Task(2, none, Queue(none, none)))
+    q := &mut a.sub
+    q.push_back(a)                          // the tail of `a.sub` would own `a`
+    io::println("unreachable")
+    0
+}

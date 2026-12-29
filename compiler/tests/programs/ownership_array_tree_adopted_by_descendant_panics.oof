@@ -1,0 +1,22 @@
+//@ panic: runtime check O0001 in adopt failed
+// A tree over growable arrays of owners keeps its ownership checks: whether `target` hangs below `sub` is known to
+// the callers only.
+use std.io
+
+struct Node(i64 id, [*mut Node] kids)
+
+u0 adopt(&mut Node target, *mut Node sub) { target.kids.push(sub) }
+
+u8 main() {
+    root := new Node(1, new [*mut Node])
+    mid := new Node(2, new [*mut Node])
+    mid.kids.push(new Node(3, new [*mut Node]))
+    adopt(&mut *root, new Node(4, new [*mut Node]))
+    adopt(&mut *root, mid)
+    if some(m) = root.kids.pop() {
+        leaf := &mut *m.kids[0]
+        adopt(leaf, m)
+    }
+    io::println("unreachable")
+    0
+}
