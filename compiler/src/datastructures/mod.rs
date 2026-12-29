@@ -1,4 +1,5 @@
 pub mod attributes;
+pub mod builtins;
 pub mod capabilities;
 pub mod const_values;
 pub mod cix;

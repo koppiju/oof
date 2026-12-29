@@ -11,6 +11,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - The language server also runs in the WebAssembly build, step by step on calls of the host, for editors in the browser
   (compiler reference, "The WebAssembly build"). It has two new settings: `flags`, the options with which programs are
   checked (`oof.flags` in VS Code), and `solverAvailable`.
+- Hovering a name that the compiler provides itself shows its declaration, what it does and its errors or panics:
+  `io::println` and the other printing functions, `replace`, `swap`, `v.push(x)`, `v.len`, `f->join()`, the memory
+  predicates such as `unlinked`, the primitive types, type parameters, and `std` in `use std.io`. Completion and the
+  signature help show the same.
 - **Breaking:** `@static` and `@strict` without arguments cover every kind of runtime check, like `@static(all)`. Arguments
   name exactly what is covered, so `@static(bounds)` no longer includes memory safety. There are two new categories:
   `memory`, and `contract` for preconditions, measures and `unreachable` that are not proven. The same holds for

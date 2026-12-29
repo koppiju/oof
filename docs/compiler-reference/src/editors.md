@@ -177,6 +177,9 @@ write. For an `assume` that the compiler can prove, a quick fix removes it.
 Hold the mouse over a name to see its declaration and documentation: the type of a variable, the signature of a function,
 the fields of a struct. The documentation is the text in the lines that start with `///` above a declaration.
 
+What the compiler itself provides is explained too: keywords, attributes, the primitive types, functions such as
+`io::println` and members such as `v.push`.
+
 If a value is converted automatically, for example a list to a `Map`, this is shown as well.
 
 ### What a function guarantees

@@ -8,6 +8,7 @@
 
 use std::sync::OnceLock;
 
+use crate::datastructures::builtins::Builtin;
 use crate::datastructures::ir::hir::LocalId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -113,6 +114,8 @@ pub struct SymbolTable {
     /// the entity of each symbol
     entities: Vec<Entity>,
     references: Vec<Reference>,
+    /// the uses of what the compiler provides, which has no symbol
+    builtin_uses: Vec<(ModuleId, Span, &'static Builtin)>,
     /// the locations of the references
     referenced: FxHashSet<(ModuleId, Span)>,
     /// the positions in `references` of the uses of each symbol, in order (built on the first request after the
@@ -178,6 +181,18 @@ impl SymbolTable {
     /// All symbols with their ids.
     pub fn symbols(&self) -> impl Iterator<Item = (SymbolId, &Symbol)> {
         self.symbols.iter().enumerate().map(|(i, s)| (SymbolId(i as u32), s))
+    }
+
+    /// Records a use of `builtin`, which has no declaration, at `span` of `module`.
+    pub fn add_builtin_use(&mut self, module: ModuleId, span: Span, builtin: &'static Builtin) {
+        self.builtin_uses.push((module, span, builtin));
+    }
+
+    /// The function, method or field of the compiler named at the byte offset `offset` of `module`, with the span of
+    /// the name.
+    pub fn builtin_at(&self, module: ModuleId, offset: usize) -> Option<(&'static Builtin, Span)> {
+        let at = |&&(m, span, _): &&(ModuleId, Span, _)| m == module && span.lo <= offset && offset <= span.hi;
+        self.builtin_uses.iter().find(at).map(|(_, span, builtin)| (*builtin, *span))
     }
 
     /// All uses of symbols, each once.

@@ -10,6 +10,7 @@ pub use syntax::{syntax_at, word_hovers};
 
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 
+use crate::datastructures::builtins::Builtin;
 use crate::datastructures::ir::hir::ExprKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
@@ -35,26 +36,38 @@ impl FileView<'_> {
             .filter(|d| self.covers(d, offset) && !d.undecided)
             .filter_map(|d| Some((residual_text(d)?, d.span)))
             .collect();
-        let element = if symbol.is_none() { self.tuple_element_at(offset) } else { None };
-        let syntax = self.syntax_at(offset, symbol.map(|(_, span)| span), has_links);
-        let release = self.error_release_at(offset);
-        let implicit = self.implicit_call_at(offset);
-        let expansion = self.expansion_at(offset);
-        let mut sections: Vec<String> = syntax.iter().map(|(text, _)| text.clone()).collect();
-        sections.extend(symbol.iter().map(|(id, span)| self.symbol_text(*id, *span)));
-        sections.extend(element.iter().map(|(text, _)| text.clone()));
-        sections.extend(residual.iter().map(|(text, _)| text.clone()));
-        sections.extend(release.iter().map(|(text, _)| text.clone()));
-        sections.extend(implicit.iter().map(|(text, _)| text.clone()));
-        sections.extend(expansion.iter().map(|(text, _)| text.clone()));
-        if sections.is_empty() {
-            return None;
-        }
-        let span = syntax.map(|(_, span)| span).or(symbol.map(|(_, span)| span)).or(element.map(|(_, span)| span));
-        let span = span.or_else(|| residual.first().map(|(_, span)| *span)).or(release.map(|(_, span)| span));
-        let span = span.or(implicit.map(|(_, span)| span)).or(expansion.map(|(_, span)| span))?;
+        let name = self.name_at(offset, symbol, has_links);
+        let syntax = self.syntax_at(offset, name.as_ref().map(|(_, span)| *span), has_links);
+        let mut parts: Vec<(String, Span)> = syntax.into_iter().chain(name).chain(residual).collect();
+        parts.extend(self.error_release_at(offset));
+        parts.extend(self.implicit_call_at(offset));
+        parts.extend(self.expansion_at(offset));
+        let span = parts.first()?.1;
+        let sections: Vec<String> = parts.into_iter().map(|(text, _)| text).collect();
         let contents = MarkupContent { kind: MarkupKind::Markdown, value: sections.join("\n\n---\n\n") };
         Some(Hover { contents: HoverContents::Markup(contents), range: self.range(span) })
+    }
+
+    /// The hover text of the name at `offset`, with its span: something the compiler provides, the `symbol` there, an
+    /// element of a tuple or a type parameter.
+    fn name_at(&self, offset: usize, symbol: Option<(SymbolId, Span)>, has_links: bool) -> Option<(String, Span)> {
+        if let Some((builtin, span)) = self.table().builtin_at(self.module, offset) {
+            return Some((builtin_text(builtin, has_links), span));
+        }
+        if let Some((id, span)) = symbol {
+            return Some((self.symbol_text(id, span), span));
+        }
+        self.tuple_element_at(offset).or_else(|| self.type_parameter_text(offset))
+    }
+
+    /// The hover text of the type parameter named at `offset`, as declared, with the span of the name.
+    fn type_parameter_text(&self, offset: usize) -> Option<(String, Span)> {
+        let parameter = self.type_parameter_at(offset)?;
+        let source = &self.analysis.program.module(self.module).source;
+        let kind = if parameter.is_const { "const parameter" } else { "type parameter" };
+        let owner = parameter.owner.map(|name| format!(" of `{name}`")).unwrap_or_default();
+        let declaration = source.get(parameter.declaration.lo..parameter.declaration.hi)?;
+        Some((format!("```oof\n{declaration}\n```\n\n*{kind}*{owner}"), parameter.used))
     }
 
     /// The code a generator produced for the `@impl(Trait)` whose trait is at `offset`, with the trait's span.
@@ -155,6 +168,12 @@ impl FileView<'_> {
     fn covers(&self, d: &Diag, offset: usize) -> bool {
         d.module == self.module && d.span.lo <= offset && offset <= d.span.hi
     }
+}
+
+/// The hover text of a function, method or field that the compiler provides.
+pub(super) fn builtin_text(builtin: &Builtin, has_links: bool) -> String {
+    let heading = format!("```oof\n{}\n```\n\n{}, provided by the compiler", builtin.declaration, builtin.kind_text());
+    syntax::card(&heading, builtin.text, builtin.example, builtin.book, has_links)
 }
 
 /// The hover text of a runtime operation that remains: the reasons and hints of its report entry, one item each. The

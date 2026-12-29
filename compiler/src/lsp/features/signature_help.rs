@@ -9,6 +9,7 @@
 
 use lsp_types::{ParameterInformation, ParameterLabel, Position, SignatureHelp, SignatureInformation};
 
+use crate::datastructures::builtins::{self, Builtin};
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
@@ -24,7 +25,11 @@ impl FileView<'_> {
         let call = self.open_call_at(self.offset(position)?)?;
         let active = call.active;
         let shown = |id| signature(&self.signature(id), &self.table().symbol(id).name);
-        let signatures: Vec<_> = self.called(&call).into_iter().filter_map(shown).collect();
+        let builtin = self.called_builtin(&call).and_then(|b| signature(b.declaration, b.name));
+        let signatures: Vec<_> = match builtin {
+            Some(signature) => vec![signature],
+            None => self.called(&call).into_iter().filter_map(shown).collect(),
+        };
         if signatures.is_empty() {
             return None;
         }
@@ -55,6 +60,31 @@ impl FileView<'_> {
     pub(super) fn called(&self, call: &OpenCall) -> Vec<SymbolId> {
         let callees = self.callees(call.callee.lo, call.callee.hi).into_iter();
         callees.flat_map(|id| self.constructors(id)).collect()
+    }
+
+    /// The function or method of the compiler that `call` calls.
+    fn called_builtin(&self, call: &OpenCall) -> Option<&'static Builtin> {
+        let Span { lo, hi } = call.callee;
+        if let Some((builtin, _)) = self.table().builtin_at(self.module, lo) {
+            return Some(builtin);
+        }
+        let source = &self.analysis.program.module(self.module).source;
+        let name = &source[lo..hi];
+        let binding = match trigger(source, lo).map(|(_, t)| t)? {
+            Trigger::Member { dot: end } | Trigger::Move { arrow: end } => {
+                let receiver = self.receiver_type(&self.body_at(end)?, end)?;
+                let owners = self.builtin_owners(receiver).iter();
+                return owners.flat_map(|owner| builtins::members(*owner)).find(|b| b.name == name);
+            }
+            Trigger::Path(mut segments) => {
+                segments.push(name);
+                self.resolve(&segments)
+            }
+            Trigger::Name { .. } => self.resolve(&[name]),
+        };
+        let program = &self.analysis.program;
+        let def = program.def(*binding.map(binding_defs)?.first()?);
+        builtins::function(&program.module(def.module).name, &def.name)
     }
 
     /// The symbols that the callee name at `start..end` may denote (several overloads of a function).

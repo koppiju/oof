@@ -31,6 +31,7 @@ mod rename;
 mod semantic_tokens;
 mod signature_help;
 mod type_hints;
+mod type_parameters;
 
 pub use inferred_attributes::INSERT_ATTRIBUTES;
 pub use semantic_tokens::legend as semantic_tokens_legend;

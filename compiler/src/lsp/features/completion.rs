@@ -15,6 +15,7 @@ use lsp_types::{
     TextEdit,
 };
 
+use crate::datastructures::builtins::{self, Builtin, Owner};
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
@@ -27,6 +28,7 @@ use crate::utils::items::{STD_THREAD, thread_executor};
 
 use super::FileView;
 use super::context::{BodyAt, PassedReceiver, ReceiverAt, Trigger, dereferenced, name_chain, trigger};
+use super::hover::builtin_text;
 use postfix::{Passing, Postfix};
 
 mod attributes;
@@ -54,26 +56,6 @@ const EXPRESSION_KEYWORDS: [&str; 8] = ["true", "false", "none", "some", "this",
 /// The keywords and contextual keywords that start an item.
 const ITEM_KEYWORDS: [&str; 10] = ["struct", "enum", "trait", "impl", "extern", "use", "ext", "pub", "mut", "sync"];
 
-
-/// The length of a sequence, a field that no declaration names.
-const LEN_FIELD: [(&str, CompletionItemKind, &str); 1] = [("len", CompletionItemKind::FIELD, "usize len")];
-
-/// The methods of a growable array that the compiler implements.
-const BUFFER_METHODS: [(&str, CompletionItemKind, &str); 3] = [
-    ("push", CompletionItemKind::METHOD, "u0 .push(T value)"),
-    ("pop", CompletionItemKind::METHOD, "?T .pop()"),
-    ("swap_remove", CompletionItemKind::METHOD, "?T .swap_remove(usize index)"),
-];
-
-/// The methods of a formatter that the compiler implements.
-const FORMATTER_METHODS: [(&str, CompletionItemKind, &str); 2] = [
-    ("write", CompletionItemKind::METHOD, "u0 .write(T value)"),
-    ("alternate", CompletionItemKind::METHOD, "u1 .alternate()"),
-];
-
-/// The functions consuming a future, `p->join()` and `p->cancel()`, with their details.
-const FUTURE_FNS: [(&str, &str); 2] =
-    [("join", "T Future::join(Future[T] p)"), ("cancel", "u0 Future::cancel(Future[T] p)")];
 
 /// How the items are ordered when the client does not reorder them: locals first, keywords last.
 #[derive(Debug, Clone, Copy)]
@@ -295,7 +277,7 @@ impl FileView<'_> {
         let mut items = match receiver {
             ReceiverAt::Typed(ty) => self.field_items(*ty),
             // the literal is an array of characters
-            ReceiverAt::Literal(ast::Lit::Str(_)) => builtin_items(&LEN_FIELD),
+            ReceiverAt::Literal(ast::Lit::Str(_)) => builtin_items(&[Owner::Sequence]),
             ReceiverAt::Literal(_) => Vec::new(),
         };
         for def in self.methods_of(body.owner, receiver.query()) {
@@ -313,15 +295,14 @@ impl FileView<'_> {
     /// array, `write` of a formatter).
     fn field_items(&self, ty: TyId) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
+        let builtin = builtin_items(self.builtin_owners(ty));
         match typed.types.kind(dereferenced(typed, ty)) {
             TyKind::Struct { def, .. } => {
                 let fields = typed.structs.get(def).into_iter().flat_map(|s| s.fields.iter().map(|f| f.def));
                 let mut items = self.def_items(fields.filter(|f| self.accessible(*f)), Rank::Member);
-                if typed.generic.lang.formatter == Some(*def) {
-                    items.extend(builtin_items(&FORMATTER_METHODS));
-                }
+                items.extend(builtin);
                 if thread_executor(&self.analysis.program, *def).is_some() {
-                    items.extend(builtin_items(&[SPAWN_ON]));
+                    items.push(plain_item(SPAWN_ON.0, SPAWN_ON.1, SPAWN_ON.2, Rank::Member));
                 }
                 items
             }
@@ -333,10 +314,23 @@ impl FileView<'_> {
                 };
                 elems.iter().enumerate().map(element).collect()
             }
-            TyKind::Buffer(_) => builtin_items(&LEN_FIELD).into_iter().chain(builtin_items(&BUFFER_METHODS)).collect(),
-            TyKind::Array { .. } | TyKind::Slice { .. } => builtin_items(&LEN_FIELD),
             TyKind::Ext { def, .. } => typed.exts.get(def).map(|e| self.field_items(e.repr)).unwrap_or_default(),
-            _ => Vec::new(),
+            // `join` and `cancel` are not called with `.`
+            TyKind::Future(_) => Vec::new(),
+            _ => builtin,
+        }
+    }
+
+    /// What the members belong to that the compiler provides for a value of type `ty` (after automatic
+    /// dereferencing).
+    pub(super) fn builtin_owners(&self, ty: TyId) -> &'static [Owner] {
+        let Some(typed) = self.analysis.typed.as_ref() else { return &[] };
+        match typed.types.kind(dereferenced(typed, ty)) {
+            TyKind::Buffer(_) => &[Owner::Sequence, Owner::Buffer],
+            TyKind::Array { .. } | TyKind::Slice { .. } => &[Owner::Sequence],
+            TyKind::Struct { def, .. } if typed.generic.lang.formatter == Some(*def) => &[Owner::Formatter],
+            TyKind::Future(_) => &[Owner::Future],
+            _ => &[],
         }
     }
 
@@ -372,10 +366,7 @@ impl FileView<'_> {
     fn consuming_items(&self, ty: TyId) -> Vec<CompletionItem> {
         let Some(typed) = self.analysis.typed.as_ref() else { return Vec::new() };
         match typed.types.kind(ty) {
-            TyKind::Future(_) => FUTURE_FNS
-                .iter()
-                .map(|(name, detail)| plain_item(name, CompletionItemKind::METHOD, detail, Rank::Member))
-                .collect(),
+            TyKind::Future(_) => builtin_items(&[Owner::Future]),
             _ => {
                 let items = self.def_items(self.consuming_fns(ty).into_iter(), Rank::Member);
                 items.into_iter().map(|i| CompletionItem { kind: Some(CompletionItemKind::METHOD), ..i }).collect()
@@ -554,6 +545,9 @@ impl FileView<'_> {
             Some(id) => Some(self.symbol_item(id, rank)),
             None => {
                 let def = program.def(d);
+                if let Some(builtin) = builtins::function(&program.module(def.module).name, &def.name) {
+                    return Some(builtin_item(builtin, CompletionItemKind::FUNCTION, rank));
+                }
                 let (kind, detail) = def_kind(def.kind)?;
                 Some(plain_item(&def.name, kind, detail, rank))
             }
@@ -602,9 +596,20 @@ pub(super) fn bound_as(item: CompletionItem, name: &str) -> CompletionItem {
     CompletionItem { label: name.to_string(), sort_text, ..item }
 }
 
-/// The items for built-in members, each with its kind and detail.
-fn builtin_items(members: &[(&str, CompletionItemKind, &str)]) -> Vec<CompletionItem> {
-    members.iter().map(|(name, kind, detail)| plain_item(name, *kind, detail, Rank::Member)).collect()
+/// The items for the members that the compiler provides for values of `owners`.
+fn builtin_items(owners: &[Owner]) -> Vec<CompletionItem> {
+    let item = |b| {
+        let kind = if b == builtins::LEN { CompletionItemKind::FIELD } else { CompletionItemKind::METHOD };
+        builtin_item(b, kind, Rank::Member)
+    };
+    owners.iter().flat_map(|owner| builtins::members(*owner)).map(item).collect()
+}
+
+/// The item for something that the compiler provides, with the text that hover shows.
+fn builtin_item(builtin: &Builtin, kind: CompletionItemKind, rank: Rank) -> CompletionItem {
+    let value = builtin_text(builtin, false);
+    let documentation = Some(Documentation::MarkupContent(MarkupContent { kind: MarkupKind::Markdown, value }));
+    CompletionItem { documentation, ..plain_item(builtin.name, kind, builtin.declaration, rank) }
 }
 
 /// An item with a label, a kind and a detail.

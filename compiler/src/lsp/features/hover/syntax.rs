@@ -5,6 +5,7 @@
 
 use crate::datastructures::attributes::{ATTRIBUTES, AttrSpec, attribute};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::ty::PRIMITIVE_TYPE_NAMES;
 use crate::passes::lexer::{
     CONTEXTUAL_KEYWORDS, FPart, KEYWORDS, Keyword, Punct, Token, TokenKind, is_spawn_keyword, lex,
 };
@@ -12,6 +13,9 @@ use crate::passes::lexer::{
 use super::super::capitalized;
 use super::super::semantic_tokens::attribute_span;
 use super::keywords::{AttrDoc, SyntaxDoc, attr_doc, page_name, section_link, syntax_doc};
+
+/// The first names of module paths: the layers of the library, the dependencies and the program itself.
+const MODULE_ROOTS: [&str; 6] = ["std", "sal", "rt", "cix", "dep", "src"];
 
 /// What hover explains at a position.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -43,19 +47,18 @@ impl SyntaxHover {
                 (heading, format!("{}.", capitalized(spec.doc)), doc.example, doc.book, doc.since)
             }
         };
-        let mut out = heading;
-        if !since.is_empty() {
-            out.push_str(&format!(" · *{since}*"));
-        }
-        out.push_str(&format!("\n\n{text}"));
-        if !example.is_empty() {
-            out.push_str(&format!("\n\n```oof\n{example}\n```"));
-        }
-        let page = page_name(book);
-        out.push_str("\n\n");
-        out.push_str(&if has_links { format!("[{page}]({})", section_link(book)) } else { page });
-        out
+        let since = if since.is_empty() { String::new() } else { format!(" · *{since}*") };
+        card(&format!("{heading}{since}"), &text, example, book, has_links)
     }
+}
+
+/// The hover text with the given heading, explanation and example (empty: none), and the section `book` of the
+/// reference, as a link if `has_links`.
+pub fn card(heading: &str, text: &str, example: &str, book: &str, has_links: bool) -> String {
+    let example = if example.is_empty() { String::new() } else { format!("```oof\n{example}\n```\n\n") };
+    let page = page_name(book);
+    let page = if has_links { format!("[{page}]({})", section_link(book)) } else { page };
+    format!("{heading}\n\n{text}\n\n{example}{page}")
 }
 
 /// The keyword, attribute or sigil of the source text `source` at `offset`, with its span (a sigil with its modifier:
@@ -65,10 +68,10 @@ pub fn syntax_at(source: &str, offset: usize) -> Option<(SyntaxHover, Span)> {
     syntax_in(&tokens, source, offset)
 }
 
-/// The hover texts of the keywords and attributes (`lock`, `@nowait`) by themselves, with links to the reference, for a
-/// client that explains them in running text.
+/// The hover texts of the keywords, primitive types and attributes (`lock`, `u32`, `@nowait`) by themselves, with
+/// links to the reference, for a client that explains them in running text.
 pub fn word_hovers() -> Vec<(String, String)> {
-    let keywords = KEYWORDS.iter().map(|(word, _)| word).chain(CONTEXTUAL_KEYWORDS);
+    let keywords = KEYWORDS.iter().map(|(word, _)| word).chain(CONTEXTUAL_KEYWORDS).chain(&PRIMITIVE_TYPE_NAMES);
     let keywords = keywords.filter_map(|w| Some((w.to_string(), SyntaxHover::Syntax(syntax_doc(w)?))));
     let attributes = ATTRIBUTES.iter().filter_map(|spec| {
         let written = format!("@{}", spec.name);
@@ -128,6 +131,10 @@ fn syntax_key(tokens: &[Token], i: usize) -> Option<(&'static str, Span)> {
         TokenKind::Ident(name) if name == "own" && punct_before(Punct::Hash) => Some(("#own", with_prev())),
         TokenKind::Ident(name) if name == "sync" => one(contextual(name)?),
         TokenKind::Ident(_) if is_spawn_keyword(tokens, i) => one("spawn"),
+        TokenKind::Ident(name) if matches!(prev.map(|p| &p.kind), Some(TokenKind::Keyword(Keyword::Use))) => {
+            one(MODULE_ROOTS.iter().find(|root| *root == name)?)
+        }
+        TokenKind::Ident(name) => one(PRIMITIVE_TYPE_NAMES.iter().find(|ty| *ty == name)?),
         TokenKind::Punct(p) => {
             punct_key(tokens, i, *p, next).map(|(key, two)| (key, if two { with_next() } else { t.loc }))
         }
@@ -379,6 +386,20 @@ mod tests {
         assert_eq!(key(src, "impl P", 0).as_deref(), Some("impl"));
         // an unknown attribute has no entry
         assert_eq!(key("@affine struct A(i32 x)", "affine", 0), None);
+    }
+
+    /// Every primitive type and every root of a module path has an entry, so that a new one cannot be forgotten.
+    #[test]
+    fn primitive_types_and_module_roots_are_explained() {
+        for name in PRIMITIVE_TYPE_NAMES {
+            assert_eq!(key(&format!("{name} x = 1"), name, 0).as_deref(), Some(name), "{name}");
+        }
+        for name in MODULE_ROOTS {
+            assert_eq!(key(&format!("use {name}.m"), name, 0).as_deref(), Some(name), "{name}");
+            assert_eq!(key(&format!("x := {name}.m"), name, 0), None, "a name of the program: {name}");
+        }
+        assert_eq!(key("[u32] xs", "u32", 0).as_deref(), Some("u32"));
+        assert_eq!(key("x := f(1) as u8", "u8", 0).as_deref(), Some("u8"));
     }
 
     #[test]

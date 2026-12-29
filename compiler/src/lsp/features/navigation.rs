@@ -11,7 +11,10 @@ use super::FileView;
 impl FileView<'_> {
     /// The declaration of the symbol named at `position` (the start of its file for a module).
     pub fn definition(&self, position: Position) -> Option<Location> {
-        let (id, _) = self.symbol_at(position)?;
+        let Some((id, _)) = self.symbol_at(position) else {
+            let parameter = self.type_parameter_at(self.offset(position)?)?;
+            return self.files.location(self.module, parameter.name);
+        };
         let symbol = self.table().symbol(id);
         self.files.location(symbol.module, symbol.name_span)
     }

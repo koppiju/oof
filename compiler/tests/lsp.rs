@@ -1777,6 +1777,20 @@ fn semantic_tokens_leave_out_the_names_of_conditions() {
     client.shutdown();
 }
 
+/// The variant that `oof::B(3)` builds has a hover, but keeps the colour of the grammar; `oof::A` has a token.
+#[test]
+fn semantic_tokens_leave_out_the_variant_of_an_error_with_values() {
+    let main = uri(&workspace("semantic_tokens_oof").join("main.oof"));
+    let text = "@copy enum E(A, B(u32 n))\nu32 risky(u32 x) !E { if x == 0 { oof::A }\n oof::B(3) }\n\
+                u8 main() { discard risky(1) catch 0\n 0 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let tokens = semantic_tokens(&mut client, &main, text);
+    let count = |name: &str| tokens.iter().filter(|(t, ty, _)| t == name && ty == "enumMember").count();
+    assert_eq!((count("A"), count("B")), (2, 1), "`B` has a token only at its declaration: {tokens:?}");
+    client.shutdown();
+}
+
 /// D232: `spawn` is coloured as a keyword where it spawns (after `thread::` and `.`, before a block or a call), and
 /// as a name elsewhere.
 #[test]
@@ -2481,7 +2495,7 @@ fn completion_offers_consuming_functions_of_movable_receivers() {
     assert_eq!(twice["labelDetails"]["description"], json!("copies `c`"));
     let text = format!("{MOVE_PROGRAM}    q := w.\n}}\n");
     client.change(&main, 4, &text);
-    let expected = ["->join: T Future::join(Future[T] p)", "->cancel: u0 Future::cancel(Future[T] p)"];
+    let expected = ["->join: T join(Future[T] f)", "->cancel: u0 cancel(Future[T] f)"];
     assert_eq!(client.completions_after(&main, &text, "w.", 0), expected);
     let join = client.completion_item(&main, &text, "w.", "->join");
     assert_eq!(join["labelDetails"]["description"], json!("moves `w`"));
@@ -3092,6 +3106,125 @@ fn names_in_conditions_are_references() {
     params["newName"] = json!("amount");
     let found: Vec<_> = edits(&client.request("textDocument/rename", params)).into_iter().map(|(_, p, _)| p).collect();
     assert_eq!(found, ["x: x", "x > 10", "x {", "x }"].map(|needle| position(text, needle, 0)));
+    client.shutdown();
+}
+
+/// What the compiler provides has a hover like the declarations of the library: functions, members, types, module roots
+/// and type parameters. Go to definition finds the declaration where there is one.
+#[test]
+fn names_of_the_compiler_have_hover() {
+    let main = uri(&workspace("hover_builtins").join("main.oof"));
+    let text = "use std.io\nuse std.thread\nuse std.fmt::{ Formatter }\nuse std.io::{ print }\n\
+                struct P(u32 a)\nimpl Fmt for P {\n    \
+                u0 .fmt(&mut Formatter f) { f.write(\"P\"); if f.alternate() { f.write(this.a) } }\n}\n\
+                @copy enum E(A, B(u32 n))\nu32 risky() !E { oof::B(3) }\n\
+                N first[N: Copy]([]N xs: xs.len > 0) { N y = xs[0]\n y }\n\
+                u8 main() {\n    name := \"Ada\"\n    io::println(f\"hello {name}\")\n    print(\"x\")\n    \
+                mut a := 1u32\n    mut b := 2u32\n    swap(&mut a, &mut b)\n    f := thread::spawn { 5u32 }\n    \
+                j := f->join()\n    mut [u32] v = [1, 2]\n    v.push(3)\n    s := v.swap_remove(0)\n    \
+                n := risky() catch e { io::println(e.trace())\n 0 }\n    if unlocked { v.push(first(v)) }\n    \
+                discard (a, b, j, s, n, usize::MAX)\n    v.len as u8\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let errors = client.diagnostics(&main).into_iter().filter(|d| d["severity"] == json!(1)).count();
+    assert_eq!(errors, 0);
+    let cases = [
+        ("println(f", "u0 println[T: Fmt](T x)"),
+        ("io::println", "module std.io"),
+        ("std.io", "**`use std.m`**"),
+        ("print }", "u0 print[T: Fmt](T x)"),
+        ("print(\"x", "u0 print[T: Fmt](T x)"),
+        ("write(\"P", "u0 mut.write[T: Fmt](T x)"),
+        ("alternate", "u1 .alternate()"),
+        ("swap(", "u0 swap[T](&mut T a, &mut T b)"),
+        ("join", "T join(Future[T] f)"),
+        ("push(3", "u0 mut.push(T x)"),
+        ("swap_remove", "?T mut.swap_remove(usize i)"),
+        ("trace", "ErrorTrace .trace()"),
+        ("unlocked", "u1 unlocked"),
+        ("len as", "usize len"),
+        ("len > 0", "usize len"),
+        ("B(3)", "E::B(u32 n)"),
+        ("usize::", "**`usize`**"),
+        ("u8 main", "A whole number from 0 to 255"),
+        ("N first", "```oof\nN: Copy\n```\n\n*type parameter* of `first`"),
+        ("N xs", "N: Copy"),
+        ("N y", "N: Copy"),
+    ];
+    for (needle, expected) in cases {
+        let hover = client.hover(&main, text, needle, 0).unwrap_or_default();
+        assert!(hover.contains(expected), "{needle}: {hover}");
+    }
+    let println = client.hover(&main, text, "println(f", 0).unwrap();
+    for part in ["standard output", "`Fmt`", "std.io"] {
+        assert!(println.contains(part), "{part}: {println}");
+    }
+    let definition = client.request("textDocument/definition", at(&main, text, "N xs", 0));
+    assert_eq!(definition["range"]["start"], position(text, "N: Copy", 0), "{definition}");
+    client.shutdown();
+}
+
+/// Every name that a module of `std` offers in a `use` item has a hover.
+#[test]
+fn every_public_name_of_the_library_has_hover() {
+    let main = uri(&workspace("hover_library").join("main.oof"));
+    let mut client = Client::start();
+    client.open(&main, "u8 main() { 0 }\n");
+    let text = "use std.\nu8 main() { 0 }\n";
+    client.change(&main, 2, text);
+    let labels = |items: Vec<String>| -> Vec<String> {
+        items.iter().map(|i| i.split(": ").next().unwrap().to_string()).collect()
+    };
+    let modules = labels(client.completions_after(&main, text, "use std.", 0));
+    assert!(modules.len() > 20, "{modules:?}");
+    let mut missing = Vec::new();
+    for module in modules {
+        let path = format!("use std.{module}::{{ ");
+        let text = format!("{path}\nu8 main() {{ 0 }}\n");
+        client.change(&main, 3, &text);
+        let names = labels(client.completions_after(&main, &text, &path, 0));
+        let text = format!("{path}{} }}\nu8 main() {{ 0 }}\n", names.join(", "));
+        client.change(&main, 4, &text);
+        let mut offset = path.len();
+        for name in &names {
+            let params = json!({ "textDocument": { "uri": main }, "position": { "line": 0, "character": offset } });
+            if client.request("textDocument/hover", params).is_null() {
+                missing.push(format!("std.{module}::{name}"));
+            }
+            offset += name.len() + 2;
+        }
+    }
+    assert!(missing.is_empty(), "names without hover: {missing:?}");
+    client.shutdown();
+}
+
+/// The signature help and the completion of a function of the compiler show the declaration that hover shows.
+#[test]
+fn functions_of_the_compiler_have_signature_help_and_completion() {
+    let main = uri(&workspace("builtin_calls").join("main.oof"));
+    let program = "use std.io\nu8 main() {\n    mut [u32] v = []\n    ";
+    let mut client = Client::start();
+    client.open(&main, &format!("{program}0\n}}\n"));
+    for (version, (call, label)) in [
+        ("io::println(", "u0 println[T: Fmt](T x)"),
+        ("swap(", "u0 swap[T](&mut T a, &mut T b)"),
+        ("v.push(", "u0 mut.push(T x)"),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let text = format!("{program}{call}\n    0\n}}\n");
+        client.change(&main, version as i32 + 2, &text);
+        let mut params = at(&main, &text, call, 0);
+        params["position"]["character"] = json!(4 + call.len());
+        let help = client.request("textDocument/signatureHelp", params);
+        assert_eq!(help["signatures"][0]["label"], json!(label), "{help}");
+    }
+    let text = format!("{program}io::pri\n    0\n}}\n");
+    client.change(&main, 9, &text);
+    let println = client.completion_item(&main, &text, "io::pri", "println");
+    assert_eq!(println["detail"], json!("u0 println[T: Fmt](T x)"));
+    assert!(println["documentation"]["value"].as_str().unwrap().contains("standard output"), "{println}");
     client.shutdown();
 }
 

@@ -12,6 +12,7 @@ mod signatures;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use oof::datastructures::builtins::{BUILTINS, Builtin};
 use oof::passes::resolver::Library;
 use signatures::{Declaration, library_declarations, shown_declarations};
 
@@ -86,17 +87,10 @@ fn shown_on(page: &str) -> Vec<(usize, Declaration)> {
     items.flat_map(|(_, line, body)| shown_declarations(&body).into_iter().map(move |d| (line, d))).collect()
 }
 
-/// Whether the compiler implements the function `shown` on `page`, so that liboof has no declaration of it.
-fn is_built_in(page: &str, shown: &Declaration) -> bool {
-    let functions: &[&str] = match page {
-        "builtin-types.md" => &["push", "pop", "swap_remove", "join", "cancel"],
-        "io.md" => {
-            &["print", "println", "eprint", "eprintln", "try_print", "try_println", "try_eprint", "try_eprintln"]
-        }
-        "prelude.md" => &["replace", "swap", "ignore"],
-        _ => &[],
-    };
-    functions.iter().any(|f| shown.mentions(f))
+/// The functions of the compiler that are described on `page`; liboof has no declarations of them.
+fn built_in(page: &str) -> impl Iterator<Item = &'static Builtin> {
+    let section = format!("stdlib-reference/src/{page}#");
+    BUILTINS.iter().copied().filter(move |b| b.book.starts_with(&section))
 }
 
 #[test]
@@ -125,10 +119,29 @@ fn the_signatures_are_those_of_the_library() {
     let mut wrong = Vec::new();
     for (page, text) in pages() {
         for (line, shown) in shown_on(&text) {
-            if !is_built_in(&page, &shown) && !library.iter().any(|item| shown.shows(item)) {
+            let is_built_in = built_in(&page).any(|b| shown.mentions(b.name));
+            if !is_built_in && !library.iter().any(|item| shown.shows(item)) {
                 wrong.push(format!("{page}:{line}: {shown}"));
             }
         }
     }
     assert!(wrong.is_empty(), "signatures that are not in the library:\n{}", wrong.join("\n"));
+}
+
+/// The declarations that editors show for the functions of the compiler are those of the book.
+#[test]
+fn the_functions_of_the_compiler_are_shown_as_in_the_book() {
+    let mut compared = 0;
+    for (page, text) in pages() {
+        let shown = shown_on(&text);
+        for builtin in built_in(&page) {
+            let [declaration] = &shown_declarations(builtin.declaration)[..] else { continue };
+            let entries: Vec<&Declaration> =
+                shown.iter().map(|(_, d)| d).filter(|d| d.mentions(builtin.name)).collect();
+            let is_same = |d: &&Declaration| d.shows(declaration) || d.to_string() == format!("pub {declaration}");
+            assert!(entries.is_empty() || entries.iter().any(is_same), "{page}: {declaration}");
+            compared += usize::from(!entries.is_empty());
+        }
+    }
+    assert!(compared >= 16, "only {compared} declarations were found in the book");
 }

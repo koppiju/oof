@@ -50,7 +50,11 @@ pub fn attr_doc(name: &str) -> Option<&'static AttrDoc> {
 pub fn page_name(section: &str) -> String {
     let file = section.split('#').next().unwrap_or(section);
     let title = PAGES.iter().find(|(page, _)| *page == file).map_or(file, |(_, title)| title);
-    let book = if file.starts_with("compiler-reference/") { "Compiler reference" } else { "Language reference" };
+    let book = match file.split('/').next() {
+        Some("compiler-reference") => "Compiler reference",
+        Some("stdlib-reference") => "Standard library reference",
+        _ => "Language reference",
+    };
     format!("{book}: {title}")
 }
 
@@ -72,6 +76,7 @@ const PAGES: &[(&str, &str)] = &[
     ("language-reference/src/expr/blocks.md", "Blocks and declarations"),
     ("language-reference/src/expr/calls.md", "Calls and methods"),
     ("language-reference/src/expr/control-flow.md", "Control flow"),
+    ("language-reference/src/expr/format.md", "Formatting"),
     ("language-reference/src/expr/lambdas.md", "Lambdas"),
     ("language-reference/src/expr/match.md", "Pattern matching"),
     ("language-reference/src/expr/operators.md", "Operators"),
@@ -98,6 +103,11 @@ const PAGES: &[(&str, &str)] = &[
     ("language-reference/src/types/optionals.md", "Optionals"),
     ("language-reference/src/types/primitive.md", "Primitive types"),
     ("language-reference/src/unsafe.md", "Unsafe code and FFI"),
+    ("stdlib-reference/src/builtin-types.md", "Built-in types"),
+    ("stdlib-reference/src/fmt.md", "std.fmt"),
+    ("stdlib-reference/src/introduction.md", "Introduction"),
+    ("stdlib-reference/src/io.md", "std.io"),
+    ("stdlib-reference/src/prelude.md", "The prelude"),
 ];
 
 /// Shorthand for the entries of [`SYNTAX`].
@@ -752,6 +762,193 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "Separates the parameters of a lambda from its body, and the pattern of a `match` arm from its expression.",
         "sort(&mut items, (a, b) => a.key < b.key)",
         "language-reference/src/expr/lambdas.md",
+        "",
+    ),
+    // primitive types
+    doc(
+        "u8",
+        "u8",
+        "A whole number from 0 to 255: 8 bits, 1 byte.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "u16",
+        "u16",
+        "A whole number from 0 to 65535: 16 bits, 2 bytes.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "u32",
+        "u32",
+        "A whole number from 0 to 4294967295: 32 bits, 4 bytes.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "u64",
+        "u64",
+        "A whole number from 0 to 18446744073709551615: 64 bits, 8 bytes.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "i8",
+        "i8",
+        "A whole number with a sign, from -128 to 127: 8 bits, 1 byte.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "i16",
+        "i16",
+        "A whole number with a sign, from -32768 to 32767: 16 bits, 2 bytes.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "i32",
+        "i32",
+        "A whole number with a sign, from -2147483648 to 2147483647: 32 bits, 4 bytes. The type of an integer \
+         literal where the context asks for no other.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "i64",
+        "i64",
+        "A whole number with a sign, from -9223372036854775808 to 9223372036854775807: 64 bits, 8 bytes.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "usize",
+        "usize",
+        "A whole number from 0, as large as an address: 8 bytes. The type of lengths and indexes.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "isize",
+        "isize",
+        "A whole number with a sign, as large as an address: 8 bytes.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "f32",
+        "f32",
+        "A floating point number (IEEE 754) with about 7 decimal digits: 4 bytes.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "f64",
+        "f64",
+        "A floating point number (IEEE 754) with about 16 decimal digits: 8 bytes. The type of a floating point \
+         literal where the context asks for no other.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "u1",
+        "u1",
+        "A truth value, `true` or `false`: 1 byte. The type of comparisons and conditions. It is not a number, but \
+         `ready as u8` is 0 or 1.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "char",
+        "char",
+        "One byte of text: 1 byte. A character outside of ASCII takes several of them. `c as u8` and `65u8 as char` \
+         convert between a byte and its number.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "u0",
+        "u0",
+        "No value: the result of functions that return nothing. Variables, parameters, fields and array elements \
+         cannot have this type.",
+        "",
+        "language-reference/src/types/primitive.md",
+        "",
+    ),
+    doc(
+        "never",
+        "never",
+        "The type of expressions that never end with a value: a function with this result ends the program or runs \
+         forever. A call of it can stand where any value is needed.",
+        "never fail(u8 code) { rt::exit(code) }",
+        "language-reference/src/types/primitive.md#functions-that-never-return",
+        "",
+    ),
+    // the roots of module paths
+    doc(
+        "std",
+        "use std.m",
+        "The standard library: input and output, files, collections, text, threads and more. Every module is \
+         imported with `use`, only the prelude is always there.",
+        "use std.io",
+        "stdlib-reference/src/introduction.md",
+        "",
+    ),
+    doc(
+        "sal",
+        "use sal.m",
+        "The system abstraction layer: what the standard library needs from the operating system. Programs for other \
+         systems replace it.",
+        "use sal.heap",
+        "language-reference/src/stdlib/index.md",
+        "",
+    ),
+    doc(
+        "rt",
+        "use rt.m",
+        "The parts of the language runtime that are written in oof.",
+        "",
+        "language-reference/src/stdlib/index.md#the-runtime-in-oof",
+        "",
+    ),
+    doc(
+        "dep",
+        "use dep.name",
+        "The dependencies of the program: `dep.name` is the library that `poof.toml` calls `name`.",
+        "use dep.json",
+        "language-reference/src/items/modules.md#dependencies",
+        "",
+    ),
+    doc(
+        "src",
+        "use src.m",
+        "The program itself: `src.m` is the module of the file `m.oof` in its source directory.",
+        "use src.parser",
+        "language-reference/src/items/modules.md#module-paths",
+        "",
+    ),
+    doc(
+        "cix",
+        "use cix.m",
+        "The compiler intrinsics: operations that the compiler translates directly, such as counting bits or copying \
+         memory. They need no operating system.",
+        "use cix.bits",
+        "language-reference/src/stdlib/cix.md",
         "",
     ),
 ];

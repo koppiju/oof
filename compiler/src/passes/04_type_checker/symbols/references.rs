@@ -6,6 +6,7 @@
 //! call or field access tells which overload, method or field was chosen. Conditions have no HIR: the names a
 //! condition can use besides those of the module come from its declaration.
 
+use crate::datastructures::builtins::{self, Builtin};
 use crate::datastructures::ir::ast::{self, ItemKind, NodeId};
 use crate::datastructures::ir::hir::{self, ExprId};
 use crate::datastructures::span::Span;
@@ -106,7 +107,21 @@ impl<'a> Walker<'a, '_> {
     }
 
     fn record_def(&mut self, span: Span, def: DefId) {
+        if let Some(builtin) = builtin_of(self.program, def) {
+            self.table.add_builtin_use(self.module, span, builtin);
+        }
         self.record(span, Entity::Def(def));
+    }
+
+    /// The method or field `name` of the expression `node`, which calls or reads no definition of the program: one
+    /// that the compiler provides, unless the expression has an error.
+    fn builtin_member(&mut self, node: NodeId, name: &ast::Ident) {
+        let is_checked = |kind: &hir::ExprKind| (!matches!(kind, hir::ExprKind::Error)).then_some(());
+        if let Some(builtin) = builtins::member(&name.name)
+            && self.body.as_ref().is_some_and(|scope| scope.find(node, is_checked).is_some())
+        {
+            self.table.add_builtin_use(self.module, name.span, builtin);
+        }
     }
 
     // --------------------------------------------------------------------------------------------
@@ -225,15 +240,26 @@ impl<'a> Walker<'a, '_> {
 
     /// The field that `base.name` names in the condition being walked.
     fn condition_field(&self, base: &ast::Expr, name: &str) -> Option<&'a FieldSig> {
-        let mut ty = self.condition_ty(base)?;
+        match self.condition_value(base)? {
+            TyKind::Struct { def, .. } => self.typed.structs.get(def)?.fields.iter().find(|f| f.name == name),
+            _ => None,
+        }
+    }
+
+    /// Whether `base.name` is the length of a sequence in the condition being walked.
+    fn is_length_in_condition(&self, base: &ast::Expr, name: &str) -> bool {
+        let is_sequence = |ty: &TyKind| matches!(ty, TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_));
+        name == builtins::LEN.name && self.condition_value(base).is_some_and(is_sequence)
+    }
+
+    /// The type of the value that the place `e` in the condition being walked is or leads to.
+    fn condition_value(&self, e: &ast::Expr) -> Option<&'a TyKind> {
+        let mut ty = self.condition_ty(e)?;
         loop {
             match self.typed.types.kind(ty) {
                 TyKind::Link { target, .. } | TyKind::Owner { target, .. } => ty = *target,
                 TyKind::Sync { inner, .. } => ty = *inner,
-                TyKind::Struct { def, .. } => {
-                    return self.typed.structs.get(def)?.fields.iter().find(|f| f.name == name);
-                }
-                _ => return None,
+                value => return Some(value),
             }
         }
     }
@@ -461,6 +487,16 @@ impl<'a> Walker<'a, '_> {
         last
     }
 
+    /// The path `path` of the variant that `oof::B(3)`, the expression `node`, builds. A variant found through the
+    /// value it makes keeps the colour of the grammar.
+    fn oof_variant(&mut self, node: NodeId, path: &ast::Path) {
+        if self.value_path(node, path, None).is_none() {
+            self.uncoloured(|w| {
+                w.value_path(node, path, Some(node));
+            });
+        }
+    }
+
     /// The variant that the HIR made of the path `node` (or of the call `call` whose callee it is) names.
     fn variant_at(&self, node: NodeId, call: Option<NodeId>) -> Option<DefId> {
         let scope = self.body.as_ref()?;
@@ -558,8 +594,9 @@ impl<'a> Walker<'a, '_> {
             K::Call { callee, args } => self.call(e.id, callee, args),
             K::MethodCall { receiver, name, type_args, args, .. } => {
                 self.expr(receiver);
-                if let Some(callee) = self.body.as_ref().and_then(|s| s.find(e.id, called)) {
-                    self.record_def(name.span, callee);
+                match self.body.as_ref().and_then(|s| s.find(e.id, called)) {
+                    Some(callee) => self.record_def(name.span, callee),
+                    None => self.builtin_member(e.id, name),
                 }
                 type_args.iter().for_each(|t| self.ty(t));
                 self.exprs(args.iter().map(|a| &a.value));
@@ -576,6 +613,10 @@ impl<'a> Walker<'a, '_> {
                     self.record_def(name.span, field);
                 } else if let Some(field) = self.condition_field(base, &name.name) {
                     self.uncoloured(|w| w.record_def(name.span, field.def));
+                } else if self.is_length_in_condition(base, &name.name) {
+                    self.table.add_builtin_use(self.module, name.span, builtins::LEN);
+                } else {
+                    self.builtin_member(e.id, name);
                 }
             }
             K::Some(x)
@@ -664,7 +705,7 @@ impl<'a> Walker<'a, '_> {
             }
             K::Oof { error: ast::OofTarget::Value(x), .. } => self.expr(x),
             K::Oof { error: ast::OofTarget::Construct { path, args }, .. } => {
-                self.value_path(e.id, path, None);
+                self.oof_variant(e.id, path);
                 args.iter().for_each(|a| self.expr(&a.value));
             }
             K::Lambda { params, body } => {
@@ -762,6 +803,23 @@ impl<'a> Walker<'a, '_> {
             }
             ast::PatKind::Or(ps) | ast::PatKind::Tuple(ps) => ps.iter().for_each(|p| self.pat(p)),
         }
+    }
+}
+
+/// What the compiler provides under the definition `def`: a function without a declaration, or one of the library that
+/// carries out a method of the compiler.
+fn builtin_of(program: &Program, def: DefId) -> Option<&'static Builtin> {
+    let d = program.def(def);
+    if program.intrinsics.contains_key(&def) {
+        return builtins::function(&program.module(d.module).name, &d.name);
+    }
+    if !program.module(d.module).is_library() {
+        return None;
+    }
+    match d.name.as_str() {
+        "buffer_swap_remove" => builtins::member("swap_remove"),
+        "error_trace" => builtins::member("trace"),
+        _ => None,
     }
 }
 
