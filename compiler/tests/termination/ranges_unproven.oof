@@ -85,6 +85,65 @@ u32 b10_drains_to_inclusive_bound(&mut [u32] v, usize k) {
     c
 }
 
+// a wrapping square jumps over the bound
+u32 b11_wrapping_square(u32 n) {
+    mut i := 0 as u32
+    mut c := 0 as u32
+    while i *% i <= n { i +%= 1; c +%= 1 }
+    c
+}
+
+// the factor may be 0
+u32 b12_factor_may_be_zero(u32 n, u32 k) {
+    mut i := 0 as u32
+    mut c := 0 as u32
+    while i * k <= n { i +|= 1; c +%= 1 }
+    c
+}
+
+// a negative summand grows as fast as the counter
+u32 b13_signed_sum(i32 n) {
+    mut i := 0 as i32
+    mut k := 0 as i32
+    mut c := 0 as u32
+    while i + k <= n { i +|= 1; k -|= 1; c +%= 1 }
+    c
+}
+
+// the multiple of a negative counter is below it, and the counter stalls at the largest value
+u32 b14_signed_multiple(i32 n) {
+    mut i := 0 as i32
+    mut c := 0 as u32
+    while i * -3 <= n { i +|= 1; c +%= 1 }
+    c
+}
+
+// the square of a stalling counter under an inclusive bound
+u32 b15_square_stalls(u8 n) {
+    mut i := 0 as u8
+    mut c := 0 as u32
+    while i / 16 * (i / 16) <= n { i +|= 1; c +%= 1 }
+    c
+}
+
+// the dividend grows with the counter
+u32 b16_dividend_moves(u32 m) {
+    mut i := 1 as u32
+    mut n := m
+    mut c := 0 as u32
+    while i <= n / 1 { i +|= 1; n +|= 1; c +%= 1 }
+    c
+}
+
+// a difference of signed numbers exceeds its first operand
+u32 b17_signed_difference(i32 n) {
+    mut i := 0 as i32
+    mut k := 0 as i32
+    mut c := 0 as u32
+    while i <= n - k { i +|= 1; k -|= 1; c +%= 1 }
+    c
+}
+
 u8 main() {
     []char text = "abc"
     io::println(b1_saturates_at_inclusive_bound(255))
@@ -97,6 +156,13 @@ u8 main() {
     io::println(b8_saturates_at_zero(3))
     io::println(b9_doubling_zero(9, 0))
     mut v := new [u32]
+    io::println(b11_wrapping_square(4294967295))
+    io::println(b12_factor_may_be_zero(1, 0))
+    io::println(b13_signed_sum(0))
+    io::println(b14_signed_multiple(0))
+    io::println(b15_square_stalls(255))
+    io::println(b16_dividend_moves(1))
+    io::println(b17_signed_difference(0))
     io::println(b10_drains_to_inclusive_bound(&mut v, 1))
     0
 }

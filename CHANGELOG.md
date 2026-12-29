@@ -8,6 +8,8 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Loops that compare the square, a multiple or a sum of their counter are proven to end, for example
+  `while d * d <= n { d += 1 }`, and so are loops whose limit is a part of a fixed value (`while d <= n / d`).
 - Where a loop is not proven to end, editors and diagnostics mark only its head (`while i < n`), not its whole body.
 - A use after free in safe code is fixed, also in strict mode: a destructor that takes a part out of its value and destroys it,
   itself or in a function it passes the part to, had no lifetime check there, although an object above the destroyed value

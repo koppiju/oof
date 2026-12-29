@@ -266,13 +266,15 @@ fn all_makes_the_advice_errors_and_foreign_functions_strict() {
 #[test]
 fn measures_from_the_range_analysis_are_proven() {
     let text = report("ranges.oof");
-    assert!(text.contains("program: 9 of 9 proven"), "{text}");
-    assert!(text.contains("loops: 8 of 8 proven (8 counting)"), "{text}");
+    assert!(text.contains("program: 15 of 15 proven"), "{text}");
+    assert!(text.contains("loops: 14 of 14 proven (14 counting)"), "{text}");
     assert!(!text.contains("in `index_slots`"), "{text}");
 }
 
 /// A step that may be 0, a saturating step under an inclusive bound, halving above a negative bound, a divisor
-/// that may be 1, `!=` without an order, a disjunct, a moving bound, doubling from 0 and draining to an inclusive bound are none.
+/// that may be 1, `!=` without an order, a disjunct, a moving bound, doubling from 0 and draining to an inclusive bound are
+/// none; neither are sides of a comparison that do not stay ahead of the counter: a wrapping square, a multiple by a factor
+/// that may be 0 or negative, a sum or difference of signed numbers, and a quotient of a growing number.
 #[test]
 fn steps_that_may_stall_are_not_measures() {
     let text = report("ranges_unproven.oof");
@@ -287,11 +289,18 @@ fn steps_that_may_stall_are_not_measures() {
         "b8_saturates_at_zero",
         "b9_doubling_zero",
         "b10_drains_to_inclusive_bound",
+        "b11_wrapping_square",
+        "b12_factor_may_be_zero",
+        "b13_signed_sum",
+        "b14_signed_multiple",
+        "b15_square_stalls",
+        "b16_dividend_moves",
+        "b17_signed_difference",
     ] {
         let site = format!("in `{function}`: this loop is not proven to end");
         assert!(text.contains(&site), "`{function}` is not reported:\n{text}");
     }
-    assert!(text.contains("loops: 0 of 10 proven"), "{text}");
+    assert!(text.contains("loops: 0 of 17 proven"), "{text}");
 }
 
 /// A thread's end runs the destructors of its `@tls` globals, and the end of the program those of all globals: the

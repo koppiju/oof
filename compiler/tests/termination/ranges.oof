@@ -1,6 +1,6 @@
 // Loops proven by measures from the range analysis: steps of unknown but positive size, saturating steps towards
-// a strict bound, halving, doubling, `!=` between ordered values, a counter plus a constant, and a condition of
-// which one conjunct counts.
+// a strict bound, halving, doubling, `!=` between ordered values, a condition of which one conjunct counts, and
+// sides computed from the counter: the counter plus a constant, its square, a multiple, and a bound that only falls.
 use std.io
 
 u32 pairs([]char text) {
@@ -75,6 +75,51 @@ usize both(&usize limit, []char buf) {
     i
 }
 
+u1 is_prime(u64 n) {
+    if n < 2 { return false }
+    mut u64 d = 2
+    while d * d <= n {
+        if n % d == 0 { return false }
+        d += 1
+    }
+    true
+}
+
+u1 is_prime_by_division(u64 n) {
+    if n < 2 { return false }
+    mut u64 d = 2
+    while d <= n / d {
+        if n % d == 0 { return false }
+        d += 1
+    }
+    true
+}
+
+// `i <= i * i` holds for negative numbers as well
+i32 root(i32 from, i32 n) {
+    mut i := from
+    while i * i < n { i += 1 }
+    i
+}
+
+u32 rows(u32 n, u32 gap) {
+    mut u32 i = 0
+    while i * 3 + gap < n { i += 1 }
+    i
+}
+
+u32 meet(u32 n) {
+    mut u32 i = 0
+    while i < n - i { i += 1 }
+    i
+}
+
+u32 shrink(u32 from, u32 n) {
+    mut i := from
+    while i / 2 > n { i -= 1 }
+    i
+}
+
 u8 main() {
     []char text = "abcdef"
     limit := 4 as usize
@@ -86,5 +131,10 @@ u8 main() {
     io::println(index_slots(100))
     io::println(until(3))
     io::println(both(&limit, text))
+    io::println(f"{is_prime(97)} {is_prime(91)} {is_prime_by_division(97)} {is_prime_by_division(91)}")
+    io::println(root(-3, 50))
+    io::println(rows(20, 2))
+    io::println(meet(9))
+    io::println(shrink(20, 4))
     0
 }

@@ -26,8 +26,13 @@
 //! division or shift at 0) counts only for a strict comparison, which fails where it stalls
 //! (`Termination.Loops.saturating_step_up`, `halving`; `saturating_inclusive_diverges` is why `<=` does not do).
 //! `a != b` is a strict comparison where the analysis knows which side is the smaller one
-//! (`Termination.Loops.ne_with_order`), and the low side may be the counter plus a constant computed for the
-//! comparison (`i + 1 < n`; `monotone_bound`).
+//! (`Termination.Loops.ne_with_order`).
+//!
+//! **Sides computed for the comparison.** The low side may be a value that the test computes from the counter and that
+//! is never below it: `i + 1 < n`, `d * d <= n`, or `i + k <= n` without a sign; then the counter itself has not
+//! passed the bound (`Termination.Loops.carried_bound`, `le_mul_self`). The same holds downwards. And the high side need
+//! not be stable if it never exceeds a stable value: `d <= n / d` (`limited` in `carried_bound`). The arithmetic is exact here, since
+//! an overflow panics and so ends the call; wrapping operations are none of these.
 //!
 //! **Declared measures** (`while c decreases e`, `loop decreases e`). The latch of such a loop checks that its
 //! measure, an unsigned integer, decreased since the head (`mir_build::lower::measures`), statically or at run time,
@@ -52,7 +57,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::TyKind;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use std::cell::OnceCell;
 
 use crate::passes::hbc::lengths::{Lengths, Overwrite, replaces};
@@ -63,6 +68,10 @@ use crate::passes::mir_build::successors;
 
 /// The largest constant step of a counter that counts: small enough to be positive in every integer type.
 const MAX_STEP: u128 = 127;
+
+/// At most this many operations lie between a counter and the side of the comparison that carries it
+/// ([`Cx::carried_by`]): `i * i + i`.
+const MAX_NESTING: usize = 3;
 
 /// At most this many places are named for a loop that is not proven.
 const MAX_RELATED: usize = 4;
@@ -328,12 +337,13 @@ impl Cx<'_> {
         }
     }
 
-    /// Whether `comparison` bounds the rounds of the loop: one side counts towards the other, which is stable, or
+    /// Whether `comparison` bounds the rounds of the loop: one side counts towards the other, which is stable (a high
+    /// side may also stay below a stable value, [`Self::limited`]), or
     /// the high side is the length of an array that the loop drains.
     fn measured(&self, comparison: Comparison, cx: &Test) -> bool {
         let d = comparison.0;
         let Some((low, high, bound)) = self.sides(comparison) else { return false };
-        (self.counts(low, Direction::Up, bound, d, cx) && self.stable(high, d, cx.blocks, 0))
+        (self.counts(low, Direction::Up, bound, d, cx) && self.limited(high, d, cx))
             || (self.counts(high, Direction::Down, bound, d, cx) && self.stable(low, d, cx.blocks, 0))
             // a `pop` stalls at the length 0: draining counts towards a strict bound only
             || (bound.strict && self.drains(high, d, cx) && self.stable(low, d, cx.blocks, 0))
@@ -449,24 +459,46 @@ impl Cx<'_> {
         !early && (stepping[e] || !reachable(&self.succ, &self.succ[e], &|b| inside[b] && !stepping[b])[e])
     }
 
-    /// The counter that the side `x` of the comparison in `d` reads: the local itself, or the local `i` of which
-    /// the block computes `x = i + c` (a low side) or `x = i - c` (a high side) with a constant `c`: `i` is then
-    /// on the same side of the bound as `x`.
-    fn counter(&self, x: &Operand, to: Direction, d: usize, blocks: &[usize]) -> Option<Local> {
-        let t = x.place().and_then(Place::whole_local)?;
+    /// The operands of the operation by which the block `d` computes the value of `t`, and nothing else in the loop
+    /// does.
+    fn computed_from<'b>(
+        &'b self,
+        t: Local,
+        d: usize,
+        blocks: &'b [usize],
+    ) -> Option<(BinOp, &'b Operand, &'b Operand)> {
         let mut writes = self.writes_to(blocks, t);
-        let (Some((b, Write::Assign(p, rv))), None) = (writes.next(), writes.next()) else { return Some(t) };
-        let (Rvalue::Binary(op, i, c) | Rvalue::UncheckedBinary(op, i, c)) = rv else { return Some(t) };
-        let away = match to {
-            Direction::Up => matches!(op, BinOp::Add | BinOp::AddSat),
-            Direction::Down => matches!(op, BinOp::Sub | BinOp::SubSat),
-        };
-        let offset = matches!(c, Operand::Const(Const::Int { value, .. }) if *value <= MAX_STEP);
-        let i = i.place().and_then(Place::whole_local).filter(|i| *i != t);
-        match i {
-            Some(i) if b == d && p.projection.is_empty() && self.private(t) && away && offset => Some(i),
-            _ => Some(t),
+        match (writes.next(), writes.next()) {
+            (Some((b, Write::Assign(p, Rvalue::Binary(op, x, y) | Rvalue::UncheckedBinary(op, x, y)))), None)
+                if b == d && p.projection.is_empty() && self.private(t) =>
+            {
+                Some((*op, x, y))
+            }
+            _ => None,
         }
+    }
+
+    /// The values that `t` moves with in the direction `to`: the block `d` computes `t` from them, and none is ever
+    /// beyond `t` (at most `t` upwards, at least `t` downwards). Where `t` has not passed a bound, neither have they.
+    /// If `d` computes `t` only after the comparison, the comparison reads the value of the round before: the counter
+    /// of that round has not passed the bound, so the loop ends one round later.
+    fn carried_by<'b>(&'b self, t: Local, to: Direction, d: usize, blocks: &'b [usize]) -> Vec<&'b Operand> {
+        let Some((op, x, y)) = self.computed_from(t, d, blocks) else { return Vec::new() };
+        let unsigned = self.is_unsigned(self.body.local(t).ty);
+        // a constant that is not negative in any type
+        let offset = |o: &Operand| matches!(o, Operand::Const(Const::Int { value, .. }) if *value <= MAX_STEP);
+        let nonzero = |o: &Operand| matches!(o, Operand::Const(Const::Int { value, .. }) if *value > 0);
+        let whole = |o: &Operand| o.place().and_then(Place::whole_local);
+        let (from_x, from_y) = match (to, op) {
+            (Direction::Up, BinOp::Add | BinOp::AddSat) => (unsigned || offset(y), unsigned || offset(x)),
+            // `i <= i * i` holds for every integer, `i <= i * c` for those that are not negative
+            (Direction::Up, BinOp::Mul) if whole(x).is_some() && whole(x) == whole(y) => (true, false),
+            (Direction::Up, BinOp::Mul) => (unsigned && nonzero(y), unsigned && nonzero(x)),
+            (Direction::Down, BinOp::Sub | BinOp::SubSat) => (unsigned || offset(y), false),
+            (Direction::Down, BinOp::Div) => (unsigned, false),
+            _ => (false, false),
+        };
+        [(from_x, x), (from_y, y)].into_iter().filter_map(|(carried, o)| carried.then_some(o)).collect()
     }
 
     /// The operation that computes the value which the statement `k` of the block `b` stores to `i` by `rv`, with
@@ -493,17 +525,34 @@ impl Cx<'_> {
         }
     }
 
-    /// Whether `x` is (or is computed from, [`Self::counter`]) a counter of the loop: a private integer local that
-    /// the loop changes only by steps in the direction `to`, in every round. A step is the addition or subtraction
-    /// of a positive constant, or a step of the range analysis ([`Steps`]); one that can stall counts only towards
-    /// a strict bound, and one that stalls at 0 only for an unsigned counter (whose bound is not negative).
-    fn counts(&self, x: &Operand, to: Direction, bound: Bound, d: usize, cx: &Test) -> bool {
-        let Some(i) = self.counter(x, to, d, cx.blocks) else { return false };
+    /// Whether the side `x` of the comparison in `d` counts in the direction `to`: it is a counter
+    /// ([`Self::is_counter`]), or `d` computes it from one that is not beyond it ([`Self::carried_by`]).
+    fn counts<'b>(&'b self, x: &'b Operand, to: Direction, bound: Bound, d: usize, cx: &'b Test) -> bool {
+        let carried = |x: &'b Operand| match x.place().and_then(Place::whole_local) {
+            Some(t) => self.carried_by(t, to, d, cx.blocks),
+            None => Vec::new(),
+        };
+        let mut sides = vec![x];
+        for _ in 0..=MAX_NESTING {
+            if sides.iter().any(|x| self.is_counter(x, to, bound, d, cx)) {
+                return true;
+            }
+            sides = sides.into_iter().flat_map(carried).collect();
+        }
+        false
+    }
+
+    /// Whether `x` is a counter of the loop: a private integer local that the loop changes only by steps in the
+    /// direction `to`, in every round. A step is the addition or subtraction of a positive constant, or a step of the
+    /// range analysis ([`Steps`]); one that can stall counts only towards a strict bound, and one that stalls at 0
+    /// only for an unsigned counter (whose bound is not negative).
+    fn is_counter(&self, x: &Operand, to: Direction, bound: Bound, d: usize, cx: &Test) -> bool {
+        let Some(i) = x.place().and_then(Place::whole_local) else { return false };
         let ty = self.body.local(i).ty;
         if !self.private(i) || !self.rel.is_int(ty) {
             return false;
         }
-        let unsigned = matches!(self.rel.kind(ty), TyKind::Int(int) if !int.is_signed());
+        let unsigned = self.is_unsigned(ty);
         let is_i = |o: &Operand| o.place().and_then(Place::whole_local) == Some(i);
         let positive = |o: &Operand| matches!(o, Operand::Const(Const::Int { value, .. }) if (1..=MAX_STEP).contains(value));
         let constant = |rv: &Rvalue| match (rv, to) {
@@ -555,6 +604,24 @@ impl Cx<'_> {
         let (Some((b, Write::Assign(_, Rvalue::Len(q)))), None) = (writes.next(), writes.next()) else { return false };
         let mut popping = vec![false; cx.inside.len()];
         b == d && self.keeps_length(q, cx.blocks, Some(&mut popping)) && self.steps_every_round(&popping, d, cx)
+    }
+
+    /// Whether the high side `x` of the comparison in `d` never exceeds a value that the loop does not change: it is
+    /// such a value, or `d` computes it as a part of one (`n / d`, whose absolute value is at most that of `n`, or
+    /// `n - d` without a sign).
+    fn limited(&self, x: &Operand, d: usize, cx: &Test) -> bool {
+        let part_of = |t: Local| match self.computed_from(t, d, cx.blocks)? {
+            (BinOp::Div, n, _) => Some(n),
+            (BinOp::Sub | BinOp::SubSat, n, _) if self.is_unsigned(self.body.local(t).ty) => Some(n),
+            _ => None,
+        };
+        let whole = x.place().and_then(Place::whole_local);
+        self.stable(x, d, cx.blocks, 0) || whole.and_then(part_of).is_some_and(|n| self.stable(n, d, cx.blocks, 0))
+    }
+
+    /// Whether `ty` is an integer type without a sign.
+    fn is_unsigned(&self, ty: TyId) -> bool {
+        matches!(self.rel.kind(ty), TyKind::Int(int) if !int.is_signed())
     }
 
     /// Whether the operand has the same value whenever the block `d` of the loop computes with it.
