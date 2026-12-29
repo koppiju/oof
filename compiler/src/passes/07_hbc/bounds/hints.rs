@@ -74,7 +74,7 @@ impl<'b, 'r> Hints<'b, 'r> {
     /// Why the check `index < len` at a point with the facts `s` is not proven and the change that proves it, if
     /// the facts show what is missing. `block`: the block of the check.
     pub(super) fn advice(&self, s: &State, block: usize, index: &Val, len: &Val) -> Option<Advice> {
-        let order = Order::new(s);
+        let order = self.bounds.order(s);
         let array = order.sequence_of(len).and_then(|p| self.source_place(p))?;
         if let Some(c) = order.constant_of(index) {
             let why = format!("the index is {c}, and nothing shows that `{}` {}", array.text, more_than(c));

@@ -115,7 +115,7 @@ mod updates;
 
 use self::hints::Hints;
 use self::join::join;
-use self::order::Order;
+use self::order::{Order, RecentOrders};
 use self::preconditions::Search;
 use super::dataflow::{TransferOrder, forward_in, loop_heads};
 use super::lengths::{Lengths, Overwrite, Resize, replaces};
@@ -467,6 +467,8 @@ pub(crate) struct Bounds<'r> {
     holds: HashMap<Local, Hold>,
     /// the locals linked only for the duration of single calls (none without the call summaries)
     transient: TransientLinks,
+    /// the orders of the states the analysis asked about last ([`Self::order`])
+    orders: RecentOrders,
 }
 
 impl<'r> Bounds<'r> {
@@ -474,7 +476,8 @@ impl<'r> Bounds<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> Bounds<'r> {
         let holds = holds(body);
         let (lengths, midpoints) = (Lengths::new(rel, body), Midpoints::new(rel, body));
-        Bounds { rel, body, lengths, midpoints, holds, transient: TransientLinks::default() }
+        let (transient, orders) = (TransientLinks::default(), RecentOrders::default());
+        Bounds { rel, body, lengths, midpoints, holds, transient, orders }
     }
 
     /// The analysis with the call summaries: a local whose links each live for one call only is changed by those
@@ -484,7 +487,8 @@ impl<'r> Bounds<'r> {
         let lengths = Lengths::new(rel, body);
         let transient = TransientLinks::find(rel, body, summaries);
         let lengths = lengths.without_transient(&transient.locals());
-        Bounds { rel, body, lengths, midpoints: Midpoints::new(rel, body), holds: holds(body), transient }
+        let (midpoints, orders) = (Midpoints::new(rel, body), RecentOrders::default());
+        Bounds { rel, body, lengths, midpoints, holds: holds(body), transient, orders }
     }
 
     /// The operand as a value of the order facts: a whole local, or an integer constant that is not negative
@@ -799,7 +803,7 @@ impl<'r> Bounds<'r> {
             || !self.is_unsigned(d)
             || s.iter().any(|f| mentions_local(f, d));
         if ordered {
-            let order = Order::new(s);
+            let order = self.order(s);
             out.extend(self.midpoint_facts(&order, d, rv));
             out.extend(self.signed_facts(&order, d, rv));
             out.extend(self.carried_facts(&order, d, rv));
@@ -844,7 +848,7 @@ impl<'r> Bounds<'r> {
                 vec![Fact::Le(x.clone(), y.clone()), Fact::Le(y.clone(), x.clone())]
             }
             (BinOp::Eq, false) | (BinOp::Ne, true) => {
-                let order = Order::new(s);
+                let order = self.order(s);
                 let at_most = |a: &Val, b: &Val| {
                     order.holds(a, b, false) || *a == Val::C(0) && matches!(b, Val::L(l) if self.is_unsigned(*l))
                 };
@@ -973,8 +977,13 @@ impl<'r> Bounds<'r> {
     }
 
     /// Whether `index < len` follows from the facts.
-    fn proves(s: &State, index: &Val, len: &Val) -> bool {
-        Order::new(s).holds(index, len, true)
+    fn proves(&self, s: &State, index: &Val, len: &Val) -> bool {
+        self.order(s).holds(index, len, true)
+    }
+
+    /// The order facts of the state `s` ([`RecentOrders`]: built once for the states asked about repeatedly).
+    fn order(&self, s: &State) -> std::rc::Rc<Order> {
+        self.orders.of(s)
     }
 
     /// `push` / `pop` (`resize`): the facts about the lengths it may change end ([`Lengths::resized`]), except that a
@@ -1015,7 +1024,7 @@ impl<'r> Bounds<'r> {
         let transfer = |b: usize, s: &State| self.edges(b, s);
         let unsigned = |l: Local| self.is_unsigned(l);
         let heads = loop_heads(self.body);
-        let join = |b: usize, acc: &mut State, new: &State| join(acc, new, heads[b], &unsigned);
+        let join = |b: usize, acc: &mut State, new: &State| join(acc, new, heads[b], &self.orders, &unsigned);
         // (the loop invariants are the candidates of the state that reaches a loop head first: the results depend on
         // the order of the transfers, see `dataflow::TransferOrder`)
         forward_in(TransferOrder::Arrival, self.body, State::new(), &join, &transfer)
@@ -1083,7 +1092,7 @@ impl<'r> Bounds<'r> {
     /// before the statement, about its operands; where the destination is stored does not matter.
     fn arithmetic_proven(&self, s: &State, st: &StatementKind) -> bool {
         let Some(Arithmetic { ty, dest, op, x, y }) = self.arithmetic_candidate(st) else { return false };
-        let order = Order::new(s);
+        let order = self.order(s);
         let by_product = |order: &Order| dest.is_some_and(|d| self.bounded_by_product(s, order, d, op, &x, &y));
         match op {
             BinOp::Sub => order.holds(&y, &x, false),
@@ -1112,7 +1121,7 @@ impl<'r> Bounds<'r> {
 
     /// Whether `lo <= hi <= len` holds for the slice `place[lo..hi]` (`hi` is the length if absent).
     fn slice_proven(&self, s: &State, place: &Place, lo: &Operand, hi: Option<&Operand>) -> bool {
-        let order = Order::new(s);
+        let order = self.order(s);
         let len = self.length(s, place);
         let (Some(lo), hi) = (self.val(lo), hi.map(|h| self.val(h))) else { return false };
         let hi = match hi {
@@ -1157,9 +1166,9 @@ impl<'r> Bounds<'r> {
         let hints = std::cell::OnceCell::new();
         let search = std::cell::OnceCell::new();
         self.each_check(|s, b, id, values| {
-            let proven = values.as_ref().is_some_and(|(i, n)| Self::proves(s, i, n));
+            let proven = values.as_ref().is_some_and(|(i, n)| self.proves(s, i, n));
             if let (Some((i, n)), true) = (&values, proven)
-                && let Some(by) = Self::subsuming(s, i, n)
+                && let Some(by) = self.subsuming(s, i, n)
             {
                 subsumed.insert(id, by);
             }
@@ -1168,7 +1177,7 @@ impl<'r> Bounds<'r> {
             } else {
                 let advice = values.as_ref().and_then(|(i, n)| {
                     // (no precondition helps an index into shared storage: the length may change before the lock)
-                    if let Some(a) = shared::advice(self, &Order::new(s), self.check_span(b, id), i, n) {
+                    if let Some(a) = shared::advice(self, &self.order(s), self.check_span(b, id), i, n) {
                         return Some(a);
                     }
                     let missing = search.get_or_init(|| Search::new(self)).as_ref().and_then(|p| p.missing(s, id, i, n));
@@ -1197,7 +1206,7 @@ impl<'r> Bounds<'r> {
     fn proven_checks(&self) -> std::collections::HashSet<InstrId> {
         let mut out = std::collections::HashSet::new();
         self.each_check(|s, _, id, values| {
-            if values.is_some_and(|(i, n)| Self::proves(s, &i, &n)) {
+            if values.is_some_and(|(i, n)| self.proves(s, &i, &n)) {
                 out.insert(id);
             }
         });
@@ -1220,9 +1229,9 @@ impl<'r> Bounds<'r> {
 
     /// The passed check that proves `index < len` where the other facts do not: the first one that proves it alone
     /// with them, or else the first one (several are needed together).
-    fn subsuming(s: &State, index: &Val, len: &Val) -> Option<InstrId> {
+    fn subsuming(&self, s: &State, index: &Val, len: &Val) -> Option<InstrId> {
         let (checks, rest): (State, State) = s.iter().cloned().partition(|f| matches!(f, Fact::Checked { .. }));
-        if checks.is_empty() || Self::proves(&rest, index, len) {
+        if checks.is_empty() || self.proves(&rest, index, len) {
             return None;
         }
         let by = |f: &Fact| match f {
@@ -1232,7 +1241,7 @@ impl<'r> Bounds<'r> {
         let alone = checks.iter().find(|c| {
             let mut with: State = rest.clone();
             with.insert((*c).clone());
-            Self::proves(&with, index, len)
+            self.proves(&with, index, len)
         });
         alone.or(checks.first()).and_then(by)
     }

@@ -61,7 +61,7 @@ impl Bounds<'_> {
         if !related {
             return out;
         }
-        let order = Order::new(s);
+        let order = self.order(s);
         out.extend(self.same_computation(s, &order, d, op, &a, &b));
         if self.is_unsigned(d) {
             match op {

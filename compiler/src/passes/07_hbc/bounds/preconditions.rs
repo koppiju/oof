@@ -62,7 +62,7 @@ impl<'b, 'r> Search<'b, 'r> {
 
     /// The missing precondition of the check `id` of `index < len`, which the facts `s` do not prove.
     pub(super) fn missing(&self, s: &State, id: InstrId, index: &Val, len: &Val) -> Option<Advice> {
-        let order = Order::new(s);
+        let order = self.bounds.order(s);
         let seq = order.sequence_of(len).cloned();
         // what a precondition may compare the index with: the length of an array reached from a parameter, a
         // constant length, or an integer field reached from a parameter that the facts relate to the index
@@ -213,7 +213,7 @@ impl<'b, 'r> Search<'b, 'r> {
             for st in &bounds.body.blocks[b].statements {
                 let defines = matches!(&st.kind, StatementKind::Assign(d, _) if d.whole_local() == Some(l));
                 bounds.statement(&mut s, &st.kind);
-                if defines && !Order::new(&s).below_length(&Val::L(l), seq, true) {
+                if defines && !bounds.order(&s).below_length(&Val::L(l), seq, true) {
                     let StatementKind::Assign(_, rv) = &st.kind else { continue };
                     failing.push(match rv {
                         Rvalue::Use(o) => bounds.constant(o),
