@@ -137,7 +137,7 @@ impl FileView<'_> {
         SemanticTokens { result_id: None, data: self.encode(tokens) }
     }
 
-    /// The uses and declarations of the symbols in the file.
+    /// The uses and declarations of the symbols in the file, without the uses that keep the colour of the grammar.
     fn symbol_tokens(&self) -> Vec<Token> {
         let program = &self.analysis.program;
         let table = self.table();
@@ -149,7 +149,7 @@ impl FileView<'_> {
         };
         let declared = table.symbols().filter(|(_, s)| s.module == self.module && !s.implicit);
         let declarations = declared.filter_map(|(_, s)| token(s.name_span, s, true));
-        let used = table.references().iter().filter(|r| r.module == self.module);
+        let used = table.references().iter().filter(|r| r.module == self.module && r.coloured);
         let uses = used.filter_map(|r| token(r.span, table.symbol(r.symbol), false));
         declarations.chain(uses).collect()
     }

@@ -3,14 +3,16 @@
 //! Item-level names (types, variants, modules, the items of `use`) are resolved in the module namespaces.
 //! Names in function bodies are resolved through the typed HIR: every HIR expression keeps the AST node it was
 //! created from, so the expression of a path tells whether it named a local, and the expression of a call, method
-//! call or field access tells which overload, method or field was chosen.
+//! call or field access tells which overload, method or field was chosen. Conditions have no HIR: the names a
+//! condition can use besides those of the module come from its declaration.
 
 use crate::datastructures::ir::ast::{self, ItemKind, NodeId};
 use crate::datastructures::ir::hir::{self, ExprId};
 use crate::datastructures::span::Span;
-use crate::datastructures::symbols::{Entity, SymbolTable};
+use crate::datastructures::symbols::{Entity, Reference, SymbolTable};
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
-use crate::datastructures::types::sigs::Typed;
+use crate::datastructures::types::sigs::{FieldSig, Typed};
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::{Binding, Program};
 use crate::utils::fx_hash::FxHashMap;
 
@@ -20,7 +22,17 @@ use super::bodies;
 pub(super) fn record(program: &Program, typed: &Typed, table: &mut SymbolTable) {
     let bodies: FxHashMap<DefId, &hir::Body> = bodies(typed).collect();
     for module in &program.modules {
-        let mut walker = Walker { program, bodies: &bodies, table, module: module.id, self_def: None, body: None };
+        let mut walker = Walker {
+            program,
+            typed,
+            bodies: &bodies,
+            table,
+            module: module.id,
+            self_def: None,
+            body: None,
+            condition_names: FxHashMap::default(),
+            coloured: true,
+        };
         walker.items(&module.ast.items);
     }
 }
@@ -66,19 +78,31 @@ impl<'a> BodyScope<'a> {
 
 struct Walker<'a, 't> {
     program: &'a Program,
+    typed: &'a Typed,
     bodies: &'a FxHashMap<DefId, &'a hir::Body>,
     table: &'t mut SymbolTable,
     module: ModuleId,
     /// `Self` in the code being walked (the struct or enum of an inherent impl)
     self_def: Option<DefId>,
     body: Option<BodyScope<'a>>,
+    /// what the names of the declaration denote in the condition being walked: parameters, fields, the variable
+    condition_names: FxHashMap<String, Entity>,
+    /// whether the semantic tokens classify the names being recorded
+    coloured: bool,
 }
 
 impl<'a> Walker<'a, '_> {
     fn record(&mut self, span: Span, entity: Entity) {
         if let Some(symbol) = self.table.of(entity) {
-            self.table.add_reference(self.module, span, symbol);
+            self.table.add_reference(Reference { module: self.module, span, symbol, coloured: self.coloured });
         }
+    }
+
+    /// Records with `walk` names that keep the colour of the editor's grammar.
+    fn uncoloured(&mut self, walk: impl FnOnce(&mut Self)) {
+        let outer = std::mem::replace(&mut self.coloured, false);
+        walk(self);
+        self.coloured = outer;
     }
 
     fn record_def(&mut self, span: Span, def: DefId) {
@@ -175,10 +199,79 @@ impl<'a> Walker<'a, '_> {
     }
 
     fn fields(&mut self, fields: &'a [ast::FieldDef]) {
+        let names: FxHashMap<String, Entity> =
+            fields.iter().filter_map(|f| Some((f.name.name.clone(), Entity::Def(self.def_of(f.id)?)))).collect();
         for f in fields {
             self.ty(&f.ty);
+            self.uncoloured(|w| w.condition(f.cond.as_deref(), &names));
             self.default_value(f.default.as_deref());
         }
+    }
+
+    /// The names in the condition `cond`, in which the names of the declaration denote `names`.
+    fn condition(&mut self, cond: Option<&ast::Expr>, names: &FxHashMap<String, Entity>) {
+        if let Some(e) = cond {
+            let outer = std::mem::replace(&mut self.condition_names, names.clone());
+            self.expr(e);
+            self.condition_names = outer;
+        }
+    }
+
+    /// The parameters of the function `def` (with `this`) by their names.
+    fn param_names(&self, def: DefId) -> FxHashMap<String, Entity> {
+        let Some(body) = self.bodies.get(&def) else { return FxHashMap::default() };
+        body.params.iter().map(|p| (body.local(*p).name.clone(), Entity::Local { owner: def, local: *p })).collect()
+    }
+
+    /// The field that `base.name` names in the condition being walked.
+    fn condition_field(&self, base: &ast::Expr, name: &str) -> Option<&'a FieldSig> {
+        let mut ty = self.condition_ty(base)?;
+        loop {
+            match self.typed.types.kind(ty) {
+                TyKind::Link { target, .. } | TyKind::Owner { target, .. } => ty = *target,
+                TyKind::Sync { inner, .. } => ty = *inner,
+                TyKind::Struct { def, .. } => {
+                    return self.typed.structs.get(def)?.fields.iter().find(|f| f.name == name);
+                }
+                _ => return None,
+            }
+        }
+    }
+
+    /// The type of the place `e` in the condition being walked, as declared (a field of a generic struct has the type
+    /// written in the struct).
+    fn condition_ty(&self, e: &ast::Expr) -> Option<TyId> {
+        let entity = match &e.kind {
+            ast::ExprKind::Paren(x) => return self.condition_ty(x),
+            ast::ExprKind::Field { base, name } => return Some(self.condition_field(base, &name.name)?.ty),
+            ast::ExprKind::This => *self.condition_names.get("this")?,
+            ast::ExprKind::Path { path, .. } => match path.segments.as_slice() {
+                [name] if self.condition_names.contains_key(&name.name) => self.condition_names[&name.name],
+                _ => match self.resolve(path).last()? {
+                    Binding::Def(d) => Entity::Def(*d),
+                    _ => return None,
+                },
+            },
+            _ => return None,
+        };
+        match entity {
+            Entity::Local { owner, local } => Some(self.bodies.get(&owner)?.local(local).ty),
+            Entity::Def(d) => self.def_ty(d),
+            Entity::Module(_) => None,
+        }
+    }
+
+    /// The type of the global variable, the field or the result of the function `def`.
+    fn def_ty(&self, def: DefId) -> Option<TyId> {
+        let typed = self.typed;
+        if let Some((ty, _)) = typed.statics.get(&def) {
+            return Some(*ty);
+        }
+        if let Some(sig) = typed.fns.get(&def).or_else(|| typed.generic.fns.get(&def)) {
+            return Some(sig.ret);
+        }
+        let parent = self.program.def(def).parent?;
+        typed.structs.get(&parent)?.fields.iter().find(|f| f.def == def).map(|f| f.ty)
     }
 
     /// The names in the default value `value` of a parameter or field, which has a checked body of its own.
@@ -224,14 +317,19 @@ impl<'a> Walker<'a, '_> {
     fn fn_item(&mut self, item: &ast::Item, f: &'a ast::FnItem) {
         self.generic_bounds(&f.sig.generics);
         self.ty(&f.sig.ret);
+        let def = self.def_of(item.id);
+        let mut names = def.map(|d| self.param_names(d)).unwrap_or_default();
         for p in &f.sig.params {
             self.ty(&p.ty);
-            p.cond.iter().for_each(|c| self.expr(c));
+            self.condition(p.cond.as_deref(), &names);
             self.default_value(p.default.as_deref());
         }
         f.sig.error_ty.iter().for_each(|t| self.ty(t));
+        self.uncoloured(|w| w.condition(f.sig.decreases.as_deref(), &names));
+        // in the postcondition, the name of the function denotes its result
+        names.extend(def.map(|d| (f.sig.name.name.clone(), Entity::Def(d))));
+        self.uncoloured(|w| w.condition(f.sig.ensure.as_deref(), &names));
         // a library function that the program does not reach has no checked body: its names are not recorded
-        let def = self.def_of(item.id);
         let checked = def.is_some_and(|d| self.bodies.contains_key(&d));
         if let Some(block) = &f.body
             && (checked || !self.program.module(self.module).is_library())
@@ -319,11 +417,15 @@ impl<'a> Walker<'a, '_> {
     /// A path in an expression, created from the AST node `node`; `call` is the node of the call whose callee it
     /// is. Returns the definition the last segment names, if any.
     fn value_path(&mut self, node: NodeId, path: &ast::Path, call: Option<NodeId>) -> Option<DefId> {
-        if let [segment] = path.segments.as_slice()
-            && let Some((owner, local)) = self.local_at(node)
-        {
-            self.record(segment.span, Entity::Local { owner, local });
-            return None;
+        if let [segment] = path.segments.as_slice() {
+            if let Some(local) = self.local_at(node) {
+                self.record(segment.span, local);
+                return None;
+            }
+            if let Some(entity) = self.condition_names.get(&segment.name).copied() {
+                self.uncoloured(|w| w.record(segment.span, entity));
+                return None;
+            }
         }
         // a variant named without its enum (D120): the type checker resolved it by the expected type
         if let [segment] = path.segments.as_slice()
@@ -375,13 +477,20 @@ impl<'a> Walker<'a, '_> {
 
     /// The local named by the HIR expression created from `node` (not one of the compiler, which holds an argument that
     /// is evaluated before the call, for example).
-    fn local_at(&self, node: NodeId) -> Option<(DefId, hir::LocalId)> {
+    fn local_at(&self, node: NodeId) -> Option<Entity> {
         let scope = self.body.as_ref()?;
         let local = scope.find(node, |k| match k {
             hir::ExprKind::Local(l) if scope.body.local(*l).has_source_name() => Some(*l),
             _ => None,
         })?;
-        Some((scope.owner, local))
+        Some(Entity::Local { owner: scope.owner, local })
+    }
+
+    /// The variable of the body whose name is declared at `span`.
+    fn declared_at(&self, span: Span) -> Option<Entity> {
+        let scope = self.body.as_ref()?;
+        let index = scope.body.locals.iter().position(|l| l.span == span && l.has_source_name())?;
+        Some(Entity::Local { owner: scope.owner, local: hir::LocalId(index as u32) })
     }
 
     /// The overload among `fns` that the type checker chose for the path `node` (a function used as a value) or for
@@ -404,9 +513,10 @@ impl<'a> Walker<'a, '_> {
     fn block(&mut self, block: &ast::Block) {
         for stmt in &block.stmts {
             match &stmt.kind {
-                ast::StmtKind::Local { ty, cond, init, .. } => {
+                ast::StmtKind::Local { ty, name, cond, init, .. } => {
                     ty.iter().for_each(|t| self.ty(t));
-                    cond.iter().for_each(|c| self.expr(c));
+                    let variable = self.declared_at(name.span).map(|v| (name.name.clone(), v));
+                    self.condition(cond.as_deref(), &variable.into_iter().collect());
                     init.iter().for_each(|e| self.expr(e));
                 }
                 ast::StmtKind::Unpack { value, .. } => self.expr(value),
@@ -439,8 +549,10 @@ impl<'a> Walker<'a, '_> {
                 type_args.iter().for_each(|t| self.ty(t));
             }
             K::This => {
-                if let Some((owner, local)) = self.local_at(e.id) {
-                    self.record(e.span, Entity::Local { owner, local });
+                if let Some(local) = self.local_at(e.id) {
+                    self.record(e.span, local);
+                } else if let Some(entity) = self.condition_names.get("this").copied() {
+                    self.uncoloured(|w| w.record(e.span, entity));
                 }
             }
             K::Call { callee, args } => self.call(e.id, callee, args),
@@ -462,6 +574,8 @@ impl<'a> Walker<'a, '_> {
                 });
                 if let Some(field) = field {
                     self.record_def(name.span, field);
+                } else if let Some(field) = self.condition_field(base, &name.name) {
+                    self.uncoloured(|w| w.record_def(name.span, field.def));
                 }
             }
             K::Some(x)

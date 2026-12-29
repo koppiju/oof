@@ -102,6 +102,8 @@ pub struct Reference {
     /// the name (one segment of a path)
     pub span: Span,
     pub symbol: SymbolId,
+    /// whether the semantic tokens classify the name; otherwise it keeps the colour of the editor's grammar
+    pub coloured: bool,
 }
 
 /// The symbols and references of a program (see the module documentation).
@@ -155,10 +157,10 @@ impl SymbolTable {
         .copied()
     }
 
-    /// Records a use of `symbol` at `span` of `module`; a location keeps the first symbol recorded for it.
-    pub fn add_reference(&mut self, module: ModuleId, span: Span, symbol: SymbolId) {
-        if self.referenced.insert((module, span)) {
-            self.references.push(Reference { module, span, symbol });
+    /// Records the use `reference` of a symbol; a location keeps the first symbol recorded for it.
+    pub fn add_reference(&mut self, reference: Reference) {
+        if self.referenced.insert((reference.module, reference.span)) {
+            self.references.push(reference);
             self.uses = OnceLock::new();
         }
     }
@@ -235,8 +237,9 @@ mod tests {
         let mut table = SymbolTable::default();
         let x = table.add(Entity::Def(DefId(0)), symbol("x", Span::new(0, 1)));
         let this = table.add(Entity::Def(DefId(1)), Symbol { implicit: true, ..symbol("this", Span::new(4, 8)) });
-        table.add_reference(ModuleId(0), Span::new(10, 11), x);
-        table.add_reference(ModuleId(0), Span::new(10, 11), x);
+        let use_of_x = Reference { module: ModuleId(0), span: Span::new(10, 11), symbol: x, coloured: true };
+        table.add_reference(use_of_x);
+        table.add_reference(use_of_x);
         assert_eq!(table.references_to(x).count(), 1);
         assert_eq!(table.at(ModuleId(0), 0), Some((x, Span::new(0, 1))));
         // just after the name

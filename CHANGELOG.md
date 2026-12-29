@@ -233,6 +233,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Hovering a parameter where it is used shows its condition and its default value, as at the declaration: `u32 x: x > 10`
   instead of `u32 x`. The same goes for the parameters of lambdas whose function type has conditions. Declarations with
   a line that is too long are broken the way the formatter does it.
+- Names in conditions are uses of what they denote. Renaming a parameter also changes its condition (before, `x > 10`
+  kept the old name), hover and "go to definition" work there, and a private item that only the condition of a field
+  or a postcondition names is no longer reported as unused.
 - A use after free in safe code is fixed: the compiler leaves out link counts that cancel each other out, and could give
   back the count of one link for another. This happened where a link replaced the one it was stored through
   (`a.prev?!.prev = some(n)` with `a.prev` linking to `a`), and where a variable that is a link was changed through a

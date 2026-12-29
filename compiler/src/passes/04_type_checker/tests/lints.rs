@@ -146,6 +146,13 @@ fn default_values_are_checked_where_they_are_declared() {
     clean(allowed);
 }
 
+/// An item is used if only a condition names it.
+#[test]
+fn items_used_in_conditions() {
+    clean("u32 LIMIT = 9\n@copy struct P(u32 n: n < LIMIT)\nu8 main() { P(1).n as u8 }");
+    clean("@pure u1 small(u32 n) { n < 9 }\nu32 f(u32 n: n < 5) ensure small(f) { n }\nu8 main() { f(1) as u8 }");
+}
+
 #[test]
 fn unused_private_items() {
     let src = "u32 helper(u32 x) { if x > 0 { helper(x - 1) } else { 0 } }\nstruct S(u32 a)\nimpl S { pub u32 .get() { this.a } }\nenum E(A, B)\nu32 G = 3\nu8 main() { 0 }\n";

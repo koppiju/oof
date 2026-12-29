@@ -1755,6 +1755,28 @@ fn semantic_tokens_tell_types_from_values() {
     client.shutdown();
 }
 
+/// The names of a declaration that its conditions use are references, but keep the colour of the grammar: they have no
+/// semantic token. Constants in the condition of a parameter have one.
+#[test]
+fn semantic_tokens_leave_out_the_names_of_conditions() {
+    let main = uri(&workspace("semantic_tokens_conditions").join("main.oof"));
+    let text = "u32 MIN = 1\nstruct Span(u32 lo, u32 hi: hi >= lo)\n\
+                u32 foo(u32 x: x > MIN, Span s: s.lo < x) ensure foo >= 1 { x }\n\
+                u8 main() {\n    u32 n: n > 0 = foo(2, Span(0, 1))\n    discard n\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let tokens = semantic_tokens(&mut client, &main, text);
+    let types = |name: &str| -> Vec<&str> {
+        tokens.iter().filter(|(t, ..)| t == name).map(|(_, ty, _)| ty.as_str()).collect()
+    };
+    assert_eq!(types("foo"), ["function", "function"], "the declaration and the call: {tokens:?}");
+    assert_eq!(types("x"), ["parameter", "parameter"], "the declaration and the use in the body: {tokens:?}");
+    assert_eq!(types("n"), ["variable", "variable"], "{tokens:?}");
+    assert_eq!((types("lo"), types("hi")), (vec!["property"], vec!["property"]), "{tokens:?}");
+    assert_eq!(types("MIN"), ["variable", "variable"], "{tokens:?}");
+    client.shutdown();
+}
+
 /// D232: `spawn` is coloured as a keyword where it spawns (after `thread::` and `.`, before a block or a call), and
 /// as a name elsewhere.
 #[test]
@@ -3018,6 +3040,58 @@ fn hover_shows_the_condition_of_every_kind_of_variable() {
         let hover = client.hover(&main, text, needle, n).unwrap_or_default();
         assert!(hover.contains(declaration), "{needle}: {hover}");
     }
+    client.shutdown();
+}
+
+/// The condition is also shown while the function is not finished: here its value is still missing.
+#[test]
+fn hover_shows_the_condition_of_a_parameter_in_an_unfinished_function() {
+    let main = uri(&workspace("hover_condition_unfinished").join("main.oof"));
+    let text = "u32 foo(u32 x: x > 10) {\n    y := x * 3\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    for needle in ["x: x", "x > 10", "x * 3"] {
+        let hover = client.hover(&main, text, needle, 0).unwrap_or_default();
+        assert!(hover.contains("```oof\nu32 x: x > 10\n```"), "{needle}: {hover}");
+    }
+    client.shutdown();
+}
+
+/// The names in a condition are uses of what they denote: hover, references and renaming include them.
+#[test]
+fn names_in_conditions_are_references() {
+    let main = uri(&workspace("condition_references").join("main.oof"));
+    let text = "@copy struct Span(u32 lo, u32 hi: lo <= hi)\n\
+                impl Span {\n    u32 .plus(u32 k: k <= this.hi) ensure plus >= k { this.hi +| k }\n}\n\
+                @copy struct Cell(Span span: span.lo > 1)\n\
+                u32 foo(u32 x: x > 10) ensure foo >= x { x }\n\
+                u8 main() {\n    u32 own: own < 50 = 5\n    s := Span(2, 3)\n    \
+                (foo(20) + own + s.lo + s.plus(1) + Cell(s).span.lo) as u8\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let cases = [
+        ("x > 10", "u32 x: x > 10"),
+        ("x {", "u32 x: x > 10"),
+        ("foo >=", "u32 foo(u32 x: x > 10) ensure foo >= x"),
+        ("k <=", "u32 k: k <= this.hi"),
+        ("this.hi)", "&Span this"),
+        ("hi) ensure", "u32 hi: lo <= hi"),
+        ("lo > 1", "u32 lo"),
+        ("span.lo", "Span span: span.lo > 1"),
+        ("plus >=", "u32 .plus(u32 k: k <= this.hi) ensure plus >= k"),
+        ("lo <=", "u32 lo"),
+        ("own <", "u32 own: own < 50"),
+    ];
+    for (needle, declaration) in cases {
+        let hover = client.hover(&main, text, needle, 0).unwrap_or_default();
+        assert!(hover.contains(&format!("```oof\n{declaration}\n")), "{needle}: {hover}");
+    }
+    let mut params = at(&main, text, "x }", 0);
+    params["newName"] = json!("amount");
+    let found: Vec<_> = edits(&client.request("textDocument/rename", params)).into_iter().map(|(_, p, _)| p).collect();
+    assert_eq!(found, ["x: x", "x > 10", "x {", "x }"].map(|needle| position(text, needle, 0)));
     client.shutdown();
 }
 
