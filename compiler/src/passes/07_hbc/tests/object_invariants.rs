@@ -277,6 +277,29 @@ fn a_swap_of_two_elements_forgets_what_was_read_at_positions() {
     assert_eq!(checks(&run(&src("swap(&mut this.items[1], &mut this.items[1])")), "put"), 1, "any two elements may have been swapped");
 }
 
+/// A local that holds links to elements holds any link once something points to the local itself: here the two
+/// locals are given the heads of two lists through such pointers, and the swap moves nodes between the lists.
+#[test]
+fn a_link_local_that_is_pointed_to_is_no_link_to_an_element() {
+    let src = |redirect: &str| {
+        format!(
+            "struct Node(i64 id, ?*mut Node next)\nstruct List(?*mut Node head, ?&mut Node tail)\n\
+             impl List {{\n    u0 mut.push(i64 id) {{\n        n := new Node(id, none)\n        link := &mut *n\n        \
+             if some(t) = this.tail {{ t.next = n }} else {{ this.head = n }}\n        this.tail = some(link)\n    }}\n}}\n\
+             u0 exchange(&mut List a, &mut List b) {{\n    mut arr := new [?*mut Node]\n    arr.push(none)\n    arr.push(none)\n    \
+             mut la := &mut arr[0]\n    mut lb := &mut arr[1]\n    {redirect}\n    swap(la, lb)\n}}\n\
+             u8 main() {{\n    mut l := List(none, none)\n    l.push(1)\n    {{\n        mut m := List(none, none)\n        m.push(2)\n        \
+             exchange(&mut l, &mut m)\n    }}\n    0\n}}\n"
+        )
+    };
+    assert_eq!(checks(&run(&src("")), "main"), 0, "only elements of the local array are swapped");
+    let by_assignment = "pa := &mut la\n    *pa = &mut a.head\n    pb := &mut lb\n    *pb = &mut b.head";
+    let by_swap = "mut lc := &mut a.head\n    mut ld := &mut b.head\n    swap(&mut la, &mut lc)\n    swap(&mut lb, &mut ld)";
+    for redirect in [by_assignment, by_swap] {
+        assert!(checks(&run(&src(redirect)), "main") >= 1, "the nodes of one list may be in the other:\n{redirect}");
+    }
+}
+
 /// A link that a caller holds across the call is no stored link: the check in the callee stays.
 #[test]
 fn a_link_held_by_a_caller_keeps_the_check_of_the_callee() {
