@@ -125,8 +125,13 @@ fn syntax_key(tokens: &[Token], i: usize) -> Option<(&'static str, Span)> {
         TokenKind::Keyword(Keyword::Mut) if punct_before(Punct::And) => Some(("&mut", with_prev())),
         TokenKind::Keyword(Keyword::Mut) if punct_before(Punct::Star) => Some(("*mut", with_prev())),
         TokenKind::Keyword(Keyword::Mut) if punct_before(Punct::Hash) => Some(("#mut", with_prev())),
-        // `e else f` (D222); an `else` after the block of an `if` belongs to the `if`
-        TokenKind::Keyword(Keyword::Else) if !after_if_block(tokens, i) => one("e else f"),
+        // `e else f` (D222); an `else` after the block of an `if` belongs to the `if`, and so does one with an arrow
+        // (`if c => a else => b`)
+        TokenKind::Keyword(Keyword::Else)
+            if !after_if_block(tokens, i) && next != Some(&TokenKind::Punct(Punct::FatArrow)) =>
+        {
+            one("e else f")
+        }
         TokenKind::Keyword(k) => one(KEYWORDS.iter().find(|(_, kw)| kw == k)?.0),
         TokenKind::Ident(name) if name == "own" && punct_before(Punct::Hash) => Some(("#own", with_prev())),
         TokenKind::Ident(name) if name == "sync" => one(contextual(name)?),
@@ -214,8 +219,9 @@ fn punct_key(tokens: &[Token], i: usize, p: Punct, next: Option<&TokenKind>) -> 
         P::LBracket if binary => ("[index", false),
         P::LBracket => ("[", false),
         P::Bang if next == Some(&TokenKind::Keyword(Keyword::In)) => ("!in", true),
-        // `R f() !E`: a name follows on the same line; a forwarded call `f()!` ends its operand
-        P::Bang if binary && name_follows => ("!E", false),
+        // `R f() !E`, `R f() ![char]`, `R f() ! {`: a name follows on the same line, or the `!` stands apart; a
+        // forwarded call `f()!` ends its operand
+        P::Bang if binary && (name_follows || tokens[i - 1].loc.hi < tokens[i].loc.lo) => ("!E", false),
         P::Bang if binary => ("!", false),
         _ => return None,
     })
@@ -311,6 +317,11 @@ mod tests {
         assert_eq!(key(src, "else", 0).as_deref(), Some("else"));
         assert_eq!(key(src, "else", 1).as_deref(), Some("e else f"));
         assert_eq!(key(src, "else", 2).as_deref(), Some("e else f"));
+        assert_eq!(key("u32 f() ! { 1 }", "!", 0).as_deref(), Some("!E"));
+        assert_eq!(key("u32 f() ![char] { g()! }", "!", 0).as_deref(), Some("!E"));
+        assert_eq!(key("u32 f() ![char] { g()! }", "!", 1).as_deref(), Some("!"));
+        let src = "u0 f(u1 c) {\n    x := if c => 1 else => 2\n}";
+        assert_eq!(key(src, "else", 0).as_deref(), Some("else"));
         // after the block of a `catch` (D241) or of another fallback, `else` is a fallback too
         let src = "u0 f(Result[?u32, E] r, u1 c) {\n    x := r catch { none } else 0\n    \
                    y := r catch e { none } else 1\n    z := if c { 1 } else { 2 }\n}";
