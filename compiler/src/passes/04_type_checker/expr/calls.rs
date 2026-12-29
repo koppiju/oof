@@ -566,8 +566,9 @@ impl<'p> Checker<'p> {
     }
 
     /// The functions of `fs` visible from the current module. If none is, that is reported and all are
-    /// returned (to continue checking the call).
-    pub(super) fn check_visible_fns(&mut self, name: &str, fs: &[DefId], span: Span) -> Vec<DefId> {
+    /// returned (to continue checking the call); `value`: the argument the call would consume (the value before
+    /// `->`, or the first argument), for the error about a private destructor.
+    pub(super) fn check_visible_fns(&mut self, name: &str, fs: &[DefId], span: Span, value: Option<Span>) -> Vec<DefId> {
         let visible: Vec<DefId> = fs
             .iter()
             .copied()
@@ -577,6 +578,10 @@ impl<'p> Checker<'p> {
             })
             .collect();
         if visible.is_empty() && !fs.is_empty() {
+            if let Some((owner, dtor)) = fs.iter().find_map(|f| self.destructor_owner(*f)) {
+                self.report_private_destructor(owner, dtor, span, value);
+                return fs.to_vec();
+            }
             let label = self.def_label(fs[0], format!("`{name}` is declared here without `pub`"));
             let d = self
                 .err(span, format!("function `{}` is private", name))
@@ -613,7 +618,8 @@ impl<'p> Checker<'p> {
                 }
             };
         }
-        let fs = self.check_visible_fns(name, fs, span);
+        let first = args.first().filter(|a| a.name.is_none()).map(|a| a.value.span);
+        let fs = self.check_visible_fns(name, fs, span, first);
         let fs: Vec<DefId> = fs.into_iter().filter(|f| self.fns.contains_key(f)).collect();
         // the type's arguments select the impls covering the instance (D131)
         let mut cands: Vec<Cand> = Vec::new();

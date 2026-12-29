@@ -1,0 +1,18 @@
+// A linear type for `linear_private_drop_called.oof` and `linear_local_consumer_forgotten.oof`: its provided
+// destructor is private to this module, so outside of it an `Order` ends only in `cancel` or `ship`.
+use std.io
+
+@linear
+pub struct Order(pub u32 id)
+
+pub Order place(u32 id) { Order(id) }
+
+pub u0 ship(Order o) {
+    io::println(f"shipping order {o.id}")
+    o->drop()
+}
+
+pub u0 cancel(Order o) {
+    io::println(f"cancelling order {o.id}")
+    o->drop()
+}

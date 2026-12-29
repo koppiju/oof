@@ -30,6 +30,7 @@ pub(super) mod overloads;
 mod patterns;
 mod range_values;
 mod predicates;
+mod private_destructor;
 mod results;
 mod sequence_cmp;
 mod string_patterns;

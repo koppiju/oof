@@ -139,6 +139,51 @@ fn linear_errors_suggest_only_visible_consumers() {
     assert!(stderr.contains("hint: let `s` leave this scope: return it, move it into a field"), "{stderr}");
 }
 
+/// Calling the destructor of a linear type outside of its module, provided (`Order`) or written without `pub`
+/// (`Token`), is an error that names the consuming functions visible there, those of the calling module included,
+/// and hints at passing the value to one of them; it never suggests making the destructor `pub`.
+#[test]
+fn private_linear_destructor_calls_name_the_consumers() {
+    let file = std::path::Path::new("tests/programs/linear_private_drop_called.oof");
+    let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    let order = "error: the destructor of the linear type `Order` is private to module `modules.orders`\n";
+    assert_eq!(stderr.matches(order).count(), 2, "{stderr}");
+    let provided = "orders.oof:6:12: note: `Order` is declared `@linear` here: its destructor is provided by the \
+                    compiler, private to `modules.orders`\n";
+    assert!(stderr.contains(provided), "{stderr}");
+    assert!(stderr.contains("orders.oof:15:8: note: `modules.orders::cancel` consumes values of `Order`\n"), "{stderr}");
+    assert!(stderr.contains("orders.oof:10:8: note: `modules.orders::ship` consumes values of `Order`\n"), "{stderr}");
+    assert!(stderr.contains("linear_private_drop_called.oof:9:4: note: `refund` consumes values of `Order`\n"), "{stderr}");
+    let visible = "visible here: `modules.orders::cancel`, `modules.orders::ship` or `refund`\n";
+    assert!(stderr.contains(visible), "{stderr}");
+    assert!(stderr.contains("  note: hint: pass `a` to one of them: `modules.orders::cancel(a)`\n"), "{stderr}");
+    assert!(stderr.contains("  note: hint: pass `b` to one of them: `modules.orders::cancel(b)`\n"), "{stderr}");
+    // a written private destructor: the label points at its declaration
+    let token = "error: the destructor of the linear type `Token` is private to module `modules.token`\n";
+    assert!(stderr.contains(token), "{stderr}");
+    assert!(stderr.contains("token.oof:15:8: note: the destructor of `Token` is declared here without `pub`\n"), "{stderr}");
+    assert!(stderr.contains("  note: hint: pass `t` to it: `t->spend()`\n"), "{stderr}");
+    assert!(!stderr.contains("is private\n") && !stderr.contains("declare the function `pub`"), "{stderr}");
+}
+
+/// The error for a forgotten linear value of another module's type also names the consuming functions of the
+/// current module, but not the function it is reported in.
+#[test]
+fn linear_errors_name_local_consumers() {
+    let file = std::path::Path::new("tests/programs/linear_local_consumer_forgotten.oof");
+    let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    let in_hold = "linear_local_consumer_forgotten.oof:11:15: error: value of linear type `Order` must be consumed: \
+                   call `modules.orders::cancel`, `modules.orders::ship` or `refund`\n";
+    assert!(stderr.contains(in_hold), "{stderr}");
+    let in_main = "linear_local_consumer_forgotten.oof:17:5: error: value of linear type `Order` must be consumed: \
+                   call `modules.orders::cancel`, `modules.orders::ship`, `hold` or `refund`\n";
+    assert!(stderr.contains(in_main), "{stderr}");
+    assert!(stderr.contains("linear_local_consumer_forgotten.oof:7:4: note: `refund` consumes values of `Order`\n"), "{stderr}");
+    assert!(stderr.contains("  note: hint: consume `b` by passing it to `modules.orders::cancel`"), "{stderr}");
+}
+
 /// Runs `oofc check <file> <flags>`; returns the exit code, stdout and stderr.
 fn check_with(file: &std::path::Path, flags: &[&str]) -> (Option<i32>, String, String) {
     let out = Command::new(env!("CARGO_BIN_EXE_oofc"))

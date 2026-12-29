@@ -353,7 +353,7 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        let methods = self.check_visible_fns(&m.name.name, &methods, m.name.span);
+        let methods = self.check_visible_fns(&m.name.name, &methods, m.name.span, None);
         let mut cands: Vec<Cand> = Vec::new();
         for f in &methods {
             if let Some(mut known) = self.impl_args_for(*f, recv.ty) {

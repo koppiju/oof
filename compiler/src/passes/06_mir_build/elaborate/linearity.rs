@@ -43,6 +43,7 @@ use crate::datastructures::ir::mir::{Body, ErrorRelease, Local, Origin, Place, P
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
+use crate::utils::consumers::{Consumer, ConsumerScope, alternatives};
 use crate::utils::diag::Diag;
 
 /// Why values of a type cannot be destroyed implicitly in a module.
@@ -96,6 +97,8 @@ struct Found {
 pub(super) struct LinearityChecker<'t, 'a> {
     tcx: &'t TyCx<'a>,
     module: ModuleId,
+    /// the function of the body: never suggested to consume a value in its own body
+    owner: DefId,
     /// the struct or enum whose explicit destructor this body is: destroying its parameter `self` destroys only
     /// the fields or payload (the destructor's own job), so only those must not be linear
     explicit_destructor_of: Option<DefId>,
@@ -127,6 +130,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         LinearityChecker {
             tcx,
             module,
+            owner: body.owner,
             explicit_destructor_of: explicit_destructor_of(tcx, body.owner),
             implicit_destructor_of: tcx.destructor_owners().implicit_destructor_owner(body.owner),
             reported: HashSet::new(),
@@ -557,8 +561,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         let fallible = |c: &Consumer| self.tcx.typed.fns.get(&c.def).is_some_and(|f| f.error_ty.is_some());
         let consume = match &consumer {
             Some(c) if c.method && fallible(c) => format!("{} catch {{}}", c.call(x)),
-            Some(c) if c.method => c.call(x),
-            Some(c) => format!("{}({x})", c.name),
+            Some(c) => c.call(x),
             None if matches!(rule, Rule::Future) => format!("{x}->join()"),
             None => {
                 return format!(
@@ -592,53 +595,17 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
         }
     }
 
-    /// The functions visible here that consume a value of the struct or enum `s` (take it by value): its associated
-    /// functions and the free functions of its module that are public or declared in this module, sorted by name.
-    /// The destructor counts only if it is explicit (`@implicit` ones cannot be called) and visible here; a private
-    /// destructor of another module is never suggested, since it cannot be called.
+    /// The functions visible here that consume a value of the struct or enum `s` ([`ConsumerScope::consumers`]).
     fn consumers(&self, s: DefId) -> Vec<Consumer> {
         let tcx = self.tcx;
-        let dtor = tcx.typed.destructor(s);
-        let home = tcx.def_module(s);
-        let is_s = |t: TyId| matches!(tcx.kind(t), TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if *def == s);
-        let mut consumers: Vec<Consumer> = tcx
-            .typed
-            .fns
-            .iter()
-            .filter(|(f, sig)| {
-                let d = tcx.program.def(**f);
-                let owned = match sig.self_ty {
-                    Some(t) => is_s(t),
-                    None => d.module == home,
-                };
-                sig.receiver.is_none()
-                    && owned
-                    && sig.params.iter().any(|p| is_s(p.ty))
-                    && (d.is_pub || d.module == self.module)
-                    && dtor.is_none_or(|d| d.def != **f || !d.implicit)
-            })
-            .map(|(f, sig)| {
-                // the functions of an instance are named after it (`Option[Point]::drop`)
-                let name = &tcx.program.def(*f).name;
-                let short = name.rsplit("::").next().unwrap_or(name);
-                let name = match sig.self_ty {
-                    Some(_) => format!("{}::{short}", self.decl_name(s)),
-                    None if home == self.module => short.to_string(),
-                    None => format!("{}::{short}", tcx.program.module(home).display_name()),
-                };
-                Consumer { def: *f, name, method: sig.takes_self(), args: sig.params.len() > 1 }
-            })
-            .collect();
-        consumers.sort_by(|a, b| a.name.cmp(&b.name));
-        consumers.dedup_by(|a, b| a.name == b.name);
-        // the destructor of an instance of a generic type exists only once it is called
-        if consumers.is_empty()
-            && let Some(d) = dtor.filter(|_| self.destructor_callable(s))
-        {
-            let name = format!("{}::drop", self.decl_name(s));
-            consumers.push(Consumer { def: d.def, name, method: true, args: false });
-        }
-        consumers
+        let scope = ConsumerScope {
+            program: tcx.program,
+            types: &tcx.typed.types,
+            fns: &tcx.typed.fns,
+            module: self.module,
+            within: Some(self.owner),
+        };
+        scope.consumers(s, self.decl_name(s), tcx.typed.destructor(s))
     }
 
     /// `d` with labels at the declaration of the linear type of `rule` (a struct or enum) and at the declarations of
@@ -766,33 +733,4 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             ),
         }
     }
-}
-
-/// A function visible at an error that consumes a value of a linear struct or enum (takes it by value).
-struct Consumer {
-    def: DefId,
-    /// the name in messages: `File::close`, or `std.net::finish` for a free function of another module
-    name: String,
-    /// the function takes the value as its first parameter, so `x->f(..)` calls it (D101)
-    method: bool,
-    /// the function takes further arguments
-    args: bool,
-}
-
-impl Consumer {
-    /// The call consuming the variable `v` with this function, which takes it as its first parameter (`v->f(..)`).
-    fn call(&self, v: &str) -> String {
-        let short = self.name.rsplit("::").next().unwrap_or(&self.name);
-        format!("{v}->{short}({})", if self.args { ".." } else { "" })
-    }
-}
-
-/// The quoted `items` as alternatives (`` `a` ``, `` `a` or `b` ``, `` `a`, `b` or `c` ``); `None` if there are none.
-fn alternatives(items: &[String]) -> Option<String> {
-    let quoted: Vec<String> = items.iter().map(|i| format!("`{i}`")).collect();
-    let (last, rest) = quoted.split_last()?;
-    Some(match rest {
-        [] => last.clone(),
-        _ => format!("{} or {last}", rest.join(", ")),
-    })
 }

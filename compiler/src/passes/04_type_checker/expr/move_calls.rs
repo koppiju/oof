@@ -47,7 +47,7 @@ impl<'p> Checker<'p> {
             self.report_not_self_taking(ty, name, op.span);
             return self.reject_call(args, span, origin);
         }
-        let fns = self.check_visible_fns(&name.name, &fns, name.span);
+        let fns = self.check_visible_fns(&name.name, &fns, name.span, Some(receiver.span));
         // the candidates without their first parameter, which `value` is passed to
         let mut firsts = Vec::new();
         let cands: Vec<Cand> = fns
