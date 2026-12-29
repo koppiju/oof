@@ -203,27 +203,38 @@ type Positions = Vec<(usize, usize)>;
 
 /// Whether the value is the local `l` or the value of a place that mentions it.
 fn val_mentions(v: &Val, l: Local) -> bool {
+    val_names(v, &|x| x == l)
+}
+
+fn mentions_local(f: &Fact, l: Local) -> bool {
+    names_local(f, &|x| x == l)
+}
+
+/// Whether the value is a local that `is` selects or the value of a place that names one ([`place_names`]).
+fn val_names(v: &Val, is: &impl Fn(Local) -> bool) -> bool {
     match v {
-        Val::L(y) => *y == l,
-        Val::P(q) => place_mentions(q, l),
+        Val::L(y) => is(*y),
+        Val::P(q) => place_names(q, is),
         Val::C(_) => false,
     }
 }
 
-fn mentions_local(f: &Fact, l: Local) -> bool {
-    let v = |x: &Val| val_mentions(x, l);
+/// Whether the fact names a local that `is` selects: as a value, in a place, as a condition, or in the fact that a
+/// condition implies. (One walk over the fact instead of one per local, for a set of locals.)
+fn names_local(f: &Fact, is: &impl Fn(Local) -> bool) -> bool {
+    let v = |x: &Val| val_names(x, is);
     match f {
-        Fact::Eq(a, b) => *a == l || *b == l,
-        Fact::Const(a, _) | Fact::False(a) | Fact::True(a) | Fact::Held(a) => *a == l,
-        Fact::LenOf(a, p) | Fact::Loaded(a, p) => *a == l || place_mentions(p, l),
-        Fact::LenIs { seq, base, .. } => place_mentions(seq, l) || *base == Some(l),
-        Fact::BelowLen { x, seq, .. } => v(x) || place_mentions(seq, l),
-        Fact::Cmp(c, _, x, y) | Fact::Computed(c, _, x, y) => *c == l || v(x) || v(y),
+        Fact::Eq(a, b) => is(*a) || is(*b),
+        Fact::Const(a, _) | Fact::False(a) | Fact::True(a) | Fact::Held(a) => is(*a),
+        Fact::LenOf(a, p) | Fact::Loaded(a, p) => is(*a) || place_names(p, is),
+        Fact::LenIs { seq, base, .. } => place_names(seq, is) || base.is_some_and(is),
+        Fact::BelowLen { x, seq, .. } => v(x) || place_names(seq, is),
+        Fact::Cmp(c, _, x, y) | Fact::Computed(c, _, x, y) => is(*c) || v(x) || v(y),
         Fact::SumAtMost { x, y, bound } => v(x) || v(y) || v(bound),
         Fact::Lt(x, y) | Fact::Le(x, y) | Fact::AtMostNext(x, y) | Fact::Checked { index: x, len: y, .. } => {
             v(x) || v(y)
         }
-        Fact::When(c, f) | Fact::Unless(c, f) => *c == l || mentions_local(f, l),
+        Fact::When(c, f) | Fact::Unless(c, f) => is(*c) || names_local(f, is),
     }
 }
 
@@ -423,7 +434,12 @@ fn held(open: &HashMap<Local, Hold>, q: &Place, need: Hold) -> bool {
 }
 
 fn place_mentions(p: &Place, l: Local) -> bool {
-    (p.global.is_none() && p.local == l) || p.projection.iter().any(|x| matches!(x, Projection::Index(i) if *i == l))
+    place_names(p, &|x| x == l)
+}
+
+/// Whether the place is in a local that `is` selects or indexed by one.
+fn place_names(p: &Place, is: &impl Fn(Local) -> bool) -> bool {
+    (p.global.is_none() && is(p.local)) || p.projection.iter().any(|x| matches!(x, Projection::Index(i) if is(*i)))
 }
 
 /// What the lock of an open `lock` block on shared-mutable storage keeps other threads from changing, as seen through
@@ -564,7 +580,7 @@ impl<'r> Bounds<'r> {
                     let resized = self.lengths.volatile(q) && !self.lengths.survives_call(callee, q);
                     !resized && !len_holders(f).iter().any(|l| addressed.contains(l))
                 }
-                None => !addressed.iter().any(|&l| mentions_local(f, l)),
+                None => !names_local(f, &|l| addressed.contains(&l)),
             };
             let changed = |q: &Place| self.volatile_value(q) && !self.lengths.value_survives_call(callee, q);
             kept && !value_places(f).into_iter().any(changed)
@@ -603,7 +619,7 @@ impl<'r> Bounds<'r> {
         let addressed = self.lengths.addressed();
         s.retain(|f| {
             !len_fact(f).is_some_and(|q| self.lengths.volatile(q) && !held(&open, q, Hold::Length))
-                && !addressed.iter().any(|&l| mentions_local(f, l))
+                && !names_local(f, &|l| addressed.contains(&l))
                 && !value_places(f).into_iter().any(|q| self.volatile_value(q) && !held(&open, q, Hold::Whole))
         });
     }
@@ -613,7 +629,7 @@ impl<'r> Bounds<'r> {
     fn kill_reached(&self, s: &mut State, lost: impl Fn(&Place) -> bool) {
         s.retain(|f| {
             !len_fact(f).is_some_and(|q| self.lengths.volatile(q) && lost(q))
-                && !self.lengths.addressed().iter().any(|&l| mentions_local(f, l))
+                && !names_local(f, &|l| self.lengths.addressed().contains(&l))
         });
     }
 
