@@ -1,11 +1,11 @@
 //@ run
-// The text methods of `std.str` and `std.string`, the paths of `std.fs.path`, `std.cmp` and `std.mem`, including the
+// The text methods of `std.str` and `std.string`, the paths of `std.fs`, `std.cmp` and `std.mem`, including the
 // error paths of parsing.
 use std.cmp
 use std.mem
 use std.num
 use std.io
-use std.fs.path::{ Path }
+use std.fs::{ Path }
 use std.str
 use std.string
 

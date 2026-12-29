@@ -2404,7 +2404,6 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use src.geo.\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "use src.geo."), ["shapes"]);
     let text = "use std.\nu8 main() { 0 }\n";
-    // `fs` once: the module `std.fs`, which also stands for the directory of its submodule `std.fs.path`
     let std = [
         "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "hash", "io", "math", "mem", "meta", "net", "num",
         "prelude", "process", "random", "range", "slice", "str", "string", "term", "test", "thread", "time",
@@ -2423,9 +2422,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use std.io.\nu8 main() { 0 }\n";
     assert!(labels(&mut client, text, "use std.io.").contains(&"::println".to_string()));
     let text = "use std::\nu8 main() { 0 }\n";
-    // here every name once: `.fs` leads to the module and to the directory alike
-    let mut names: Vec<String> = std.iter().map(|m| format!(".{m}")).collect();
-    names.dedup();
+    let names: Vec<String> = std.iter().map(|m| format!(".{m}")).collect();
     assert_eq!(labels(&mut client, text, "use std::"), names);
     // accepting one writes the name and corrects the separator
     let edit = |client: &mut Client, text: &str, needle: &str, label: &str| -> (Value, Value) {
@@ -2464,12 +2461,10 @@ fn completion_offers_re_exported_items() {
     let items = labels(&mut client, text, "use std.fs::");
     assert!(expected.iter().all(|e| items.iter().any(|i| i == e)), "{items:?}");
     assert!(!items.iter().any(|i| i == "FileKind" || i == "OpenFlags"), "{items:?}");
-    // after `use std.fs.` the same items are offered as `::File` (accepting one corrects the separator), next to
-    // the submodule `path`
+    // after `use std.fs.` the same items are offered as `::File` (accepting one corrects the separator)
     let text = "use std.fs.\nu8 main() { 0 }\n";
     let items = labels(&mut client, text, "use std.fs.");
     assert!(expected.iter().all(|e| items.iter().any(|i| *i == format!("::{e}"))), "{items:?}");
-    assert!(items.iter().any(|i| i == "path"), "{items:?}");
     // `std.fs` is loaded
     let text = "use std.fs\nuse std.fs::{ \nu8 main() { 0 }\n";
     let items = labels(&mut client, text, "std.fs::{ ");

@@ -179,6 +179,7 @@ mod tests {
         assert_eq!(module_file("src.main", "posix"), None);
         for (path, _) in embedded_files() {
             if let Some(name) = module_name(path, DEFAULT_PORT) {
+                assert_eq!(name.matches('.').count(), 1, "{path}: the layers of the library have no subdirectories");
                 assert_eq!(module_file(&name, DEFAULT_PORT).as_deref(), Some(*path));
             }
         }

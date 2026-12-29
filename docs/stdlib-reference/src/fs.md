@@ -1,4 +1,4 @@
-# std.fs and std.fs.path
+# std.fs
 
 Reading and writing files, and working with directories and paths.
 
@@ -444,8 +444,7 @@ The name of a file or directory. The parts are separated by `/`. A path is relat
 A text converts to a `Path` by itself where one is expected: `Path p = "notes.txt"`, `File::open("notes.txt")`, or `&name`
 for a growable text. To call a method directly on a text, convert it with `as`: `("a/b" as Path).parent()`.
 
-A `Path` is a view of the text it was made from, like a slice, and can only be used as long as that text exists. `Path` is
-declared in the module `std.fs.path` and re-exported by `std.fs`.
+A `Path` is a view of the text it was made from, like a slice, and can only be used as long as that text exists.
 
 ### `SEPARATOR` {#SEPARATOR}
 
@@ -688,7 +687,7 @@ The path of the directory, as it was given to `read_dir`, followed by the name.
 ### `kind` {#direntry-kind}
 
 ```oof,item
-pub FileKind .kind() !FsErr
+pub Kind .kind() !FsErr
 ```
 
 Whether the entry is a file, a directory, a symbolic link or something else. Links are not followed. With most file

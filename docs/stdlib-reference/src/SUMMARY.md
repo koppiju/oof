@@ -15,7 +15,7 @@
 - [std.collections](collections.md)
 - [std.env](env.md)
 - [std.fmt](fmt.md)
-- [std.fs and std.fs.path](fs.md)
+- [std.fs](fs.md)
 - [std.hash](hash.md)
 - [std.io](io.md)
 - [std.math](math.md)

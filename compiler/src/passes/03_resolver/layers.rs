@@ -2,7 +2,7 @@
 //!
 //! | Directory | Path root | Layer |
 //! |---|---|---|
-//! | `liboof/std/a/b.oof` | `std.a.b` | the standard library: portable code, no `extern "C"` |
+//! | `liboof/std/a.oof` | `std.a` | the standard library: portable code, no `extern "C"` |
 //! | `liboof/sal/ports/<port>/a.oof` | `sal.a` | the system abstraction layer as implemented by the port `<port>` |
 //! | `liboof/sal/api/a.oof` | | the SAL interface: the reference module of `sal.a`, which every port conforms to |
 //! | `liboof/rt/a.oof` | `rt.a` | the language runtime written in oof (D-2026-12-19a), compiled with every program |

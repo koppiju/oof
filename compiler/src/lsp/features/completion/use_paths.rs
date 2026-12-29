@@ -206,24 +206,15 @@ fn item_completion(item: &ast::Item) -> Option<CompletionItem> {
     Some(plain_item(&name.name, kind, detail, Rank::Item))
 }
 
-/// The library modules and directories directly below the dotted path `dir` (`std`, `std.collections`).
+/// The modules of the library layer `dir` (`std`); none for a longer path, since a layer has no directories.
 fn library_entries(dir: &str) -> Vec<CompletionItem> {
     let prefix = format!("{dir}.");
-    let mut out: Vec<CompletionItem> = Vec::new();
-    for rest in Library::embedded().module_names().filter_map(|m| m.strip_prefix(&prefix)) {
-        let item = match rest.split_once('.') {
-            Some((sub, _)) => plain_item(sub, CompletionItemKind::FOLDER, "directory", Rank::Item),
-            None => plain_item(rest, CompletionItemKind::MODULE, &format!("module {prefix}{rest}"), Rank::Item),
-        };
-        if !out.iter().any(|o| o.label == item.label && o.kind == item.kind) {
-            out.push(item);
-        }
-    }
-    merge_module_directories(out)
+    let modules = Library::embedded().module_names().filter_map(|m| m.strip_prefix(&prefix));
+    modules.map(|m| plain_item(m, CompletionItemKind::MODULE, &format!("module {prefix}{m}"), Rank::Item)).collect()
 }
 
-/// `entries` with each module that has a directory of the same name (`std.fs` and `std/fs`, which holds
-/// `std.fs.path`) offered once, as the module: accepting it allows both `use std.fs` and `use std.fs.path`.
+/// `entries` with each module that has a directory of the same name (`src/geo.oof` and `src/geo/`, which
+/// holds `src.geo.shapes`) offered once, as the module: accepting it allows both `use src.geo` and `use src.geo.shapes`.
 fn merge_module_directories(entries: Vec<CompletionItem>) -> Vec<CompletionItem> {
     let named = |kind: CompletionItemKind| -> HashSet<String> {
         entries.iter().filter(|i| i.kind == Some(kind)).map(|i| i.label.clone()).collect()

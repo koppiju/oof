@@ -1,12 +1,12 @@
-// Files and directories, built on `sal.fs`: opening files (`File::open`, `File::create`, `File::append` and
+// Files, directories and paths, built on `sal.fs`: opening files (`File::open`, `File::create`, `File::append` and
 // `OpenOptions` for any other combination) and reading or writing their whole contents (`f.read_text()`,
-// `f.write_text(..)`). Paths are values of the type `Path` of `std.fs.path`, re-exported here, whose methods do
-// everything else with a path (`p.exists()`, `p.copy(to)`, `p.parent()`, `p.read_dir()`, ...); a path never reads or
-// writes contents itself (D219): a file must be opened for that.
+// `f.write_text(..)`). Paths are values of the type `Path`: byte strings with `/` as separator (POSIX), whose methods
+// take them apart (`p.parent()`, `p.join(rest)`) and work on what they name (`p.exists()`, `p.copy(to)`,
+// `p.read_dir()`). A path never reads or writes the contents of a file (D219): a file must be opened for that.
 //
 // A `File` is affine: it is closed when it goes out of scope, ignoring the rare failure of closing (like a file
-// object in Python); `f->close()` closes it earlier and panics on that failure, `f->try_close()` returns it. It implements `std.io`'s `Read` and `Write` (`f.read_to_end(&mut out)`,
-// `f.write_all(bytes)`).
+// object in Python); `f->close()` closes it earlier and panics on that failure, `f->try_close()` returns it. It
+// implements `std.io`'s `Read` and `Write` (`f.read_to_end(&mut out)`, `f.write_all(bytes)`).
 
 use sal.fs
 use sal.fs::{ OpenFlags }
@@ -19,10 +19,6 @@ use std.mem::{ HeapErr }
 /// what a path names (`File`, `Dir`, `Symlink` or `Other`); `Seek`, a position for `File::seek`; `Permissions`, who may
 /// read, write and execute a file (`Permissions::from_mode(0o644)`, `p.readonly()`), with `Who`, the classes of users.
 pub use sal.fs::{ File, FsErr, Metadata, FileKind as Kind, Seek, Permissions, Who }
-
-/// The path type of `std.fs.path`, its separator and the entries of a directory listing. The import binds the module name `path` in this module, so the
-/// parameters here are named `p`.
-pub use .fs.path::{ Path, SEPARATOR, DirEntry }
 
 /// The POSIX permission bits a new file gets unless `OpenOptions::mode` says otherwise: read and write for everyone,
 /// minus the process's umask (usually `0o644` then).
@@ -131,8 +127,8 @@ impl File {
     }
 }
 
-/// How to open a file, for the combinations that `File::open`, `File::create` and `File::append` do not cover. Start from
-/// `OpenOptions()`, which asks for nothing, add what is needed and call `open`:
+/// How to open a file, for the combinations that `File::open`, `File::create` and `File::append` do not cover. Start
+/// from `OpenOptions()`, which asks for nothing, add what is needed and call `open`:
 ///
 ///     mut f := fs::OpenOptions().read().write().create_new().mode(Permissions::from_mode(0o600)).open(p)!
 ///
@@ -234,4 +230,494 @@ impl Metadata {
         return if n <= buf.len { some(buf[..n].to_array()) } else { none }
     }
     none
+}
+
+/// The separator of path components, `/`.
+pub char SEPARATOR = '/'
+
+/// A borrowed path: a `[]char` of its own type. String literals, slices and links to growable arrays (`&name` for a
+/// `[char]`) convert to it implicitly, without a copy, and it converts back to `[]char`. A view: it lives as long as
+/// the text it was made from.
+///
+///     Path p = "dir/file.txt"
+///     io::println(p.parent() else "")
+@implicit pub ext []char as Path
+
+/// Taking paths apart, and working on the files and directories they name.
+impl Path {
+    /// Whether the path starts with `/`.
+    pub u1 .is_absolute() { is_absolute(*this) }
+
+    /// The path and `rest` joined by one separator, as a new string; see `join`.
+    pub [char] .join(Path rest) { join(*this, rest) }
+
+    /// The last component, or `none` for `""` and `"/"`; see `file_name`.
+    pub ?Path .file_name() { file_name(*this) }
+
+    /// The path without its last component, or `none` for `""` and `"/"`; see `parent`.
+    pub ?Path .parent() { parent(*this) }
+
+    /// The extension of the last component, or `none`; see `extension`.
+    pub ?Path .extension() { extension(*this) }
+
+    /// Whether the path names an existing file, directory or other entry, following symbolic links: `false` for a
+    /// dangling link and also when the path cannot be examined.
+    pub u1 .exists() { exists(*this) }
+
+    /// Whether the path names a regular file, following symbolic links: `false` also when the path cannot be
+    /// examined.
+    pub u1 .is_file() { is_kind(*this, Kind::File) }
+
+    /// Whether the path names a directory, following symbolic links: `false` also when the path cannot be examined.
+    pub u1 .is_dir() { is_kind(*this, Kind::Dir) }
+
+    /// Whether the path names a symbolic link (dangling or not): `false` also when the path cannot be examined.
+    pub u1 .is_symlink() {
+        m := fs::symlink_metadata(*this) catch { return false }
+        m.kind == Kind::Symlink
+    }
+
+    /// The size, kind, permissions, modification time, owner and group of the file, following symbolic links. Errors:
+    /// `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
+    pub Metadata .metadata() !FsErr { fs::metadata(*this)! }
+
+    /// The metadata of the path itself: for a symbolic link, the link (`kind` is `Symlink`), not its target. Errors:
+    /// those of `metadata`.
+    pub Metadata .symlink_metadata() !FsErr { fs::symlink_metadata(*this)! }
+
+    /// Sets the permissions of the file or directory, following symbolic links, to `p`
+    /// (`Permissions::from_mode(0o644)`, or the `permissions` of its metadata, changed). Errors: `NotFound`, `Denied`
+    /// (not the owner), `NotDir`, `Invalid`, `Other`.
+    pub u0 .set_permissions(Permissions p) !FsErr { fs::set_permissions(*this, p)! }
+
+    /// The absolute form of the path, as a new string, with every symbolic link resolved and without `.` and `..`
+    /// components. The path must exist. Errors: `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
+    pub [char] .canonicalize() !FsErr { canonicalize(*this)! }
+
+    /// Creates a symbolic link at this path pointing to `target`, which is stored as given: a relative target is
+    /// resolved from the link's directory when the link is followed, and it need not exist. Errors: `Exists`,
+    /// `NotFound` (missing parent directory), `Denied`, `NotDir`, `NoSpace`, `Invalid`, `Unsupported`, `Other`.
+    pub u0 .symlink_to(Path target) !FsErr { fs::symlink(target, *this)! }
+
+    /// Creates a hard link at this path to the existing file `target`: a second name for the same file, whose
+    /// contents stay until every name is removed. A symbolic link `target` is linked itself, not followed; a
+    /// directory cannot be linked. Errors: `Exists`, `NotFound`, `Denied` (also for a directory), `NotDir`,
+    /// `NoSpace`, `Invalid`, `Unsupported` (the file system has no hard links), `Other` (`target` on another file
+    /// system).
+    pub u0 .hard_link_to(Path target) !FsErr { fs::hard_link(target, *this)! }
+
+    /// The target of the symbolic link, as it was stored, as a new string. `Invalid` if the path is no symbolic link.
+    /// Errors: `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
+    pub [char] .read_link() !FsErr { read_link(*this)! }
+
+    /// Removes the file. A directory is an error (`IsDir`, `Denied` on macOS): use `remove_dir`.
+    pub u0 .remove_file() !FsErr { fs::remove_file(*this)! }
+
+    /// Removes the empty directory; `NotEmpty` if it has entries.
+    pub u0 .remove_dir() !FsErr { fs::remove_dir(*this)! }
+
+    /// Renames the file or directory to `to`, replacing a file `to` if it exists. Both must be on the same file system.
+    pub u0 .rename(Path to) !FsErr { fs::rename(*this, to)! }
+
+    /// Creates the directory. Its parent must exist (`NotFound` otherwise); `Exists` if the path exists.
+    pub u0 .create_dir() !FsErr { fs::create_dir(*this)! }
+
+    /// Creates the directory and every missing directory on the way to it (`mkdir -p`). Nothing to do if it exists
+    /// already; `Exists` if the path or a component of it names something other than a directory (`NotDir` on
+    /// some systems).
+    pub u0 .create_dir_all() !FsErr { create_dir_all(*this)! }
+
+    /// Removes the directory with everything in it (`rm -r`). Symbolic links inside are removed, not followed; the
+    /// path itself may be a symbolic link, which is removed alone. `NotDir` for a file. Stops at the first error,
+    /// leaving what was not removed yet. Safe when another process changes the tree at the same time: a directory
+    /// replaced by a symbolic link while it is removed is removed as a link, nothing outside the tree is touched.
+    /// Holds one open descriptor per directory level (`TooMany` where the depth exceeds the limit of open files).
+    pub u0 .remove_dir_all() !FsErr { remove_dir_all(*this)! }
+
+    /// Copies the contents and the permission bits of the file to `to`, replacing a file `to` if it exists. Returns
+    /// the number of bytes copied. The system copies the data itself where it can, without passing it through the
+    /// program (`copy_file_range` on Linux, which may share the data between the files on Btrfs and XFS); elsewhere
+    /// it goes through a buffer. Errors: those of opening, reading and writing the files (`IsDir` for a directory).
+    pub u64 .copy(Path to) !FsErr { copy(*this, to)! }
+
+    /// The entries of the directory (without `.` and `..`), in the order the system lists them (not sorted), each
+    /// with its name, its path and its kind: `for e in dir.read_dir()! { .. e.name() .. e.kind()! .. }`. Opens and
+    /// closes the directory itself. Errors: `NotFound`, `NotDir`, `Denied`, `TooMany`, `Other`.
+    pub [DirEntry] .read_dir() !FsErr { read_dir(*this)! }
+}
+
+/// An entry of a directory, from `Path::read_dir`: its name, its path (the directory's path joined with the name)
+/// and its kind. A snapshot of the listing: the entry may have been removed or replaced since.
+pub struct DirEntry(
+    /// The directory's path joined with the name.
+    [char] path,
+    /// Where the name starts in `path`.
+    usize name_at,
+    /// The kind from the listing, `none` where the file system does not report it there.
+    ?Kind listed,
+)
+
+impl DirEntry {
+    /// The name of the entry in its directory, e.g. `"notes.txt"`.
+    pub Path .name() {
+        Path name = if this.name_at <= this.path.len { this.path[this.name_at..] } else { this.path[..] }
+        name
+    }
+
+    /// The path of the entry: the path of the directory, as given to `read_dir`, joined with the name.
+    pub Path .path() {
+        Path p = this.path[..]
+        p
+    }
+
+    /// The kind of the entry itself, not following a symbolic link (`Kind::Symlink` for a link). Most file systems
+    /// report it in the listing, which costs nothing; elsewhere every call looks it up by the entry's path
+    /// (`symlink_metadata`), which fails like that (`NotFound` for an entry removed since the listing).
+    pub Kind .kind() !FsErr {
+        if some(kind) = this.listed { return kind }
+        fs::symlink_metadata(&this.path)!.kind
+    }
+
+    /// The size, kind, permissions, modification time, owner and group of the file the entry names, following symbolic
+    /// links, looked up by its path. Errors: those of `Path::metadata`.
+    pub Metadata .metadata() !FsErr { fs::metadata(&this.path)! }
+
+    /// The metadata of the entry itself, not following a symbolic link, looked up by its path. Errors: those of
+    /// `Path::metadata`.
+    pub Metadata .symlink_metadata() !FsErr { fs::symlink_metadata(&this.path)! }
+}
+
+/// Whether `p` starts with `/`.
+u1 is_absolute(Path p) {
+    first := 0usize
+    first < p.len && p[first] == SEPARATOR
+}
+
+/// Whether `p` ends with a separator.
+u1 ends_with_separator([]char p) {
+    last := p.len -% 1
+    last < p.len && p[last] == SEPARATOR
+}
+
+/// `base` and `rest` joined by one separator, as a new string owned by the caller; `rest` alone if it is absolute or
+/// `base` is empty. `join("a", "b")` and `join("a/", "b")` are `"a/b"`, `join("a", "/b")` is `"/b"`.
+[char] join(Path base, Path rest) {
+    mut [char] out = new [char]
+    if is_absolute(rest) || base.len == 0 {
+        out.append(rest)
+        return out
+    }
+    out.append(base)
+    if !ends_with_separator(base) { out.push(SEPARATOR) }
+    out.append(rest)
+    out
+}
+
+/// `p` without trailing separators (except for the root `/` itself).
+[]char without_trailing([]char p) {
+    mut usize hi = p.len
+    while 1 < hi && hi <= p.len {
+        last := hi - 1
+        if p[last] != SEPARATOR { return p[..hi] }
+        hi = last
+    }
+    if hi <= p.len { p[..hi] } else { p }
+}
+
+/// The index of the last separator in `p`, or `none`.
+?usize last_separator([]char p) {
+    mut usize i = p.len
+    while i > 0 {
+        i -= 1
+        if i < p.len && p[i] == SEPARATOR { return i }
+    }
+    none
+}
+
+/// Whether `p` is empty or the root `/`: the paths without a last component.
+u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
+
+/// The last component of `p`, ignoring trailing separators (`"a/b.txt"` → `"b.txt"`, `"a/b/"` → `"b"`), or `none` for
+/// `""` and `"/"`. A slice of `p`.
+?Path file_name(Path p) { as_path(last_component(p)) }
+
+/// `p` without its last component (`"a/b/c"` → `"a/b"`, `"/a"` → `"/"`, `"a"` → `""`), or `none` for `""` and `"/"`. A
+/// slice of `p`.
+?Path parent(Path p) { as_path(without_last_component(p)) }
+
+/// The extension of the last component without the dot (`"a/b.tar.gz"` → `"gz"`), or `none` if it has none; a leading
+/// dot (`".profile"`) starts no extension. A slice of `p`.
+?Path extension(Path p) { as_path(extension_of(p)) }
+
+/// `s` as a path.
+?Path as_path(?[]char s) {
+    t := s else return none
+    Path q = t
+    q
+}
+
+/// The last component of `p`, see `file_name`.
+?[]char last_component([]char p) {
+    q := without_trailing(p)
+    if empty_or_root(q) { return none }
+    i := last_separator(q) else return q
+    if i < q.len { q[i + 1..] } else { q }
+}
+
+/// `p` without its last component, see `parent`.
+?[]char without_last_component([]char p) {
+    q := without_trailing(p)
+    if empty_or_root(q) { return none }
+    i := last_separator(q) else return q[..0]
+    // the separator is kept only where it is the root (`"/a"` → `"/"`)
+    if i == 0 && 1 <= q.len { return q[..1] }
+    if i <= q.len { q[..i] } else { q[..0] }
+}
+
+/// The extension of the last component of `p`, see `extension`.
+?[]char extension_of([]char p) {
+    name := last_component(p) else return none
+    mut usize i = name.len
+    while i > 1 {
+        i -= 1
+        if i < name.len && name[i] == '.' { return name[i + 1..] }
+    }
+    none
+}
+
+// -------------------------------------------------------------------------------------------------
+// the file system operations on paths
+// -------------------------------------------------------------------------------------------------
+
+/// Whether `p` names an existing file, directory or other entry, following symbolic links: `false` for a dangling link
+/// and also when the path cannot be examined.
+u1 exists(Path p) {
+    discard fs::metadata(p) catch { return false }
+    true
+}
+
+/// Whether `p` names an entry of the kind `kind`, following symbolic links: `false` when it cannot be examined.
+u1 is_kind([]char p, Kind kind) {
+    m := fs::metadata(p) catch { return false }
+    m.kind == kind
+}
+
+/// The absolute form of `p` without symbolic links, `.` and `..`, as a new string.
+[char] canonicalize(Path p) !FsErr {
+    mut [char; 4096] buf = ['\0'; 4096]
+    n := fs::real_path(p, &mut buf)!
+    if n <= buf.len { buf[..n].to_array() } else { new [char] }
+}
+
+/// The target of the symbolic link `p` as a new string.
+[char] read_link(Path p) !FsErr {
+    mut [char; 4096] buf = ['\0'; 4096]
+    n := fs::read_link(p, &mut buf)!
+    if n <= buf.len { buf[..n].to_array() } else { new [char] }
+}
+
+/// Creates the directory `p` and the missing directories on the way to it. Tries `p` itself first: where the parent
+/// exists, that one system call suffices.
+u0 create_dir_all(Path p) !FsErr {
+    q := without_trailing(p)
+    if q.len == 0 { return }
+    create_dir_unless_there(q) catch e {
+        if e != FsErr::NotFound { oof e }
+        // a missing ancestor: create the directories from the first component on
+        mut usize i = 1
+        while i < q.len {
+            if q[i] == SEPARATOR { create_dir_unless_there(q[..i])! }
+            i += 1
+        }
+        create_dir_unless_there(q)!
+    }
+}
+
+/// Creates the directory `p` unless there is one already.
+u0 create_dir_unless_there([]char p) !FsErr {
+    fs::create_dir(p) catch e {
+        if e == FsErr::Exists && is_kind(p, Kind::Dir) { return }
+        oof e
+    }
+}
+
+/// Removes the directory `p` with its contents, or `p` alone if it is a symbolic link; `NotDir` for anything else.
+///
+/// The walk is safe against other processes changing the tree at the same time (the race of CVE-2022-21658, where a
+/// directory examined by its path is replaced by a symbolic link before it is entered): every directory is opened
+/// relative to the handle of its parent without following links (`DirHandle::open_subdir`), and every entry is
+/// removed relative to the handle of its directory (`unlinkat`), which removes a link itself and never its target. A
+/// directory swapped for a link after it was listed is therefore found to be no directory and removed as a link; the
+/// walk never resolves a path through the tree, so nothing outside it is ever reached. Only `p` itself is resolved as
+/// a path, opened without following a link at its last component, and removed by path at the end (`rmdir` removes
+/// no link and no directory with entries).
+u0 remove_dir_all(Path p) !FsErr {
+    root := fs::open_dir_handle(p) catch e {
+        if e != FsErr::NotDir { oof e }
+        // a symbolic link (removed alone) or no directory
+        m := fs::symlink_metadata(p)!
+        if m.kind != Kind::Symlink { oof FsErr::NotDir }
+        fs::remove_file(p)!
+        return
+    }
+    empty(root)!
+    fs::remove_dir(p)!
+}
+
+/// A directory of the walk of `empty` besides its handle: its name in its parent and those of its subdirectories
+/// that are still to be emptied and removed.
+struct Pending([char] name, [[char]] subdirs)
+
+/// Empties the directory `root` (closing its handle), depth first and without recursion: `dirs` holds the handles of
+/// the open directories from `root` down to the one being emptied, so the stack needed does not grow with the depth
+/// of the tree, but one descriptor stays open per level (`TooMany` where the depth exceeds the process's limit of
+/// open files). The handles still open where it returns, also on an error, are closed with `dirs`: they are only
+/// read, never written, so closing them loses nothing and a failure to close is ignored.
+u0 empty(fs::DirHandle root) !FsErr {
+    mut dirs := new [fs::DirHandle]
+    // `frames[i]` belongs to `dirs[i]`
+    mut frames := new [Pending]
+    descend(root, new [char], &mut dirs, &mut frames)!
+    loop {
+        mut frame := frames.pop() else return
+        mut dir := dirs.pop() else return
+        if some(name) = frame.subdirs.pop() {
+            opened := open_or_remove(&mut dir, &name)!
+            dirs.push(dir)
+            frames.push(frame)
+            if some(child) = opened { descend(child, name, &mut dirs, &mut frames)! }
+        } else {
+            // emptied: close it and remove it from its parent (the root is removed by the caller)
+            dir->try_close()!
+            mut up := dirs.pop() else return
+            up.remove_dir(&frame.name)!
+            dirs.push(up)
+        }
+    }
+}
+
+/// Removes the entries of the directory `dir` (named `name` in its parent) that are no directories, then pushes it
+/// onto the walk: its handle onto `dirs`, its remaining subdirectories onto `frames`.
+u0 descend(fs::DirHandle dir, [char] name, &mut [fs::DirHandle] dirs, &mut [Pending] frames) !FsErr {
+    mut d := dir
+    mut subdirs := new [[char]]
+    remove_files(&mut d, &mut subdirs)!
+    dirs.push(d)
+    frames.push(Pending(name, subdirs))
+}
+
+/// Opens the subdirectory `name` of `dir`, or removes the entry and returns `none` if it is no directory (any more,
+/// e.g. replaced by a symbolic link since it was listed).
+?fs::DirHandle open_or_remove(&mut fs::DirHandle dir, []char name) !FsErr {
+    child := dir.open_subdir(name) catch e {
+        if e != FsErr::NotDir { oof e }
+        dir.remove_file(name)!
+        return none
+    }
+    child
+}
+
+/// Removes the entries of `dir` that are no directories and appends the names of the others to `subdirs`. The names
+/// are read completely before the first removal: removing entries while a listing is read may make it skip others
+/// (macOS). Every entry is first removed as a file: a directory refuses (`IsDir`), which needs no kind from the
+/// listing (some file systems report none) and no second look at the entry that another process could change in
+/// between.
+u0 remove_files(&mut fs::DirHandle dir, &mut [[char]] subdirs) !FsErr {
+    mut stream := dir.entries()!
+    mut names := new [[char]]
+    read_names(&mut stream, &mut names)!
+    stream->try_close()!
+    for name in names {
+        dir.remove_file(&name) catch e {
+            if e != FsErr::IsDir { oof e }
+            subdirs.push(name)
+        }
+    }
+}
+
+/// Copies the contents and the permission bits of the file `from` to `to`; returns the number of bytes copied. Both
+/// files are closed on every path; the destination is created with the source's permissions, so it is never more
+/// accessible than the source while being written.
+u64 copy(Path from, Path to) !FsErr {
+    mut src := File::open(from)!
+    m := src.metadata()!
+    mut dst := OpenOptions().write().create().truncate().mode(m.permissions).open(to)!
+    n := copy_rest(&mut src, &mut dst, m.permissions)!
+    dst->try_close()!
+    n
+}
+
+/// Copies `from` from its position to the end into `to`, then gives `to` the permissions `permissions` (an
+/// existing file keeps its own when it is opened). Returns the number of bytes copied. Both files stay open. The
+/// system copies inside itself where it can (`copy_offloaded`), the rest goes through a buffer (`copy_buffered`).
+u64 copy_rest(&mut File from, &mut File to, Permissions permissions) !FsErr {
+    mut total := copy_offloaded(from, to)!
+    total +|= copy_buffered(from, to)!
+    to.set_permissions(permissions)!
+    total
+}
+
+/// The most bytes `copy_offloaded` asks the system to copy at once: large enough for few calls, small enough to stay
+/// below the limits of every system: 1 GiB.
+usize OFFLOAD_CHUNK = 1 << 30
+
+/// Copies `from` from its position into `to` inside the system (`File::copy_range_to`) until the end, or until the
+/// system cannot copy these files this way or reports no more bytes (which need not be the end, e.g. for the files of
+/// `/proc`); `copy_buffered` then copies the rest from where this stopped. Returns the number of bytes copied.
+u64 copy_offloaded(&mut File from, &mut File to) !FsErr {
+    mut u64 total = 0
+    loop {
+        n := from.copy_range_to(to, OFFLOAD_CHUNK) catch e {
+            if e == FsErr::Unsupported { return total }
+            oof e
+        }
+        if n == 0 { return total }
+        total +|= n as u64
+    }
+}
+
+/// Copies `from` from its position to the end into `to` through a buffer; returns the number of bytes copied.
+u64 copy_buffered(&mut File from, &mut File to) !FsErr {
+    mut [u8; 16384] buf = [0; 16384]
+    mut u64 total = 0
+    loop {
+        n := from.read(&mut buf)!
+        if n == 0 || n > buf.len { return total }
+        if n <= buf.len { to.try_write_bytes(buf[..n])! }
+        total +|= n as u64
+    }
+}
+
+/// The entries of the directory `p` (without `.` and `..`), in the order the system lists them (not sorted). Opens
+/// and closes the directory itself.
+[DirEntry] read_dir(Path p) !FsErr {
+    mut d := fs::open_dir(p)!
+    mut entries := new [DirEntry]
+    read_entries(p, &mut d, &mut entries)!
+    d->try_close()!
+    entries
+}
+
+/// Appends the remaining entries of `d`, the directory `dir`, to `entries`.
+u0 read_entries(Path dir, &mut fs::Dir d, &mut [DirEntry] entries) !FsErr {
+    mut [char; 256] buf = ['\0'; 256]
+    loop {
+        e := d.next(&mut buf)! else return
+        n := e.name_len
+        if n <= buf.len {
+            path := join(dir, buf[..n])
+            // the path ends with the name, so the subtraction does not wrap
+            entries.push(DirEntry(path, path.len -% n, e.kind))
+        }
+    }
+}
+
+/// Appends the names of the remaining entries of `d` to `names`.
+u0 read_names(&mut fs::Dir d, &mut [[char]] names) !FsErr {
+    mut [char; 256] buf = ['\0'; 256]
+    loop {
+        e := d.next(&mut buf)! else return
+        n := e.name_len
+        if n <= buf.len { names.push(buf[..n].to_array()) }
+    }
 }

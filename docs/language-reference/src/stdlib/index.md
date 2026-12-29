@@ -44,7 +44,7 @@ part of liboof.
 | Modules | Contents |
 |---|---|
 | the prelude, `std.cmp`, `std.fmt` | what every module knows without an import: the basic traits (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`), `min` and `max`; formatting |
-| `std.io`, `std.fs`, `std.fs.path` | the console, files and paths |
+| `std.io`, `std.fs` | the console, files and paths |
 | `std.env`, `std.process`, `std.time`, `std.random` | arguments and environment, other programs, clocks, random numbers |
 | `std.str`, `std.string` | the methods of texts: `s.trim()`, `parts.join(", ")` |
 | `std.collections`, `std.hash` | `Map`, `Set`, `Deque`, `Heap`, and hashing |
@@ -166,7 +166,7 @@ liboof lies in the directory `liboof/` of the compiler's repository:
 
 | File | Module |
 |---|---|
-| `liboof/std/a/b.oof` | `std.a.b` |
+| `liboof/std/a.oof` | `std.a` |
 | `liboof/cix/a.oof` | `cix.a` |
 | `liboof/rt/a.oof` | `rt.a` |
 | `liboof/sal/api/a.oof` | the interface of `sal.a` |

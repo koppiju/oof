@@ -1,5 +1,5 @@
 // Files and directories. Paths are byte strings (`[]char`), passed to the system unchanged; path manipulation
-// belongs to `std.fs.path`. Handles (`File`, `Dir`, `DirHandle`) close themselves when they go out of scope.
+// belongs to `std.fs`. Handles (`File`, `Dir`, `DirHandle`) close themselves when they go out of scope.
 
 use .codes
 use .sys

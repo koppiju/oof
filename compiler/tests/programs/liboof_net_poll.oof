@@ -3,7 +3,7 @@
 // `PollSet`, raw descriptors (`into_fd`/`from_fd`), name resolution, connecting by host name, and Unix domain
 // stream sockets.
 use std.env
-use std.fs.path::{ Path }
+use std.fs::{ Path }
 use std.io
 use std.net
 use std.net::{ AsFd, Interest, Ipv4Addr, NetErr, Readiness, Shutdown, SocketAddr, TcpListener, TcpStream }
