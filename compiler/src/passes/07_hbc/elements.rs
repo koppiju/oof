@@ -230,11 +230,19 @@ fn literal(rv: &Rvalue) -> Option<Range> {
     }
 }
 
-/// The value of an integer or character constant (negative integers are stored in two's complement).
+/// The value of a literal operand ([`int_literal`]).
 fn constant(o: &Operand) -> Option<i128> {
     match o {
-        Operand::Const(Const::Int { value, .. }) => Some(*value as i128),
-        Operand::Const(Const::Char(c)) => Some(i128::from(*c)),
+        Operand::Const(c) => int_literal(c),
+        _ => None,
+    }
+}
+
+/// The value of an integer or character constant (negative integers are stored in two's complement).
+pub(super) fn int_literal(c: &Const) -> Option<i128> {
+    match c {
+        Const::Int { value, .. } => Some(*value as i128),
+        Const::Char(c) => Some(i128::from(*c)),
         _ => None,
     }
 }

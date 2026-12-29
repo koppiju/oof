@@ -513,11 +513,7 @@ impl<'r> Bounds<'r> {
     fn constant(&self, op: &Operand) -> Option<u128> {
         match op {
             Operand::Const(c) => self.int_const(c),
-            Operand::Copy(p) | Operand::Move(p) => {
-                let global = p.global.filter(|_| p.projection.is_empty())?;
-                let value = *self.rel.tcx.typed.static_consts.get(&global)?;
-                u128::try_from(value).ok()
-            }
+            Operand::Copy(p) | Operand::Move(p) => u128::try_from(self.rel.static_const(p)?).ok(),
         }
     }
 

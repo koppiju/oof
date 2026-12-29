@@ -316,14 +316,14 @@ impl<'r> Facts<'r> {
             Operand::Const(c) => const_val(c).is_some(),
             Operand::Copy(p) | Operand::Move(p) => {
                 let through = p.global.is_none() && p.projection.first() == Some(&Projection::Deref);
-                self.static_const(p).is_some() || (!through && self.trackable(p))
+                self.rel.static_const(p).is_some() || (!through && self.trackable(p))
             }
         }
     }
 
     /// The value at the place `p`.
     pub fn place_val(&self, s: &State, p: &Place) -> Option<Val> {
-        if let Some(c) = self.static_const(p) {
+        if let Some(c) = self.rel.static_const(p) {
             return Some(Val::Int(c));
         }
         let p = self.normalize(s, p);
@@ -350,12 +350,6 @@ impl<'r> Facts<'r> {
         let Val::At(p) = v else { return None };
         let (lo, hi) = self.elements.of_read(p)?;
         Some(between(lo, v, hi))
-    }
-
-    /// The value of the place if it is a global with a constant value.
-    fn static_const(&self, p: &Place) -> Option<i128> {
-        let g = p.global.filter(|_| p.projection.is_empty())?;
-        self.rel.tcx.typed.static_consts.get(&g).copied()
     }
 
     /// The length of the sequence at `p` (a constant for arrays).
