@@ -46,29 +46,25 @@ pub(crate) struct Futures<'r> {
     /// the types of the locals
     types: Vec<TyId>,
     holders: Vec<bool>,
+    /// whether any local is a holder: most bodies have none, and then no statement or call has a step
+    any: bool,
     /// holders a link is created to: what is stored in them may move without a step
     linked: FxHashSet<Local>,
 }
 
 impl<'r> Futures<'r> {
     pub(crate) fn new(rel: &'r TypeRel<'r>, body: &Body) -> Futures<'r> {
-        let holders = (0..body.locals.len())
+        let holders: Vec<bool> = (0..body.locals.len())
             .map(|l| {
                 let ty = body.locals[l].ty;
                 l != RETURN_PLACE.0 as usize && holds_futures(rel, ty) && !rel.carries_links(ty)
             })
             .collect();
-        let mut linked = FxHashSet::default();
-        for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
-            if let StatementKind::Assign(_, rv) = &st.kind
-                && let Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } | Rvalue::RawAddr { place, .. } = rv
-                && place.global.is_none()
-            {
-                linked.insert(place.local);
-            }
-        }
+        let any = holders.contains(&true);
+        // (only holders are looked up in it)
+        let linked = if any { linked_locals(body) } else { FxHashSet::default() };
         let types = body.locals.iter().map(|l| l.ty).collect();
-        Futures { rel, types, holders, linked }
+        Futures { rel, types, holders, any, linked }
     }
 
     fn ty(&self, l: Local) -> TyId {
@@ -100,6 +96,9 @@ impl<'r> Futures<'r> {
 
     /// The steps of a statement.
     pub(crate) fn statement(&self, st: &StatementKind) -> Vec<Step> {
+        if !self.any {
+            return Vec::new();
+        }
         match st {
             StatementKind::Assign(dest, rv) => {
                 // the value is stored into `dest` as it is, as an element or as a payload
@@ -123,6 +122,9 @@ impl<'r> Futures<'r> {
     /// The steps of a terminator (the start of a context itself is up to the analyses: its facts are new).
     pub(crate) fn terminator(&self, t: &TerminatorKind) -> Vec<Step> {
         let TerminatorKind::Call { callee, args, destination, .. } = t else { return Vec::new() };
+        if !self.any {
+            return Vec::new();
+        }
         let mut out = Vec::new();
         if let Callee::Intrinsic { kind: Intrinsic::Pop, .. } = callee
             && let Some(from) = args.first().and_then(|a| a.place()).and_then(|p| self.whole_holder(p))
@@ -150,6 +152,20 @@ impl<'r> Futures<'r> {
         }
         out
     }
+}
+
+/// The locals a link, slice or raw address is taken of.
+fn linked_locals(body: &Body) -> FxHashSet<Local> {
+    let mut linked = FxHashSet::default();
+    for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
+        if let StatementKind::Assign(_, rv) = &st.kind
+            && let Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } | Rvalue::RawAddr { place, .. } = rv
+            && place.global.is_none()
+        {
+            linked.insert(place.local);
+        }
+    }
+    linked
 }
 
 /// Whether values of the type hold futures and nothing else that the link analyses track: a future, or an
