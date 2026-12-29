@@ -44,15 +44,14 @@ part of liboof.
 | Modules | Contents |
 |---|---|
 | the prelude, `std.cmp`, `std.fmt` | what every module knows without an import: the basic traits (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`), `min` and `max`; formatting |
-| `std.io`, `std.fs` | the console, files and paths |
-| `std.env`, `std.process`, `std.time`, `std.random` | arguments and environment, other programs, clocks, random numbers |
+| `std.io`, `std.fs` | the console and the terminal, files and paths |
+| `std.process`, `std.time`, `std.random` | arguments, environment and other programs; clocks; random numbers |
 | `std.str` | the methods of texts: `s.trim()`, `parts.join(", ")` |
 | `std.collections`, `std.hash` | `Map`, `Set`, `Deque`, `Heap`, and hashing |
 | `std.num`, `std.bits`, `std.math` | [numeric bounds](numeric-bounds.md), arithmetic with overflow handling, parsing, bit operations, functions for floats |
 | `std.array`, `std.range`, `std.mem` | searching, sorting, copying and growing arrays; ranges as values; sizes of types |
 | `std.thread`, `std.atomic` | [tasks](../concurrency.md) and executors, atomic integers |
 | `std.net` | addresses, TCP, UDP and Unix domain sockets, name resolution, event loops |
-| `std.term` | terminals: size, raw mode, waiting for input |
 | `std.meta`, `std.test` | [generators](../items/annotations.md) that write code, helpers for tests |
 
 ## Static by construction

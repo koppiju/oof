@@ -1,7 +1,6 @@
 //@ run
 // `std.io::Read` and `Write`: generic code over files, the console and sockets; the provided methods `read_exact`,
 // `read_to_end`, `read_text_to_end`, `write_all`, `write_text`, `write_line` and `flush`.
-use std.env
 use std.fs::{ File, Path }
 use std.io
 use std.io::{ Read, Write, IoErr, EndErr }
@@ -82,7 +81,7 @@ u0 run(Path dir) !IoErr {
 }
 
 u8 main() {
-    tmp := env::var("TMPDIR") else "/tmp"
+    tmp := process::env_var("TMPDIR") else "/tmp"
     Path base = &tmp
     dir_name := base.join(f"oof-io-{process::pid()}")
     Path dir = &dir_name

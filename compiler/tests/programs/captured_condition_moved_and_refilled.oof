@@ -1,7 +1,7 @@
 // The condition of a captured variable ends when the closure moves the value out, and holds again after the variable
 // got a new value: also on one of two paths and in a loop. A value moved out by name ends it in the same way for the
 // closures that are called after the new value.
-use std.env
+use std.process
 use std.io
 
 u32 last([]u32 xs: xs.len > 0) { xs[xs.len - 1] }
@@ -10,7 +10,7 @@ u0 empty(&mut [u32] v) { while v.len > 0 { discard v.pop() } }
 u32 on_one_path() {
     mut [u32] v: v.len > 0 = [1, 2]
     f := () => {
-        if env::args().len < 50 {
+        if process::args().len < 50 {
             mut w := v
             empty(&mut w)
             v = [6]

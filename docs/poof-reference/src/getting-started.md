@@ -15,12 +15,12 @@ The new directory contains three files: `poof.toml` with the settings, `.gitigno
 `main.oof`:
 
 ```oof
-use std.env
+use std.process
 use std.io
 
 // Greets the first command-line argument (`poof run -- oof`), or the world.
 u8 main() {
-    name := env::arg(1) else "world"
+    name := process::arg(1) else "world"
     io::println(f"Hello, {name}!")
     0
 }

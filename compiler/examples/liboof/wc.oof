@@ -1,19 +1,19 @@
 // wc: counts the lines, words and bytes of the files named on the command line.
 //
 //     oofc build wc.oof -o wc && ./wc a.txt b.txt
-use std.env
+use std.process
 use std.fs::{ File, Path }
 use std.io
 use std.str
 
 u8 main() {
-    if env::arg_count() < 2 {
+    if process::arg_count() < 2 {
         io::eprintln("usage: wc FILE...")
         return 2
     }
     mut u8 status = 0
-    for i in 1..env::arg_count() {
-        name := env::arg(i) else continue
+    for i in 1..process::arg_count() {
+        name := process::arg(i) else continue
         Path path = &name
         mut file := File::open(path) catch e {
             io::eprintln(f"wc: {path}: {e}")

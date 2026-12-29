@@ -1,8 +1,8 @@
 //@ panic: the precondition `l.len == 3` of `three` does not hold
 // As lambda_pops_through_link_field_panics.oof, for a precondition on the length.
 use std.io
-use std.env
-usize argc() { env::args().len }
+use std.process
+usize argc() { process::args().len }
 usize op(usize n) { if argc() > 100 { 0 } else { n } }
 [usize] tri() { mut o := new [usize]
  o.push(op(4))

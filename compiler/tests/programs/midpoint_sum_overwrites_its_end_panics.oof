@@ -1,7 +1,7 @@
 //@ panic: integer overflow
 // `hi = lo + hi`, `mid = hi / 2`: `lo <= mid` is claimed for the new `hi`; `mid - lo` wraps silently
 use std.io
-use std.env
+use std.process
 usize f(usize k) {
   lo := k + 9
   mut hi := k + 1
@@ -11,6 +11,6 @@ usize f(usize k) {
   mid - lo
 }
 u8 main() {
-  io::println(f"{f(env::args().len)}")
+  io::println(f"{f(process::args().len)}")
   0
 }

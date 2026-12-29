@@ -1,9 +1,9 @@
 //@ panic: index 2 out of range for length 2
 // `second` returns the array it was given in a struct whose first field is a shared link to the same type of array.
 use std.io
-use std.env
+use std.process
 
-usize argc() { env::args().len }
+usize argc() { process::args().len }
 usize op(usize n) { if argc() > 100 { 0 } else { n } }
 
 struct Pair(&[[usize]] a, [[usize]] b)

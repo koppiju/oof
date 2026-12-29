@@ -439,7 +439,7 @@ Opens the file with these options.
 ```
 
 The name of a file or directory. The parts are separated by `/`. A path is relative to the
-[current directory](env.md#current_dir) unless it starts with `/`.
+[current directory](process.md#current_dir) unless it starts with `/`.
 
 A text converts to a `Path` by itself where one is expected: `Path p = "notes.txt"`, `File::open("notes.txt")`, or `&name`
 for a growable text. To call a method directly on a text, convert it with `as`: `("a/b" as Path).parent()`.

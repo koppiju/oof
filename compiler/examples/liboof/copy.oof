@@ -2,7 +2,7 @@
 // so that a failure to write its last bytes is reported.
 //
 //     oofc build copy.oof -o copy && ./copy from.bin to.bin
-use std.env
+use std.process
 use std.fs::{ File }
 use std.io
 
@@ -19,12 +19,12 @@ u64 pump(&mut File from, &mut File to) !io::IoErr {
 }
 
 u8 main() {
-    if env::arg_count() != 3 {
+    if process::arg_count() != 3 {
         io::eprintln("usage: copy FROM TO")
         return 2
     }
-    source := env::arg(1) else return 2
-    target := env::arg(2) else return 2
+    source := process::arg(1) else return 2
+    target := process::arg(2) else return 2
     mut from := File::open(&source) catch e {
         io::eprintln(f"copy: {source}: {e}")
         return 1

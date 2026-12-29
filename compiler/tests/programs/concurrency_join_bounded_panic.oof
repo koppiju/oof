@@ -2,7 +2,7 @@
 // A panic in a context bounded by its join ends the program: no code after the join runs, so the push after it
 // needs no check, whichever context panics.
 use std.io
-use std.env
+use std.process
 use std.thread
 
 i64 pick(&[i64] v, usize at) {
@@ -13,7 +13,7 @@ i64 pick(&[i64] v, usize at) {
 u8 main() {
     mut items := new [1i64, 2, 3]
     a := thread::spawn pick(&items, 1)
-    b := thread::spawn pick(&items, env::args().len + 5)
+    b := thread::spawn pick(&items, process::args().len + 5)
     x := a->join() + b->join()
     items.push(4)
     io::println(f"{x} {items.len}")

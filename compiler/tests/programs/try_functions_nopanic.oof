@@ -3,13 +3,12 @@
 // running out of memory included, and are `@nopanic` themselves.
 
 use std.io
-use std.env
+use std.process
 use std.fs::{ File, Path }
 use std.net::{ SocketAddr, TcpListener, TcpStream, UdpSocket, UnixListener, UnixStream }
 use std.process::{ Child }
 use std.random
 use std.random::{ Rng }
-use std.term
 use std.time::{ Duration }
 
 @nopanic
@@ -30,7 +29,7 @@ pub u0 console() {
     discard io::try_readln() catch { none }
     discard io::try_readln("> ") catch { none }
     discard io::try_read() catch { new [char] }
-    discard term::try_wait_input(Duration::from_nanos(0)) catch { false }
+    discard io::try_wait_input(Duration::from_nanos(0)) catch { false }
 }
 
 @nopanic
@@ -62,7 +61,7 @@ pub u0 sockets(SocketAddr a) {
 
 @nopanic
 pub u0 system(Child child) {
-    discard env::try_current_dir() catch { new [char] }
+    discard process::try_current_dir() catch { new [char] }
     mut [u8; 8] b = [0; 8]
     random::try_fill(&mut b) catch {}
     discard random::try_u64_value() catch { 0 }

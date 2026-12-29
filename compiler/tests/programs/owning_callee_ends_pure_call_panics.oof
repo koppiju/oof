@@ -2,9 +2,9 @@
 // The result of a `@pure` call on a value read through a link into an array: `step` writes the element of the array it
 // is given, so the call is not known to give the same result afterwards.
 use std.io
-use std.env
+use std.process
 
-usize argc() { env::args().len }
+usize argc() { process::args().len }
 usize op(usize n) { if argc() > 100 { 0 } else { n } }
 
 struct P(usize pos)

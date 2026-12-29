@@ -2,9 +2,9 @@
 // `shrunk` passes its parameter on in a struct beside a shared link and changes the array it gets back: what the callers
 // of `shrunk` know about its rows ends.
 use std.io
-use std.env
+use std.process
 
-usize argc() { env::args().len }
+usize argc() { process::args().len }
 usize op(usize n) { if argc() > 100 { 0 } else { n } }
 
 struct Pair(&[[usize]] a, [[usize]] b)

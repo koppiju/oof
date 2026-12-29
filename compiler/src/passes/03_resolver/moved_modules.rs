@@ -7,9 +7,19 @@ use crate::utils::diag::Diag;
 
 /// The former modules, each with the module it is part of now, and how a program is adapted.
 const MOVED: &[(&str, &str, &str)] = &[
+    (
+        "std.env",
+        "std.process",
+        "write `use std.process`, then `process::args()`, `process::arg(1)`, `process::current_dir()`, and `process::env_var(name)` for `env::var(name)`",
+    ),
     ("std.fs.path", "std.fs", "write `use std.fs::{ Path }`"),
     ("std.slice", "std.array", "remove this `use`: the methods of arrays and slices need none"),
     ("std.string", "std.str", "remove this `use`: the methods of texts need none"),
+    (
+        "std.term",
+        "std.io",
+        "write `use std.io`, then `io::is_terminal()`, `io::wait_input(timeout)` and `io::terminal_size()` for `term::size()`; `RawMode` is imported with `use std.io::{ RawMode }`",
+    ),
 ];
 
 /// The error of the `use` at `span` in `module` that names the former module `name`; `None` if `name` was never one.

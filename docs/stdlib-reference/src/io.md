@@ -1,7 +1,7 @@
 # std.io
 
-Printing to the terminal, reading input, and the traits `Read` and `Write` that files, sockets and the terminal have in
-common.
+Printing to the terminal, reading input, the traits `Read` and `Write` that files, sockets and the terminal have in
+common, and [controlling the terminal](#the-terminal).
 
 This program asks for a name; here the user types `Ada`:
 
@@ -456,3 +456,150 @@ pub usize BUFFER_SIZE = 8192
 ```
 
 The size of the buffers in bytes.
+
+## The terminal {#the-terminal}
+
+Whether there is a terminal, how large it is, and reading single keys without waiting for the Enter key. These are the
+building blocks of full-screen programs.
+
+```oof
+use std.io
+
+u8 main() {
+    if some(size) = io::terminal_size() {
+        io::println(f"{size.cols} columns, {size.rows} rows")
+    } else {
+        io::println("not running in a terminal")
+    }
+    0
+}
+```
+
+```text
+not running in a terminal
+```
+
+The output above is that of a program whose output goes to a file or a pipe.
+
+### `is_terminal` {#is_terminal}
+
+```oof,item
+pub u1 is_terminal()
+```
+
+Whether standard input and standard output are both connected to a terminal, not to a file or a pipe.
+
+### `terminal_size` {#terminal_size}
+
+```oof,item
+pub ?TerminalSize terminal_size()
+```
+
+The size of the terminal, or `none` if the program does not run in one.
+
+### `TerminalSize` {#TerminalSize}
+
+```oof,item
+@copy @impl(Fmt, Eq)
+pub struct TerminalSize(pub u16 cols, pub u16 rows)
+```
+
+The size of a terminal in characters.
+
+### `terminal_size_changed` {#terminal_size_changed}
+
+```oof,item
+pub u1 terminal_size_changed()
+```
+
+Whether the size has changed since the last call, while raw mode was on. Ask `terminal_size` for the new one.
+
+### Raw mode {#raw-mode}
+
+Normally a terminal shows what is typed and passes it on line by line. In *raw mode*, the program receives every key at
+once, and nothing is shown unless the program prints it. That includes Ctrl-C, which arrives as the byte 3 and does not
+end the program.
+
+```oof
+use std.io
+use std.io::{ RawMode }
+use std.time::{ Duration }
+
+u8 main() {
+    if !io::is_terminal() {
+        io::println("not running in a terminal")
+        return 0
+    }
+    _raw := RawMode::enter()!!      // raw mode lasts until the end of `main`
+    io::print("press a key within 5 seconds\r\n")
+    if io::wait_input(Duration::from_secs(5)) {
+        mut [u8; 16] keys = [0; 16]
+        n := io::stdin().read(&mut keys)
+        io::print(f"{n} bytes\r\n")
+    }
+    0
+}
+```
+
+```text
+not running in a terminal
+```
+
+### `RawMode` {#RawMode}
+
+```oof,item
+pub struct RawMode()
+```
+
+Raw mode, for as long as this value exists. Only one can exist at a time. A line break `\n` only moves the cursor down in
+raw mode, so print `\r\n`.
+
+The terminal always gets its previous mode back: also when the program exits or panics, or is ended by one of the
+signals SIGHUP, SIGINT, SIGQUIT and SIGTERM.
+
+### `RawMode::enter` {#rawmode-enter}
+
+```oof,item
+pub RawMode enter() !ConsoleErr
+```
+
+Switches the terminal to raw mode. Fails with `NotTerminal` if the program does not run in a terminal, and with `Busy` if
+raw mode is already on.
+
+### `RawMode::enter_with` {#rawmode-enter_with}
+
+```oof,item
+pub RawMode enter_with([]char reset) !ConsoleErr
+```
+
+Like `enter`, for programs that change more than the mode, such as switching to a second screen with an escape
+sequence. `reset` is written whenever raw mode ends and should undo these changes: `"\x1b[?1049l"` leaves the second
+screen. Fails with `Invalid` if `reset` is longer than `RawMode::RESET_CAP` bytes.
+
+### `RawMode::drop` {#rawmode-drop}
+
+```oof,item
+@implicit pub u0 drop(Self self)
+```
+
+Runs where the value goes out of scope: writes buffered output and the text given to `enter_with`, and gives the
+terminal its previous mode back.
+
+### `RawMode::RESET_CAP` {#rawmode-RESET_CAP}
+
+```oof,item
+pub usize RESET_CAP = console::LEAVE_CAP
+```
+
+The greatest length of the text for `enter_with`: 256 bytes.
+
+### `wait_input`, `try_wait_input` {#wait_input}
+
+```oof,item
+pub u1 wait_input(Duration timeout)
+@nopanic pub u1 try_wait_input(Duration timeout) !ConsoleErr
+```
+
+Waits until there is something to read from standard input, but not longer than `timeout`. Buffered output is written
+first. The result is `false` if the time is over, or if a signal ended the wait, for example because the size of the
+terminal changed. If the system cannot wait, `wait_input` panics and `try_wait_input` returns the error.

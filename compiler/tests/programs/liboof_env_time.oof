@@ -1,6 +1,5 @@
 //@ run
-// `std.env`, `std.time`, `std.random` and `std.process`: the parts with deterministic results.
-use std.env
+// `std.process`, `std.time` and `std.random`: the parts with deterministic results.
 use std.io
 use std.process
 use std.random::{ Rng }
@@ -9,11 +8,11 @@ use std.time::{ Duration, Instant }
 use std.time
 
 u8 main() {
-    io::println(f"arguments: {env::args().len} {env::arg_count()} {env::arg(1) == none}")
-    io::println(f"unset variable: {env::var("OOF_SURELY_UNSET_VARIABLE") == none}")
-    cwd := env::current_dir()
+    io::println(f"arguments: {process::args().len} {process::arg_count()} {process::arg(1) == none}")
+    io::println(f"unset variable: {process::env_var("OOF_SURELY_UNSET_VARIABLE") == none}")
+    cwd := process::current_dir()
     io::println(f"current directory is absolute: {cwd.len > 0 && cwd[0] == '/'}")
-    tried := env::try_current_dir() catch { return 1 }
+    tried := process::try_current_dir() catch { return 1 }
     io::println(f"both forms agree: {tried == cwd}")
 
     d := Duration::from_millis(1_500)

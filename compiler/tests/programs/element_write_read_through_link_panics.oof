@@ -1,9 +1,9 @@
 //@ panic: index 9 out of range for length 4
 // The write names the element of the moved array, the test and the access read it through the older link.
 use std.io
-use std.env
+use std.process
 
-usize argc() { env::args().len }
+usize argc() { process::args().len }
 usize op(usize n) { if argc() > 100 { 0 } else { n } }
 
 u8 main() {

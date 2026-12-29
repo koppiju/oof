@@ -344,7 +344,7 @@ started
    program with a panic.
 2. The [global variables](globals.md#program-initialization-and-end) are initialized before `main` starts and destroyed
    after it returns.
-3. The arguments of the command line are found in `std.env`.
+3. The arguments of the command line are found in `std.process`.
 4. A library has no `main`.
 
 ## Test functions

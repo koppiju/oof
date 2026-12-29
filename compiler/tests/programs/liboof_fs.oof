@@ -1,7 +1,6 @@
 //@ run
 // `std.fs`: paths and their methods, whole-file reads and writes through files, appending, metadata, directories, renaming and removing,
 // open options, copying, permissions, directory trees, and the errors of missing files and directories.
-use std.env
 use std.fs
 use std.mem::{ HeapErr }
 use std.fs::{ File, Path, Permissions }
@@ -10,7 +9,7 @@ use std.process
 
 // A directory in the temporary directory that no other run of this program uses.
 [char] temp_dir() {
-    tmp := env::var("TMPDIR") else "/tmp"
+    tmp := process::env_var("TMPDIR") else "/tmp"
     Path base = &tmp
     base.join(f"oof-fs-{process::pid()}")
 }

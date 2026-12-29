@@ -62,7 +62,7 @@ const ADVERSARIAL: [&str; 11] = [
 #[test]
 fn loops_and_recursions_with_a_measure_are_proven() {
     let text = report("proven.oof");
-    assert!(text.contains("14 of 14 functions proven to halt"), "{text}");
+    assert!(text.contains("16 of 16 functions proven to halt"), "{text}");
     assert!(text.contains("loops: 8 of 8 proven (6 counting, 1 descending, 1 draining)"), "{text}");
     let recursions = "recursions: 4 of 4 proven (0 by a bounded measure, 0 by a cursor measure, 1 by a decreasing \
                       parameter, 3 by descent along owners)";

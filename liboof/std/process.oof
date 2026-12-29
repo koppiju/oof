@@ -1,20 +1,56 @@
-// The running process, and other programs: build a `Command`, start it as a `Child` and wait for it. Built on
-// `sal.process`.
+// The running process: its command-line arguments, environment variables, current directory, id and end; and other
+// programs: build a `Command`, start it as a `Child` and wait for it. Built on `sal.env` and `sal.process`.
+//
+//     name := process::arg(1) else "world".copy()
 //
 //     mut cmd := process::Command("ls")
 //     cmd.arg("-l")
 //     status := cmd.status()!          // runs `ls -l` and waits for it
 //     out := process::Command("date").output()!   // captures standard output
 
+use sal.env
 use sal.fs
 use sal.process
-use .io::{ Read }
+use std.io::{ Read }
+use std.mem::{ HeapErr }
 
 // From `sal.process`: `ProcessErr`, why starting or waiting for a program failed; `ExitStatus`, how a process
 // ended (`Exited(code)` or `Signaled(signal)`, `s.success()`).
 pub use sal.process::{ ExitStatus, ProcessErr }
 // `FsErr`: why reading or writing a pipe failed.
 pub use sal.fs::{ FsErr }
+// `EnvErr`: why the current directory cannot be determined.
+pub use sal.env::{ EnvErr }
+
+/// Copies of all command-line arguments, starting with the program name. The caller owns the array. A program that
+/// never uses the arguments gets no code for them.
+pub [[char]] args() {
+    mut [[char]] out = new [[char]]
+    for i in 0..env::arg_count() {
+        if some(a) = env::arg(i) { out.push(a) }
+    }
+    out
+}
+
+/// A copy of the command-line argument `i` (0: the program name), or `none` if there are fewer arguments.
+pub ?[char] arg(usize i) { env::arg(i) }
+
+/// The number of command-line arguments, including the program name.
+pub usize arg_count() { env::arg_count() }
+
+/// A copy of the value of the environment variable `name`, or `none` if it is not set.
+///
+///     home := process::env_var("HOME") else "/".copy()
+pub ?[char] env_var([]char name) { env::var(name) }
+
+/// The absolute path of the current working directory. Panics if it cannot be determined, which is rare (it was
+/// removed, or a directory on its path cannot be read); `try_current_dir` returns the error instead.
+pub [char] current_dir() { try_current_dir()!! }
+
+/// Like `current_dir`: the absolute path of the current working directory. Never panics. Errors: `EnvErr::NotFound`
+/// if it was removed, `Denied`, `Other`, and `HeapErr::OutOfMemory` if no memory is left for the path.
+@nopanic
+pub [char] try_current_dir() !EnvErr | HeapErr { env::current_dir()! }
 
 /// The id of the running process.
 pub u32 pid() { process::pid() }

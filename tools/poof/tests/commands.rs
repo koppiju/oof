@@ -230,7 +230,7 @@ fn new_creates_a_project_that_runs() {
     let out = poof(&project, &["run"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out), "Hello, world!\n");
-    // the arguments after `--` reach the program through std.env
+    // the arguments after `--` reach the program through std.process
     let out = poof(&project, &["run", "--", "Ada", "ignored"]);
     assert!(out.status.success(), "{}", stderr(&out));
     assert_eq!(stdout(&out), "Hello, Ada!\n");

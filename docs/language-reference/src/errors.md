@@ -397,10 +397,10 @@ do both, `f()!!?!` gives the value or panics.
 To stop the program with a message of your own, throw a text and panic at once: `oof "message"!!`.
 
 ```oof,panic
-use std.env
+use std.process
 
 u8 main() {
-    args := env::args()
+    args := process::args()
     if args.len < 2 { oof "usage: tool FILE"!! }
     0
 }

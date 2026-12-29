@@ -388,7 +388,7 @@ fn every_check_of_a_function_has_a_note() {
 }
 
 /// Two checks of each kind that is not about numbers: preconditions, lifetimes and accesses.
-const TWO_CHECKS_PER_KIND: &str = r#"use std.env
+const TWO_CHECKS_PER_KIND: &str = r#"use std.process
 
 struct Node(u32 v, ?*Node next)
 struct P(i32 x)
@@ -417,7 +417,7 @@ i32 visit(&mut Slot s, &mut Slot t, &mut Slot u) {
 }
 
 u8 main() {
-    n := env::args().len
+    n := process::args().len
     mut a := Node(1, new Node(2, none))
     mut b := Node(1, new Node(3, none))
     if n == 5 {
@@ -2405,8 +2405,8 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     assert_eq!(labels(&mut client, text, "use src.geo."), ["shapes"]);
     let text = "use std.\nu8 main() { 0 }\n";
     let std = [
-        "array", "atomic", "bits", "cmp", "collections", "env", "fmt", "fs", "hash", "io", "math", "mem", "meta", "net", "num",
-        "prelude", "process", "random", "range", "str", "term", "test", "thread", "time",
+        "array", "atomic", "bits", "cmp", "collections", "fmt", "fs", "hash", "io", "math", "mem", "meta", "net", "num",
+        "prelude", "process", "random", "range", "str", "test", "thread", "time",
     ];
     assert_eq!(labels(&mut client, text, "use std."), std);
     let text = "use \nu8 main() { 0 }\n";

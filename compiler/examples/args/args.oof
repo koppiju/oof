@@ -6,7 +6,7 @@
 //     @about("greets someone")
 //     struct Opts(@arg(short = 'v', help = "talk more") u1 verbose, @arg(help = "whom to greet", default = "world") [char] name)
 //
-//     opts := Opts::parse_args(&env::args()[1..]) catch e { .. }
+//     opts := Opts::parse_args(&process::args()[1..]) catch e { .. }
 //
 // A `u1` field is a flag (`--verbose`, `-v`); a field of another type takes the next argument as its value
 // (`--name Ada`): text as it is, an integer parsed. An option without `default` must be given.

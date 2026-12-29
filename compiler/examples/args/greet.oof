@@ -2,7 +2,7 @@
 //
 //     oofc build greet.oof -o greet && ./greet --name Ada -n 2 -v
 use .args::{ Parser }
-use std.env
+use std.process
 use std.io
 
 @impl(Parser)
@@ -15,7 +15,7 @@ struct Opts(
 )
 
 u8 main() {
-    all := env::args()
+    all := process::args()
     opts := Opts::parse_args(all[1..]) catch e {
         io::eprintln(e)
         return 2

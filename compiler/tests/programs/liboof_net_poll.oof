@@ -2,7 +2,6 @@
 // `std.net` for event loops and other libraries: a single-threaded exchange over non-blocking sockets driven by a
 // `PollSet`, raw descriptors (`into_fd`/`from_fd`), name resolution, connecting by host name, and Unix domain
 // stream sockets.
-use std.env
 use std.fs::{ Path }
 use std.io
 use std.net
@@ -123,7 +122,7 @@ u8 main() {
     l.set_nonblocking(false)!!
     names(&l) catch e { io::println(f"names: {e}") }
     l->close()
-    tmp := env::var("TMPDIR") else "/tmp"
+    tmp := process::env_var("TMPDIR") else "/tmp"
     Path base = &tmp
     name := base.join(f"oof-net-{process::pid()}.sock")
     Path file = &name

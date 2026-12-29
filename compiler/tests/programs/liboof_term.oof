@@ -1,9 +1,8 @@
 //@ run
-// `std.term` without a terminal (the tests run with pipes): terminal control refuses with `NotTerminal`, a reset
+// The terminal functions of `std.io` without a terminal (the tests run with pipes): terminal control refuses with `NotTerminal`, a reset
 // sequence that is too long with `Invalid`, and waiting for input sees the end of the empty standard input at once.
 use std.io
-use std.term::{ ConsoleErr, RawMode, Size }
-use std.term
+use std.io::{ ConsoleErr, RawMode, TerminalSize }
 use std.time::{ Duration }
 
 // Why raw mode with the reset sequence `reset` cannot be entered; `none` if it can.
@@ -13,11 +12,11 @@ use std.time::{ Duration }
 }
 
 u8 main() {
-    io::println(f"terminal: {term::is_terminal()}, size known: {term::size() != none}")
+    io::println(f"terminal: {io::is_terminal()}, size known: {io::terminal_size() != none}")
     io::println(f"raw mode: {refusal("\x1b[?25h")}")
-    long := "x".repeat(term::RESET_CAP + 1)
+    long := "x".repeat(RawMode::RESET_CAP + 1)
     io::println(f"too long a reset: {refusal(long[..])}")
-    io::println(f"input: {term::wait_input(Duration::from_secs(5))}, resized: {term::size_changed()}")
-    io::println(f"{Size(80, 24)}")
+    io::println(f"input: {io::wait_input(Duration::from_secs(5))}, resized: {io::terminal_size_changed()}")
+    io::println(f"{TerminalSize(80, 24)}")
     0
 }

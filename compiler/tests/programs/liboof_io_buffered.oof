@@ -3,7 +3,6 @@
 // `\r\n` line breaks and a last line without one, reads larger than the buffer, `finish` returning the file for
 // closing (the error-path destructors give the writer and the file up when a write fails), `finish` of a buffered
 // console writer, and a reader of standard input, which is affine like its source.
-use std.env
 use std.fs::{ File, Path }
 use std.io
 use std.io::{ BufReader, BufWriter, IoErr, Read, Write }
@@ -64,7 +63,7 @@ u0 run(Path dir) !IoErr {
 }
 
 u8 main() {
-    tmp := env::var("TMPDIR") else "/tmp"
+    tmp := process::env_var("TMPDIR") else "/tmp"
     Path base = &tmp
     dir_name := base.join(f"oof-bufio-{process::pid()}")
     Path dir = &dir_name

@@ -43,7 +43,7 @@ interface.
 ## sal.console
 
 Standard input, standard output, standard error and the terminal. Programs use [`std.io`](io.md) and
-[`std.term`](term.md).
+[`std.io`](io.md#the-terminal).
 
 ### `ConsoleErr` {#console-ConsoleErr}
 
@@ -181,7 +181,7 @@ Whether the size of the terminal changed since the last call, while raw mode was
 
 ## sal.env
 
-The environment of the program. Programs use [`std.env`](env.md).
+The environment of the program. Programs use [`std.process`](process.md).
 
 ### `EnvErr` {#env-EnvErr}
 
@@ -199,7 +199,7 @@ pub enum EnvErr(
 )
 ```
 
-Why the current directory cannot be determined. `std.env` re-exports it as `env::EnvErr`.
+Why the current directory cannot be determined. `std.process` re-exports it as `process::EnvErr`.
 
 ### `arg_count` {#env-arg_count}
 

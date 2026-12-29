@@ -51,7 +51,7 @@ type: `File::open("notes.txt")`, `u32::parse("42")`.
 | sort and search arrays | [std.array](array.md) |
 | maps, sets and queues | [std.collections](collections.md) |
 | files and directories | [std.fs](fs.md) |
-| command-line arguments, environment variables | [std.env](env.md) |
+| command-line arguments, environment variables | [std.process](process.md) |
 | start other programs | [std.process](process.md) |
 | network | [std.net](net.md) |
 | time | [std.time](time.md) |

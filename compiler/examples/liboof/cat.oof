@@ -1,7 +1,7 @@
 // cat: writes the files named on the command line to standard output, or standard input if there are none.
 //
 //     oofc build cat.oof -o cat && ./cat notes.txt
-use std.env
+use std.process
 use std.fs::{ File, FsErr, Path }
 use std.io
 use std.mem::{ HeapErr }
@@ -25,7 +25,7 @@ u0 copy_stdin() !io::ConsoleErr {
 }
 
 u8 main() {
-    if env::arg_count() < 2 {
+    if process::arg_count() < 2 {
         copy_stdin() catch e {
             io::eprintln(f"cat: {e}")
             return 1
@@ -33,8 +33,8 @@ u8 main() {
         return 0
     }
     mut u8 status = 0
-    for i in 1..env::arg_count() {
-        name := env::arg(i) else continue
+    for i in 1..process::arg_count() {
+        name := process::arg(i) else continue
         Path path = &name
         text := read_file(path) catch e {
             io::eprintln(f"cat: {path}: {e}")

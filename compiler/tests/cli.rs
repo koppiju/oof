@@ -47,8 +47,8 @@ fn run_interprets_or_builds_and_passes_the_arguments() {
     let dir = common::target_tmp().join("cli-run");
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("args.oof");
-    let src = "use std.io\nuse std.env\n\nu8 main() {\n    for i in 1..env::arg_count() {\n        \
-               a := env::arg(i) else \"\"\n        io::println(f\"{a}\")\n    }\n    env::arg_count() as u8\n}\n";
+    let src = "use std.io\nuse std.process\n\nu8 main() {\n    for i in 1..process::arg_count() {\n        \
+               a := process::arg(i) else \"\"\n        io::println(f\"{a}\")\n    }\n    process::arg_count() as u8\n}\n";
     std::fs::write(&file, src).unwrap();
     let run = |interpret: bool| {
         let out = common::command(env!("CARGO_BIN_EXE_oofc"))

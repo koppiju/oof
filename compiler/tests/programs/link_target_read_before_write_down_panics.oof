@@ -1,7 +1,7 @@
 //@ panic: runtime check B0001 in at failed
 // `l = *p - 1` with `p` linking to `l`: `l` is not below `*p` after the write.
 use std.io
-use std.env
+use std.process
 u8 at([]u8 a, usize k, usize n) {
   mut l := k
   p := &mut l
@@ -13,6 +13,6 @@ u8 at([]u8 a, usize k, usize n) {
 }
 u8 main() {
   x := new [1u8, 2, 3]
-  io::println(f"{at(x[..], env::args().len + 3, env::args().len + 3)}")
+  io::println(f"{at(x[..], process::args().len + 3, process::args().len + 3)}")
   0
 }
