@@ -520,6 +520,10 @@ pub(crate) struct LinkFlow<'r> {
     /// tracked as links into the binding itself (`Tgt::Local` of the binding), for the check of
     /// `passes::hbc::lock_links`; other analyses track them like any link into the locked storage
     scope_locks: bool,
+    /// whether the analysis reports the lifetime checks that read the header of a local ([`Event::Inspect`], with
+    /// the holders that may link into it): only the local links (`header_free`) use them, and finding the holders
+    /// scans the whole state at every such check
+    inspecting: bool,
     /// the future holders of the body, which hold the links given to contexts until their futures are joined
     futures: Futures<'r>,
     /// the raw pointers of the body whose values give no access to their targets ([`contained_pointers`])
@@ -599,6 +603,7 @@ impl<'r> LinkFlow<'r> {
             pin_in_place,
             pinned_results,
             scope_locks,
+            inspecting: false,
             futures,
             contained,
             lodging,
@@ -634,6 +639,11 @@ impl<'r> LinkFlow<'r> {
     /// The analysis in [`Self::pin_in_place`] mode, with the pinned results of the callees known so far.
     pub fn pinning_in_place(self, pinned_results: &'r PinnedResults) -> LinkFlow<'r> {
         LinkFlow { pin_in_place: true, pinned_results: Some(pinned_results), ..self }
+    }
+
+    /// The analysis that reports the lifetime checks reading the header of a local ([`Self::inspecting`]).
+    pub fn inspecting(self) -> LinkFlow<'r> {
+        LinkFlow { inspecting: true, ..self }
     }
 
     /// The analysis in [`Self::scope_locks`] mode.
@@ -1283,7 +1293,9 @@ impl<'r> LinkFlow<'r> {
                 if let Some(check) = *check {
                     for p in places {
                         if let Some(root) = self.local_root(p) {
-                            ev(Event::Inspect { check, root, holders: self.holders_of(s, root) });
+                            if self.inspecting {
+                                ev(Event::Inspect { check, root, holders: self.holders_of(s, root) });
+                            }
                         } else {
                             // the check reads the header of the root the place lies in (through a link, possibly
                             // into a local of this function or of a caller)
@@ -1312,8 +1324,10 @@ impl<'r> LinkFlow<'r> {
                 // destruction of the local; the test of `unlinked` on a part of the local does not inspect the frame
                 // storage (D159)
                 RtOpKind::CheckUnlinked { place } if self.local_root(place).is_some() && place.is_whole_root() => {
-                    let root = place.local;
-                    ev(Event::Inspect { check: op.id, root, holders: self.holders_of(s, root) });
+                    if self.inspecting {
+                        let root = place.local;
+                        ev(Event::Inspect { check: op.id, root, holders: self.holders_of(s, root) });
+                    }
                 }
                 k => {
                     for p in rt_places(k) {

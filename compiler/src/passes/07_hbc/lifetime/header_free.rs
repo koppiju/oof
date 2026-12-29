@@ -45,7 +45,8 @@ impl LocalLinks {
     }
 }
 
-/// Runs the local-link analysis on one body (`names`: item paths of functions, for reasons).
+/// Runs the local-link analysis on one body (`flow`: an analysis that reports the lifetime checks reading headers,
+/// [`LinkFlow::inspecting`]; `names`: item paths of functions, for reasons).
 pub(crate) fn local_links(flow: &LinkFlow, names: &dyn Fn(DefId) -> String) -> LocalLinks {
     let body = flow.body;
     let mut out = LocalLinks::default();
