@@ -1,0 +1,49 @@
+//@ panic: runtime check L0003 in wh1 failed: the object is destroyed or relocated while links to it still exist
+// A link stored through a link into heap storage after a value that owns heap storage may have left the regions of
+// the locals (the call `hb.w.bl.push_back(9)`): the store went "outside" only, so the region of `wv`, where the
+// object still lies, did not hold the link (`r` points to `wv.bl`, `r.tail = bl0.tail`). Read back through
+// `wv.bl.tail`, the copy stored into `hv.w.bl.tail` looked like a link without a target and was not counted; the
+// node of `bl0` was then destroyed while that copy still linked to it (heap-use-after-free). The check must fail.
+use std.io
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail, i64 len)
+impl List {
+    List empty() { List(none, none, 0) }
+    u0 mut.push_back(i64 value) {
+        node := new Node(value, none, this.tail)
+        &mut Node new_tail = &mut *node
+        if some(t) = this.tail { t.next = some(node) } else { this.head = some(node) }
+        this.tail = some(new_tail)
+    }
+}
+struct Wrap(*mut List bl, i64 k)
+struct Holder2(Wrap w, i64 z)
+struct KeepB(?&mut *mut List r, i64 k)
+i64 wh1() {
+    bl0 := new List::empty()
+    mut wv := Wrap(new List::empty(), 1)
+    hv := Holder2(Wrap(new List::empty(), 3), 4)
+    hb := new Holder2(Wrap(new List::empty(), 5), 6)
+    kb := new KeepB(none, 0)
+    bl0.push_back(3)
+    hb.w.bl.push_back(9)
+    wv = Wrap(new List::empty(), 4)
+    {
+        kb.r = some(&mut wv.bl)
+        if some(r) = kb.r { r.tail = bl0.tail }
+        hv.w.bl.tail = wv.bl.tail
+    }
+    kb.r = none
+    wv.bl.tail = none
+    bl0.tail = none
+    bl0.head = none
+    filler := new Node(77, none, none)
+    mut i64 x = 0
+    if some(t) = hv.w.bl.tail { x += t.value }
+    hv.w.bl.tail = none
+    x + filler.value
+}
+u8 main() {
+    io::println(f"wh1 {wh1()}")
+    0
+}
