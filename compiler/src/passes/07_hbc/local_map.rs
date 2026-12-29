@@ -421,6 +421,17 @@ impl LocalSet {
         removed
     }
 
+    /// Keeps only the locals that are in `other` too; returns whether the set changed.
+    pub(crate) fn intersect_with(&mut self, other: &LocalSet) -> bool {
+        let mut changed = false;
+        for (w, word) in self.0.iter_mut().enumerate() {
+            let kept = *word & other.0.get(w).copied().unwrap_or(0);
+            changed |= kept != *word;
+            *word = kept;
+        }
+        changed
+    }
+
     /// The locals of the set, in increasing order.
     pub(crate) fn iter(&self) -> impl Iterator<Item = Local> + '_ {
         self.0.iter().enumerate().flat_map(|(w, word)| {
@@ -593,5 +604,18 @@ mod tests {
         let b: LocalSet = [Local(3), Local(64), Local(2)].into_iter().collect();
         assert_eq!(a, b);
         assert_eq!(format!("{b:?}"), "{Local(2), Local(3), Local(64)}");
+    }
+
+    #[test]
+    fn intersections_keep_the_common_locals_of_sets_of_any_length() {
+        let mut a: LocalSet = [Local(1), Local(70), Local(200)].into_iter().collect();
+        let b: LocalSet = [Local(1), Local(70)].into_iter().collect();
+        assert!(a.intersect_with(&b));
+        assert_eq!(a, b);
+        assert!(!a.intersect_with(&b));
+        let mut c: LocalSet = [Local(1)].into_iter().collect();
+        assert!(!c.intersect_with(&a));
+        assert!(a.intersect_with(&c));
+        assert_eq!(a.iter().collect::<Vec<_>>(), [Local(1)]);
     }
 }

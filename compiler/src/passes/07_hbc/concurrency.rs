@@ -40,10 +40,11 @@ mod waits;
 
 pub(crate) use self::shared::shared_types;
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{HashMap, HashSet};
 
 use self::sites::context_start_sites;
 use super::dataflow::{forward, in_cycle, same_on_all_edges};
+use super::local_map::LocalSet;
 use super::lifetime::regions::{Regions, Tracking};
 use super::lifetime::{INTO_CHECKED_STORAGE, Linking, held_links, isolated_ty, isolation_roots};
 use super::access::foreign;
@@ -164,6 +165,10 @@ fn view_conflicts(
     accesses: &HashMap<foreign::Param, Vec<foreign::ParamAccess>>,
 ) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
     let (mut verdicts, mut diags) = (HashMap::new(), Vec::new());
+    if !starts_views(body) {
+        // no task holds a view anywhere in the body: nothing conflicts with one
+        return (verdicts, diags);
+    }
     // the local each link temporary passed to a context start links to
     let mut linked: HashMap<Local, Local> = HashMap::new();
     for bb in &body.blocks {
@@ -175,16 +180,8 @@ fn view_conflicts(
             }
         }
     }
-    // the views definitely held: local -> exclusive
-    type Views = BTreeMap<Local, bool>;
-    let join = |acc: &mut Views, new: &Views| {
-        let next: Views =
-            acc.iter().filter_map(|(l, e)| new.get(l).map(|n| (*l, *e && *n))).collect();
-        let changed = next != *acc;
-        *acc = next;
-        changed
-    };
-    let terminator = |s: &mut Views, t: &TerminatorKind| match t {
+    let join = |acc: &mut HeldViews, new: &HeldViews| acc.meet(new);
+    let terminator = |s: &mut HeldViews, t: &TerminatorKind| match t {
         TerminatorKind::Call { callee: Callee::Spawn(sp), args, .. } => {
             for (a, op) in sp.args.iter().zip(args) {
                 if a.mode.holds_view()
@@ -199,7 +196,7 @@ fn view_conflicts(
         }
         _ => {}
     };
-    let transfer = |b: usize, s: &Views| {
+    let transfer = |b: usize, s: &HeldViews| {
         let mut s = s.clone();
         terminator(&mut s, &body.blocks[b].terminator.kind);
         same_on_all_edges(body, b, Some(s))
@@ -215,7 +212,7 @@ fn view_conflicts(
         linked: &linked,
         defs: foreign::Definitions::new(body),
     };
-    for (b, s) in forward(body, Views::new(), &join, &transfer).into_iter().enumerate() {
+    for (b, s) in forward(body, HeldViews::default(), &join, &transfer).into_iter().enumerate() {
         let Some(s) = s else { continue };
         let mut refuted = Vec::new();
         for st in &body.blocks[b].statements {
@@ -225,12 +222,12 @@ fn view_conflicts(
             if place.global.is_some() || place.has_deref() || infeasible.contains(&op.id) || op.test.is_some() {
                 continue;
             }
-            let Some(exclusive) = s.get(&place.local) else { continue };
-            if !*exclusive && !*write {
+            let Some(exclusive) = s.get(place.local) else { continue };
+            if !exclusive && !*write {
                 continue;
             }
             let name = body.local(place.local).name.clone().unwrap_or_else(|| "a temporary".into());
-            let use_ = if *exclusive { "uses" } else { "reads" };
+            let use_ = if exclusive { "uses" } else { "reads" };
             let what = if *write { "written" } else { "read" };
             let msg = format!("`{name}` cannot be {what} here: a running task {use_} it until its future is joined");
             let span = instrs.iter().find(|i| i.id == op.id).map(|i| i.origin.span).unwrap_or(st.origin.span);
@@ -250,6 +247,49 @@ fn view_conflicts(
         diags.extend(passed.error(b, &s, &refuted));
     }
     (verdicts, diags)
+}
+
+/// The views that running tasks definitely hold at a point of a body (a must set): the locals they view, and among
+/// them those they view exclusively (to write). Bit sets: the solver copies the state into every block, and a body
+/// that starts one task per variable holds as many views.
+#[derive(Clone, Default, PartialEq, Eq)]
+struct HeldViews {
+    viewed: LocalSet,
+    /// (a subset of `viewed`)
+    exclusive: LocalSet,
+}
+
+impl HeldViews {
+    /// Whether a task holds a view on `l`, and if so whether the view is exclusive.
+    fn get(&self, l: Local) -> Option<bool> {
+        self.viewed.contains(&l).then(|| self.exclusive.contains(&l))
+    }
+
+    fn insert(&mut self, l: Local, exclusive: bool) {
+        self.viewed.insert(l);
+        if exclusive {
+            self.exclusive.insert(l);
+        } else {
+            self.exclusive.remove(&l);
+        }
+    }
+
+    fn clear(&mut self) {
+        *self = HeldViews::default();
+    }
+
+    /// Keeps the views held in `other` too, exclusive where both are; returns whether the views changed.
+    fn meet(&mut self, other: &HeldViews) -> bool {
+        self.viewed.intersect_with(&other.viewed) | self.exclusive.intersect_with(&other.exclusive)
+    }
+}
+
+/// Whether a context start of the body holds a view on a variable it is given by link.
+fn starts_views(body: &Body) -> bool {
+    body.blocks.iter().any(|bb| match &bb.terminator.kind {
+        TerminatorKind::Call { callee: Callee::Spawn(s), .. } => s.args.iter().any(|a| a.mode.holds_view()),
+        _ => false,
+    })
 }
 
 /// Whether a call of `callee` joins or cancels the future it is given as argument `i` (D149): `Future::join`,
