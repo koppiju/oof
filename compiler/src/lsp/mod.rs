@@ -43,11 +43,23 @@ pub use session::Session;
 
 #[cfg(not(target_family = "wasm"))]
 use std::io;
+use std::ops::Range;
 
-/// The hover text of the keyword, attribute or sigil at the byte `offset` of `source`, with links to the reference. It
-/// needs the tokens only, so it also explains code that is no program.
-pub fn syntax_hover(source: &str, offset: usize) -> Option<String> {
-    features::hover::syntax_at(source, offset).map(|(hover, _)| hover.markdown(true))
+/// What the language server says about a keyword, an attribute or a sigil.
+pub struct SyntaxExplanation {
+    /// the key of its entry (`catch`, `&mut`, `e else f`), the name of an attribute
+    pub key: &'static str,
+    /// the bytes that it covers: a sigil with its modifier, an attribute with its arguments
+    pub range: Range<usize>,
+    /// the hover text, with links to the reference
+    pub text: String,
+}
+
+/// Explains the keyword, attribute or sigil at the byte `offset` of `source`. It needs the tokens only, so it also
+/// explains code that is no program.
+pub fn explain_syntax(source: &str, offset: usize) -> Option<SyntaxExplanation> {
+    let (hover, span) = features::hover::syntax_at(source, offset)?;
+    Some(SyntaxExplanation { key: hover.key(), range: span.lo..span.hi, text: hover.markdown(true) })
 }
 
 /// Prepares the language server for the calls of the host ([`exports`]): the WebAssembly build has no threads and

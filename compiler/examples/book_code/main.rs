@@ -5,7 +5,7 @@
 //!
 //! The output is a JSON object. `texts` are the hover texts (Markdown) that several pages use, and `pages` has an entry
 //! per page with something to explain: `texts`, those of this page alone (their indices continue those of the common
-//! ones), `sentences`, which maps code within the text of the page to its hover text (`running_text`), and `blocks`,
+//! ones), `sentences`, which maps code within the text of the page to its hovers (`running_text`), and `blocks`,
 //! keyed by the number of the block on the page (from 0):
 //!
 //! - `length`: that of the text of the block, its hidden lines included, in UTF-16 code units, as all offsets;
@@ -25,6 +25,7 @@
 //! warning` of an example with that word (`oof::utils::book_examples`). The operations checked at run time are shown
 //! wherever they are visible. What is left out is printed.
 
+mod fragment;
 mod running_text;
 mod server;
 
@@ -32,7 +33,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::process::ExitCode;
 
-use oof::lsp::syntax_hover;
+use oof::lsp::explain_syntax;
 use oof::utils::book_examples::{Example, Expect, Module, coverage, examples, oof_blocks, pages};
 use oof::utils::parallel;
 use serde_json::{Value, json};
@@ -58,14 +59,14 @@ fn main() -> ExitCode {
 #[derive(Default)]
 struct Page {
     blocks: BTreeMap<usize, Block>,
-    /// code within the text of the page and its hover text
-    sentences: BTreeMap<String, String>,
+    /// code within the text of the page and its hovers
+    sentences: BTreeMap<String, Vec<Hover>>,
 }
 
 /// The data of all pages of `book`.
 fn collect(docs: &Path, book: &str) -> Result<Value, Box<dyn std::error::Error>> {
     let sources = pages(docs, book)?;
-    let mut sentences = running_text::explanations(&sources, &docs.join("../liboof"), book == "language-reference")?;
+    let mut sentences = running_text::explanations(&sources, &docs.join("../liboof"), is_about_language(book))?;
     let mut examples_of_book: Vec<(String, Example)> = Vec::new();
     let mut found: BTreeMap<String, Page> = BTreeMap::new();
     for (page, markdown) in sources {
@@ -84,6 +85,12 @@ fn collect(docs: &Path, book: &str) -> Result<Value, Box<dyn std::error::Error>>
     }
     found.retain(|_, page| !page.blocks.is_empty() || !page.sentences.is_empty());
     Ok(to_json(&found))
+}
+
+/// Whether the sentences of `book` name what belongs to the language rather than files, options and the like: those of
+/// the language reference and of the website's tour (`scripts/tour-book.mjs` there).
+fn is_about_language(book: &str) -> bool {
+    ["language-reference", "tour"].contains(&book)
 }
 
 /// A list without repetitions.
@@ -108,9 +115,9 @@ fn to_json(found: &BTreeMap<String, Page>) -> Value {
     let mut shared = Texts::default();
     let mut pages_with: HashMap<&str, BTreeSet<&str>> = HashMap::new();
     for (name, page) in found {
-        let of_blocks = page.blocks.values().flat_map(|b| &b.hovers).map(|hover| &hover.text);
-        for text in of_blocks.chain(page.sentences.values()) {
-            pages_with.entry(text).or_default().insert(name);
+        let of_blocks = page.blocks.values().flat_map(|block| &block.hovers);
+        for hover in of_blocks.chain(page.sentences.values().flatten()) {
+            pages_with.entry(&hover.text).or_default().insert(name);
         }
     }
     let mut common: Vec<&str> = pages_with.iter().filter(|(_, pages)| pages.len() > 1).map(|(text, _)| *text).collect();
@@ -124,10 +131,13 @@ fn to_json(found: &BTreeMap<String, Page>) -> Value {
             Some(index) => *index,
             None => shared.list.len() + own.index_of(text),
         };
-        let sentences: BTreeMap<&String, usize> =
-            page.sentences.iter().map(|(code, text)| (code, index_of(text))).collect();
+        let mut hovers_json = |hovers: &[Hover]| -> Vec<Value> {
+            hovers.iter().map(|h| json!([h.start, h.end, index_of(&h.text)])).collect()
+        };
+        let sentences: BTreeMap<&String, Vec<Value>> =
+            page.sentences.iter().map(|(code, hovers)| (code, hovers_json(hovers))).collect();
         let mut block_json = |block: &Block| {
-            let hovers: Vec<Value> = block.hovers.iter().map(|h| json!([h.start, h.end, index_of(&h.text)])).collect();
+            let hovers = hovers_json(&block.hovers);
             let mut json =
                 json!({ "length": block.length, "marks": block.marks(), "hovers": hovers, "problems": block.problems });
             if let Some(program) = &block.program {
@@ -161,7 +171,8 @@ impl Block {
         let hovers = collect_hovers(module, |line, character| {
             let offset = byte_offset(&module.source, line, character);
             // (`..` stands for what the block leaves out)
-            syntax_hover(&module.source, offset).filter(|_| !module.source[offset..].starts_with(".."))
+            let is_ellipsis = module.source[offset..].starts_with("..");
+            explain_syntax(&module.source, offset).filter(|_| !is_ellipsis).map(|found| found.text)
         });
         Block {
             index: module.index,

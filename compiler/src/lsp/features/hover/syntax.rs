@@ -27,6 +27,14 @@ pub enum SyntaxHover {
 }
 
 impl SyntaxHover {
+    /// What tells the entry apart from all others: the keyword or sigil ([`SyntaxDoc::key`]) or the attribute's name.
+    pub fn key(&self) -> &'static str {
+        match self {
+            SyntaxHover::Syntax(d) => d.key,
+            SyntaxHover::Attribute { spec, .. } => spec.name,
+        }
+    }
+
     /// Whether it is a keyword (a token that the symbol table may locate a symbol at: `impl`).
     pub fn is_keyword(&self) -> bool {
         matches!(self, SyntaxHover::Syntax(d) if Keyword::from_word(d.key).is_some())
