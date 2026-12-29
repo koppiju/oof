@@ -5,7 +5,6 @@
 // of their elements.
 use std.io
 use std.str
-use std.string
 
 @implicit ext []char as Name
 

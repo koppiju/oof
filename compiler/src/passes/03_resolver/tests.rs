@@ -119,6 +119,18 @@ fn library_roots_name_library_modules() {
     assert_eq!(e.hints(), vec!["a similar module exists: 'std.cmp'"]);
 }
 
+/// A `use` of a former library module says which module has its contents now.
+#[test]
+fn a_former_library_module_names_its_new_place() {
+    let (_, d) = load("use std.string\nuse std.fs.path::{ Path }\n");
+    let errors: Vec<_> = d.errors().map(|e| (e.msg.as_str(), e.hints())).collect();
+    let expected = [
+        ("there is no module 'std.string'", vec!["remove this `use`: the methods of texts need none"]),
+        ("there is no module 'std.fs.path'", vec!["write `use std.fs::{ Path }`"]),
+    ];
+    assert_eq!(errors, expected);
+}
+
 /// The errors of a program using the SAL module `sal.probe` whose port source is `port` and whose interface is
 /// `interface`.
 fn conformance_errors(port: &str, interface: &str) -> Vec<String> {

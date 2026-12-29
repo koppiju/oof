@@ -1,10 +1,9 @@
 //@ run
-// `std.hash`, `std.collections` and `std.string`: maps with text and derived keys (also visited by position),
+// `std.hash`, `std.collections` and `std.str`: maps with text and derived keys (also visited by position),
 // sets, double-ended queues, heaps, and building text. All of it is proven statically.
 use std.collections::{ Deque, Heap, Map, Set }
 use std.hash::{ Hash }
 use std.io
-use std.string
 
 @copy
 @impl(Hash, Eq)

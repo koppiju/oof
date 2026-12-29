@@ -34,7 +34,7 @@ Ada
 | `f32`, `f64` | `f64::EPSILON`, `x.sqrt()`, `x.floor()` | [std.math](math.md) |
 | `char` | `c.is_digit()`, `c.digit_value(16)` | [std.str](str.md), [std.num](num.md) |
 | arrays, slices, growable arrays | `a.sort()`, `a.contains(&x)`, `a.fill(0)` | [std.slice](slice.md), [std.mem](mem.md) |
-| text | `s.trim()`, `s.split(',')`, `s.to_upper()` | [std.str](str.md), [std.string](string.md) |
+| text | `s.trim()`, `s.split(',')`, `s.to_upper()` | [std.str](str.md) |
 | numbers, `char` and other ordered copy types | `a.max(b)`, `a.clamp(lo, hi)` | [std.cmp](cmp.md) |
 
 This page describes the operations that are part of the language.

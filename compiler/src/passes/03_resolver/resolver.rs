@@ -30,6 +30,7 @@ use crate::datastructures::span::Span;
 mod collect;
 mod conformance;
 mod dependency_paths;
+mod moved_modules;
 mod destructors;
 mod layers;
 mod library;
@@ -835,6 +836,10 @@ impl<'a> Loader<'a> {
             return Some(self.add_module(name, file, source));
         }
         let (module, span) = requested_at.unwrap_or((ModuleId(0), Span::default()));
+        if let Some(d) = moved_modules::moved(&name, module, span) {
+            self.diags.push(d);
+            return None;
+        }
         let layer = Layer::of_module(&name).expect("a library module name");
         let d = Diag::error(module, span, format!("there is no module '{name}'"))
             .note(format!("'{}' names a module of {} shipped with the compiler", layer.root(), layer.description()));

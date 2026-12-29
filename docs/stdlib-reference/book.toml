@@ -12,3 +12,13 @@ preferred-dark-theme = "ayu"
 # (compiler/tests/books.rs)
 [output.html.code.hidelines]
 oof = "# "
+
+# pages that have moved
+[output.html.redirect]
+"/string.html" = "str.html"
+"/string.html#copy" = "str.html#copy"
+"/string.html#concat" = "str.html#concat"
+"/string.html#to_upper" = "str.html#to_upper"
+"/string.html#replace" = "str.html#replace"
+"/string.html#repeat" = "str.html#repeat"
+"/string.html#join" = "str.html#join"

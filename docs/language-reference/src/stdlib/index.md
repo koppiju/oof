@@ -46,7 +46,7 @@ part of liboof.
 | the prelude, `std.cmp`, `std.fmt` | what every module knows without an import: the basic traits (`Copy`, `Clone`, `Eq`, `Ord`, `Fmt`), `min` and `max`; formatting |
 | `std.io`, `std.fs` | the console, files and paths |
 | `std.env`, `std.process`, `std.time`, `std.random` | arguments and environment, other programs, clocks, random numbers |
-| `std.str`, `std.string` | the methods of texts: `s.trim()`, `parts.join(", ")` |
+| `std.str` | the methods of texts: `s.trim()`, `parts.join(", ")` |
 | `std.collections`, `std.hash` | `Map`, `Set`, `Deque`, `Heap`, and hashing |
 | `std.num`, `std.bits`, `std.math` | [numeric bounds](numeric-bounds.md), arithmetic with overflow handling, parsing, bit operations, functions for floats |
 | `std.slice`, `std.range`, `std.mem` | searching and sorting, ranges as values, copying and filling memory |

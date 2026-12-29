@@ -399,7 +399,7 @@ fn is_signed_int(c: &Checked, body: &Body, op: &Operand) -> bool {
 fn library_bookkeeping_serves_only_the_programs_checks() {
     let file = common::target_tmp().join("liboof-keeps-a-slice.oof");
     // the trimmed slice is stored in `k.s`, which is cleared only on one path before `line` is overwritten
-    let src = "use std.io\nuse std.str\nuse std.string\nstruct Keep(?[]char s)\nu0 stash(&mut Keep k, []char s) { k.s = some(s) }\n\
+    let src = "use std.io\nuse std.str\nstruct Keep(?[]char s)\nu0 stash(&mut Keep k, []char s) { k.s = some(s) }\n\
                u8 main() {\n    mut k := new Keep(none)\n    mut line := \"  padded  \".copy()\n    \
                stash(&mut *k, line.trim())\n    if some(s) = k.s { io::println(f\"[{s}]\") }\n    \
                if line.len > 3 { k.s = none }\n    line = \"done\".copy()\n    io::println(line)\n    0\n}\n";

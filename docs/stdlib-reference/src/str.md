@@ -1,6 +1,6 @@
 # std.str
 
-Searching, trimming and splitting text.
+Searching, trimming, splitting, joining and changing text.
 
 ```oof
 use std.io
@@ -11,7 +11,13 @@ u8 main() {
     io::println(line.contains("Ada"))
     io::println(line.find("=") else 0)
 
-    for part in "red,green,blue".split(',') { io::println(part) }
+    words := "red,green,blue".split(',')
+    io::println(words.join(" + "))
+    io::println("Ada".to_upper())
+
+    mut s := "hello".copy()     // text that can grow
+    s.push('!')
+    io::println(s)
     0
 }
 ```
@@ -20,23 +26,29 @@ u8 main() {
 name = Ada Lovelace
 true
 7
-red
-green
-blue
+red + green + blue
+ADA
+hello!
 ```
 
 The methods need no `use`. They are declared for `[]char`, a view of text, and work for string literals and for
 growable text (`[char]`) too. In oof, a `char` is one byte. Text in UTF-8 is allowed, but a character outside ASCII
 takes several bytes, and positions and lengths count bytes.
 
-None of the methods fails or panics, and only `split` and `lines` allocate memory. More methods for text:
+The methods only read their receiver and their arguments, and none of them fails.
+
+- The methods for [searching](#searching) and [trimming](#trimming) do not allocate memory. They return a position, a
+  truth value or a part of the text.
+- The methods for [splitting](#splitting) and for [new text](#new-text) allocate memory for the texts that they return.
+
+To put values into a text, use an [f-string](../../language-reference/book/expr/format.html): `[char] s = f"x = {x}"`.
+More methods for text:
 
 - `starts_with`, `ends_with`, `get` and others are methods of every slice, see [`std.slice`](slice.md).
-- Methods that create a new text (`to_upper`, `replace`, `join`, ...) are in [`std.string`](string.md).
 - Numbers are read from text with `u32::parse(s)`, see [`std.num`](num.md#int-parse).
 - `a == b` and `a < b` compare text byte by byte, see [`std.cmp`](cmp.md).
 
-## Searching
+## Searching {#searching}
 
 ### `contains` {#contains}
 
@@ -63,7 +75,7 @@ The position at which `needle` occurs first, or `none`. An empty `needle` occurs
 
 The position of the first and of the last `c` in the text, or `none`.
 
-## Trimming
+## Trimming {#trimming}
 
 ### `trim`, `trim_start`, `trim_end` {#trim}
 
@@ -77,7 +89,7 @@ The text without white space at both ends, at the start or at the end. White spa
 [`is_space`](#char-is_space) accepts. The result is a slice of the original text; nothing is copied, so it can only be
 used as long as that text exists.
 
-## Splitting
+## Splitting {#splitting}
 
 ### `split` {#split}
 
@@ -112,6 +124,60 @@ u8 main() {
 <>
 <three>
 ```
+
+## New text {#new-text}
+
+### `copy` {#copy}
+
+```oof,item
+pub [char] .copy()
+```
+
+A copy of the text that can be changed and grown.
+
+### `concat` {#concat}
+
+```oof,item
+pub [char] .concat([]char other)
+```
+
+The text followed by `other`: `"foo".concat("bar")` is `"foobar"`.
+
+### `to_upper`, `to_lower` {#to_upper}
+
+```oof,item
+@pure pub [char] .to_upper()
+@pure pub [char] .to_lower()
+```
+
+The text with its ASCII letters in upper or in lower case. All other characters, such as `ä`, stay as they are.
+
+### `replace` {#replace}
+
+```oof,item
+pub [char] .replace([]char from, []char to)
+```
+
+The text with every occurrence of `from` replaced by `to`. The search goes from left to right and continues after each
+occurrence, so `"aaa".replace("aa", "b")` is `"ba"`. If `from` is empty, nothing is replaced.
+
+### `repeat` {#repeat}
+
+```oof,item
+pub [char] .repeat(usize n)
+```
+
+The text `n` times in a row.
+
+### `join` {#join}
+
+```oof,item
+pub [char] .join([]char sep)
+pub [char] .join([]char sep)
+```
+
+The texts of the list with `sep` between them; an empty list gives an empty text. The first form is for lists of
+growable text such as the result of `split`, the second for lists of slices.
 
 ## Kinds of characters
 

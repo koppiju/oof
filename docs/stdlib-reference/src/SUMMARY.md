@@ -28,7 +28,6 @@
 - [std.range](range.md)
 - [std.slice](slice.md)
 - [std.str](str.md)
-- [std.string](string.md)
 - [std.term](term.md)
 - [std.test](test.md)
 - [std.thread](thread.md)

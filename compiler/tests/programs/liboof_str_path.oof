@@ -1,5 +1,5 @@
 //@ run
-// The text methods of `std.str` and `std.string`, the paths of `std.fs`, `std.cmp` and `std.mem`, including the
+// The text methods of `std.str`, the paths of `std.fs`, `std.cmp` and `std.mem`, including the
 // error paths of parsing.
 use std.cmp
 use std.mem
@@ -7,7 +7,6 @@ use std.num
 use std.io
 use std.fs::{ Path }
 use std.str
-use std.string
 
 u0 show_parse([]char s) {
     v := i64::parse(s) catch e {

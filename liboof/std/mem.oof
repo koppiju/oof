@@ -95,7 +95,7 @@ u0 append[T: Copy](&mut [T] out, []T items) {
 }
 
 /// A new growable array with copies of the elements of `items`, owned by the caller (for text: `s.copy()` of
-/// `std.string`).
+/// `std.str`).
 [T] to_array[T: Copy]([]T items) {
     mut [T] out = new [T]
     append(&mut out, items)
