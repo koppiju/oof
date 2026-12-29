@@ -11,6 +11,7 @@
 use std::rc::Rc;
 
 use crate::datastructures::ir::mir::Local;
+use crate::utils::fx_hash::FxHashMap;
 
 /// The most entries kept in the sorted vector; a map with more switches to chunks for good.
 const SMALL: usize = 32;
@@ -201,6 +202,45 @@ impl<V> LocalMap<V> {
     /// The locals with a value, in increasing order.
     pub(crate) fn keys(&self) -> impl Iterator<Item = Local> + '_ {
         self.iter().map(|(l, _)| l)
+    }
+}
+
+/// The chunks of maps visited before ([`LocalMap::for_each_unseen`]), each kept alive by a clone of its pointer.
+///
+/// The values of a chunk are only written through [`Rc::make_mut`], which copies a chunk that another pointer
+/// shares. The clone kept here is such a pointer, so the chunk at an address seen before is never written again
+/// (nor freed, so the address is not reused): it still holds the entries it held when it was visited.
+pub(crate) struct SeenChunks<V>(FxHashMap<*const Chunk<V>, Rc<Chunk<V>>>);
+
+impl<V> Default for SeenChunks<V> {
+    fn default() -> SeenChunks<V> {
+        SeenChunks(FxHashMap::default())
+    }
+}
+
+impl<V> LocalMap<V> {
+    /// Calls `f` with the entries of the map, by increasing local, except those of the chunks visited before through
+    /// `seen` (which hold the same entries as then, see [`SeenChunks`]); the chunks visited now join `seen`. For a
+    /// computation that only accumulates the entries (a union), the result is the same as with every entry: the
+    /// skipped entries were all given to `f` before. The forward analyses share most chunks between the states of
+    /// the blocks of a body, so most of them are skipped.
+    pub(crate) fn for_each_unseen(&self, seen: &mut SeenChunks<V>, mut f: impl FnMut(Local, &V)) {
+        match &self.0 {
+            Repr::Small(v) => v.iter().for_each(|(l, x)| f(*l, x)),
+            Repr::Chunked(chunks) => {
+                for (c, chunk) in chunks.iter().enumerate() {
+                    let Some(chunk) = chunk else { continue };
+                    if seen.0.insert(Rc::as_ptr(chunk), Rc::clone(chunk)).is_some() {
+                        continue;
+                    }
+                    for (k, x) in chunk.iter().enumerate() {
+                        if let Some(x) = x {
+                            f(Local((c * CHUNK + k) as u32), x);
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
