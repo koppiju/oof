@@ -1133,7 +1133,8 @@ impl<'r> LinkFlow<'r> {
     /// summaries: use the metadata of the roots it reaches, store links into what it reaches (among them the links
     /// of this argument behind other arguments), keep the argument's links, or keep only the links it finds
     /// there.
-    fn callee_effects(&self, s: &mut Pts, f: Option<DefId>, i: usize, given: &[Arg], ev: &mut dyn FnMut(Event)) {
+    fn callee_effects(&self, s: &mut Pts, f: Option<DefId>, i: usize, call: &Given, ev: &mut dyn FnMut(Event)) {
+        let (given, parked) = (call.args, call.parked.get(i));
         let (arg, sums) = (&given[i], self.summaries);
         let t = &arg.targets;
         if t.is_empty() {
@@ -1153,7 +1154,9 @@ impl<'r> LinkFlow<'r> {
         };
         let kept = Escape::Callee(Some(f));
         // the links stored in what the argument points to, or the argument's own links if it is a value
-        let found = if arg.link { self.contents(s, &Pos::At(t.clone())) } else { t.clone() };
+        let mut found = if arg.link { self.contents(s, &Pos::At(t.clone())) } else { t.clone() };
+        // (and the links the callee parks there itself, whichever argument's effects come first)
+        found.extend(parked.into_iter().flatten().copied());
         let own = if arg.link { t.clone() } else { BTreeSet::new() };
         for mix in sums.mixes(f, i) {
             let Some(other) = given.get(mix.behind) else { continue };
@@ -1239,6 +1242,47 @@ impl<'r> LinkFlow<'r> {
         }
     }
 
+    /// For every argument of a call of `f`, the targets of the links the callee may park behind it: store there
+    /// out of what its arguments give it, by its `mixes` summary (`s.spot = some(p.here)`).
+    ///
+    /// A callee labels what it reads behind a parameter as found there, also a link it parked there itself
+    /// (`s.spot?!`), so its summaries name that parameter for what it returns and for the storage it moves owning
+    /// values into or out of. In the state before the call the caller finds nothing of the kind behind the
+    /// argument; it has to look at what the callee parks there as well. (A link of the callee's own that it parks
+    /// has escaped there and opens its region; one that nobody follows leads into no tracked region.)
+    ///
+    /// The parked links may come from what another parked link reaches, so the sets are a fixpoint.
+    pub(super) fn parked_by(&self, s: &Pts, f: DefId, given: &[Arg]) -> Vec<BTreeSet<Tgt>> {
+        let mut parked = vec![BTreeSet::new(); given.len()];
+        if (0..given.len()).all(|i| self.summaries.mixes(f, i).is_empty()) {
+            return parked;
+        }
+        loop {
+            let mut grown = false;
+            for (i, arg) in given.iter().enumerate().filter(|(_, a)| !a.targets.is_empty()) {
+                let mut found = if arg.link { self.contents(s, &Pos::At(arg.targets.clone())) } else { arg.targets.clone() };
+                found.extend(parked[i].iter().copied());
+                for mix in self.summaries.mixes(f, i).iter().filter(|mix| mix.behind < given.len()) {
+                    let stored: BTreeSet<Tgt> = if mix.found {
+                        self.reachable(s, &found).into_iter().flat_map(|t| [t, t.owned()]).collect()
+                    } else if !arg.link {
+                        BTreeSet::new()
+                    } else if mix.below {
+                        arg.targets.iter().map(|t| t.owned()).collect()
+                    } else {
+                        arg.targets.clone()
+                    };
+                    let before = parked[mix.behind].len();
+                    parked[mix.behind].extend(stored);
+                    grown |= parked[mix.behind].len() != before;
+                }
+            }
+            if !grown {
+                return parked;
+            }
+        }
+    }
+
     /// A callee given links with the `targets` may store links into the storage it reaches. What it stores is a
     /// link that has escaped, or one into a region that the callee's region summary opens.
     fn foreign_stores(&self, s: &mut Pts, targets: &BTreeSet<Tgt>, ev: &mut dyn FnMut(Event)) {
@@ -1311,10 +1355,10 @@ impl<'r> LinkFlow<'r> {
             match self.rel.place_ty(&self.body.locals, p) {
                 Some(ty) => {
                     for d in self.rel.destructors(ty) {
-                        self.callee_effects(s, Some(d), 0, &carried, ev);
+                        self.callee_effects(s, Some(d), 0, &Given { args: &carried, parked: &[] }, ev);
                     }
                 }
-                None => self.callee_effects(s, None, 0, &carried, ev),
+                None => self.callee_effects(s, None, 0, &Given { args: &carried, parked: &[] }, ev),
             }
         }
     }
@@ -1538,11 +1582,23 @@ impl<'r> LinkFlow<'r> {
             };
             result.extend(self.returned(s, a, how));
         }
+        // a link the callee reads behind a parameter may be one it parked there itself: returned, or stored on
+        let parked = match callee {
+            Callee::Fn(f) => self.parked_by(s, *f, &given),
+            _ => Vec::new(),
+        };
+        if let Callee::Fn(f) = callee {
+            for (i, parked) in parked.iter().enumerate().filter(|(_, p)| !p.is_empty()) {
+                if self.summaries.returns(*f, i).found {
+                    result.extend(self.reachable(s, parked).into_iter().flat_map(|t| [t, t.owned()]));
+                }
+            }
+        }
         match callee {
             Callee::Fn(f) => {
                 self.called(s, Some(*f), &given, ev);
                 for i in 0..given.len() {
-                    self.callee_effects(s, Some(*f), i, &given, ev);
+                    self.callee_effects(s, Some(*f), i, &Given { args: &given, parked: &parked }, ev);
                 }
             }
             Callee::Indirect(_) => {
@@ -1753,6 +1809,13 @@ fn tested_optional(bb: &BasicBlock) -> Option<(Local, BlockId)> {
     let StatementKind::Assign(dest, Rvalue::IsSome(tested)) = &bb.statements.last()?.kind else { return None };
     let h = tested.whole_local()?;
     (then != else_ && dest == c && dest.whole_local().is_some_and(|d| d != h)).then_some((h, *else_))
+}
+
+/// The arguments of a call for [`LinkFlow::callee_effects`], with what the callee may park behind each
+/// ([`LinkFlow::parked_by`]; empty where the callee has no summaries).
+struct Given<'g> {
+    args: &'g [Arg],
+    parked: &'g [BTreeSet<Tgt>],
 }
 
 /// The links an argument gives a callee.
