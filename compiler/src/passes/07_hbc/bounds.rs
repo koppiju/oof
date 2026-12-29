@@ -117,7 +117,7 @@ use self::hints::Hints;
 use self::join::join;
 use self::order::{Order, RecentOrders};
 use self::preconditions::Search;
-use super::dataflow::{TransferOrder, forward_in, loop_heads};
+use super::dataflow::{forward_at, loop_heads};
 use super::lengths::{Lengths, Overwrite, Resize, replaces};
 use super::midpoint::{Form, Midpoints};
 use super::summaries::{Summaries, destroyed_places, runs_destructors};
@@ -1031,9 +1031,7 @@ impl<'r> Bounds<'r> {
         let unsigned = |l: Local| self.is_unsigned(l);
         let heads = loop_heads(self.body);
         let join = |b: usize, acc: &mut State, new: &State| join(acc, new, heads[b], &self.orders, &unsigned);
-        // (the loop invariants are the candidates of the state that reaches a loop head first: the results depend on
-        // the order of the transfers, see `dataflow::TransferOrder`)
-        forward_in(TransferOrder::Arrival, self.body, State::new(), &join, &transfer)
+        forward_at(self.body, State::new(), &join, &transfer)
     }
 
     /// Calls `f` for every statement `wanted` selects in a reached block, with the facts before it, its block and

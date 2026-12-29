@@ -9,7 +9,6 @@ use crate::passes::mir_build::{predecessors, successors};
 
 mod worklist;
 
-pub(crate) use self::worklist::TransferOrder;
 use self::worklist::Worklist;
 
 /// The states leaving a block along its successor edges.
@@ -19,7 +18,7 @@ pub(crate) type Edges<S> = Vec<(BlockId, Option<S>)>;
 /// its successor edges (`None` = the edge is not taken, e.g. after a check that always fails). `join(acc, new)`
 /// merges a new incoming state and returns whether `acc` changed. Returns the in-state of every block (`None` for
 /// blocks that are not reached). A block is transferred whenever its in-state changed, in reverse postorder
-/// ([`TransferOrder::ReversePostorder`]).
+/// ([`Worklist`]).
 pub(crate) fn forward<S: Clone>(
     body: &Body,
     entry: S,
@@ -37,24 +36,13 @@ pub(crate) fn forward_at<S: Clone>(
     join: &dyn Fn(usize, &mut S, &S) -> bool,
     transfer: &dyn Fn(usize, &S) -> Edges<S>,
 ) -> Vec<Option<S>> {
-    forward_in(TransferOrder::ReversePostorder, body, entry, join, transfer)
-}
-
-/// Like [`forward_at`], with the changed blocks transferred in the order `order`.
-pub(crate) fn forward_in<S: Clone>(
-    order: TransferOrder,
-    body: &Body,
-    entry: S,
-    join: &dyn Fn(usize, &mut S, &S) -> bool,
-    transfer: &dyn Fn(usize, &S) -> Edges<S>,
-) -> Vec<Option<S>> {
     let n = body.blocks.len();
     let mut ins: Vec<Option<S>> = vec![None; n];
     if n == 0 {
         return ins;
     }
     ins[0] = Some(entry);
-    let mut work = Worklist::new(order, body);
+    let mut work = Worklist::new(body);
     work.push(0);
     while let Some(b) = work.pop() {
         // (the in-state is lent to the transfer, not copied: the edges are computed before any join)
