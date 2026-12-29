@@ -25,8 +25,8 @@ Type `.` after a value to see what can be done with it.
 | `a == b`, `a != b` | equal lengths and equal elements; arrays, growable arrays and slices compare with each other |
 | `a < b`, `a <= b`, `a > b`, `a >= b` | the lexicographic order; a prefix comes before the longer sequence |
 
-An array or growable array converts implicitly to a slice of its elements (`[]u32 all = &a` for an array,
-`[]u32 view = v` for a growable array). A method of a slice type that the standard library declares applies to
+A link to an array or growable array converts to a slice of its elements (`[]u32 all = &a` for an array,
+`[]u32 view = &v` for a growable array); the list itself does not (*since 0.0.9-preview*). A method of a slice type that the standard library declares applies to
 arrays and growable arrays too: `fixed.contains(" ")` for a `[char; 3]`. See
 [Arrays and slices](../../language-reference/book/types/arrays.html).
 
