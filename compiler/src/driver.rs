@@ -334,10 +334,9 @@ pub fn back_end(
         let _phase = timing::phase("static mode and capabilities");
         diags.list.extend(report::static_mode::violations(program, &typed, &hbc.table, options.static_mode));
         if options.static_arith {
-            let (bodies, table, stack) = (&mir.bodies, &hbc.table, &hbc.stack);
-            diags.list.extend(report::static_mode::arithmetic_violations(program, &typed, bodies, table, stack));
+            diags.list.extend(report::static_mode::arithmetic_violations(program, &typed, &mir.bodies, &hbc));
         }
-        diags.list.extend(report::capabilities::violations(program, &typed, &mir.bodies, &hbc.table, &hbc.stack));
+        diags.list.extend(report::capabilities::violations(program, &typed, &mir.bodies, &hbc));
     }
     if options.static_stack {
         diags.list.extend(report::stack::violations(program, &hbc.stack));
@@ -430,7 +429,7 @@ fn emit(
     let Checked { program, typed, mir, hbc, .. } = checked;
     let mut report = timing::time("report", || {
         let contents = report::Contents { explicit: options.report_explicit, arithmetic: !options.no_arith_report };
-        let mut report = report::build(program, typed, &hbc.table, &hbc.stack, &mir.bodies, contents);
+        let mut report = report::build(program, typed, hbc, &mir.bodies, contents);
         report.error_releases = report::error_releases(program, &mir.error_releases);
         report
     });
@@ -772,7 +771,7 @@ fn run_timed(job: &Job) -> i32 {
         Ok(report) => {
             if let Some(report::Format::Sites(cap)) = job.report {
                 let Checked { program, typed, mir, hbc, .. } = &checked;
-                print!("{}", report::capabilities::sites_text(program, typed, &mir.bodies, &hbc.table, &hbc.stack, cap));
+                print!("{}", report::capabilities::sites_text(program, typed, &mir.bodies, hbc, cap));
             }
             print_report(&checked.program, &report, job);
             0

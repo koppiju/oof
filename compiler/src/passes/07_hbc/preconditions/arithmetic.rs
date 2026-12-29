@@ -23,13 +23,11 @@ use crate::datastructures::instrumentation::Remedy;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{Body, Const, Local, Operand, Place, Rvalue, StatementKind};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{IntTy, TyKind};
 use crate::passes::hbc::bounds::proves_arithmetic;
 use crate::passes::hbc::conditions::proves_division;
 use crate::passes::hbc::ranges::OverflowProver;
 use crate::passes::hbc::types::TypeRel;
-use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items::item_path;
 
 /// The search for the missing preconditions of the integer operations of a program's bodies.
@@ -48,9 +46,9 @@ struct Site<'b> {
 }
 
 impl<'a, 'r> Arithmetic<'a, 'r> {
-    /// The search with the range summaries of the program `bodies`.
-    pub(crate) fn new(rel: &'a TypeRel<'r>, bodies: &FxHashMap<DefId, Body>) -> Arithmetic<'a, 'r> {
-        Arithmetic { rel, overflow: OverflowProver::new(rel, bodies) }
+    /// The search with the range summaries of the program in `overflow`.
+    pub(crate) fn new(rel: &'a TypeRel<'r>, overflow: OverflowProver) -> Arithmetic<'a, 'r> {
+        Arithmetic { rel, overflow }
     }
 
     /// Why the integer operation of the statement `statement` of the block `block` of `body` may panic, and the

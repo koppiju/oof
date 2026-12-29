@@ -249,10 +249,9 @@ impl BackEndInput {
             Ok(BackEnd { typed, mir, hbc, warnings }) => {
                 // the arithmetic checks get notes of their own, which editors show less prominently
                 let contents = report::Contents { explicit: false, arithmetic: false };
-                let report = report::build(&program, &typed, &hbc.table, &hbc.stack, &mir.bodies, contents);
+                let report = report::build(&program, &typed, &hbc, &mir.bodies, contents);
                 let mut residual = report::residual_diags(&report);
-                let (bodies, table, stack) = (&mir.bodies, &hbc.table, &hbc.stack);
-                let notes = report::checked_operations::notes(&program, &typed, bodies, table, stack);
+                let notes = report::checked_operations::notes(&program, &typed, &mir.bodies, &hbc);
                 residual.extend(notes.slices);
                 let arithmetic = notes.arithmetic;
                 BackEndResult { index, diags: warnings, residual, arithmetic, error_releases: mir.error_releases }

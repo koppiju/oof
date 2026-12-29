@@ -16,13 +16,13 @@
 use super::capabilities::sites::{CheckedOperation, OperationCheck, Site, Sites};
 use super::wording::how_to_remove;
 use super::{SortKey, entry_fix, quick_fix};
-use crate::datastructures::instrumentation::{EntryKind, InstrTable, Insertion, ReportEntry};
+use crate::datastructures::instrumentation::{EntryKind, Insertion, ReportEntry};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{Body, Rvalue, StatementKind};
-use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{IntTy, TyKind};
+use crate::passes::hbc::HbcOutput;
 use crate::passes::hbc::preconditions::arithmetic::quoted_operation;
 use crate::passes::hbc::preconditions::place_text;
 use crate::passes::hbc::sorted_defs;
@@ -52,19 +52,18 @@ pub struct Notes {
 }
 
 /// One note per integer operation or slice of the program's own functions whose check remains in the final
-/// `bodies` (after hybrid borrow checking, which classified `table` and planned the stack checks `stack`): what is
+/// `bodies` (after hybrid borrow checking, which found `hbc`): what is
 /// checked, why the compiler could not prove it and how to make it static. The instances of a generic function
 /// share their notes.
 pub fn notes(
     program: &Program,
     typed: &Typed,
     bodies: &FxHashMap<DefId, Body>,
-    table: &InstrTable,
-    stack: &StackPlan,
+    hbc: &HbcOutput,
 ) -> Notes {
     let mut seen = FxHashSet::default();
     let mut out = Notes::default();
-    each_remaining(program, typed, bodies, table, stack, |sites, op| {
+    each_remaining(program, typed, bodies, hbc, |sites, op| {
         if seen.insert((op.module, op.site.span, op.op.check)) {
             let list = if op.is_arithmetic() { &mut out.arithmetic } else { &mut out.slices };
             list.push(op.note(sites));
@@ -80,11 +79,10 @@ pub(super) fn arithmetic_entries(
     program: &Program,
     typed: &Typed,
     bodies: &FxHashMap<DefId, Body>,
-    table: &InstrTable,
-    stack: &StackPlan,
+    hbc: &HbcOutput,
 ) -> Vec<(DefId, SortKey, ReportEntry)> {
     let mut out: Vec<(DefId, SortKey, ReportEntry)> = Vec::new();
-    each_remaining(program, typed, bodies, table, stack, |sites, op| {
+    each_remaining(program, typed, bodies, hbc, |sites, op| {
         if op.is_arithmetic() {
             out.push((op.body.owner, (op.site.span.lo, op.code() as u8, 0), op.entry(sites)));
         }
@@ -114,13 +112,12 @@ fn each_remaining(
     program: &Program,
     typed: &Typed,
     bodies: &FxHashMap<DefId, Body>,
-    table: &InstrTable,
-    stack: &StackPlan,
+    hbc: &HbcOutput,
     mut visit: impl FnMut(&Sites, &Operation),
 ) {
     let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
-    let sites = Sites::new(&rel, table, stack, bodies);
+    let sites = Sites::new(&rel, hbc, bodies);
     for f in sorted_defs(bodies) {
         let module = def_module(program, f);
         if program.module(module).is_library() {

@@ -32,9 +32,9 @@ use crate::datastructures::instrumentation::{
 use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::{Body, ErrorRelease, InstrId, RtKind};
 use crate::datastructures::span::Span;
-use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
+use crate::passes::hbc::HbcOutput;
 use crate::passes::mir_build::pretty::instr_id;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Fix, Severity};
@@ -74,19 +74,18 @@ struct SourceEntry {
     operation: String,
 }
 
-/// Builds the report of a program from the classified operations `table` and the stack checks of `stack_plan`, with
-/// the further entries that `contents` asks for. `bodies` are the bodies after hybrid borrow checking (their calls
+/// Builds the report of a program from what hybrid borrow checking found (`hbc`: the classified operations and the
+/// stack checks), with the further entries that `contents` asks for. `bodies` are the bodies after hybrid borrow checking (their calls
 /// attribute the operations of library functions to the program's calls; their integer operations are the
 /// arithmetic checks).
 pub fn build(
     program: &Program,
     typed: &Typed,
-    table: &InstrTable,
-    stack_plan: &StackPlan,
+    hbc: &HbcOutput,
     bodies: &FxHashMap<DefId, Body>,
     contents: Contents,
 ) -> Report {
-    let explicit = contents.explicit;
+    let (table, stack_plan, explicit) = (&hbc.table, &hbc.stack, contents.explicit);
     let graph = CallGraph::new(program, typed, bodies);
     // (item) -> entries with their sort key
     let mut items: BTreeMap<DefId, Vec<(SortKey, ReportEntry)>> = BTreeMap::new();
@@ -150,7 +149,7 @@ pub fn build(
     summary.eliminated += stack_plan.bounded.len();
     // the checks of integer operations are no instrumentation sites: they are counted among the checks only
     if contents.arithmetic {
-        for (item, key, entry) in checked_operations::arithmetic_entries(program, typed, bodies, table, stack_plan) {
+        for (item, key, entry) in checked_operations::arithmetic_entries(program, typed, bodies, hbc) {
             summary.checks += 1;
             items.entry(item).or_default().push((key, entry));
         }

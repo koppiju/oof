@@ -174,8 +174,9 @@ pub(crate) fn result_ranges(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> R
 
 /// Turns every integer `Add`, `Sub` and `Mul` of the bodies that is proven not to overflow, and every shift whose
 /// amount is proven in range, into [`Rvalue::UncheckedBinary`]. Returns the result range summaries it used (for
-/// the division checks, [`super::conditions::elide_division_checks`]).
-pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> ResultRanges {
+/// the division checks, [`super::conditions::elide_division_checks`]) and the prover with all of its summaries (for
+/// the advice on the checks that remain).
+pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> (ResultRanges, OverflowProver) {
     let (summaries, mut results) = summaries_with_results(rel, bodies);
     for (def, body) in bodies.iter_mut() {
         let sites = match results.remove(def) {
@@ -196,7 +197,8 @@ pub(crate) fn elide_overflow_checks(rel: &TypeRel, bodies: &mut FxHashMap<DefId,
             }
         }
     }
-    ResultRanges::of_summaries(summaries)
+    let results = ResultRanges { returns: summaries.returns.clone(), element_results: summaries.element_results.clone() };
+    (results, OverflowProver { summaries: Rc::new(summaries) })
 }
 
 /// The errors of the operations of the bodies that always fail ([`failures`]), in the order of the bodies and of the
@@ -237,15 +239,16 @@ pub(crate) fn report_always_failing(rel: &TypeRel, bodies: &mut FxHashMap<DefId,
 }
 
 /// The overflow proofs of single bodies with the summaries of a program: for the search of missing preconditions
-/// (D242), which runs the analysis again on a body with a precondition assumed.
+/// (D242), which runs the analysis again on a body with a precondition assumed. Cheap to clone.
+#[derive(Debug, Clone)]
 pub(crate) struct OverflowProver {
-    summaries: Summaries,
+    summaries: Rc<Summaries>,
 }
 
 impl OverflowProver {
     /// The prover with the summaries of the program `bodies`.
     pub(crate) fn new(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> OverflowProver {
-        OverflowProver { summaries: summaries_with_results(rel, bodies).0 }
+        OverflowProver { summaries: Rc::new(summaries_with_results(rel, bodies).0) }
     }
 
     /// Whether the analysis proves that the operation of the statement `statement` of the block `block` of `body`

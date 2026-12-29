@@ -20,9 +20,9 @@
 use crate::datastructures::instrumentation::{Classified, InstrTable, ReportEntry, SiteRole, StaticMode, Verdict};
 use crate::datastructures::ir::mir::{Body, RtKind};
 use crate::datastructures::span::Span;
-use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
+use crate::passes::hbc::HbcOutput;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Fix, Severity};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
@@ -57,15 +57,9 @@ pub fn violations(program: &Program, typed: &Typed, table: &InstrTable, program_
 /// One error per integer operation of the program's own functions whose check remains in the final `bodies` (the
 /// arithmetic checks of the report): `--static=arith` requires that none of them can panic. The instances of a
 /// generic function share their errors.
-pub fn arithmetic_violations(
-    program: &Program,
-    typed: &Typed,
-    bodies: &FxHashMap<DefId, Body>,
-    table: &InstrTable,
-    stack: &StackPlan,
-) -> Vec<Diag> {
+pub fn arithmetic_violations(program: &Program, typed: &Typed, bodies: &FxHashMap<DefId, Body>, hbc: &HbcOutput) -> Vec<Diag> {
     let mut seen = FxHashSet::default();
-    checked_operations::arithmetic_entries(program, typed, bodies, table, stack)
+    checked_operations::arithmetic_entries(program, typed, bodies, hbc)
         .into_iter()
         .filter(|(_, _, e)| seen.insert(e.site))
         .map(|(item, _, e)| arithmetic_violation(&item_path(program, item), &e))
