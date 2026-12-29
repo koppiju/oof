@@ -60,9 +60,11 @@ build must fail it too. Each module's docstring describes its shapes.
 | `result_ranges` | `call_results`, `known_results`, `poked_results` | the ranges of call results: random small functions, `min`/`max`/`clamp`/`saturating_pow` on edge values, results zeroed through raw pointers |
 | `object_invariants` | `box_moves`, `inline_parts`, `linked_overwrite`, `scoped_shells`, `wrapped_holders`, `registry_keys`, `origin_bases` | invariants of whole objects (a list's tail link, registry keys, owner origins) across box moves, refills, inline parts, stale links and reinterpreting casts; needs `--asan` to see most holes |
 | `raw_pointers` | `shared_to_write`, `length_word`, `typed_views` | shared links turned into write access by raw-pointer routes (casts, slots, `mem::copy`, the link's bits read with `volatile::read` or `atomic::load`) and foreign code that hands a pointer back writable (`exlib/hand_back.c`); raw pointers of another type |
+| `sync` | `local_storage`, `heap_owner`, `read_only_owner`, `field_owner`, `array_owner`, `optional_owner` | shared-mutable storage (a `sync` local, owners `*mut sync T` and `*sync T` in variables, fields, arrays and optionals) ended while links to it may be held: `&sync T` and `&mut sync T` in `sync` globals, heap holders and link arrays, writable links made read-only by a function result, links given to a task; needs `--asan` to see most holes |
 
 A program of `object_invariants` holds a single scenario: the helpers of one scenario write the same types through
-links and make the analysis more conservative for the others, which hides holes.
+links and make the analysis more conservative for the others, which hides holes. A program of `sync` holds a single
+scenario too: its type `Cell` and the holders of links to it are declared once.
 
 ### Power check
 
@@ -91,6 +93,8 @@ with 300 seeds per family against a compiler of the current tree as the referenc
 | `raw_pointers` | `c18f6f6d9` | 108 of 201 (54 %) |
 | `raw_pointers` | `b352cb49c` | 34 of 226 (15 %) |
 | `object_invariants` | the current tree, with `--asan` | the holes are still open: see below |
+| `sync` | parent of the root-types fix, with `--asan` | 39 of 300 (13 %), 6 of them only there (root types) |
+| `sync` | parent of the converted-links fix, with `--asan` | 33 of 300 (11 %) |
 
 The holes `reborrowed_holders`, `kept_links` and `registry_keys` were made for were found in reviews of changes
 before they landed, so no commit of `preview` has them; those shapes guard against their return. For
@@ -110,9 +114,10 @@ before they landed, so no commit of `preview` has them; those shapes guard again
 - **Rejections are not judged.** If the compiler rejects a program it is not run. The default build may reject
   statically what the full build checks at run time; only a rejection as "always fails" of a program that never
   fails is a finding.
-- **No threads.** The families are sequential; races and the concurrency runtime are covered by the Rust fuzzer in
-  `compiler/fuzz` (`oof-fuzz`), which also covers the broad space of random programs in sixteen compiler
-  configurations. `difffuzz` is the small and fast complement: shapes from reviews of check-elimination rules.
+- **No races.** The families are sequential, except for the tasks of `sync`, which are joined right after they are
+  spawned; races and the concurrency runtime are covered by the Rust fuzzer in `compiler/fuzz` (`oof-fuzz`), which
+  also covers the broad space of random programs in sixteen compiler configurations. `difffuzz` is the small and
+  fast complement: shapes from reviews of check-elimination rules.
 - **Unsafe code is part of the programs.** The raw-pointer and some element-range shapes write through raw
   pointers on purpose. Those writes are legal unsafe code, but the analyses must assume them; a sanitizer report in
   both builds there may be the program's own fault.
