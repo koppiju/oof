@@ -15,9 +15,12 @@
 //! lets the link stored in `slot` be read back as a raw pointer). Nothing else does: `as` converts a link only to a
 //! raw pointer to its own target type, and no `mut` link can be made through a `#T` pointer. What happens to the
 //! pointer after the exposure is not followed: the rule is exact by being conservative about all of it. The one
-//! use that is no exposure is handing read-only data to the library's own foreign functions: a `#T` pointer that is
-//! only passed (possibly after casts to other `#T` pointers) to functions of the runtime or a SAL port declared
-//! `@readonly`, or to intrinsics, that return no raw pointer ([`confined`]), as std does to print and parse text.
+//! use that is no exposure is handing read-only data to the library's own foreign functions: a `#T` pointer to data
+//! that holds no pointer that is only passed (possibly after casts to other such `#T` pointers) to functions of the
+//! runtime or a SAL port declared `@readonly`, or to intrinsics, that return no raw pointer ([`confined`]), as std
+//! does to print and parse text. A pointer to storage that holds a pointer is no such data: a read through it (an
+//! intrinsic `volatile::read` or `atomic::load`, or a `@readonly` function) can return the address as an integer,
+//! and `addr as #mut T` turns that into a writable pointer that no exposure shows.
 //! Any other foreign code given such a pointer is an exposure, whatever the types of the call: C may store it
 //! where the program reads it back writable by means no type shows (an integer holding an address, a slot it was
 //! told about in an earlier call).
@@ -46,7 +49,8 @@
 //! and makes `f` a writer; a call given a shared link writes its target likewise only by running one. Trusted:
 //! foreign code and intrinsics never write through a pointer they were given as `#T` (the unsafe rules of the
 //! book), and the `@readonly` functions of the library and the intrinsics only read through it during the call and
-//! do not hand it back (a contract of the compiler with its own library, which programs cannot extend).
+//! do not hand it back (a contract of the compiler with its own library, which programs cannot extend). What they
+//! read holds no pointer ([`confined`]), so no value they return is an address a `#mut` pointer could be made of.
 //!
 //! The rule is per function, not per link: a writer counts every linked local as writable, also those whose links
 //! reach none of the exposures. Programs without exposures are unaffected; std's `Atomic` is the usual exposure.
@@ -170,7 +174,11 @@ fn raw_of_shared(rel: &TypeRel, body: &Body, rv: &Rvalue) -> bool {
 
 /// Whether the `#T` pointer assigned to `dest` is only passed, possibly after casts to other `#T` pointers (`depth`
 /// counts them), to foreign functions of the library declared `@readonly` or to intrinsics, none of which returns
-/// a raw pointer: the passing of read-only data to the runtime (`oofrt_parse_f64(text as #char, text.len)`). Other
+/// a raw pointer: the passing of read-only data to the runtime (`oofrt_parse_f64(text as #char, text.len)`). The
+/// pointee must hold no pointer, at the origin and after every cast ([`holds_pointer`]): reading through the pointer
+/// would otherwise yield an address (`volatile::read(&l as #&u8 as #usize)` returns the bits of the link `l`, and
+/// `addr as #mut u8` writes its target; so could a `@readonly` function returning an integer). Reading plain data
+/// yields no address, whatever type it is read as. Other
 /// foreign code is not trusted with such a pointer, whatever the types of the call: it may keep it, or store it
 /// where the program reads it back writable (through an out-parameter of any type, an address passed as an integer,
 /// a slot registered by an earlier call). `@readonly` functions only read through it during the call, and the
@@ -178,7 +186,8 @@ fn raw_of_shared(rel: &TypeRel, body: &Body, rv: &Rvalue) -> bool {
 fn confined(rel: &TypeRel, body: &Body, dest: &Place, depth: u32) -> bool {
     const MAX_CASTS: u32 = 4;
     let Some(t) = dest.whole_local() else { return false };
-    if depth > MAX_CASTS || !matches!(rel.kind(body.local(t).ty), TyKind::Raw { mutable: false, .. }) {
+    let TyKind::Raw { mutable: false, target, .. } = rel.kind(body.local(t).ty) else { return false };
+    if depth > MAX_CASTS || holds_pointer(rel, *target) {
         return false;
     }
     let reads = |p: &Place| p.uses_local(t);
@@ -213,6 +222,23 @@ fn confined(rel: &TypeRel, body: &Body, dest: &Place, depth: u32) -> bool {
             }
             _ => true,
         })
+}
+
+/// Whether a value of the type is or stores a pointer (a link, slice, raw pointer, owner, growable array, function
+/// or future): its bytes may hold an address.
+fn holds_pointer(rel: &TypeRel, ty: TyId) -> bool {
+    rel.tcx.reaches(ty, false, &|k| {
+        matches!(
+            k,
+            TyKind::Link { .. }
+                | TyKind::Slice { .. }
+                | TyKind::Raw { .. }
+                | TyKind::Owner { .. }
+                | TyKind::Buffer(_)
+                | TyKind::Fn(_)
+                | TyKind::Future(_)
+        )
+    })
 }
 
 /// Whether the kind is a shared link or slice.

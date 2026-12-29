@@ -78,8 +78,12 @@ What foreign code may do with a pointer it is given as `#T`: it must never write
 hand it back by any means; the exposure accounts for that. The one exception is the foreign functions of std's
 runtime and SAL ports declared `@readonly`, through which std prints, parses and sends text: they only read
 through the pointer, during the call, and neither keep it nor make it reachable for writing by oof code, so
-passing a `#T` to them (possibly after casts to other `#T` pointers, and if they return no raw pointer) is no
-exposure. `@readonly` is a contract between the compiler and its own library, not a safety annotation: programs
+passing a `#T` to them or to an intrinsic (possibly after casts to other `#T` pointers, and if they return no raw
+pointer) is no exposure, as long as the storage it points to holds no pointer (no link, slice, raw pointer, owner,
+growable array, function or future), at the origin and after every cast. Reading storage that holds one would hand
+back an address as an integer (`volatile::read(&l as #&u8 as #usize)` returns the bits of the link `l`), and
+`addr as #mut T` makes a writable pointer of it; such a pointer is an exposure whatever it is passed to (since
+preview). `@readonly` is a contract between the compiler and its own library, not a safety annotation: programs
 cannot use it (`@readonly` outside the `extern` blocks of the library is an error).
 
 Once a program exposes a shared link anywhere, the compiler assumes that the targets of shared links may change

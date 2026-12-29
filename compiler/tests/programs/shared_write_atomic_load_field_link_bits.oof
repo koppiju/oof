@@ -1,0 +1,27 @@
+//@ panic: integer overflow
+// `poke` casts its shared link to a `#Holder` and reads the bits of the link stored in the holder with
+// `atomic::load`: the pointee holds a link, so the pointer exposes it and `poke` is a writer. The range of `x` does
+// not survive the call, and `x + 10` keeps its overflow check, which fails.
+use std.io
+use cix.atomic
+use cix.atomic::{Ordering}
+
+struct Holder(&u8 r)
+
+u0 poke(&Holder h) {
+    unsafe {
+        src := h as #Holder
+        addr := atomic::load(src as #usize, Ordering::SeqCst)
+        p := addr as #mut u8
+        *p = 250
+    }
+}
+
+u8 main() {
+    x := 0u8
+    h := Holder(&x)
+    poke(&h)
+    y := x + 10
+    io::println(f"{y}")
+    0
+}
