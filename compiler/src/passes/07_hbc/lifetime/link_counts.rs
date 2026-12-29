@@ -216,6 +216,35 @@ fn retain_heap_roots(rel: &TypeRel, body: &Body, link: &Place, targets: Option<&
     }
 }
 
+/// The types a storage root of the program can have, for comparing the root-type sets of count updates and of
+/// the operations that read counts.
+///
+/// The sets of [`TypeRel::containers`] hold, besides the root types a value can lie in, every type with generic
+/// contents as a stand-in for "may hold anything". In a program whose bodies are all monomorphic
+/// ([`TypeRel::monomorphic`]) no root has such a type: a root has one type, which mentions no type parameter, and
+/// it lies in the set of every operation that may touch the root (for shared-mutable storage, whose links, owners
+/// and variables name it by different types, because the sets are those of the value in it:
+/// [`TypeRel::linked_storage`]). So an update can meet a reader only if the
+/// concrete parts of their sets intersect ([`TypeRel::concrete_roots`]; the access checks compare their roots
+/// with the views' in the same way). Without this, the stand-ins tie every retain to every other: one that is kept
+/// would keep them all.
+pub(crate) struct RootTypes<'r, 'a> {
+    rel: &'r TypeRel<'a>,
+    monomorphic: bool,
+}
+
+impl<'r, 'a> RootTypes<'r, 'a> {
+    pub(crate) fn of(rel: &'r TypeRel<'a>, bodies: &FxHashMap<DefId, Body>) -> RootTypes<'r, 'a> {
+        RootTypes { rel, monomorphic: rel.monomorphic(bodies) }
+    }
+
+    /// The part of `set` that roots can have (`set` itself where the program is not monomorphic, or where the set
+    /// names no concrete type).
+    pub(crate) fn of_set(&self, set: &TySet) -> TySet {
+        if self.monomorphic { self.rel.concrete_roots(set) } else { set.clone() }
+    }
+}
+
 /// Observation 2 for link counts. `inspected` are the root types whose counts remaining checks read; `retains`
 /// the possible root types of every retain. Returns the retains that can be erased.
 ///
@@ -246,8 +275,8 @@ pub(crate) fn erase_link_counts(inspected: &TySet, retains: &[(InstrId, TySet)])
 /// generation will see them, `read` the root types whose counts their operations read
 /// (`verdicts::read_count_roots`). A target type `u` is unread if
 ///
-/// 1. no operation reads the count of a root type that a link to a `u` may point into
-///    ([`TypeRel::containers`]), and
+/// 1. no operation reads the count of a root type that a link to a `u` may point into ([`TypeRel::containers`],
+///    as far as roots can have it: [`RootTypes`]), and
 /// 2. no retain or replacing store left in `bodies` is of a value that carries a link to a `u`
 ///    ([`TypeRel::carried_link_targets`]).
 ///
@@ -263,12 +292,13 @@ pub(crate) fn erase_link_counts(inspected: &TySet, retains: &[(InstrId, TySet)])
 /// link in it. Without (2) such a retain would raise a count that nothing lowers again. With it, no count update
 /// through a link to an unread `u` is left in the program at all.
 pub(crate) fn unread_link_targets(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, read: &TySet) -> BTreeSet<TyId> {
+    let roots = RootTypes::of(rel, bodies);
     let target = |t: TyId| match rel.kind(t) {
         TyKind::Link { target: u, .. } | TyKind::Slice { elem: u, .. } => Some(*u),
         _ => None,
     };
     let types = (0..rel.tcx.typed.types.len() as u32).map(TyId);
-    let is_read = |u: &TyId| rel.containers(*u).intersects(read);
+    let is_read = |u: &TyId| roots.of_set(&rel.containers(*u)).intersects(read);
     let mut unread: BTreeSet<TyId> = types.filter_map(target).filter(|u| !is_read(u)).collect();
     for d in sorted_defs(bodies) {
         let body = &bodies[&d];

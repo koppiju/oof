@@ -87,6 +87,11 @@
 //! change it any more, starting from zero when the root is created (or from the count of the root a relocation
 //! replaces), so it is at most zero.
 //!
+//! *Root types that roots can have.* The root-type sets of retains and checks name, besides the types a link may
+//! point into, every type with generic contents as a stand-in for "may hold anything". Where every body is
+//! monomorphic no root has such a type, so Observation 2 compares the sets by their concrete parts
+//! (`link_counts::RootTypes`), as the access checks compare their roots with the views'.
+//!
 //! *Unread counts.* Observation 2 erases retains; the matching releases are in the destruction of the values that
 //! hold the links (the end of a link local's life, the glue of a destroyed object, an overwritten field), which
 //! names no single link. They are left out by target type instead (`link_counts::unread_link_targets`): code

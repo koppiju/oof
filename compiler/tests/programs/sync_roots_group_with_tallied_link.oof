@@ -1,0 +1,37 @@
+//@ run
+// A shared-mutable object is destroyed together with an object that holds a `&sync Box` to it: the check of the
+// group compares the count of the `Box` with the links found inside the group, so the stored link must be
+// counted, and the writable link that came and went must be released, whatever happens to the counts of the
+// unrelated type `B`.
+use std.io
+
+struct Box([i64] items)
+struct H(?&sync Box l)
+u0 set(&mut H h, &sync Box l) { h.l = some(l) }
+
+sync ?&mut sync Box stash = none
+u0 keep(&mut sync Box l) { lock stash as mut s { s = some(l) } }
+u0 clear() { lock stash as mut s { s = none } }
+
+struct B(i64 v)
+struct HB(?&B seen)
+u0 look_b(&mut HB h, &B b) { h.seen = some(b) }
+
+u0 group() {
+    *mut sync Box p = new Box(new [1, 2, 3])
+    h := new H(none)
+    set(&mut *h, &*p)
+    keep(&mut *p)
+    clear()
+}
+
+u8 main() {
+    mut b := new B(1)
+    hb := new HB(none)
+    look_b(&mut *hb, &*b)
+    hb.seen = none
+    b = new B(2)
+    group()
+    io::println(f"the group was destroyed together {b.v}")
+    0
+}
