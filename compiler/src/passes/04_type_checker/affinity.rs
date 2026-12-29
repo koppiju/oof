@@ -11,8 +11,9 @@
 //! - declared `@linear` without a written destructor: the compiler provides an explicit, private, field-wise
 //!   destructor (`resolver::destructors`); it destroys the fields implicitly, so every field must be affine in the
 //!   declaring module,
-//! - declared `@linear` with a written destructor: explicit unless it is `@implicit`; a (private) `@implicit`
-//!   destructor makes the type affine inside its module only, a public one is an error.
+//! - declared `@linear` with a written destructor: explicit unless it is `@implicit`, and always private (a public
+//!   one would let every module destroy the values); a private `@implicit` destructor makes the type affine inside
+//!   its module only.
 //!
 //! The marker trait `Affine` holds for the types that are affine everywhere; it cannot be implemented by hand.
 
@@ -20,6 +21,7 @@ use std::cell::OnceCell;
 
 use super::Checker;
 use super::implicit_destruction::{field_name, subject, unpacking_pattern};
+use super::on_error::marked_on_error;
 use super::structs::TypeDecl;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
@@ -272,26 +274,80 @@ impl<'p> Checker<'p> {
     }
 
     /// A linear type (declared `@linear` at `linear`): a provided destructor must be able to destroy every member, and
-    /// a written implicit destructor must be private (a public one would make the type affine everywhere).
+    /// a written destructor must be private.
     fn check_linear_type(&mut self, def: DefId, linear: Span, members: &[Member]) {
         let Some(dtor) = self.destructor_of(def) else { return };
         if dtor.provided {
             self.check_provided_destructor(def, members);
-            return;
+        } else if self.program.def(dtor.def).is_pub {
+            self.report_public_linear_destructor(def, dtor, linear);
         }
+    }
+
+    /// Reports the public destructor `dtor` of the linear type `def` (declared `@linear` at `linear`): the values of a
+    /// linear type end only in the consuming functions its module offers, which a public destructor would undo.
+    fn report_public_linear_destructor(&mut self, def: DefId, dtor: Destructor, linear: Span) {
+        let n = self.program.def(def).name.clone();
         let decl = self.program.def(dtor.def);
-        if dtor.implicit && decl.is_pub {
-            let n = self.program.def(def).name.clone();
-            let (module, span) = (decl.module, decl.span);
-            let msg = format!("the linear type `{n}` cannot have a public implicit destructor");
-            let removal = self.removal("remove `@linear`", linear);
-            let d = Diag::error(module, span, msg)
-                .label(self.module, linear, format!("`{n}` is declared `@linear` here"))
-                .note("a public implicit destructor destroys values everywhere, so the type would not be linear")
-                .note("hint: remove `@linear` to make the type affine, or make `drop` private to keep it linear outside of its module")
-                .fix(removal);
-            self.diags.push(d);
+        let (module, name_span) = (decl.module, decl.span);
+        let keyword = self.pub_keyword(dtor.def).unwrap_or(name_span);
+        let msg = format!("the destructor of the linear type `{n}` cannot be `pub`");
+        let d = Diag::error(module, keyword, msg)
+            .label(self.module, linear, format!("`{n}` is declared `@linear` here"))
+            .label(module, name_span, format!("the destructor `{n}::drop` is declared here"));
+        let (why, hint) = if dtor.implicit {
+            (
+                format!(
+                    "a public `@implicit` destructor would destroy values of `{n}` implicitly in every module, so \
+                     `@linear` would gain nothing: `{n}` would be affine"
+                ),
+                format!(
+                    "remove `pub` to keep `{n}` linear outside of its module (and affine inside), or remove `@linear` \
+                     to make it affine everywhere"
+                ),
+            )
+        } else {
+            let why = format!(
+                "a public destructor would let every module destroy a value of `{n}` (`x->drop()`), so `@linear` would \
+                 gain nothing over an affine type: the values of a linear type end only in the consuming functions \
+                 its module offers"
+            );
+            // the error-path destructors are attached to their types after the declarations are checked
+            let on_error = self.fn_items.get(&dtor.def).is_some_and(|i| marked_on_error(&i.item.attrs));
+            let hint = match on_error {
+                true => format!(
+                    "remove `pub` and mark a public consuming method `@implicit(on_error)` instead, e.g. \
+                     `@implicit(on_error) pub u0 abort(Self self) {{ Self::drop(self) }}`: error exits in every module \
+                     give values of `{n}` up by it"
+                ),
+                false => format!(
+                    "remove `pub` and offer public consuming functions instead, e.g. `pub u0 close(Self self) \
+                     {{ Self::drop(self) }}`; or remove `@linear` and mark the destructor `@implicit` to make `{n}` \
+                     affine"
+                ),
+            };
+            (why, hint)
+        };
+        let mut d = d.note(why).hint(hint).fix(self.removal("remove `pub`", keyword));
+        if dtor.implicit {
+            d = d.fix(self.removal("remove `@linear`", linear));
         }
+        self.diags.push(d);
+    }
+
+    /// The span of the keyword `pub` of the function `f`, which precedes its return type, if it is found in the
+    /// source between the end of the previous item and the name.
+    fn pub_keyword(&self, f: DefId) -> Option<Span> {
+        let decl = self.program.def(f);
+        let source = &self.program.module(decl.module).source;
+        let before = source.get(..decl.span.lo)?;
+        let start = before.rfind(['{', '}', ';']).map_or(0, |i| i + 1);
+        let words = before[start..].match_indices("pub").map(|(i, _)| start + i);
+        let is_word = |i: usize| {
+            let boundary = |c: Option<char>| c.is_none_or(|c| !(c.is_alphanumeric() || c == '_'));
+            boundary(source[..i].chars().next_back()) && boundary(source[i + 3..].chars().next())
+        };
+        words.filter(|i| is_word(*i)).last().map(|i| Span::new(i, i + 3))
     }
 
     /// A linear type whose destructor is provided by the compiler: the provided destructor destroys the members

@@ -7,7 +7,8 @@
 //!
 //! **Roots:** the program's functions, the initializers of all globals, and the library functions that run or are
 //! called without being named in a body: entry hooks, the members of trait impls and the provided functions of
-//! traits (monomorphization selects them by type), destructors, and the functions the compiler calls itself
+//! traits (monomorphization selects them by type), destructors and error-path destructors, and the functions the
+//! compiler calls itself
 //! ([`LangItems::functions`](crate::datastructures::types::generics::LangItems::functions)). A library body is
 //! checked once a checked body names it (a call, a function pointer), until no new body is named. Monomorphization
 //! keeps a subset of these (`passes::monomorphization::reach`).
@@ -55,7 +56,8 @@ impl Checker<'_> {
     fn body_roots(&self) -> HashSet<DefId> {
         let destructors = (self.structs.values().filter_map(|s| s.destructor))
             .chain(self.enums.values().filter_map(|e| e.destructor))
-            .map(|d| d.def);
+            .flat_map(|d| [Some(d.def), d.on_error])
+            .flatten();
         let mut roots: HashSet<DefId> = destructors.chain(self.lang.functions()).collect();
         for (def, info) in &self.fn_items {
             let in_program = !self.program.module(info.module).is_library();

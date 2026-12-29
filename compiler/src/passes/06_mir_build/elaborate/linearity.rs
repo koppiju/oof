@@ -272,8 +272,8 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             _ => ts.clone(),
         };
         d.note(format!(
-            "hint: give `{ls}` an error-path destructor (`@implicit(on_error) u0 drop(Self self) {{ .. }}`, or another \
-             consuming method of that form), or use `{outer}` only with types that have one"
+            "hint: give `{ls}` a public error-path destructor (`@implicit(on_error) pub u0 give_up(Self self) {{ .. }}`, \
+             or another public consuming method of that form), or use `{outer}` only with types that have one"
         ))
     }
 
@@ -684,7 +684,17 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             Rule::Explicit(_) if self.destructor_callable(s) => {
                 Some(format!("mark the destructor of `{n}` `@implicit`"))
             }
-            _ => Some(format!("make the destructor of `{n}` `pub`")),
+            // the destructor of a linear type is never `pub`: its module offers public consuming functions instead
+            Rule::Explicit(_) if self.consumers(s).is_empty() => Some(format!(
+                "give the module of `{n}` a public function that consumes it, e.g. `pub u0 close(Self self) \
+                 {{ Self::drop(self) }}`"
+            )),
+            Rule::Explicit(_) => None,
+            Rule::Private(_) => Some(format!(
+                "remove `@linear` from the declaration of `{n}` and make its destructor `@implicit pub` to destroy its \
+                 values implicitly everywhere"
+            )),
+            Rule::Future | Rule::OwnRaw => None,
         };
         match change {
             Some(change) => format!("hint: {consume}; or {change}"),

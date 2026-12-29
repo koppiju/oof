@@ -14,14 +14,14 @@ u0 stored(&mut Keep k) {
 @linear
 struct Res(*mut N p)
 impl Res {
-    @implicit(on_error) pub u0 drop(Self self) {
+    @implicit(on_error) u0 drop(Self self) {
         io::println(f"drop {self.p.v}")
     }
 }
 @linear
 struct Wrap[T](T inner, i32 n)
 impl Wrap[T] {
-    @implicit(on_error) pub u0 drop(Self self) {}
+    @implicit(on_error) u0 drop(Self self) {}
 }
 u0 fail(u1 b) !E { if b { oof::BAD } }
 u0 work(&mut Keep k, u1 keep) !E {

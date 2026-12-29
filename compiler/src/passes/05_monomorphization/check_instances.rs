@@ -66,7 +66,7 @@ impl Mono<'_> {
 /// A generic function that gets a check instance.
 struct Root {
     def: DefId,
-    /// the generic struct or enum whose destructor `def` is
+    /// the generic struct or enum whose destructor or error-path destructor `def` is
     destructor_of: Option<DefId>,
 }
 
@@ -78,7 +78,8 @@ fn roots(program: &Program, typed: &Typed, library: LibraryFns) -> Vec<Root> {
     let destructors: HashMap<DefId, DefId> = typed
         .destructors()
         .filter(|(adt, _)| generic.generics.contains_key(adt))
-        .map(|(adt, d)| (d.def, adt))
+        // an error-path destructor with another name than `drop` acts on the type's fields like the destructor
+        .flat_map(|(adt, d)| [Some(d.def), d.on_error].into_iter().flatten().map(move |f| (f, adt)))
         .collect();
     let mut defs: Vec<DefId> = generic.bodies.keys().copied().filter(|d| checked(*d)).collect();
     defs.sort();

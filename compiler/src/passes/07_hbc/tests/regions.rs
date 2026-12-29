@@ -264,7 +264,7 @@ fn isolation_of_storage_lent_to_quiet_contexts_is_proven() {
 
 /// A linear handle owning an `N` (with [`BOX`]): its error-path destructor destroys the `N`, a lifetime check on the
 /// region of its parameter.
-const RES: &str = "@copy enum E(BAD)\n@linear struct Res(*mut N p)\nimpl Res { @implicit(on_error) pub u0 drop(Self self) {} }\n\
+const RES: &str = "@copy enum E(BAD)\n@linear struct Res(*mut N p)\nimpl Res { @implicit(on_error) u0 drop(Self self) {} }\n\
                    u0 fail(u1 b) !E { if b { oof::BAD } }\n";
 
 #[test]

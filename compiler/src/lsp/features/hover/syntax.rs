@@ -356,7 +356,7 @@ mod tests {
     #[test]
     fn attributes_with_their_arguments() {
         let src = "@!static(bounds)\n@impl(Clone, Fmt)\nstruct P(i32 x)\n\
-                   impl P {\n    @implicit(on_error) pub u0 drop(Self self) {}\n}";
+                   impl P {\n    @implicit(on_error) pub u0 give_up(Self self) {}\n}";
         assert_eq!(key_at(src, "@!static", 0), Some(("@static".into(), "@!static(bounds)")));
         assert_eq!(key(src, "bounds", 0).as_deref(), Some("@static"));
         assert_eq!(key_at(src, "impl(", 0), Some(("@impl".into(), "@impl(Clone, Fmt)")));

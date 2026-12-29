@@ -47,8 +47,8 @@ depends on it:
 | `@implicit u0 drop(Self self) { .. }` | written, implicit, private | inside the declaring module only |
 | `@implicit pub u0 drop(Self self) { .. }` | written, implicit, public | everywhere |
 | `@linear(R) struct T[R](..)` | none, field-wise | as the instance's fields allow: linear exactly when the argument for `R` is (*since 0.0.9*, see [Structs](../items/structs.md#linear-through-a-type-parameter)) |
-| `@implicit(on_error) pub u0 drop(Self self) { .. }` | written, explicit, also run at error exits | only where an error exit gives a value up (*linear* otherwise, *since 0.0.9*, see [Error-path destructors](../errors.md#error-path-destructors)) |
-| `@implicit(on_error) pub u0 abort(Self self) { .. }` (any consuming method `u0 name(Self self)` of a linear type) | the type's destructor stays as it is; this method runs at error exits | only where an error exit gives a value up, by this method (*linear* otherwise, *since 0.0.9*, see [Error-path destructors](../errors.md#error-path-destructors)) |
+| `@implicit(on_error) u0 drop(Self self) { .. }` | written, explicit, private, also run at error exits | only where an error exit inside the declaring module gives a value up (*linear* otherwise, *since 0.0.9*, see [Error-path destructors](../errors.md#error-path-destructors)) |
+| `@implicit(on_error) pub u0 abort(Self self) { .. }` (any other consuming method `u0 name(Self self)` of a linear type) | the type's destructor stays as it is; this method runs at error exits | only where an error exit gives a value up, by this method (*linear* otherwise, *since 0.0.9*, see [Error-path destructors](../errors.md#error-path-destructors)) |
 
 ```oof
 @linear
@@ -87,7 +87,10 @@ impl Socket {
 5. A struct or enum declared without `@copy` and `@linear` is affine: its values are destroyed implicitly everywhere
    (*since 0.0.7*; before, this needed `@affine`). Without a written destructor, the compiler provides an implicit,
    public, field-wise one (every field must be affine everywhere); a written one must be `@implicit pub` (see
-   [Structs](../items/structs.md#affine-structs)). A `@linear` type cannot have an `@implicit pub` destructor.
+   [Structs](../items/structs.md#affine-structs)). The destructor of a `@linear` type is always private: a `pub` one
+   is a compile error (*since 0.0.9-preview*; before, only an `@implicit pub` one), since it would let every module
+   destroy the values and the type would gain nothing over an affine one (see
+   [Structs](../items/structs.md#linear-structs)).
 6. A copy type has no destructor.
 
 Linear types model resources and obligations that must be consumed explicitly. Every place where a value would be

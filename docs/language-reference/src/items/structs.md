@@ -119,7 +119,7 @@ struct declared `@linear struct` is *linear*. If its module declares no
 destructor for it, the compiler provides one: an explicit, private, field-wise `u0 drop(Self self) {}`. Every value
 must then be consumed on every path:
 
-- by `T::drop(x)` inside the declaring module (the provided destructor is private),
+- by `T::drop(x)` inside the declaring module (the destructor of a linear struct is always private, see below),
 - by another consuming function: any function that takes the value by value (e.g. a `pub u0 close(File f)` of the
   module, which outside of it is the only way to get rid of a `File`),
 - by moving it away (returning it, storing it in a field or a growable array, passing it to a context), or
@@ -183,9 +183,13 @@ are. `self.f` moves a field out too, but for an optional field it only takes the
 so `self` itself is still to be consumed.
 
 A written destructor without `@implicit` is explicit as well: it replaces the provided one, and the struct stays
-linear. A private `@implicit u0 drop(..)` makes a linear struct affine inside its module (and linear outside of it);
-an `@implicit pub` destructor would make it affine everywhere and is a compile error whose fix removes `@linear` (see
-[Destructors](../ownership/lifecycle.md#destructors)). The type parameters of a linear struct have no implicit bound,
+linear. A private `@implicit u0 drop(..)` makes a linear struct affine inside its module (and linear outside of it).
+The destructor of a linear struct is never `pub` (*since 0.0.9-preview*; before, only an `@implicit pub` one was an
+error): a public destructor would let every module destroy the values, by `x->drop()` if it is explicit and
+implicitly if it is `@implicit`, so `@linear` would gain nothing over an affine type. The error labels the `pub` and
+the `@linear` and fixes it by removing `pub`: the module then offers public consuming functions instead, such as
+`pub u0 close(Self self) { Self::drop(self) }`. For an `@implicit` destructor the other fix removes `@linear`, which
+makes the struct affine everywhere (see [Destructors](../ownership/lifecycle.md#destructors)). The type parameters of a linear struct have no implicit bound,
 so a generic linear struct may hold linear values; its provided destructor is then rejected for the instances whose
 fields it cannot destroy.
 
