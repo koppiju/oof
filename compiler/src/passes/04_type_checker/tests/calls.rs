@@ -508,6 +508,16 @@ fn renamed_integer_methods_name_their_new_name() {
     assert!(!error_with(src, "no method `checked_add`").hints().iter().any(|h| h.contains("try_add")));
 }
 
+/// The `overflowing_*` methods of the integer types were removed: a call names the function that returns the same.
+#[test]
+fn removed_integer_methods_name_what_to_write_instead() {
+    let src = "u8 main() {\n r := 200u8.overflowing_add(100)\n 0\n}\n";
+    let d = error_with(src, "no method `overflowing_add` on type `u8`");
+    assert!(d.notes[0].contains("were removed"), "{:?}", d.notes);
+    let hint = "write `arith::add_overflow(x, y)` (`use cix.arith`), or `x.try_add` for `none` on overflow";
+    assert_eq!(d.hints(), vec![hint]);
+}
+
 /// Calls of the byte-level heap functions that the typed `sal.heap` replaced (D229) say what replaced them: `free` is
 /// renamed by a fix, a call of `alloc` or `realloc` written the old way explains the new signature.
 #[test]

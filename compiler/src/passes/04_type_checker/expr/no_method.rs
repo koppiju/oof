@@ -34,7 +34,7 @@ impl Checker<'_> {
         };
         let d = self.err(name.span, format!("no method `{}` on type `{ts}`", name.name)).with_label_opt(declared);
         let is_sequence = matches!(kind, TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_));
-        let d = match self.renamed_int_method(d, ty, name) {
+        let d = match self.former_int_method(d, ty, name) {
             Ok(d) => return self.emit(d),
             Err(d) => d,
         };

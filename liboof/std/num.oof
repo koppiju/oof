@@ -1,12 +1,12 @@
 // Numbers (`docs/stdlib-reference/src/num.md`): the numeric bounds, the limits of each type, arithmetic that
-// reports overflow instead of panicking (`try_*`: `none`; wrapping; saturating; overflowing: the wrapped value and a
-// flag), integer powers and roots, and conversion between numbers (integers and floats) and their decimal digits.
+// does not panic on overflow (`try_*`: `none`; wrapping; saturating; `cix.arith` has the functions that return the
+// wrapped result and an overflow flag), integer powers and roots, and conversion between numbers (integers and floats)
+// and their decimal digits.
 //
 // Nothing in this module panics or needs a runtime check: overflow is part of every result.
 
 pub use cix.num::{num, int, signed, unsigned, float}
 use cix.num::{bits, min_value, max_value, is_signed}
-pub use cix.arith::{Overflowing}
 
 /// Why `parse` or `parse_radix` rejected its text. `std.str` re-exports it.
 @copy
@@ -22,6 +22,7 @@ pub enum ParseErr(
     InvalidRadix,
 )
 use cix.arith
+use cix.arith::{Overflowing}
 use cix.math
 use rt.decimal
 
@@ -124,22 +125,6 @@ impl T: int {
     /// `this` to the power `exp`, clamped to the range of `T`.
     @nowait @nopanic @noalloc
     pub T .saturating_pow(u32 exp) { saturating_pow(*this, exp) }
-
-    /// `this + b` modulo 2^width, and whether the exact sum is out of range.
-    @nowait @nopanic @noalloc
-    pub Overflowing[T] .overflowing_add(T b) { overflowing_add(*this, b) }
-
-    /// `this - b` modulo 2^width, and whether the exact difference is out of range.
-    @nowait @nopanic @noalloc
-    pub Overflowing[T] .overflowing_sub(T b) { overflowing_sub(*this, b) }
-
-    /// `this * b` modulo 2^width, and whether the exact product is out of range.
-    @nowait @nopanic @noalloc
-    pub Overflowing[T] .overflowing_mul(T b) { overflowing_mul(*this, b) }
-
-    /// `this` to the power `exp` modulo 2^width (by squaring), and whether the exact power is out of range.
-    @nowait @nopanic @noalloc
-    pub Overflowing[T] .overflowing_pow(u32 exp) { overflowing_pow(*this, exp) }
 
     /// -1, 0 or 1 as `this` is negative, zero or positive.
     @nowait @nopanic @noalloc
@@ -244,7 +229,7 @@ impl char {
 /// `base` to the power `exp`, or `none` if the result is out of range.
 @nowait @nopanic @noalloc
 ?T try_pow[T: int](T base, u32 exp) {
-    o := overflowing_pow(base, exp)
+    o := pow_overflow(base, exp)
     some_unless(o)
 }
 
@@ -272,7 +257,7 @@ T wrapping_shl[T: int](T a, u32 n) { arith::shl_wrap(a, n) }
 T wrapping_shr[T: int](T a, u32 n) { arith::shr_wrap(a, n) }
 /// `base` to the power `exp` modulo 2^width.
 @nowait @nopanic @noalloc
-T wrapping_pow[T: int](T base, u32 exp) { overflowing_pow(base, exp).value }
+T wrapping_pow[T: int](T base, u32 exp) { pow_overflow(base, exp).value }
 
 // -------------------------------------------------------------------------------------------------
 // saturating: clamped to the range of the type
@@ -295,28 +280,14 @@ T saturating_mul[T: int](T a, T b) {
 /// `base` to the power `exp`, clamped to the range of `T`.
 @nowait @nopanic @noalloc
 T saturating_pow[T: int](T base, u32 exp) {
-    o := overflowing_pow(base, exp)
+    o := pow_overflow(base, exp)
     // the exact power is negative iff the base is negative and the exponent odd
     if !o.overflowed { o.value } else if negative(base) && exp & 1 == 1 { min_value[T]() } else { max_value[T]() }
 }
 
-// -------------------------------------------------------------------------------------------------
-// overflowing: the wrapped value and whether the exact result was out of range
-// -------------------------------------------------------------------------------------------------
-
-/// `a + b` modulo 2^width, and whether the exact sum is out of range.
-@nowait @nopanic @noalloc
-Overflowing[T] overflowing_add[T: int](T a, T b) { arith::add_overflow(a, b) }
-/// `a - b` modulo 2^width, and whether the exact difference is out of range.
-@nowait @nopanic @noalloc
-Overflowing[T] overflowing_sub[T: int](T a, T b) { arith::sub_overflow(a, b) }
-/// `a * b` modulo 2^width, and whether the exact product is out of range.
-@nowait @nopanic @noalloc
-Overflowing[T] overflowing_mul[T: int](T a, T b) { arith::mul_overflow(a, b) }
-
 /// `base` to the power `exp` modulo 2^width (by squaring), and whether the exact power is out of range.
 @nowait @nopanic @noalloc
-Overflowing[T] overflowing_pow[T: int](T base, u32 exp) {
+Overflowing[T] pow_overflow[T: int](T base, u32 exp) {
     mut T result = 1
     mut T square = base
     mut u32 e = exp

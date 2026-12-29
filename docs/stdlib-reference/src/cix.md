@@ -73,7 +73,8 @@ The smallest and the largest value of the type.
 
 ## cix.arith
 
-Integer arithmetic that never panics. As methods, these operations are in [`std.num`](num.md).
+Integer arithmetic that never panics. The wrapping and saturating operations are also methods of the integer types, in
+[`std.num`](num.md).
 
 ### `add_overflow`, `sub_overflow`, `mul_overflow` {#arith-add_overflow}
 

@@ -1,8 +1,8 @@
 //@ run
 // Every function of the core modules of liboof (`std.num`, `std.bits`, `std.math`, `std.mem`, `std.array`,
-// `std.atomic`) for a
-// few types. Besides checking the results, `tests/liboof.rs` checks that none of the library functions
-// reached here needs a runtime check.
+// `std.atomic`) for a few types. Besides checking the results, `tests/liboof.rs` checks that none of the library
+// functions reached here needs a runtime check.
+use cix.arith
 use std.io
 use std.num
 use std.bits
@@ -17,9 +17,9 @@ u0 numbers[T: num::int](T a, T b) {
     io::println(f"{a.try_abs() else 0} {a.try_pow(3) else 0} {a.wrapping_pow(5)} {a.saturating_pow(5)}")
     io::println(f"{a.wrapping_add(b)} {a.wrapping_sub(b)} {a.wrapping_mul(b)} {a.wrapping_neg()} {a.wrapping_shl(9)} {a.wrapping_shr(9)}")
     io::println(f"{a.saturating_add(b)} {a.saturating_sub(b)} {a.saturating_mul(b)}")
-    o := a.overflowing_add(b)
-    p := a.overflowing_sub(b)
-    q := a.overflowing_mul(b)
+    o := arith::add_overflow(a, b)
+    p := arith::sub_overflow(a, b)
+    q := arith::mul_overflow(a, b)
     io::println(f"{o.value} {o.overflowed} {p.value} {p.overflowed} {q.value} {q.overflowed}")
     io::println(f"{a.signum()} {a.count_digits(10) else 0} {b.count_digits(2) else 0} {a.count_digits(1) == none}")
     io::println(f"{T::BITS} {T::MIN} {T::MAX} {T::SIGNED}")

@@ -3,8 +3,8 @@
 //!
 //! The table lists the functions by module and name; the type checker consults it when a call names a function a
 //! module no longer has ([`Checker::retired_rename_hint`]) and when a call of a changed function fails to check
-//! ([`Checker::note_changed_signature`]). Renamed methods of the integer types have a table of their own
-//! ([`Checker::renamed_int_method`]), consulted when a method call finds no method.
+//! ([`Checker::note_changed_signature`]). Renamed and removed methods of the integer types have tables of their
+//! own ([`Checker::former_int_method`]), consulted when a method call finds no method.
 
 use super::Checker;
 use crate::datastructures::ir::ast;
@@ -122,6 +122,19 @@ const RENAMED_INT_METHODS: &[(&str, &str)] = &[
     ("checked_pow", "try_pow"),
 ];
 
+/// The methods of the integer types (`std.num`) that were removed, each with what is written now for `x.name(y)`: their
+/// result carried the wrapped value, which is easily taken for the exact one.
+const REMOVED_INT_METHODS: &[(&str, &str)] = &[
+    ("overflowing_add", "arith::add_overflow(x, y)` (`use cix.arith`)"),
+    ("overflowing_sub", "arith::sub_overflow(x, y)` (`use cix.arith`)"),
+    ("overflowing_mul", "arith::mul_overflow(x, y)` (`use cix.arith`)"),
+    ("overflowing_pow", "x.wrapping_pow(y)` for the wrapped power"),
+];
+
+/// Why a removed method of the integer types is not found.
+const REMOVED_INT_METHOD_WHY: &str = "the `overflowing_` methods of the integer types were removed: the `value` of \
+                                      their result was the wrapped one, which looks like the exact result";
+
 /// Why a renamed method of the integer types is not found.
 const RENAMED_INT_METHOD_WHY: &str = "the methods of the integer types that return `none` instead of panicking were \
                                       renamed after the `try_` convention of the standard library: `checked_add` is \
@@ -167,15 +180,21 @@ impl Checker<'_> {
 }
 
 impl Checker<'_> {
-    /// `d`, the error that a value of type `ty` has no method `name`, with why and the fix that renames the call if
-    /// `name` is the old name of a renamed method of the integer types; `Err(d)` unchanged otherwise.
-    pub(super) fn renamed_int_method(&mut self, d: Diag, ty: TyId, name: &ast::Ident) -> Result<Diag, Diag> {
-        let is_int = matches!(self.kind_of(ty), TyKind::Int(_));
-        match RENAMED_INT_METHODS.iter().find(|(old, _)| is_int && *old == name.name) {
-            Some((_, new)) => {
-                let fix = Fix::replace(format!("rename the method to `{new}`"), name.span, new.to_string());
-                Ok(d.note(RENAMED_INT_METHOD_WHY).fix(fix))
-            }
+    /// `d`, the error that a value of type `ty` has no method `name`, with why and what to write instead if `name` is a
+    /// method the integer types had: a fix renames a renamed one. `Err(d)` unchanged otherwise.
+    pub(super) fn former_int_method(&mut self, d: Diag, ty: TyId, name: &ast::Ident) -> Result<Diag, Diag> {
+        if !matches!(self.kind_of(ty), TyKind::Int(_)) {
+            return Err(d);
+        }
+        let entry = |table: &[(&str, &'static str)]| table.iter().find(|(old, _)| *old == name.name).map(|(_, new)| *new);
+        if let Some(new) = entry(RENAMED_INT_METHODS) {
+            let fix = Fix::replace(format!("rename the method to `{new}`"), name.span, new.to_string());
+            return Ok(d.note(RENAMED_INT_METHOD_WHY).fix(fix));
+        }
+        match entry(REMOVED_INT_METHODS) {
+            Some(now) => Ok(d
+                .note(REMOVED_INT_METHOD_WHY)
+                .hint(format!("write `{now}, or `x.{}` for `none` on overflow", name.name.replace("overflowing", "try")))),
             None => Err(d),
         }
     }

@@ -232,6 +232,10 @@ These methods drop the bits of the result that do not fit, so the values continu
 `200u8.wrapping_add(100)` is 44, `i8::MAX.wrapping_add(1)` is -128. Checksums, hash functions and counters that may
 start over use this kind of arithmetic.
 
+To calculate with numbers that take up several machine words, you also need to know whether a result wrapped around, as the
+carry for the next word. The functions [`add_overflow`, `sub_overflow` and
+`mul_overflow`](cix.md#arith-add_overflow) of `cix.arith` return both.
+
 ### `wrapping_add`, `wrapping_sub`, `wrapping_mul` {#int-wrapping_add}
 
 ```oof,item
@@ -290,42 +294,6 @@ pub T .saturating_pow(u32 exp)
 ```
 
 `this` to the power `exp`.
-
-## Arithmetic that reports whether it wrapped
-
-### `overflowing_add`, `overflowing_sub`, … {#int-overflowing_add}
-
-```oof,item
-pub Overflowing[T] .overflowing_add(T b)
-pub Overflowing[T] .overflowing_sub(T b)
-pub Overflowing[T] .overflowing_mul(T b)
-pub Overflowing[T] .overflowing_pow(u32 exp)
-```
-
-The same results as the `wrapping_` methods, together with a flag that says whether the exact result was out of range.
-
-```oof
-use std.io
-
-u8 main() {
-    r := 16u8.overflowing_mul(17)
-    io::println(f"{r.value} {r.overflowed}")
-    0
-}
-```
-
-```text
-16 true
-```
-
-### `Overflowing` {#Overflowing}
-
-```oof,item
-@copy
-pub struct Overflowing[T: int](pub T value, pub u1 overflowed)
-```
-
-The result of the `overflowing_` methods. The type is declared in [`cix.arith`](cix.md#cixarith).
 
 ## Other methods
 

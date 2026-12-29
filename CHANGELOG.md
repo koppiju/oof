@@ -23,6 +23,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   | `random::u64_value()`, `random::try_u64_value()` | `random::next()`, `random::try_next()` |
   | `time::unix_secs()`, `time::unix_nanos()` | `time::now().unix_secs()`, `time::now().unix_nanos()` |
 
+- **Breaking:** the methods `overflowing_add`, `overflowing_sub`, `overflowing_mul` and `overflowing_pow` of the integer types
+  are gone, and `std.num` no longer exports the type `Overflowing`. The `value` of their result looked like the exact one but
+  was silently wrong after an overflow. Use `x.try_add(y)` and the other `try_` methods, or `x.wrapping_add(y)`; the functions
+  `add_overflow`, `sub_overflow` and `mul_overflow` of `cix.arith` still return the wrapped result with an overflow flag.
 - `xs.try_sum()`, `xs.wrapping_sum()` and `xs.saturating_sum()` add integers without a check: where a sum does not fit into
   the type, they return `none`, wrap around or stop at the limit of the type. The report names them where it lists the check
   of `xs.sum()`.
