@@ -56,6 +56,7 @@
 //! that escaped, or one into an opened region). The user destructors run by a destruction are calls given the
 //! destroyed value.
 
+use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::ops::Deref;
 
@@ -71,11 +72,12 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::datastructures::types::sigs::FieldSig;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::futures::{Futures, Step};
-use crate::passes::hbc::local_map::{LocalMap, SeenChunks};
+use crate::passes::hbc::local_map::{ChunkSummaries, LocalMap, SeenChunks};
 use crate::passes::hbc::summaries::{Returned, Summaries, destroyed_places};
 use crate::passes::hbc::types::{Crossing, TypeRel};
 use crate::passes::mir_build::{effect_of, mentions_of_terminator};
 use crate::passes::resolver::Program;
+use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use crate::utils::items::item_path;
 
 /// The target of a link value.
@@ -541,6 +543,41 @@ pub(crate) struct LinkFlow<'r> {
     addressed: std::cell::OnceCell<BTreeSet<Local>>,
     /// the predecessors of every block, computed when first needed
     predecessors: std::cell::OnceCell<Vec<Vec<usize>>>,
+    /// what the holders and carriers of every chunk of the states seen link into ([`ChunkLinks`]): the states of
+    /// the points of a body share most chunks, and the queries that scanned the whole state at every point read
+    /// these summaries instead
+    chunk_links: RefCell<ChunkSummaries<BTreeSet<Tgt>, ChunkLinks>>,
+}
+
+/// What the holders and carriers of a chunk of a state ([`Pts`]) link into, for the queries that would otherwise
+/// scan every entry of the state.
+#[derive(Default)]
+struct ChunkLinks {
+    /// the holders and carriers that may contain a link into heap storage of a region, with the region, by
+    /// increasing holder ([`LinkFlow::heap_holders`])
+    heap: Vec<(Local, Root)>,
+    /// the holders by the locals into whose frame storage they may link, each by increasing holder
+    /// ([`LinkFlow::holders_of`])
+    frames: FxHashMap<Local, Vec<Local>>,
+    /// the regions that some link points into ([`Tgt::root`])
+    roots: FxHashSet<Root>,
+}
+
+impl ChunkLinks {
+    fn of(entries: &mut dyn Iterator<Item = (Local, &BTreeSet<Tgt>)>) -> ChunkLinks {
+        let mut out = ChunkLinks::default();
+        for (h, ts) in entries {
+            for t in ts {
+                match t {
+                    Tgt::Owned(_) | Tgt::ParamOwned(_) => out.heap.extend(t.root().map(|r| (h, r))),
+                    Tgt::Local(x) => out.frames.entry(*x).or_default().push(h),
+                    _ => {}
+                }
+                out.roots.extend(t.root());
+            }
+        }
+        out
+    }
 }
 
 /// What the analysis of sealed regions (`sealed`) knows about the functions of the program.
@@ -611,6 +648,7 @@ impl<'r> LinkFlow<'r> {
             lock_values,
             addressed: std::cell::OnceCell::new(),
             predecessors: std::cell::OnceCell::new(),
+            chunk_links: RefCell::default(),
         }
     }
 
@@ -743,10 +781,12 @@ impl<'r> LinkFlow<'r> {
         }
     }
 
-    /// The holders and carriers that may contain a link into heap storage of a region, with that region.
+    /// The holders and carriers that may contain a link into heap storage of a region, with that region (by
+    /// increasing holder).
     pub fn heap_holders(&self, s: &Pts) -> Vec<(Local, Root)> {
-        let heap = |t: &Tgt| t.in_heap().then(|| t.root()).flatten();
-        s.iter().flat_map(|(h, ts)| ts.iter().filter_map(heap).map(move |r| (h, r))).collect()
+        let mut out = Vec::new();
+        self.for_each_chunk(s, |links| out.extend_from_slice(&links.heap));
+        out
     }
 
     /// The holder whose link the place reads: the holder itself, or its payload.
@@ -1375,8 +1415,24 @@ impl<'r> LinkFlow<'r> {
         (p.global.is_none() && self.rel.first_crossing(&self.body.locals, p).1 == Crossing::None).then_some(p.local)
     }
 
+    /// The holders that may link into the frame storage of `root`, in increasing order.
     fn holders_of(&self, s: &Pts, root: Local) -> Vec<Local> {
-        s.iter().filter(|(_, t)| t.contains(&Tgt::Local(root))).map(|(h, _)| h).collect()
+        let mut out = Vec::new();
+        self.for_each_chunk(s, |links| out.extend(links.frames.get(&root).into_iter().flatten()));
+        out
+    }
+
+    /// Whether some holder or carrier may contain a link into the region of `root`.
+    pub(super) fn links_into(&self, s: &Pts, root: Root) -> bool {
+        let mut found = false;
+        self.for_each_chunk(s, |links| found |= links.roots.contains(&root));
+        found
+    }
+
+    /// Calls `f` with what the holders and carriers of every part of the state link into, by increasing local
+    /// ([`LocalMap::for_each_summary`]).
+    fn for_each_chunk(&self, s: &Pts, f: impl FnMut(&ChunkLinks)) {
+        s.for_each_summary(&mut self.chunk_links.borrow_mut(), ChunkLinks::of, f);
     }
 
     /// The effects of an intrinsic on the links: `push`, `replace` and `swap` store the values they are given

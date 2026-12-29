@@ -273,7 +273,7 @@ impl LinkFlow<'_> {
                     let labelled = self.heap_holders(s).into_iter().map(|(_, root)| root).collect();
                     ev(Event::LockEnd { value: *l, labelled });
                 }
-                let labelled = s.values().flatten().any(|t| t.root() == Some(root));
+                let labelled = self.links_into(s, root);
                 if !labelled {
                     ev(Event::Fresh(root));
                 }
