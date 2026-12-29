@@ -3228,6 +3228,39 @@ fn functions_of_the_compiler_have_signature_help_and_completion() {
     client.shutdown();
 }
 
+/// Hover on a literal shows its type and the value that the program sees.
+#[test]
+fn literals_have_hover() {
+    let main = uri(&workspace("hover_literals").join("main.oof"));
+    let text = "use std.io\nu0 show([]char s) { io::println(s) }\nu8 main() {\n    show(\"123\")\n    \
+                [char] own = \"a\\tb\"\n    u16 mask = 0xFF\n    small := -7\n    f32 ratio = 1_0.5\n    n := 42\n    \
+                c := 'a'\n    io::println(f\"{n:>6} of {mask}\")\n    \
+                discard (own, small, ratio, c)\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let cases = [
+        ("\"123\"", "```oof\n&[char; 3]\n```\n\n*string literal*, 3 bytes, used as `[]char` here: `123`"),
+        ("23\"", "*string literal*, 3 bytes, used as `[]char` here: `123`"),
+        ("\"a\\tb\"", "3 bytes, used as `[char]` here: `a⇥b`\n\n`⇥` is a tab"),
+        ("0xFF", "```oof\nu16\n```\n\n*integer literal*: 255, with the type that the context asks for"),
+        ("7\n", "i32\n```\n\n*integer literal*, with the type of a literal where the context asks for no other"),
+        ("1_0.5", "```oof\nf32\n```\n\n*floating point literal*: 10.5"),
+        ("'a'", "code 97 (`0x61`, U+0061)"),
+        (" of {", "*f-string*, a text with the values of 2 holes: `{n:>6} of {mask}`"),
+        ("n:>6", "i32 n"),
+        (">6", "at least 6 bytes wide, to the right"),
+        ("{n", "Writes the value of type `i32` of `n` into the text."),
+    ];
+    for (needle, expected) in cases {
+        let hover = client.hover(&main, text, needle, 0).unwrap_or_default();
+        assert!(hover.contains(expected), "{needle}: {hover}");
+    }
+    let range = &client.request("textDocument/hover", at(&main, text, "23\"", 0))["range"];
+    assert_eq!(range["start"], position(text, "\"123\"", 0), "the whole literal: {range}");
+    client.shutdown();
+}
+
 /// Completion and the outline show conditions like hover does, also those of another module.
 #[test]
 fn completion_and_outline_show_conditions() {

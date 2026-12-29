@@ -180,6 +180,10 @@ the fields of a struct. The documentation is the text in the lines that start wi
 What the compiler itself provides is explained too: keywords, attributes, the primitive types, functions such as
 `io::println` and members such as `v.push`.
 
+On a literal, you see its type and the value that the program works with: how many bytes a text has, with marks for
+characters that are otherwise invisible, the code of a character, the value of `0xFF`, and what the format of a hole in
+an f-string does.
+
 If a value is converted automatically, for example a list to a `Map`, this is shown as well.
 
 ### What a function guarantees

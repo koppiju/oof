@@ -4,8 +4,10 @@
 //! trait of an `@impl(Trait)` whose generator ran, the code it generated (the expansion view, D239).
 
 mod keywords;
+mod literals;
 mod syntax;
 
+pub use literals::literal_hover;
 pub use syntax::{syntax_at, word_hovers};
 
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
@@ -38,10 +40,13 @@ impl FileView<'_> {
             .collect();
         let name = self.name_at(offset, symbol, has_links);
         let syntax = self.syntax_at(offset, name.as_ref().map(|(_, span)| *span), has_links);
+        // nothing else explains a literal
+        let literal = if name.is_none() && syntax.is_none() { self.literal_at(offset, has_links) } else { None };
         let mut parts: Vec<(String, Span)> = syntax.into_iter().chain(name).chain(residual).collect();
         parts.extend(self.error_release_at(offset));
         parts.extend(self.implicit_call_at(offset));
         parts.extend(self.expansion_at(offset));
+        parts.extend(literal);
         let span = parts.first()?.1;
         let sections: Vec<String> = parts.into_iter().map(|(text, _)| text).collect();
         let contents = MarkupContent { kind: MarkupKind::Markdown, value: sections.join("\n\n---\n\n") };

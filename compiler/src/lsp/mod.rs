@@ -38,7 +38,7 @@ mod stale;
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 mod transport;
 
-pub use features::hover::word_hovers;
+pub use features::hover::{literal_hover, word_hovers};
 pub use session::Session;
 
 #[cfg(not(target_family = "wasm"))]

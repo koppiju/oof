@@ -15,6 +15,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `io::println` and the other printing functions, `replace`, `swap`, `v.push(x)`, `v.len`, `f->join()`, the memory
   predicates such as `unlinked`, the primitive types, type parameters, and `std` in `use std.io`. Completion and the
   signature help show the same.
+- Hovering a literal shows its type and the value that the program sees: the size of a text and its characters, with
+  marks for invisible ones (`"a\tb"` is `a⇥b`), the code of a character, the value of `0xFF`, and what the format of a
+  hole in an f-string does.
 - **Breaking:** `@static` and `@strict` without arguments cover every kind of runtime check, like `@static(all)`. Arguments
   name exactly what is covered, so `@static(bounds)` no longer includes memory safety. There are two new categories:
   `memory`, and `contract` for preconditions, measures and `unreachable` that are not proven. The same holds for

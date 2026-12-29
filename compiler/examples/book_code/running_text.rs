@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io;
 use std::path::Path;
 
-use oof::lsp::word_hovers;
+use oof::lsp::{literal_hover, word_hovers};
 use oof::utils::book_examples::oof_blocks;
 use oof::utils::parallel;
 
@@ -46,7 +46,7 @@ pub fn explanations(
     let explain = |own_names: &BTreeSet<String>, code: &str| {
         let word = without_arguments(code).filter(|name| name.starts_with('@')).unwrap_or(code);
         let of_library = || type_name(code).filter(|name| !own_names.contains(*name)).and_then(|name| types.get(name));
-        words.get(word).or_else(of_library).or_else(|| paths.get(code)).cloned()
+        words.get(word).or_else(of_library).or_else(|| paths.get(code)).cloned().or_else(|| literal_hover(code))
     };
     let of_page = |(name, text): &(String, String)| {
         let own_names = names_in_declarations(text);
