@@ -6,6 +6,8 @@
 mod keywords;
 mod syntax;
 
+pub use syntax::{syntax_at, word_hovers};
+
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 
 use crate::datastructures::ir::hir::ExprKind;

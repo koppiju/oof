@@ -23,7 +23,7 @@ mod constants;
 mod context;
 mod declarations;
 mod error_releases;
-mod hover;
+pub mod hover;
 mod implicit_calls;
 mod inferred_attributes;
 mod navigation;

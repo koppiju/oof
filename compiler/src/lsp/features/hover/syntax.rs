@@ -3,7 +3,7 @@
 //! several meanings is told apart by its neighbours (`*` after an operand multiplies and has no hover, `!` after a
 //! parameter list and before a type declares the error type, `!` after a call forwards its error).
 
-use crate::datastructures::attributes::{AttrSpec, attribute};
+use crate::datastructures::attributes::{ATTRIBUTES, AttrSpec, attribute};
 use crate::datastructures::span::Span;
 use crate::passes::lexer::{
     CONTEXTUAL_KEYWORDS, FPart, KEYWORDS, Keyword, Punct, Token, TokenKind, is_spawn_keyword, lex,
@@ -63,6 +63,18 @@ impl SyntaxHover {
 pub fn syntax_at(source: &str, offset: usize) -> Option<(SyntaxHover, Span)> {
     let (tokens, _) = lex(source);
     syntax_in(&tokens, source, offset)
+}
+
+/// The hover texts of the keywords and attributes (`lock`, `@nowait`) by themselves, with links to the reference, for a
+/// client that explains them in running text.
+pub fn word_hovers() -> Vec<(String, String)> {
+    let keywords = KEYWORDS.iter().map(|(word, _)| word).chain(CONTEXTUAL_KEYWORDS);
+    let keywords = keywords.filter_map(|w| Some((w.to_string(), SyntaxHover::Syntax(syntax_doc(w)?))));
+    let attributes = ATTRIBUTES.iter().filter_map(|spec| {
+        let written = format!("@{}", spec.name);
+        Some((written.clone(), SyntaxHover::Attribute { spec, doc: attr_doc(spec.name)?, written }))
+    });
+    keywords.chain(attributes).map(|(word, hover)| (word, hover.markdown(true))).collect()
 }
 
 fn syntax_in(tokens: &[Token], source: &str, offset: usize) -> Option<(SyntaxHover, Span)> {
@@ -367,6 +379,15 @@ mod tests {
         assert_eq!(key(src, "impl P", 0).as_deref(), Some("impl"));
         // an unknown attribute has no entry
         assert_eq!(key("@affine struct A(i32 x)", "affine", 0), None);
+    }
+
+    #[test]
+    fn words_have_the_text_of_their_entry() {
+        let words = word_hovers();
+        let text = |word: &str| words.iter().find(|(w, _)| w == word).map_or("", |(_, text)| text.as_str());
+        assert!(text("discard").contains("](oof-docs:language-reference/"), "{}", text("discard"));
+        assert!(text("@pure").ends_with("(oof-docs:language-reference/items/capabilities.html#pure-functions-pure)"));
+        assert!(text("else").contains("if") && !text("true").is_empty());
     }
 
     #[test]

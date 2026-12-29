@@ -1,3 +1,4 @@
+pub mod book_examples;
 pub mod cancel;
 pub mod consumers;
 pub mod core_dumps;

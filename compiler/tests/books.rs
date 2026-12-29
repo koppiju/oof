@@ -1,48 +1,20 @@
 //! Tests of the examples in the books (`docs/*-reference`): what the pages show compiles, runs and prints what the
 //! text says.
 //!
-//! An example is a fenced code block marked `oof`. It is one module: a line that starts with `# ` belongs to the
-//! module, but mdBook hides it on the page (`[output.html.code.hidelines]` in `book.toml`), so a page can show a few
-//! statements while the test compiles them with the declarations they need. An example compiles without errors and
-//! warnings (without a `main`, its items may be unused) and, if it declares `main`, runs successfully, in an empty directory of its own with the standard input
-//! [`EXAMPLE_STDIN`]. A `text` block that directly follows it (only blank lines between) is what it prints.
-//!
-//! Words after `oof` in the info string (`oof,error`) say that an example does something else:
-//!
-//! | Word | Meaning | A `text` block that follows |
-//! |---|---|---|
-//! | `error` | rejected, with an error at every line marked with a comment `// error` and at no other | its messages |
-//! | `warning` | as without a word, but with a warning at every line marked `// warning` | its messages |
-//! | `panic` | compiles, and ends with a panic | what it prints, to both streams |
-//! | `no_run` | compiles, but is not run (it waits for something the test does not have) | not allowed |
-//! | `report` | as without a word | lines of its instrumentation report |
-//! | `report_all` | as without a word | lines of its report with the explicit operations (`--report=all`) |
-//! | `test` | its `@test` functions pass (`oofc test`) | lines of what `oofc test` prints |
-//! | `static` | compiled with `--static`: no check remains | its output |
-//! | `static_memory` | compiled with `--static=memory,contract`: no check remains except bounds, arithmetic and stack checks | its output |
-//! | `strict` | compiled with `--strict=memory,contract` | its output |
-//! | `file=PATH` | another module of the next example of the page, whose root module is `main.oof` | anything |
-//! | `item` | no program: signatures, declarations without bodies or parts left out; not compiled | anything |
-//!
-//! A mark stands at the end of its line, or on a line of its own above it.
-//!
-//! The errors of an example may come from different passes, of which the compiler reports only the first. So a line
-//! marked `// error` that has no error in the whole example is tried again without the other marked lines.
-//!
-//! A `text` block quotes messages of the compiler as `error: ..`, `note: ..` and `hint: ..`, which may be wrapped and
-//! left out, but not changed.
+//! What an example is and what the words of its info string mean: `oof::utils::book_examples`.
 //!
 //! `OOF_BOOK_PAGE` selects the pages whose path contains it (`OOF_BOOK_PAGE=concurrency cargo test --test books`).
 
 mod common;
 
 use std::collections::BTreeSet;
+use std::ops::Deref;
 use std::path::{Path, PathBuf};
 use std::process::{Output, Stdio};
 
-use oof::datastructures::instrumentation::{CheckCategories, CheckCategory, StaticMode};
-use oof::driver::{Compiled, Options, compile};
+use oof::driver::{Compiled, compile};
 use oof::passes::report;
+use oof::utils::book_examples::{Example, Expect, Module, coverage, examples, has_main, pages};
 
 /// The standard input of every example: two lines, for the examples that read input.
 const EXAMPLE_STDIN: &str = "Ada\nAlan\n";
@@ -50,222 +22,34 @@ const EXAMPLE_STDIN: &str = "Ada\nAlan\n";
 /// How many examples are compiled at the same time; each build waits for clang.
 const WORKERS: usize = 4;
 
-/// Which blocks of a book are examples.
-#[derive(Clone, Copy, PartialEq)]
-enum Coverage {
-    /// every `oof` block
-    All,
-    /// the blocks that declare `main`; the others show signatures and fragments
-    Programs,
-}
-
 #[test]
 fn language_reference() {
-    test_book("language-reference", Coverage::All);
+    test_book("language-reference");
 }
 
 #[test]
 fn standard_library_reference() {
-    test_book("stdlib-reference", Coverage::Programs);
+    test_book("stdlib-reference");
 }
 
 #[test]
 fn compiler_reference() {
-    test_book("compiler-reference", Coverage::Programs);
+    test_book("compiler-reference");
 }
 
 #[test]
 fn poof_reference() {
-    test_book("poof-reference", Coverage::Programs);
+    test_book("poof-reference");
 }
 
-/// What the test expects of an example.
-#[derive(Clone, Copy, Default, PartialEq)]
-enum Expect {
-    #[default]
-    Runs,
-    Errors,
-    Warnings,
-    Panics,
-    Compiles,
-    Report,
-    Tests,
-}
-
-/// An example of a page.
-struct Example {
-    /// where it is, for the messages of the test: `page.md:LINE`, the line of its fence
-    place: String,
-    source: String,
-    /// the other modules of the program: their paths and sources
-    files: Vec<(String, String)>,
-    expect: Expect,
-    options: Options,
-    /// the `text` block that directly follows
-    text: Option<String>,
-}
-
-/// A fenced code block: its info string, the line of its opening fence (from 1) and its contents, without the
-/// indentation of the fence.
-struct Block {
-    info: String,
-    line: usize,
-    body: String,
-}
-
-/// The fenced code blocks of `markdown`.
-fn code_blocks(markdown: &str) -> Vec<Block> {
-    let mut blocks = Vec::new();
-    let mut open: Option<(Block, usize)> = None;
-    for (i, line) in markdown.lines().enumerate() {
-        let trimmed = line.trim_start();
-        let indent = line.len() - trimmed.len();
-        match (&mut open, trimmed.strip_prefix("```")) {
-            (None, Some(info)) => {
-                open = Some((Block { info: info.trim().to_string(), line: i + 1, body: String::new() }, indent));
-            }
-            (Some(_), Some(_)) => blocks.extend(open.take().map(|(block, _)| block)),
-            (Some((block, fence_indent)), None) => {
-                block.body.push_str(&line[indent.min(*fence_indent)..]);
-                block.body.push('\n');
-            }
-            (None, None) => {}
-        }
-    }
-    blocks
-}
-
-/// The module an example shows, with its hidden lines.
-fn module_source(body: &str) -> String {
-    let visible = |line: &str| {
-        let text = line.trim_start();
-        match text.strip_prefix("# ") {
-            Some(hidden) => format!("{}{hidden}\n", &line[..line.len() - text.len()]),
-            None => format!("{line}\n"),
-        }
-    };
-    body.lines().map(visible).collect()
-}
-
-/// Whether `source` is a program.
-fn has_main(source: &str) -> bool {
-    source.lines().any(|l| l.contains("u8 main("))
-}
-
-/// What the info string of an `oof` block says about it.
-#[derive(Default)]
-struct Info {
-    /// shows declarations and is not compiled
-    is_item: bool,
-    /// the path of the block, if it is another module of the next example
-    file: Option<String>,
-    expect: Expect,
-    options: Options,
-}
-
-/// The meaning of the info string `info`: `None` if the block is no oof code, an error if a word is unknown.
-fn parse_info(info: &str) -> Option<Result<Info, String>> {
-    let mut words = info.split(',');
-    match words.next() {
-        Some("oof") => {}
-        Some(language) if language.split_whitespace().next() == Some("oof") => {
-            return Some(Err(format!("the words of the info string `{info}` are separated by commas without blanks")));
-        }
-        _ => return None,
-    }
-    let mut parsed = Info::default();
-    let memory_and_contracts = CheckCategories::default().with(CheckCategory::Memory).with(CheckCategory::Contract);
-    for word in words {
-        match word {
-            "error" => parsed.expect = Expect::Errors,
-            "warning" => parsed.expect = Expect::Warnings,
-            "panic" => parsed.expect = Expect::Panics,
-            "no_run" => parsed.expect = Expect::Compiles,
-            "report" => parsed.expect = Expect::Report,
-            "report_all" => {
-                parsed.expect = Expect::Report;
-                parsed.options.report_explicit = true;
-            }
-            "test" => parsed.expect = Expect::Tests,
-            "static" => parsed.options.request_static(StaticMode::Checks, None),
-            "static_memory" => parsed.options.request_static(StaticMode::Checks, Some(memory_and_contracts)),
-            "strict" => parsed.options.request_static(StaticMode::Strict, Some(memory_and_contracts)),
-            "item" => parsed.is_item = true,
-            _ => match word.strip_prefix("file=") {
-                Some(path) => parsed.file = Some(path.to_string()),
-                None => return Some(Err(format!("unknown word `{word}` in the info string"))),
-            },
-        }
-    }
-    Some(Ok(parsed))
-}
-
-/// The `text` block that directly follows the block `k` of `blocks` (only blank `lines` of the page between).
-fn following_text(blocks: &[Block], k: usize, lines: &[&str]) -> Option<String> {
-    let end = blocks[k].line + blocks[k].body.lines().count();
-    let next = blocks.get(k + 1)?;
-    let adjacent = next.info == "text" && lines[end + 1..next.line - 1].iter().all(|l| l.trim().is_empty());
-    adjacent.then(|| next.body.clone())
-}
-
-/// The examples on `page`, or what is wrong with a block.
-fn examples(page: &str, markdown: &str, coverage: Coverage) -> Vec<Result<Example, String>> {
-    let blocks = code_blocks(markdown);
-    let lines: Vec<&str> = markdown.lines().collect();
-    let mut out = Vec::new();
-    let mut files = Vec::new();
-    for (k, block) in blocks.iter().enumerate() {
-        let place = format!("{page}:{}", block.line);
-        let info = match parse_info(&block.info) {
-            None => continue,
-            Some(Err(wrong)) => {
-                out.push(Err(format!("{place}: {wrong}")));
-                continue;
-            }
-            Some(Ok(info)) => info,
-        };
-        let source = module_source(&block.body);
-        if let Some(path) = info.file {
-            files.push((path, source));
-        } else if !info.is_item && (coverage != Coverage::Programs || has_main(&source)) {
-            let (files, text) = (std::mem::take(&mut files), following_text(&blocks, k, &lines));
-            out.push(Ok(Example { place, source, files, expect: info.expect, options: info.options, text }));
-        }
-    }
-    if let Some((path, _)) = files.first() {
-        out.push(Err(format!("{page}: no example follows the module `{path}`")));
-    }
-    out
-}
-
-/// The pages of `book`: their paths below `src` and contents, those that `OOF_BOOK_PAGE` selects.
-fn pages(book: &str) -> Vec<(String, String)> {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs").join(book).join("src");
-    let mut dirs = vec![src.clone()];
-    let mut pages = Vec::new();
-    while let Some(dir) = dirs.pop() {
-        for entry in std::fs::read_dir(dir).unwrap() {
-            let path = entry.unwrap().path();
-            if path.is_dir() {
-                dirs.push(path);
-            } else if path.extension().is_some_and(|e| e == "md") {
-                let name = path.strip_prefix(&src).unwrap().to_string_lossy().into_owned();
-                pages.push((name, std::fs::read_to_string(&path).unwrap()));
-            }
-        }
-    }
-    let filter = std::env::var("OOF_BOOK_PAGE").unwrap_or_default();
-    pages.retain(|(name, _)| name.contains(&filter));
-    pages.sort();
-    pages
-}
-
-/// Tests the examples of `book` that `coverage` selects.
-fn test_book(book: &str, coverage: Coverage) {
+/// Tests the examples of `book`, on the pages that `OOF_BOOK_PAGE` selects.
+fn test_book(book: &str) {
     let mut failures = Vec::new();
     let mut examples_of_book = Vec::new();
-    for (page, text) in pages(book) {
-        for example in examples(&page, &text, coverage) {
+    let filter = std::env::var("OOF_BOOK_PAGE").unwrap_or_default();
+    let docs = Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
+    for (page, text) in pages(&docs, book).unwrap().into_iter().filter(|(page, _)| page.contains(&filter)) {
+        for example in examples(&page, &text, coverage(book)) {
             match example {
                 Ok(example) => examples_of_book.push(example),
                 Err(wrong) => failures.push(wrong),
@@ -276,7 +60,7 @@ fn test_book(book: &str, coverage: Coverage) {
     let root = common::target_tmp().join(book);
     let results: Vec<Result<(), String>> = std::thread::scope(|scope| {
         let share = count.div_ceil(WORKERS).max(1);
-        let test = |example: &Example| example.test(&root).map_err(|e| format!("{}: {e}", example.place));
+        let test = |example: &Example| Tested(example).test(&root).map_err(|e| format!("{}: {e}", example.place));
         let workers: Vec<_> = examples_of_book
             .chunks(share)
             .map(|chunk| scope.spawn(move || chunk.iter().map(test).collect::<Vec<_>>()))
@@ -288,14 +72,25 @@ fn test_book(book: &str, coverage: Coverage) {
     assert!(failures.is_empty(), "{} of {count} examples of {book} fail:\n\n{}", failures.len(), failures.join("\n\n"));
 }
 
-impl Example {
+/// An example under test.
+struct Tested<'e>(&'e Example);
+
+impl Deref for Tested<'_> {
+    type Target = Example;
+
+    fn deref(&self) -> &Example {
+        self.0
+    }
+}
+
+impl Tested<'_> {
     /// Compiles the example and runs it as its info string says, in directories below `root`.
     fn test(&self, root: &Path) -> Result<(), String> {
         let dir = root.join(self.place.replace(['/', ':', '.'], "-"));
         std::fs::create_dir_all(&dir).unwrap();
         match self.expect {
             Expect::Errors => self.is_rejected(&dir),
-            Expect::Runs | Expect::Report if has_main(&self.source) => {
+            Expect::Runs | Expect::Report if has_main(self.source()) => {
                 let (compiled, output) = self.build_and_run(&dir)?;
                 if !output.status.success() {
                     return Err(format!("exits with {}:\n{}", output.status, both_streams(&output)));
@@ -310,21 +105,22 @@ impl Example {
                 }
             }
             Expect::Report => {
-                let compiled = self.compile(&self.source, &dir, false).map_err(|e| does_not_compile(&e))?;
+                let compiled = self.compile(self.source(), &dir, false).map_err(|e| does_not_compile(&e))?;
                 self.shows_lines_of(&report::text::render(&compiled.report))
             }
             Expect::Runs | Expect::Compiles if self.text.is_some() => {
                 Err("is not run, but a `text` block follows: mark that block with what it is".into())
             }
             Expect::Runs | Expect::Compiles => {
-                let mut compiled = self.compile(&self.source, &dir, has_main(&self.source)).map_err(|e| does_not_compile(&e))?;
-                if !has_main(&self.source) {
+                let runs = has_main(self.source());
+                let mut compiled = self.compile(self.source(), &dir, runs).map_err(|e| does_not_compile(&e))?;
+                if !runs {
                     compiled.warnings.retain(|w| !w.contains("is never used\n"));
                 }
                 no_warnings(&compiled)
             }
             Expect::Warnings => {
-                let compiled = self.compile(&self.source, &dir, false).map_err(|e| does_not_compile(&e))?;
+                let compiled = self.compile(self.source(), &dir, false).map_err(|e| does_not_compile(&e))?;
                 let marked = self.marked_lines("// warning");
                 if marked.is_empty() || lines_of(&compiled.warnings) != marked {
                     return Err(format!("has other warnings than its comments say:\n{}", compiled.warnings.join("\n")));
@@ -332,7 +128,7 @@ impl Example {
                 self.quotes_messages(&compiled.warnings)
             }
             Expect::Tests => {
-                self.compile(&self.source, &dir, false).map_err(|e| does_not_compile(&e))?;
+                self.compile(self.source(), &dir, false).map_err(|e| does_not_compile(&e))?;
                 let mut tests = common::command(env!("CARGO_BIN_EXE_oofc"));
                 let output = tests.current_dir(&dir).args(["test", "main.oof"]).output().unwrap();
                 let printed = both_streams(&output);
@@ -356,17 +152,17 @@ impl Example {
     fn compile(&self, source: &str, dir: &Path, link: bool) -> Result<Compiled, Vec<String>> {
         let src = dir.join("main.oof");
         std::fs::write(&src, source).unwrap();
-        for (path, source) in &self.files {
+        for Module { path, source, .. } in &self.files {
             let file = dir.join(path);
             std::fs::create_dir_all(file.parent().expect("a file in `dir`")).unwrap();
             std::fs::write(&file, source).unwrap();
         }
-        compile(&src, link.then(|| executable(dir)).as_deref(), self.options)
+        compile(&src, link.then(|| executable(dir)).as_deref(), self.options())
     }
 
     /// Compiles the example without warnings and runs it.
     fn build_and_run(&self, dir: &Path) -> Result<(Compiled, Output), String> {
-        let compiled = self.compile(&self.source, dir, true).map_err(|e| does_not_compile(&e))?;
+        let compiled = self.compile(self.source(), dir, true).map_err(|e| does_not_compile(&e))?;
         no_warnings(&compiled)?;
         let run_dir = dir.join("run");
         std::fs::create_dir_all(&run_dir).unwrap();
@@ -382,22 +178,6 @@ impl Example {
         Ok((compiled, output))
     }
 
-    /// The numbers of the lines (from 1) that the comment `mark` is about: the line it ends or, if it stands on a line
-    /// of its own, the next line of code.
-    fn marked_lines(&self, mark: &str) -> BTreeSet<usize> {
-        let mut marked = BTreeSet::new();
-        let mut above = false;
-        for (line, number) in self.source.lines().map(str::trim_start).zip(1..) {
-            if line.starts_with("//") {
-                above |= line.starts_with(mark);
-            } else if above || line.contains(mark) {
-                marked.insert(number);
-                above = false;
-            }
-        }
-        marked
-    }
-
     /// The compiler rejects the example with errors at exactly the lines marked `// error`, whose messages the
     /// `text` block quotes.
     fn is_rejected(&self, dir: &Path) -> Result<(), String> {
@@ -405,13 +185,12 @@ impl Example {
         if marked.is_empty() {
             return Err("has no line marked `// error`".into());
         }
-        let Err(mut errors) = self.compile(&self.source, dir, false) else {
+        let Err(mut errors) = self.compile(self.source(), dir, false) else {
             return Err("compiles, but an error is expected".into());
         };
         let reported = lines_of(&errors);
         for line in marked.difference(&reported) {
-            let others: BTreeSet<usize> = marked.iter().copied().filter(|l| l != line).collect();
-            let Err(own) = self.compile(&without_lines(&self.source, &others), dir, false) else {
+            let Err(own) = self.compile(&self.with_only_error(*line), dir, false) else {
                 return Err(format!("line {line} of the example has no error"));
             };
             if lines_of(&own) != BTreeSet::from([*line]) {
@@ -470,11 +249,6 @@ fn both_streams(output: &Output) -> String {
 fn lines_of(diagnostics: &[String]) -> BTreeSet<usize> {
     let line = |d: &String| d.split_once("/main.oof:")?.1.split(':').next()?.parse().ok();
     diagnostics.iter().filter_map(line).collect()
-}
-
-/// `source` with the lines `removed` left empty, so that the others keep their numbers.
-fn without_lines(source: &str, removed: &BTreeSet<usize>) -> String {
-    source.lines().zip(1..).map(|(l, n)| if removed.contains(&n) { "\n".into() } else { format!("{l}\n") }).collect()
 }
 
 /// `text` with every run of white space replaced by a blank.

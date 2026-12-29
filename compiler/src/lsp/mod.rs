@@ -38,10 +38,17 @@ mod stale;
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 mod transport;
 
+pub use features::hover::word_hovers;
 pub use session::Session;
 
 #[cfg(not(target_family = "wasm"))]
 use std::io;
+
+/// The hover text of the keyword, attribute or sigil at the byte `offset` of `source`, with links to the reference. It
+/// needs the tokens only, so it also explains code that is no program.
+pub fn syntax_hover(source: &str, offset: usize) -> Option<String> {
+    features::hover::syntax_at(source, offset).map(|(hover, _)| hover.markdown(true))
+}
 
 /// Prepares the language server for the calls of the host ([`exports`]): the WebAssembly build has no threads and
 /// cannot wait for input. Returns the exit code 0; the instance stays usable.

@@ -24,11 +24,14 @@ With `OOF_KEEP_TEST_FILES=1`, the generated files stay in the target directory. 
 
 ## The examples in the books
 
-`tests/books.rs` compiles every `oof` block of the books and runs the programs; a `text` block directly after a
-program is the output it must print. A page shows a fragment and hides the declarations around it: lines that start
-with `# ` belong to the tested program, but not to the page. Examples that must fail say so in the info string
-(`oof,error`, `oof,panic`), and so do blocks that are no programs (`oof,item`). The start of `tests/books.rs`
-lists all words. `OOF_BOOK_PAGE=concurrency` tests only the pages whose path contains `concurrency`.
+`tests/books.rs` compiles every `oof` block of the books and runs the programs; a `text` block directly after a program
+is the output it must print. A page shows a fragment and hides the declarations around it: lines that start with `# `
+belong to the tested program, but not to the page. Examples that must fail say so in the info string (`oof,error`,
+`oof,panic`), and so do blocks that are no programs (`oof,item`). The start of `src/utils/book_examples.rs` lists all
+words. `OOF_BOOK_PAGE=concurrency` tests only the pages whose path contains `concurrency`.
+
+The website shows what the language server says about these examples: hovers, errors and the checks at run time.
+`cargo run --release --example book_code -- ../docs language-reference out.json` collects it for a book.
 
 ## Testing the static proofs (`--assert-proofs`)
 
