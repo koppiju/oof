@@ -93,10 +93,23 @@ impl Classes {
     }
 }
 
+/// Whether [`Order::new`] reads the fact: an equality, a constant, a length, a loaded value or an order. (Not the
+/// comparisons, computations, booleans, implications and held locks.)
+fn relates_values(f: &Fact) -> bool {
+    match f {
+        Fact::Eq(..) | Fact::Const(..) | Fact::LenOf(..) | Fact::Loaded(..) | Fact::LenIs { .. } => true,
+        Fact::BelowLen { .. } | Fact::Lt(..) | Fact::Le(..) | Fact::AtMostNext(..) | Fact::Checked { .. } => true,
+        Fact::Cmp(..) | Fact::Computed(..) | Fact::SumAtMost { .. } | Fact::False(_) | Fact::True(_) => false,
+        Fact::When(..) | Fact::Unless(..) | Fact::Held(_) => false,
+    }
+}
+
 impl Order {
     pub(super) fn new(s: &State) -> Order {
+        // the facts that relate values, in the order of the state (the passes below walk them several times)
+        let s: Vec<&Fact> = s.iter().filter(|f| relates_values(f)).collect();
         let mut classes = Classes::default();
-        for f in s {
+        for f in &s {
             if let Fact::Eq(a, b) = f {
                 classes.union(*a, *b)
             }
@@ -104,7 +117,7 @@ impl Order {
         let indices = Indices(classes.clone());
         // the locals that hold the length of each sequence
         let mut holders: BTreeMap<Cow<Place>, Vec<Local>> = BTreeMap::new();
-        for f in s {
+        for f in &s {
             if let Fact::LenOf(a, seq) = f {
                 holders.entry(indices.normalized(seq)).or_default().push(*a);
             }
@@ -113,12 +126,12 @@ impl Order {
             |seq: &Place| holders.get(indices.normalized(seq).as_ref()).map(Vec::as_slice).unwrap_or_default();
         // the locals that hold the value of each place
         let mut loaders: BTreeMap<Cow<Place>, Vec<Local>> = BTreeMap::new();
-        for f in s {
+        for f in &s {
             if let Fact::Loaded(a, q) = f {
                 loaders.entry(indices.normalized(q)).or_default().push(*a);
             }
         }
-        for f in s {
+        for f in &s {
             if let Fact::LenIs { seq, base: Some(c), k: 0 } = f {
                 lengths(seq).iter().for_each(|a| classes.union(*a, *c))
             }
@@ -129,7 +142,7 @@ impl Order {
         // the constant of a class (of the first fact that gives one, where facts of code that is not reached
         // contradict each other)
         let mut constants: BTreeMap<Local, u128> = BTreeMap::new();
-        for f in s {
+        for f in &s {
             match f {
                 Fact::Const(a, c) => {
                     constants.entry(classes.find(*a)).or_insert(*c);
@@ -153,7 +166,7 @@ impl Order {
         let (below_lengths, next, strictly_bounded) = (Vec::new(), Vec::new(), Vec::new());
         let indices = indices.clone();
         let mut o = Order { canon, loaded, lens, above, below, below_lengths, next, strictly_bounded, indices };
-        for f in s {
+        for f in &s {
             match f {
                 Fact::LenOf(a, seq) => o.lens.entry(o.canonical(&Val::L(*a))).or_default().push(seq.clone()),
                 Fact::Lt(x, y) | Fact::Le(x, y) | Fact::Checked { index: x, len: y, .. } => {
