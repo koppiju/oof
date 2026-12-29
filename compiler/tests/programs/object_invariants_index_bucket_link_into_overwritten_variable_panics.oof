@@ -1,0 +1,41 @@
+//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (a link to the array of a flat index kept while its holder is overwritten whole): `bk` points to the
+// storage of the field `a.idx`, not to the array in it. `a = Cache(..)` destroys the old value with its array and
+// stores a new one; the push through `bk` goes into the array of the new value, which then links to an entry of
+// `b`. Destroying `b` must keep its check.
+use std.io
+
+struct Entry(i64 key, i64 value, ?*mut Entry next)
+struct Cache([&mut Entry] idx, ?*mut Entry head)
+
+impl Cache {
+    Self empty() { Cache(new [&mut Entry], none) }
+    u0 mut.add(i64 key) {
+        e := new Entry(key, key * 10, this.head)
+        this.idx.push(&mut *e)
+        this.head = some(e)
+    }
+    i64 .total() {
+        mut i64 t = 0
+        for e in this.idx[..] { t += e.value }
+        t
+    }
+}
+//PUT
+u8 main() {
+    mut a := Cache::empty()
+    a.add(1)
+    mut i64 x = 0
+    {
+        mut b := Cache::empty()
+        b.add(2)
+        bk := &mut a.idx
+        a = Cache(new [&mut Entry], none)
+        if some(h) = &mut b.head { bk.push(&mut *h) }
+        x += b.total()
+    }
+    filler := new Entry(77, 770, none)
+    x += a.total()
+    io::println(f"{x} {filler.value}")
+    0
+}

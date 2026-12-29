@@ -1,0 +1,39 @@
+//@ run
+//@ report: 0 checks
+// A link to the array of a flat index kept while its holder is overwritten whole reaches the array of the new
+// value: an entry the new value owns, pushed through it, keeps the index invariants, and no check is needed.
+use std.io
+
+struct Entry(i64 key, i64 value, ?*mut Entry next)
+struct Cache([&mut Entry] idx, ?*mut Entry head)
+
+impl Cache {
+    Self empty() { Cache(new [&mut Entry], none) }
+    u0 mut.add(i64 key) {
+        e := new Entry(key, key * 10, this.head)
+        this.idx.push(&mut *e)
+        this.head = some(e)
+    }
+    i64 .total() {
+        mut i64 t = 0
+        for e in this.idx[..] { t += e.value }
+        t
+    }
+}
+u8 main() {
+    mut a := Cache::empty()
+    a.add(1)
+    mut i64 x = 0
+    {
+        bk := &mut a.idx
+        a = Cache::empty()
+        e := new Entry(9, 90, a.head)
+        bk.push(&mut *e)
+        a.head = some(e)
+    }
+
+    filler := new Entry(77, 770, none)
+    x += a.total()
+    io::println(f"{x} {filler.value}")
+    0
+}

@@ -1324,6 +1324,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                 let (loc, ty) = self.resolve(place)?;
                 let v = match (loc, self.struct_ty(ty)) {
                     (Loc::Obj(o), _) => V::Ptr(o),
+                    (Loc::Ix(x, Part::Bucket(None)), _) => V::At(self.bucket_storage(x)),
                     (Loc::Ix(x, Part::Bucket(b)), _) => V::Bucket(x, b),
                     (Loc::Ix(..), _) => V::Some,
                     (Loc::Elem(k, _), None) => V::Elem(k),
