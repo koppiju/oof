@@ -69,6 +69,8 @@ pub(super) use memory::is_builtin_receiver;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Expect {
     None,
+    /// the value is not used: the expression is a statement, or the last one of a block whose value is not used
+    Unused,
     /// a type that guides the typing of literals such as `none`, but is not enforced
     Hint(TyId),
     /// the expression must be converted to this type (branches of block-like expressions are converted
@@ -79,7 +81,7 @@ pub(super) enum Expect {
 impl Expect {
     pub(super) fn ty(self) -> Option<TyId> {
         match self {
-            Expect::None => None,
+            Expect::None | Expect::Unused => None,
             Expect::Hint(t) | Expect::Coerce(t) => Some(t),
         }
     }
@@ -118,7 +120,10 @@ impl<'p> Checker<'p> {
     }
 
     pub(super) fn check_expr(&mut self, e: &ast::Expr, ex: Expect) -> ExprId {
-        let id = self.check_expr_kind(e, ex);
+        let mut id = self.check_expr_kind(e, ex);
+        if self.expects_no_value(ex) {
+            id = self.ignoring_result(id);
+        }
         match ex {
             Expect::Coerce(t) => self.coerce(id, t),
             _ => id,

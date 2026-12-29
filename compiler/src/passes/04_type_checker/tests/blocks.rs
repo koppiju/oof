@@ -16,6 +16,16 @@ fn unused_values() {
     err("u32 compute() { 1 }\nu8 main() {\n compute()\n 0\n}", "unused value of type `u32`");
     ok("u32 compute() { 1 }\nu8 main() { discard compute(); 0 }");
     ok("@implicit_discardable\nu32 compute() { 1 }\nu8 main() { compute(); 0 }");
+    let count = "struct Failed()\n@implicit_discardable\nu32 count() !Failed { 1 }\n";
+    let body = "for i in 0..3 { count()! }\n while false { count()! }\n if true { count()! }\n \
+                if true { count()! } else { count()! }\n count() catch {}\n match 1 { 1 => count()!, _ => {} }\n { count()! }\n count()!";
+    ok(&format!("{count}u0 f() !Failed {{\n {body}\n}}\nu8 main() {{ f()!!; 0 }}"));
+    // where a value is needed, it is the value as before
+    ok(&format!("{count}u8 main() {{ u32 n = count()!!\n m := if true {{ count()!! }} else {{ 2 }}\n ns := for i in 0..3 {{ count()!! }}\n discard (n + m, ns)\n 0 }}"));
+    err(&format!("{count}u8 main() {{ count()!! }}"), "expected `u8`, found `u32`");
+    let fallible = "struct Failed()\n@implicit_discardable\nu32 compute() !Failed { 1 }\nu32 other() !Failed { 1 }\n";
+    ok(&format!("{fallible}u0 f() !Failed {{ compute()!; }}\nu8 main() {{ compute()!!; compute() catch return 1; f()!!; 0 }}"));
+    err(&format!("{fallible}u8 main() {{ other()!!; 0 }}"), "unused result of type `u32`");
 }
 
 #[test]

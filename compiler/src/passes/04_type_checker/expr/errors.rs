@@ -401,6 +401,9 @@ impl<'p> Checker<'p> {
         self.b.pop_scope();
         let Some(fc) = fc else { return self.error_expr(span, origin) };
         let mut ok = self.add_expr(ExprKind::CallValue, fc.value, span, origin);
+        if self.expects_no_value(ex) && self.is_implicitly_discardable_call(fc.call) {
+            ok = self.without_value(ok);
+        }
         if let Expect::Coerce(t) = ex {
             ok = self.coerce(ok, t);
         }

@@ -104,8 +104,13 @@ impl<'p> Checker<'p> {
     }
 
     /// The expectation for the body of a `for` loop: the element type of an expected collection, as a hint only (a
-    /// body of type `?T` may still be filtered).
+    /// body of type `?T` may still be filtered). A loop whose value is not used needs none from its body.
     pub(super) fn for_body_expect(&mut self, into: CollectInto) -> Expect {
+        if let CollectInto::Expected(ex) = into
+            && self.expects_no_value(ex)
+        {
+            return Expect::Unused;
+        }
         match self.expected_collection(into).elem() {
             Some(elem) => Expect::Hint(elem),
             None => Expect::None,

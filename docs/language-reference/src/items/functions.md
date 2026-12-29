@@ -293,15 +293,16 @@ u8 main() {
     mut v := new [u32]
     count();                                // error: the result is not used
     discard count()                         // fine
-    add(&mut v, 1);                         // fine: `add` is `@implicit_discardable`
+    add(&mut v, 1)                          // fine: `add` is `@implicit_discardable`
     io::println(f"{v.len}")
     0
 }
 ```
 
 - `discard e` evaluates `e` and destroys the result.
-- A function marked `@implicit_discardable` may be called as a statement; its result is destroyed. The attribute is for
-  functions whose result is only an extra. It is not possible on constructors.
+- A function marked `@implicit_discardable` may be called where no value is needed: as a statement, or at the end of a block
+  without a value. Its result is destroyed, also after its error is handled: `f()!`. The attribute is for functions whose result is only an extra. It is not possible on
+  constructors.
 - `discard` does not handle errors: write `discard f()!`.
 
 ## Unsafe functions

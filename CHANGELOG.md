@@ -8,6 +8,8 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- `@implicit_discardable` also works for functions that can fail: `f()!`, `f()!!` and `f() catch {}` may ignore the value.
+  The call needs no `;` any more, also at the end of a block without a value: `for x in xs { set.insert(x) }`.
 - **Breaking:** the standard library is flat and has one module for each subject. The methods of texts, arrays and slices
   are unchanged and need no `use`. The compiler names the new place for each of the old names. To adapt a program:
 

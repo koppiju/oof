@@ -99,7 +99,7 @@ impl<'p> Checker<'p> {
             ast::StmtKind::Unpack { targets, value } => self.check_unpack(targets, value, s.span),
             ast::StmtKind::JointAssign { places, values } => self.check_joint_assign(places, values, s.span),
             ast::StmtKind::Expr { expr, semi } => {
-                let id = self.check_expr(expr, Expect::None);
+                let id = self.check_expr(expr, Expect::Unused);
                 let t = self.ety_default(id);
                 if t == self.common.never {
                     *diverges = true;
@@ -242,8 +242,34 @@ impl<'p> Checker<'p> {
     // unused values (`docs/language-reference/src/expr/blocks.md#statement-termination`)
     // --------------------------------------------------------------------------------------------
 
+    /// Whether the value of an expression with the expectation `ex` is not needed.
+    pub(super) fn expects_no_value(&mut self, ex: Expect) -> bool {
+        match ex {
+            Expect::Unused => true,
+            Expect::Coerce(t) => self.resolve(t) == self.common.unit,
+            Expect::None | Expect::Hint(_) => false,
+        }
+    }
+
+    /// The expression `id`, whose value is not needed: a call of a `@implicit_discardable` function (or `pop`) as an
+    /// expression of type `u0` that destroys its result, any other expression as it is.
+    pub(super) fn ignoring_result(&mut self, id: ExprId) -> ExprId {
+        let t = self.resolve(self.ety(id));
+        if self.is_unit_like(t) || !self.is_implicitly_discardable_call(id) {
+            return id;
+        }
+        self.without_value(id)
+    }
+
+    /// `{ id; }`: evaluates `id` and destroys its value.
+    pub(super) fn without_value(&mut self, id: ExprId) -> ExprId {
+        let block = ExprKind::Block(hir::Block { stmts: vec![hir::Stmt::Expr(id)], tail: None });
+        self.add_derived_expr(block, self.common.unit, id)
+    }
+
     /// Values must be used: only the last expression of a block is its value, and the result of a statement
-    /// `e;` must be `u0`, unless `e` calls a `@implicit_discardable` function (or `pop`). `discard e` drops a value.
+    /// `e;` must be `u0`. `discard e` drops a value; the result of a `@implicit_discardable` function (or `pop`) is
+    /// dropped without it ([`Self::ignoring_result`]).
     fn check_unused_value(&mut self, id: ExprId, t: TyId, span: Span, semi: bool) {
         if self.is_unit_like(t) {
             return;
@@ -262,7 +288,7 @@ impl<'p> Checker<'p> {
                 "only the last expression of a block is its value",
                 "use `discard e` to evaluate and drop a value",
             );
-        } else if !self.is_implicitly_discardable_call(id) {
+        } else {
             let what = if self.is_call(id) { "result" } else { "value" };
             self.error_because(
                 span,
@@ -286,7 +312,8 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The function called by `id`, looking through `unsafe` and the argument temporaries of named arguments.
+    /// The function called by `id`, looking through `unsafe`, the handling of its error (`!`, `!!`, `catch`) and the
+    /// argument temporaries of named arguments.
     fn call_callee(&self, id: ExprId) -> Option<DefId> {
         match &self.ex(id).kind {
             ExprKind::Call { callee, .. } => Some(*callee),
@@ -294,6 +321,7 @@ impl<'p> Checker<'p> {
                 b.tail.and_then(|t| self.call_callee(t))
             }
             ExprKind::Unsafe(e) => self.call_callee(*e),
+            ExprKind::Handle { call, .. } => self.call_callee(*call),
             _ => None,
         }
     }
@@ -303,7 +331,7 @@ impl<'p> Checker<'p> {
             || matches!(self.ex(id).kind, ExprKind::CallIndirect { .. } | ExprKind::Intrinsic { .. })
     }
 
-    fn is_implicitly_discardable_call(&self, id: ExprId) -> bool {
+    pub(super) fn is_implicitly_discardable_call(&self, id: ExprId) -> bool {
         match self.call_callee(id) {
             Some(d) => self.fn_items.get(&d).is_some_and(|i| Self::has_attr(&i.item.attrs, "implicit_discardable")),
             None => matches!(self.ex(id).kind, ExprKind::Intrinsic { kind: Intrinsic::Pop, .. }),

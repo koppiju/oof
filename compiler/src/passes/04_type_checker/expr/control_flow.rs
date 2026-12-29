@@ -69,6 +69,7 @@ impl<'p> Checker<'p> {
         let branch_ex = match (else_, payload) {
             (Some(_), _) => ex,
             (None, Some(t)) => ex.with(t),
+            (None, None) if self.expects_no_value(ex) => Expect::Unused,
             (None, None) => ex.hint(),
         };
         let then_id = self.check_block(then, branch_ex);
@@ -129,7 +130,7 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     fn check_loop_body(&mut self, body: &ast::Block) -> ExprId {
-        let id = self.check_block(body, Expect::None);
+        let id = self.check_block(body, Expect::Unused);
         let t = self.resolve(self.ety(id));
         if !self.is_unit_like(t) {
             let ts = self.ty_str(t);
