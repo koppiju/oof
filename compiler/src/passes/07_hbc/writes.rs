@@ -100,6 +100,11 @@ pub(crate) struct Writes {
 }
 
 impl Writes {
+    /// Whether the function changes nothing its callers reach: no length, pointer or value of any type.
+    pub fn is_empty(&self) -> bool {
+        *self == Writes::default()
+    }
+
     /// Whether the length of the sequence at `q` (of type `ty`) in a caller survives a call with this summary;
     /// `through_pointer`: the caller reaches the sequence through a pointer; `prefix_ty` gives the types of the places
     /// `q` is reached through.
@@ -379,22 +384,12 @@ fn written_through_link(
     if lengths.write_may_resize(p) {
         replaced(rel, ty, out);
     }
-    if through_raw_pointer(rel, body, p) {
+    // (a write there may change every value whose address the program converts to a raw pointer, as foreign code
+    // may: [`foreign_effects`])
+    if rel.through_raw_pointer(&body.locals, p) {
         out.join(foreign);
     }
     Some(())
-}
-
-/// Whether the place `p` is reached through a dereference of a raw pointer. The type of such a place need not be
-/// the type of the value it lies in (a pointer cast reinterprets it, `p as #mut u8`): a write there may change
-/// every value whose address the program converts to a raw pointer, as foreign code may ([`foreign_effects`]).
-fn through_raw_pointer(rel: &TypeRel, body: &Body, p: &Place) -> bool {
-    p.projection.iter().enumerate().any(|(k, step)| {
-        *step == Projection::Deref && {
-            let prefix = Place { projection: p.projection[..k].to_vec(), ..p.clone() };
-            rel.place_ty(&body.locals, &prefix).is_none_or(|t| matches!(rel.kind(t), TyKind::Raw { .. }))
-        }
-    })
 }
 
 /// The effect of replacing a value of type `ty` that a caller may reach: the array types it contains are replaced,

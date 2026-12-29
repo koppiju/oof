@@ -317,17 +317,21 @@ impl<'a> TypeRel<'a> {
 
     /// Whether a call of `f` keeps the length of the caller's sequence at `q`, reached through a pointer or not
     /// (`through_pointer`, [`super::lengths::Lengths::through_pointer`]): `f`'s summary is known and does not change
-    /// it.
+    /// it. A place read through a raw pointer is kept only if `f` writes nothing of its callers: the summary tells
+    /// the types `f` writes, and the type of such a place need not be that of its storage
+    /// ([`Self::through_raw_pointer`]).
     pub fn call_keeps_length(&self, f: DefId, through_pointer: bool, locals: &[LocalDecl], q: &Place) -> bool {
         let summaries = self.writes.borrow();
         let prefix_ty = |p: &Place| self.place_ty(locals, p);
         let keeps = |r: &super::writes::Writes| r.keeps(q, prefix_ty(q), through_pointer, &prefix_ty);
-        matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(r)) if keeps(r))
+        let raw = self.through_raw_pointer(locals, q);
+        matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(r)) if if raw { r.is_empty() } else { keeps(r) })
     }
 
     /// Whether a call of `f` keeps the value at the caller's place `q`, reached through a pointer (`pointer_step`
     /// tells the projections that follow one) or in a global: `f`'s summary is known and writes nothing that may
-    /// overlap it ([`super::writes::Writes::keeps_value`]).
+    /// overlap it ([`super::writes::Writes::keeps_value`]); if `q` is read through a raw pointer, whose type need
+    /// not be that of its storage ([`Self::through_raw_pointer`]), `f` writes nothing of its callers.
     pub fn call_keeps_value(
         &self,
         f: DefId,
@@ -338,7 +342,8 @@ impl<'a> TypeRel<'a> {
         let summaries = self.writes.borrow();
         let place_ty = |p: &Place| self.place_ty(locals, p);
         let keeps = |w: &super::writes::Writes| w.keeps_value(self, q, &place_ty, pointer_step);
-        matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(w)) if keeps(w))
+        let raw = self.through_raw_pointer(locals, q);
+        matches!(summaries.as_ref().and_then(|m| m.get(&f)), Some(Some(w)) if if raw { w.is_empty() } else { keeps(w) })
     }
 
     pub fn kind(&self, t: TyId) -> &'a TyKind {
@@ -390,7 +395,8 @@ impl<'a> TypeRel<'a> {
     /// the elements) or contain it (`w` is stored inline in its type). The parts before the first such step are
     /// parts of the base (or of the elements of its growable arrays, which only a place of the same base names),
     /// which the write changes only if it overlaps them as a place (the caller's check). Unknown types may be
-    /// reached.
+    /// reached, and so may every place read through a raw pointer ([`Self::through_raw_pointer`]): its type says
+    /// nothing about the storage it lies in.
     pub fn write_may_reach(&self, locals: &[LocalDecl], q: &Place, w: TyId) -> bool {
         let len = q.projection.len();
         let part = |k: usize| Place { projection: q.projection[..k].to_vec(), ..q.clone() };
@@ -402,12 +408,27 @@ impl<'a> TypeRel<'a> {
             |k: usize| q.projection[k] == Projection::Deref || indexes(k, &|s| matches!(s, TyKind::Slice { .. }));
         let leaves_storage = |k: usize| follows_pointer(k) || indexes(k, &|s| matches!(s, TyKind::Buffer(_)));
         let Some(first) = (0..len).find(|k| follows_pointer(*k)) else { return false };
+        if self.through_raw_pointer(locals, q) {
+            return true;
+        }
         let overlaps = |t: TyId| {
             let (inside, generic) = (&self.inline[t.0 as usize], self.generic[t.0 as usize]);
             self.inline_in(t, w) || generic || inside.contains(&w)
         };
         let mut read = (first + 1..=len).filter(|k| *k == len || leaves_storage(*k));
         read.any(|k| self.place_ty(locals, &part(k)).is_none_or(overlaps))
+    }
+
+    /// Whether the place `p` is reached through a dereference of a raw pointer. The type of such a place need not be
+    /// the type of the value it lies in (a pointer cast reinterprets it, `p as #mut u8`; obligation 7 of unsafe code
+    /// lets the pointer reach the value it was taken of, whatever type the cast gives it).
+    pub fn through_raw_pointer(&self, locals: &[LocalDecl], p: &Place) -> bool {
+        p.projection.iter().enumerate().any(|(k, step)| {
+            *step == Projection::Deref && {
+                let prefix = Place { projection: p.projection[..k].to_vec(), ..p.clone() };
+                self.place_ty(locals, &prefix).is_none_or(|t| matches!(self.kind(t), TyKind::Raw { .. }))
+            }
+        })
     }
 
     /// All root types a link to a value of type `u` may point into.
