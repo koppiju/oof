@@ -95,11 +95,13 @@ pub(super) fn remaining_entries(
     include: impl Fn(DefId, CheckCategory) -> bool,
 ) -> Vec<CheckedEntry> {
     let mut out: Vec<CheckedEntry> = Vec::new();
+    let mut seen = FxHashSet::default();
     let any = |f| [CheckCategory::Bounds, CheckCategory::Arith].into_iter().any(|c| include(f, c));
     each_remaining(program, typed, bodies, hbc, any, |sites, op| {
         let (item, category) = (op.body.owner, op.category());
         if include(item, category) {
-            let (entry, condition) = op.entry(sites);
+            let (mut entry, condition) = op.entry(sites);
+            entry.in_loop_copy = !seen.insert((item, op.site.span, op.statement_text()));
             let code = op.code().map_or(0, |c| c as u8);
             out.push(CheckedEntry { item, category, key: (op.site.span.lo, code, 0), entry, condition });
         }
@@ -246,6 +248,7 @@ impl Operation<'_> {
             inside: None,
             called_at: Vec::new(),
             links_from: Vec::new(),
+            in_loop_copy: false,
         };
         (entry, e.condition)
     }
@@ -464,6 +467,11 @@ impl Operation<'_> {
         &self.body.blocks[self.op.block].statements[self.op.statement].kind
     }
 
+    /// The statement with its variables, written out: equal only for the copies of one statement.
+    fn statement_text(&self) -> String {
+        format!("{:?}", self.statement())
+    }
+
     /// "`a`": the sequence a slice is taken of, or "the sequence" where it has no name in the source.
     fn sequence(&self) -> String {
         self.sequence_name().map_or_else(|| "the sequence".into(), |n| format!("`{n}`"))
@@ -488,7 +496,7 @@ fn or_list(items: &[String]) -> String {
 mod tests {
     use crate::datastructures::instrumentation::Report;
     use crate::driver::{BackEnd, Options, back_end};
-    use crate::passes::report::{Contents, build};
+    use crate::passes::report::{Contents, build, residual_diags};
     use crate::passes::resolver::{Library, load_source_with};
     use crate::passes::type_checker::check_program;
     use crate::utils::diag::Diags;
@@ -508,7 +516,8 @@ mod tests {
         assert!(errors.is_empty(), "{errors:#?}");
         let BackEnd { typed, mir, hbc, .. } =
             back_end(&mut program, typed, Vec::new(), Options::default()).unwrap_or_else(|d| panic!("{d:#?}"));
-        build(&program, &typed, &hbc, &mir.bodies, Contents { explicit: false, assumptions: false, arithmetic: true })
+        let contents = Contents { explicit: false, assumptions: false, arithmetic: true, group_arithmetic: true };
+        build(&program, &typed, &hbc, &mir.bodies, contents)
     }
 
     /// The entries of the report, each with the function it is listed in, the library function it is inside of and
@@ -524,6 +533,23 @@ mod tests {
             })
             .collect()
     }
+
+    /// Loop versioning compiles the loop twice: the report lists and counts the check of `sum += i * i` in both
+    /// versions, and an editor marks the operation once.
+    #[test]
+    fn the_copy_of_a_versioned_loop_is_listed_but_not_marked_again() {
+        let report = report(
+            "u64 total(u64 n) {\n    mut u64 sum = 0\n    for i in 0..n { sum += i * i }\n    sum\n}\n\
+             u8 main() {\n    discard total(3)\n    0\n}\n",
+        );
+        let entries: Vec<(&str, bool)> =
+            report.items.iter().flat_map(|i| &i.entries).map(|e| (e.operation.as_str(), e.in_loop_copy)).collect();
+        assert_eq!(entries, [("`sum += i * i`", false), ("`sum += i * i`", true), ("`i * i`", false)]);
+        assert_eq!(report.summary.checks, 3);
+        let of_editor = Report { group_arithmetic: false, ..report };
+        assert_eq!(residual_diags(&of_editor).len(), 2);
+    }
+
     #[test]
     fn a_check_in_a_library_function_is_listed_at_the_call() {
         let r = report("use std.probe::{twice}\nu32 f(u32 a) { twice(a) }\nu8 main() { f(1) as u8 }");

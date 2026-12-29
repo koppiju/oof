@@ -147,15 +147,15 @@ one of the [report](../../language-reference/book/hbc/report.html):
 runtime check B0001 in `second`: index into `xs`, and the compiler cannot prove that the index is smaller than the length
 ```
 
-Hold the mouse over the operation to see why the check is needed and how to avoid it. A function without marks runs without
-checks. Checks in `unsafe` code are not shown.
+Every check has its own mark and its own explanation. Hold the mouse over the operation to see why the check is needed
+and how to avoid it. If a library function contains a check, every call that can reach it is marked. A function without
+marks runs without checks. Checks in `unsafe` code are not shown.
 
 Also marked are
 
 - `assume` statements that are checked when the program runs, and `unreachable` where the compiler cannot prove it,
 - slices such as `a[lo..hi]` whose limits are not proven,
-- arithmetic that may overflow or divide by zero. Only the first place in each function is marked; the others are listed as
-  related information. Such checks do not concern memory safety, so you can often ignore them,
+- arithmetic that may overflow or divide by zero. Such checks do not concern memory safety, so you can often ignore them,
 - loops and recursive functions for which the compiler cannot prove that they
   [end](../../language-reference/book/items/capabilities.html#termination-halts-and-diverges). A function declared `@diverges` is not
   marked.

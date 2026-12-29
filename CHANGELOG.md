@@ -11,6 +11,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - The language server also runs in the WebAssembly build, step by step on calls of the host, for editors in the browser
   (compiler reference, "The WebAssembly build"). It has two new settings: `flags`, the options with which programs are
   checked (`oof.flags` in VS Code), and `solverAvailable`.
+- Editors mark every check that remains at its own operation, with its own explanation. Until now the first arithmetic
+  check of a function also listed the others, and a check inside a library function was marked at its first call only.
 - Hovering a name that the compiler provides itself shows its declaration, what it does and its errors or panics:
   `io::println` and the other printing functions, `replace`, `swap`, `v.push(x)`, `v.len`, `f->join()`, the memory
   predicates such as `unlinked`, the primitive types, type parameters, and `std` in `use std.io`. Completion and the

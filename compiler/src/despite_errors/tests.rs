@@ -12,7 +12,8 @@ use crate::datastructures::library::PreludeModules;
 use crate::driver::{self, BackEnd, FrontEnd};
 use crate::passes::resolver::Overlay;
 
-const CONTENTS: report::Contents = report::Contents { explicit: false, assumptions: true, arithmetic: true };
+const CONTENTS: report::Contents =
+    report::Contents { explicit: false, assumptions: true, arithmetic: true, group_arithmetic: false };
 
 /// What the compiler says about the module `main.oof` of a program.
 #[derive(Debug, Default)]

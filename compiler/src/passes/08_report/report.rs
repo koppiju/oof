@@ -31,9 +31,9 @@ use self::attribution::{Call, CallGraph};
 use self::held_views::Registrations;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::instrumentation::{
-    CheckRef, Classified, EntryFix, EntryKind, HbcMode, InstrTable, Insertion, ItemReport, LibrarySite, LockBlock, Reason,
-    ReasonKind, Report, ReportEntry, ReportErrorRelease, ReportLock, ReportLockTarget, ReportSolverProof, ReportSummary,
-    SiteRole, SolverProof, SolverProofKind, SubsumedCheck, Verdict, needed_by,
+    CheckRef, Classified, EntryFix, EntryKind, HbcMode, Insertion, InstrTable, ItemReport, LibrarySite, LockBlock,
+    Reason, ReasonKind, Report, ReportEntry, ReportErrorRelease, ReportLock, ReportLockTarget, ReportSolverProof,
+    ReportSummary, SiteRole, SolverProof, SolverProofKind, SourceSite, SubsumedCheck, Verdict, needed_by,
 };
 use crate::datastructures::ir::hir::{self, ExprKind};
 use crate::datastructures::ir::mir::{Body, ErrorRelease, InstrId, RtKind};
@@ -80,6 +80,8 @@ pub struct Contents {
     pub assumptions: bool,
     /// the integer operations whose checks remain (D-2026-12-17a; left out by `--no-arith-report`)
     pub arithmetic: bool,
+    /// whether the arithmetic checks of a function are one group ([`Report::group_arithmetic`])
+    pub group_arithmetic: bool,
 }
 
 impl Contents {
@@ -162,8 +164,7 @@ pub fn build(
     summary.solver_proven = solver_proven.len();
     summary.solver_proven_checks = solver_proven.iter().filter(|p| p.kind == SolverProofKind::Check).count();
     let locks = lock_blocks(program, table);
-    // the full list of the arithmetic checks comes with the full report
-    let group_arithmetic = !explicit;
+    let group_arithmetic = contents.group_arithmetic;
     let error_releases = Vec::new();
     Report { items, summary, group_arithmetic, stack: None, locks, subsumed, solver_proven, error_releases }
 }
@@ -303,6 +304,7 @@ fn table_entry(
         inside: None,
         called_at: Vec::new(),
         links_from,
+        in_loop_copy: false,
     }
 }
 
@@ -545,12 +547,27 @@ fn entry_kind(kind: RtKind) -> EntryKind {
     }
 }
 
-/// One note per group of `report` (D133) except the `unsafe` contexts, at the site of its check or operation: what
-/// is checked, why it is needed, why the compiler could not prove it and how to remove it, with the bookkeeping the
-/// check needs as labelled locations (the report as diagnostics, shown by editors).
+/// One note per check of `report` (and per operation that belongs to no check) except the `unsafe` contexts, at its
+/// site: what is checked, why it is needed, why the compiler could not prove it and how to remove it, with the
+/// bookkeeping the check needs as labelled locations (the report as diagnostics, shown by editors). A check inside a
+/// library function has a note at every call that reaches it. An operation in a loop that is compiled twice has
+/// one note ([`ReportEntry::in_loop_copy`]).
 pub fn residual_diags(report: &Report) -> Vec<Diag> {
     let groups = groups::groups(report);
-    groups.iter().filter(|g| g.head.kind != EntryKind::Unsafe).map(group_note).collect()
+    let notes = groups.iter().filter(|g| g.head.kind != EntryKind::Unsafe && !g.head.in_loop_copy);
+    notes.flat_map(call_notes).collect()
+}
+
+/// The note on the group `g`, or one at each call if several calls reach its check inside a library function.
+fn call_notes(g: &groups::Group) -> Vec<Diag> {
+    if g.head.called_at.len() < 2 {
+        return vec![group_note(g)];
+    }
+    let note = |call: &SourceSite| {
+        let head = ReportEntry { site: call.site, called_at: vec![call.clone()], ..g.head.clone() };
+        group_note(&groups::Group { head: &head, ..g.clone() })
+    };
+    g.head.called_at.iter().map(note).collect()
 }
 
 /// The note on the group `g`: its head entry with its explanation, the related locations of the operation, one
@@ -742,6 +759,7 @@ fn add_source_entries(
             inside: None,
             called_at: Vec::new(),
             links_from: Vec::new(),
+            in_loop_copy: false,
         };
         items.entry(a.item).or_default().push(((a.span.lo, what.code as u8, *n), entry));
     }

@@ -578,7 +578,9 @@ fn emit(
 
 /// What the report lists with `options`.
 fn report_contents(options: Options) -> report::Contents {
-    report::Contents { explicit: options.report_explicit, assumptions: false, arithmetic: !options.no_arith_report }
+    let explicit = options.report_explicit;
+    let arithmetic = !options.no_arith_report;
+    report::Contents { explicit, assumptions: false, arithmetic, group_arithmetic: !explicit }
 }
 
 /// The program of the runtime library (`llvm::runtime_library`): its source checked and generated with the default

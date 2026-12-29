@@ -931,6 +931,10 @@ pub struct ReportEntry {
     /// (a link creation, or a call of a library function that returns such a link)
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub links_from: Vec<SourceSite>,
+    /// whether an earlier entry of the function is the same operation: loop versioning compiles a loop twice, so its
+    /// operations are checked in either version. Both are listed and counted; an editor marks the operation once
+    #[serde(skip)]
+    pub in_loop_copy: bool,
 }
 
 impl ReportEntry {

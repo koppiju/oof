@@ -14,6 +14,7 @@ use super::checked_operations::CATEGORY as ARITHMETIC;
 use crate::datastructures::instrumentation::{CheckRef, EntryKind, Report, ReportEntry};
 
 /// A check with its bookkeeping, or an entry on its own (`bookkeeping` empty).
+#[derive(Clone)]
 pub struct Group<'r> {
     /// the item of `head`
     pub item: &'r str,
@@ -108,6 +109,7 @@ mod tests {
             inside: None,
             called_at: Vec::new(),
             links_from: Vec::new(),
+            in_loop_copy: false,
         }
     }
 

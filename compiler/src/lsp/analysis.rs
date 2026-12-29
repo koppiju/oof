@@ -371,10 +371,12 @@ impl RestJob {
 }
 
 /// What the editor marks: the arithmetic checks are entries of the report like the others (D-2026-12-17d), and so are
-/// the checks of `assume`, which may panic like any other check. The flags of the settings can leave out the arithmetic
-/// checks (`--no-arith-report`).
+/// the checks of `assume`, which may panic like any other check. Every check is a note of its own at its operation,
+/// also the further arithmetic checks of a function, which the text report shows as one group. The flags of the
+/// settings can leave out the arithmetic checks (`--no-arith-report`).
 fn editor_report(options: Options) -> report::Contents {
-    report::Contents { explicit: false, assumptions: true, arithmetic: !options.no_arith_report }
+    let arithmetic = !options.no_arith_report;
+    report::Contents { explicit: false, assumptions: true, arithmetic, group_arithmetic: false }
 }
 
 impl ProgramCopy {

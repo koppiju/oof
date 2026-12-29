@@ -320,9 +320,8 @@ fn unproven_overflow_checks_are_reported() {
     client.shutdown();
 }
 
-/// The arithmetic checks of a function are one note of the report (D-2026-12-17d): it marks the first operation, and
-/// the further ones are related locations, each marking its own operation: each operation of a nested expression
-/// separately, and a compound assignment as a whole (it is the operation).
+/// Every arithmetic check has a note of its own, which marks its operation and explains no other check: each operation
+/// of a nested expression separately, and a compound assignment as a whole (it is the operation).
 #[test]
 fn arithmetic_checks_mark_their_operation() {
     let main = uri(&workspace("operation_ranges").join("main.oof"));
@@ -331,13 +330,146 @@ fn arithmetic_checks_mark_their_operation() {
                 u8 main() {\n    _x := f(1, 2, 3)\n    0\n}\n";
     client.open(&main, text);
     let diagnostics = client.diagnostics(&main);
-    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
-    assert_eq!(diagnostics[0]["range"], range_of(text, "a * b", 0));
-    let message = diagnostics[0]["message"].as_str().unwrap();
-    assert!(message.starts_with("runtime check V0001 in `f`: `a * b` may overflow"), "{message}");
-    let related = diagnostics[0]["relatedInformation"].as_array().expect("the further checks");
-    let ranges: Vec<&Value> = related.iter().map(|r| &r["location"]["range"]).collect();
-    assert_eq!(ranges, [&range_of(text, "a * b + c", 0), &range_of(text, "s += c", 0)]);
+    let operations = ["a * b", "a * b + c", "s += c"];
+    assert_eq!(diagnostics.len(), operations.len(), "{diagnostics:#?}");
+    for operation in operations {
+        let range = range_of(text, operation, 0);
+        let note = diagnostics.iter().find(|d| d["range"] == range).unwrap_or_else(|| panic!("no note: {operation}"));
+        let message = note["message"].as_str().unwrap();
+        assert!(message.contains(&format!("in `f`: `{operation}` may overflow")), "{message}");
+        assert!(!message.contains("--report=all") && !message.contains("arithmetic check V"), "{message}");
+        assert!(note.get("relatedInformation").is_none_or(|r| r.as_array().unwrap().is_empty()), "{note:#}");
+    }
+    client.shutdown();
+}
+
+/// The first example of the page "Structs" of the language reference: both additions are marked, each with an
+/// explanation of its own check only.
+#[test]
+fn both_additions_of_the_struct_example_have_a_note() {
+    let page = include_str!("../../docs/language-reference/src/items/structs.md");
+    let text = page.split("```oof\n").nth(1).and_then(|rest| rest.split("```").next()).unwrap();
+    let main = uri(&workspace("struct_example").join("main.oof"));
+    let mut client = Client::start();
+    client.open(&main, text);
+    let notes = client.diagnostics(&main);
+    let operations = [("this.position.x += dx", "position.y"), ("this.position.y += dy", "position.x")];
+    assert_eq!(notes.len(), operations.len(), "{notes:#?}");
+    for (note, (operation, other)) in notes.iter().zip(operations) {
+        assert_eq!(note["range"], range_of(text, operation, 0));
+        let hover = client.hover(&main, text, operation, 0).unwrap_or_default();
+        for card in [note.to_string(), hover] {
+            assert!(card.contains(operation), "{card}");
+            assert!(!card.contains(other) && !card.contains("--report=all"), "{card}");
+        }
+    }
+    client.shutdown();
+}
+
+/// The other kinds of checks are not grouped either: every index, division and slice has a note, and so has every call
+/// of a library function with a check inside.
+#[test]
+fn every_check_of_a_function_has_a_note() {
+    let main = uri(&workspace("notes_per_check").join("main.oof"));
+    let text = "u64 f([]u64 xs, usize i, usize j, u64 a, u64 b) {\n    s := xs[i..]\n    t := xs[j..]\n    \
+                x := xs[i]\n    y := xs[j]\n    p := a / b\n    q := b / a\n    discard (x, y, p, q, s, t)\n    \
+                discard (0u64..=a).len()\n    discard (0u64..=b).len()\n    0\n}\n\
+                u8 main() {\n    discard f(&[1, 2], 0, 1, 1, 1)\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let ranges: Vec<Value> = client.diagnostics(&main).iter().map(|d| d["range"].clone()).collect();
+    let operations =
+        ["xs[i]", "xs[j]", "a / b", "b / a", "xs[i..]", "xs[j..]", "(0u64..=a).len()", "(0u64..=b).len()"];
+    for operation in operations {
+        assert!(ranges.contains(&range_of(text, operation, 0)), "no note at {operation}: {ranges:#?}");
+    }
+    assert_eq!(ranges.len(), operations.len(), "{ranges:#?}");
+    client.shutdown();
+}
+
+/// Two checks of each kind that is not about numbers: preconditions, lifetimes and accesses.
+const TWO_CHECKS_PER_KIND: &str = r#"use std.env
+
+struct Node(u32 v, ?*Node next)
+struct P(i32 x)
+enum Slot(Full(P v), Empty)
+
+u32 half(u32 n: n % 2 == 0) { n / 2 }
+
+u32 halves(u32 a, u32 b) { half(a) ^ half(b) }
+
+u32 cut(&mut Node a, &mut Node b, &Node kept) {
+    a.next = none
+    b.next = none
+    kept.v
+}
+
+u0 clear(&mut Slot a, &mut Slot b) {
+    *a = Slot::Empty
+    *b = Slot::Empty
+}
+
+i32 visit(&mut Slot s, &mut Slot t, &mut Slot u) {
+    match s {
+        Full(p) => { clear(t, u); p.x }
+        Empty => 0
+    }
+}
+
+u8 main() {
+    n := env::args().len
+    mut a := Node(1, new Node(2, none))
+    mut b := Node(1, new Node(3, none))
+    if n == 5 {
+        if some(kept) = &a.next { discard cut(&mut a, &mut b, kept) }
+    } else if n == 6 {
+        if some(kept) = &b.next { discard cut(&mut a, &mut b, kept) }
+    }
+    mut s := Slot::Full(P(1))
+    mut t := Slot::Full(P(1))
+    if n == 5 { discard visit(&mut s, &mut s, &mut t) }
+    if n == 6 { discard visit(&mut s, &mut t, &mut s) }
+    discard halves(n as u32, n as u32)
+    0
+}
+"#;
+
+/// Two checks of a kind in one function are two notes, each at its own operation and about it alone.
+#[test]
+fn preconditions_lifetimes_and_accesses_have_a_note_per_check() {
+    let main = uri(&workspace("notes_per_kind").join("main.oof"));
+    let text = TWO_CHECKS_PER_KIND;
+    let mut client = Client::start();
+    client.open(&main, text);
+    let notes = client.diagnostics(&main);
+    let pairs = [
+        ("half(a)", "half(b)", ["`a % 2 == 0`", "`b % 2 == 0`"]),
+        ("a.next = none", "b.next = none", ["`a.next`", "`b.next`"]),
+        ("*a = Slot::Empty", "*b = Slot::Empty", ["`*a`", "`*b`"]),
+    ];
+    for (first, second, [of_first, of_second]) in pairs {
+        for (operation, own, other) in [(first, of_first, of_second), (second, of_second, of_first)] {
+            let range = range_of(text, operation, 0);
+            let here: Vec<&Value> = notes.iter().filter(|d| d["range"] == range).collect();
+            let [note] = here[..] else { panic!("{} notes at {operation}: {notes:#?}", here.len()) };
+            let message = note["message"].as_str().unwrap();
+            assert!(message.contains(own) && !message.contains(other), "{operation}: {message}");
+        }
+    }
+    client.shutdown();
+}
+
+/// An operation in a loop has one note, although the loop is compiled in two versions that both contain it (the report
+/// lists both checks).
+#[test]
+fn an_operation_in_a_loop_has_one_note() {
+    let main = uri(&workspace("operation_in_loop").join("main.oof"));
+    let text = "u64 total(u64 n) {\n    mut u64 sum = 0\n    for i in 0..n { sum += i * i }\n    sum\n}\n\
+                u8 main() {\n    discard total(3)\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let ranges: Vec<Value> = client.diagnostics(&main).iter().map(|d| d["range"].clone()).collect();
+    assert_eq!(ranges, [range_of(text, "sum += i * i", 0), range_of(text, "i * i", 0)]);
     client.shutdown();
 }
 

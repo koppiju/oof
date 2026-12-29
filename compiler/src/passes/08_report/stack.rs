@@ -221,6 +221,7 @@ fn need_entry(program: &Program, m: &MeasuredRecursion, check: &NeedCheck) -> Re
         inside: None,
         called_at: Vec::new(),
         links_from: Vec::new(),
+        in_loop_copy: false,
     }
 }
 
@@ -253,6 +254,7 @@ pub(super) fn entries(program: &Program, plan: &StackPlan) -> Vec<(DefId, usize,
             inside: None,
             called_at: Vec::new(),
             links_from: Vec::new(),
+            in_loop_copy: false,
         };
         (check.func, check.span.lo, entry)
     };
