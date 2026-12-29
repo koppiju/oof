@@ -1887,13 +1887,15 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    u0 drop(Self self) {}\n}\nu8 main() { 0 }\n";
     let destructor = [
         "allow", "implicit", "implicit(on_error)", "implicit_discardable", "noalloc", "nopanic", "nowait", "static",
-        "static(bounds)", "strict",
+        "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict",
     ];
     assert_eq!(labels(&mut client, text, "    @"), destructor);
     // a constructor's result is never discarded
     let text = "@copy struct P(i32 x)\nimpl P {\n    @\n    Self init(u8 a) { Self(1) }\n}\nu8 main() { 0 }\n";
-    let constructor =
-        ["allow", "implicit", "implicit(on_error)", "noalloc", "nopanic", "nowait", "static", "static(bounds)", "strict"];
+    let constructor = [
+        "allow", "implicit", "implicit(on_error)", "noalloc", "nopanic", "nowait", "static", "static(all)",
+        "static(arith)", "static(bounds)", "static(stack)", "strict",
+    ];
     assert_eq!(labels(&mut client, text, "    @"), constructor);
     // capabilities (D170): on functions, and as qualifiers of function types (only those, and each once)
     let text = "@nowait\n@\nu0 handler() {}\nu8 main() { 0 }\n";
@@ -1910,7 +1912,8 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     let text = "extern \"C\" {\n    @\n    i32 puts(#char s)\n}\nu8 main() { 0 }\n";
     assert!(labels(&mut client, text, "    @").contains(&"noescape".to_string()));
     let text = "@!\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@!"), ["allow", "static", "static(bounds)", "strict"]);
+    let module = ["allow", "static", "static(all)", "static(arith)", "static(bounds)", "static(stack)", "strict"];
+    assert_eq!(labels(&mut client, text, "@!"), module);
     let text = "u8 main() { 0 }\n@!\n";
     assert!(labels(&mut client, text, "@!").is_empty(), "inner attributes only at the start of a module");
     let text = "@impl(\nstruct P(i32 x)\nu8 main() { 0 }\n";

@@ -572,5 +572,17 @@ fn static_arith_forbids_arithmetic_checks() {
     assert_eq!(errors.matches(": error: static mode forbids the runtime arithmetic check").count(), 4, "{errors}");
     assert!(errors.contains("check Z0001 in `average`: `points / rounds` divides by a value that may be 0"), "{errors}");
     assert!(errors.contains("hint: add the precondition `rounds != 0`"), "{errors}");
-    assert!(errors.contains("(`--static=arith`)"), "{errors}");
+    assert!(errors.contains("static mode for arithmetic checks (`arith`) is requested for the whole program (`--static=arith`)"), "{errors}");
+}
+
+/// `@static(bounds, arith)` makes the arithmetic checks of the item errors (D-2026-12-17e): the error labels the
+/// attribute and says how to allow them again.
+#[test]
+fn static_arith_attribute_labels_the_attribute() {
+    let (_, errors) = check_output("static_mode_arith.oof", &["--diagnostics=plain"]);
+    assert_eq!(errors.matches(": error: ").count(), 1, "{errors}");
+    assert!(errors.contains("error: static mode forbids the runtime arithmetic check Z0001 in `ratio`"), "{errors}");
+    assert!(errors.contains("static_mode_arith.oof:4:1: note: static mode for arithmetic checks (`arith`) is declared here"), "{errors}");
+    assert!(errors.contains("hint: add the precondition `b != 0`"), "{errors}");
+    assert!(errors.contains("hint: to allow the arithmetic checks here again, remove `arith` (or `all`) from the arguments"), "{errors}");
 }

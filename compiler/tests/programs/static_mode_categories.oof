@@ -1,0 +1,17 @@
+//@ run
+// `@static(all)` (docs/language-reference/src/hbc/static-mode.md, D-2026-12-17e): code whose memory safety, bounds,
+// arithmetic and stack use the compiler proves compiles in static mode for every category.
+use std.io
+
+@static(all)
+u64 average([]u32 values) {
+    mut u64 total = 0
+    for v in values { total = total +| v as u64 }
+    n := values.len as u64
+    if n == 0 { 0 } else { total / n }
+}
+
+u8 main() {
+    io::println(f"{average(&[3u32, 9, 4])} {average(&[7u32])}")
+    0
+}

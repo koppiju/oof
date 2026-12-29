@@ -1,0 +1,11 @@
+//@ compile-fail: static mode forbids the runtime arithmetic check V0001 in `next`
+// `@!static(all)` (docs/language-reference/src/hbc/static-mode.md, D-2026-12-17e): every category of checks is an
+// error in the module, also the overflow of an integer operation.
+@!static(all)
+
+u32 next(u32 x) { x + 1 }
+
+u8 main() {
+    discard next(1)
+    0
+}

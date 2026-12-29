@@ -160,10 +160,11 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
     AttrSpec {
         name: "static",
         targets: &[AttrTarget::Fn, AttrTarget::Impl, AttrTarget::Module],
-        args: &["bounds"],
+        args: &["all", "bounds", "arith", "stack"],
         optional_args: true,
-        doc: "static mode: every remaining runtime memory-safety check is a compile error (with `bounds`: also the \
-              bounds checks)",
+        doc: "static mode: every remaining runtime memory-safety check is a compile error; the arguments add further \
+              checks: `bounds` (bounds checks), `arith` (integer operations that may panic), `stack` (stack checks of \
+              unbounded recursion), `all` (every category)",
     },
     AttrSpec {
         name: "strict",

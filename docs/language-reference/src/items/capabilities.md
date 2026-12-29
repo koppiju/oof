@@ -190,7 +190,7 @@ is interrupt-safe.
 
 - Freeing memory (destroying an owner) is not an allocation.
 - Allocating is not waiting: the allocator's internal locks are held briefly and never while waiting for anything.
-- Stack overflow is not a panic site; [`--static-stack`](../hbc/stack.md) proves stack bounds. A function that is
+- Stack overflow is not a panic site; [`--static=stack`](../hbc/stack.md#requiring-a-proven-stack) proves stack bounds. A function that is
   part of a recursion whose depth is not proven bounded checks the stack and counts as a panic site.
 - With the ownership representation `descent` (`--ownership-repr=descent`) an ownership check may use the runtime's
   work list, which may grow on the heap; `@noalloc` does not see this.

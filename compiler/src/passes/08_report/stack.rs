@@ -2,13 +2,15 @@
 //! left ([`entries`]), the errors for them where the program requires a proven stack bound ([`violations`],
 //! [`missing_bound`]) and the line about the bounds of a built program ([`summary_line`]).
 
-use crate::datastructures::instrumentation::{EntryKind, ReportEntry};
+use crate::datastructures::instrumentation::{EntryKind, ReportEntry, StaticCategory};
 use crate::datastructures::stack::{CycleCall, EntryStack, STACK_CHECK_ID as CHECK_ID, StackCheck, StackPlan, StackUse};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Severity};
 use crate::utils::items::{def_module, item_path, short_location};
+
+use super::static_mode::{Request, Requirements, requested_at};
 
 /// The letter of the ids of stack checks.
 pub(super) const CODE: char = 'P';
@@ -141,23 +143,25 @@ pub(super) fn entries(program: &Program, plan: &StackPlan) -> Vec<(DefId, usize,
     plan.checks.iter().map(entry).collect()
 }
 
-/// One error per stack check of `plan`: the program requires that its stack use is proven (`--static-stack`).
-pub fn violations(program: &Program, plan: &StackPlan) -> Vec<Diag> {
+/// One error per stack check of `plan` in a function that requires a proven stack bound (static mode for stack
+/// checks, `stack`).
+pub fn violations(requirements: &Requirements, program: &Program, plan: &StackPlan) -> Vec<Diag> {
     let violation = |check: &StackCheck| {
+        let origin = requirements.category(check.func, StaticCategory::Stack)?;
         let item = item_path(program, check.func);
         let msg = format!("a proven stack bound forbids the runtime stack check {CHECK_ID} in `{item}`: {}", message(program, check));
         let module = def_module(program, check.func);
         let diag = Diag::new(Severity::Error, module, check.span, msg)
             .label(module, check.span, format!("`{item}` would check the stack here, when it is entered"));
-        call_labels(program, check)
+        let diag = call_labels(program, check)
             .into_iter()
             .fold(diag, |d, (module, span, what)| d.label(module, span, what))
             .note(CHECKED)
             .note(why_unproven(check))
-            .note("a proven stack bound is requested for the whole program (`--static-stack`)")
-            .hint(hint(check))
+            .hint(hint(check));
+        Some(requested_at(diag, Request::Category(StaticCategory::Stack), origin))
     };
-    plan.checks.iter().map(violation).collect()
+    plan.checks.iter().filter_map(violation).collect()
 }
 
 /// Replaces the C names of the functions of the program (`oof_f_N`) in the reasons why an entry point of `stack`
@@ -194,16 +198,16 @@ fn source_names(program: &Program, text: &str) -> String {
     out
 }
 
-/// The error of a build that requires a proven stack bound (`--static-stack`) and has none: the C compiler reports
+/// The error of a build that requires a proven stack bound (`--static=stack`) and has none: the C compiler reports
 /// no frame sizes (`stack` is `None`), or an entry point has no bound. `None` if every entry point has one.
 pub fn missing_bound(stack: Option<&StackUse>) -> Option<String> {
-    const REQUESTED: &str = "error: a proven stack bound is requested (`--static-stack`)";
+    const REQUESTED: &str = "error: a proven stack bound is requested (`--static=stack`)";
     let Some(stack) = stack else {
         return Some(format!(
             "{REQUESTED}, but the C compiler does not report the frame sizes and calls of the generated code\n  \
              note: the bounds are computed from the frame sizes and the call graph that GCC (version 10 or later) \
              writes; other C compilers do not report them, so no bound can be proven\n  \
-             hint: build with GCC (`CC=gcc`), or without `--static-stack` (the stack checks then run with a default \
+             hint: build with GCC (`CC=gcc`), or without `--static=stack` (the stack checks then run with a default \
              reserve)"
         ));
     };
@@ -216,7 +220,7 @@ pub fn missing_bound(stack: Option<&StackUse>) -> Option<String> {
          unknown\n  \
          hint: the plan of the stack checks sees the calls of the program and the destructors that destruction \
          runs, so a cycle it misses is a defect of the compiler (please report it with the program); until it is \
-         fixed, build without `--static-stack`, where the guard page of the system catches an overflow"
+         fixed, build without `--static=stack`, where the guard page of the system catches an overflow"
     ))
 }
 

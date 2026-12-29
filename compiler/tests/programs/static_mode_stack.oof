@@ -1,0 +1,12 @@
+//@ compile-fail: a proven stack bound forbids the runtime stack check P0001 in `even`
+// `@static(stack)` (docs/language-reference/src/hbc/static-mode.md, D-2026-12-17e): a stack check of the function is
+// an error, like under `--static=stack` for the whole program.
+@static(stack)
+u1 even(u32 n) { if n == 0 { true } else { odd(n - 1) } }
+
+u1 odd(u32 n) { if n == 0 { false } else { even(n - 1) } }
+
+u8 main() {
+    discard even(10)
+    0
+}

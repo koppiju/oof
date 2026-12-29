@@ -191,7 +191,7 @@ excerpts as labels of the first one's excerpt); `--report=all` explains each of 
 always lists them all.
 
 `--no-arith-report` (`arith-report = false` in `poof.toml`) leaves them out of the report and its summary, for
-programs that accept their arithmetic checks. `--static=arith` makes them [errors](static-mode.md#arithmetic-checks).
+programs that accept their arithmetic checks. `--static=arith` (or `@static(arith)` on an item) makes them [errors](static-mode.md#categories).
 [`@nopanic`](../items/capabilities.md) covers them as before, in the function and everything it calls.
 
 ## Deliberate leaks

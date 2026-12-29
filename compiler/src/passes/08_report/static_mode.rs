@@ -1,14 +1,15 @@
 //! Static and strict mode (book: `hbc/static-mode.md`): residual checks in code that requires their absence are
-//! compile errors. Strict mode (`@strict`, `--strict`, D104) forbids the checks the compiler inserts but allows the
-//! checks of `assume` statements, so that every runtime check is written in the source; static mode (`@static`,
-//! `--static`) forbids both. Neither forbids bounds checks, unless `@static(bounds)` or `--static=bounds` does, nor
-//! the arithmetic checks of the report (integer operations that may panic, D-2026-12-17a), unless `--static=arith`
-//! does ([`arithmetic_violations`]; for the whole program only).
+//! compile errors. Strict mode (`@strict`, `--strict`, D104) forbids the memory-safety checks the compiler inserts
+//! but allows the checks of `assume` statements, so that every runtime check is written in the source; static mode
+//! (`@static`, `--static`) forbids both. The arguments of `@static` and `--static=` add categories of further checks
+//! (D-2026-12-17e, [`StaticCategory`]): bounds checks (`bounds`), the integer operations of the report that may
+//! panic (`arith`, [`arithmetic_violations`]) and the stack checks of unbounded recursion (`stack`,
+//! `super::stack::violations`); `all` adds every category.
 //!
-//! An entry of the instrumentation table belongs to the item that contains the operation, so the static mode of that
-//! item decides: the mode declared with `@static` or `@strict` on the function, its `impl` block or its module, raised
-//! for the whole program by `--strict` or `--static`. Items without a declaration of their own inherit the mode of the code they belong
-//! to:
+//! An entry belongs to the item that contains the operation, so the requirements of that item decide
+//! ([`Requirements`]): the declarations with `@static` or `@strict` on the function, its `impl` block or its module,
+//! and the flags for the whole program.
+//! Items without a declaration of their own inherit the mode of the code they belong to:
 //! - a generic instance has the mode of its generic function (monomorphization copies the signature),
 //! - a lifted `context` block has the mode of its enclosing function (MIR construction copies it),
 //! - functions the language implements (`*Tree::clone`, `i32::cmp`) belong to no declaration and are only
@@ -17,10 +18,13 @@
 //! Checks in a callee are attributed to the callee, not to a static caller: making a function static constrains
 //! the code written in it, and the report entries of its callees are listed under their own names.
 
-use crate::datastructures::instrumentation::{Classified, InstrTable, ReportEntry, SiteRole, StaticMode, Verdict};
+use crate::datastructures::instrumentation::{
+    Classified, InstrTable, ReportEntry, SiteRole, StaticCategories, StaticCategory, StaticDecl, StaticMode,
+    StaticOrigin, Verdict,
+};
 use crate::datastructures::ir::mir::{Body, RtKind};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::hbc::HbcOutput;
 use crate::passes::resolver::Program;
@@ -31,9 +35,86 @@ use crate::utils::items::item_path;
 use super::held_views::Registrations;
 use super::{checked_operations, entry_diag, with_fixes};
 
-/// One error per residual entry of `table` that the static mode of its item forbids; `program_mode` is the mode
-/// requested for the whole program (`--static`).
-pub fn violations(program: &Program, typed: &Typed, table: &InstrTable, program_mode: StaticMode) -> Vec<Diag> {
+/// What static mode requires of the items of a program: their declarations and the flags for the whole program.
+pub struct Requirements<'a> {
+    program: &'a Program,
+    typed: &'a Typed,
+    /// the flags for the whole program (`--static`, `--strict`, `--static=<categories>`)
+    whole: StaticDecl,
+}
+
+impl<'a> Requirements<'a> {
+    /// The requirements of the items of `program`, with `mode` and `categories` requested for the whole program.
+    pub fn new(program: &'a Program, typed: &'a Typed, (mode, categories): (StaticMode, StaticCategories)) -> Self {
+        Requirements { program, typed, whole: StaticDecl::new(mode, categories, StaticOrigin::Program) }
+    }
+
+    /// What is required of the function `item`: its own declaration (with those of its `impl` block and module),
+    /// then the program's.
+    pub fn of(&self, item: DefId) -> StaticDecl {
+        let declared = self.typed.fns.get(&item).map(|s| s.static_mode).unwrap_or_default();
+        declared.max(self.whole)
+    }
+
+    /// Where the category `category` is requested for `item`, if it is.
+    pub fn category(&self, item: DefId, category: StaticCategory) -> Option<StaticOrigin> {
+        self.of(item).category(category)
+    }
+}
+
+/// What requests that a check is an error: a static mode (memory safety) or a category of further checks.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Request {
+    Mode(StaticMode),
+    Category(StaticCategory),
+}
+
+impl Request {
+    /// The request that forbids a residual operation of kind `kind` in the mode `mode`.
+    fn of_kind(kind: RtKind, mode: StaticMode) -> Request {
+        StaticCategory::of_kind(kind).map_or(Request::Mode(mode), Request::Category)
+    }
+
+    /// "static mode", "strict mode" or "static mode for bounds checks (`bounds`)".
+    fn describe(self) -> String {
+        match self {
+            Request::Mode(mode) => mode.name().to_string(),
+            Request::Category(c) => format!("static mode for {} (`{}`)", c.checks(), c.name()),
+        }
+    }
+
+    /// The flag that requests it for the whole program.
+    fn flag(self) -> String {
+        match self {
+            Request::Mode(StaticMode::Strict) => "--strict".to_string(),
+            Request::Mode(_) => "--static".to_string(),
+            Request::Category(c) => format!("--static={}", c.name()),
+        }
+    }
+}
+
+/// `d`, the error of a check forbidden by `request` at `origin`, with where it is requested: a label at the
+/// attribute (with how to allow the checks of a category again), or a note for the whole program.
+pub(super) fn requested_at(d: Diag, request: Request, origin: StaticOrigin) -> Diag {
+    let what = request.describe();
+    match origin {
+        StaticOrigin::Attribute(module, span) => {
+            let d = d.label(module, span, format!("{what} is declared here"));
+            match request {
+                Request::Category(c) => d.hint(format!(
+                    "to allow the {} here again, remove `{}` (or `all`) from the arguments of the attribute",
+                    c.checks(),
+                    c.name()
+                )),
+                Request::Mode(_) => d,
+            }
+        }
+        StaticOrigin::Program => d.note(format!("{what} is requested for the whole program (`{}`)", request.flag())),
+    }
+}
+
+/// One error per residual entry of `table` that the requirements of its item forbid.
+pub fn violations(requirements: &Requirements, table: &InstrTable) -> Vec<Diag> {
     let registrations = Registrations::new(table);
     table
         .entries
@@ -41,59 +122,65 @@ pub fn violations(program: &Program, typed: &Typed, table: &InstrTable, program_
         // tests cannot fail; the tests of an `assume` are part of its check
         .filter(|e| !e.erased() && e.info.role == SiteRole::Operation)
         .filter_map(|e| {
-            let declared = typed.fns.get(&e.info.id.item).map(|s| s.static_mode).unwrap_or_default();
-            let forbids = |mode: StaticMode| mode.forbids(e.info.id.kind);
-            // the declaration that forbids the check: the item's own, else the program's
-            let by = match (forbids(declared.mode), forbids(program_mode)) {
-                (true, _) => (declared.mode, declared.attr),
-                (false, true) => (program_mode, None),
-                (false, false) => return None,
-            };
-            Some(violation(program, &registrations, e, by))
+            let decl = requirements.of(e.info.id.item);
+            let origin = decl.forbids(e.info.id.kind)?;
+            let request = Request::of_kind(e.info.id.kind, decl.mode);
+            Some(violation(requirements.program, &registrations, e, request, origin))
         })
         .collect()
 }
 
-/// One error per integer operation of the program's own functions whose check remains in the final `bodies` (the
-/// arithmetic checks of the report): `--static=arith` requires that none of them can panic. The instances of a
+/// One error per integer operation whose check remains in the final `bodies` (the arithmetic checks of the report)
+/// in a function that requires static mode for arithmetic (`arith`): none of them may panic. The instances of a
 /// generic function share their errors.
-pub fn arithmetic_violations(program: &Program, typed: &Typed, bodies: &FxHashMap<DefId, Body>, hbc: &HbcOutput) -> Vec<Diag> {
+pub fn arithmetic_violations(
+    requirements: &Requirements,
+    bodies: &FxHashMap<DefId, Body>,
+    hbc: &HbcOutput,
+) -> Vec<Diag> {
+    let (program, typed) = (requirements.program, requirements.typed);
+    let origin = |f| requirements.category(f, StaticCategory::Arith);
     let mut seen = FxHashSet::default();
-    checked_operations::arithmetic_entries(program, typed, bodies, hbc)
+    checked_operations::arithmetic_entries(program, typed, bodies, hbc, |f| origin(f).is_some())
         .into_iter()
         .filter(|(_, _, e)| seen.insert(e.site))
-        .map(|(item, _, e)| arithmetic_violation(&item_path(program, item), &e))
+        .filter_map(|(item, _, e)| Some(arithmetic_violation(&item_path(program, item), &e, origin(item)?)))
         .collect()
 }
 
-/// The error for the arithmetic check `e` of `item`: its headline, explanation and hint, with the quick fix of a
-/// precondition where there is one.
-fn arithmetic_violation(item: &str, e: &ReportEntry) -> Diag {
+/// The error for the arithmetic check `e` of `item`, forbidden at `origin`: its headline, explanation and hint, with
+/// the quick fix of a precondition where there is one.
+fn arithmetic_violation(item: &str, e: &ReportEntry, origin: StaticOrigin) -> Diag {
     let (module, span) = e.site;
     let msg = format!("static mode forbids the runtime arithmetic check {} in `{item}`: {}", e.id, e.message);
     let d = Diag::new(Severity::Error, module, span, msg).label(module, span, "checked at run time: it may panic");
     let d = e.explanation.iter().fold(d, |d, n| d.note(n.clone()));
     let d = d.note(
-        "static mode for arithmetic, requested for the whole program (`--static=arith`), requires every integer \
-         operation to be proven at compile time not to panic",
+        "static mode for arithmetic checks requires every integer operation to be proven at compile time not to panic",
     );
-    with_fixes(e.hints.iter().fold(d, |d, h| d.hint(h)), e)
+    let d = with_fixes(e.hints.iter().fold(d, |d, h| d.hint(h)), e);
+    requested_at(d, Request::Category(StaticCategory::Arith), origin)
 }
 
-/// The error for the residual entry `e`, forbidden by the mode `by.0`, declared by the attribute `by.1` (`None`: by
-/// `--strict` / `--static`): the entry's text, its reasons and hints, the attribute and the declarations the reasons
-/// are about; for a check that has a memory predicate, the `assume` that replaces it (in strict mode).
+/// The error for the residual entry `e`, forbidden by `request` at `origin`: the entry's text, its reasons and hints,
+/// where static mode is requested and the declarations the reasons are about; for a check that has a memory
+/// predicate, the `assume` that replaces it (in strict mode).
 fn violation(
     program: &Program,
     registrations: &Registrations,
     e: &Classified,
-    (mode, attr): (StaticMode, Option<(ModuleId, Span)>),
+    request: Request,
+    origin: StaticOrigin,
 ) -> Diag {
     let id = &e.info.id;
     let what = match id.kind {
         RtKind::Assumption => format!("the assumption {id}"),
         RtKind::Unreachable => format!("the unproven `unreachable` {id}"),
         _ => format!("the runtime {} check {id}", e.info.category),
+    };
+    let mode = match request {
+        Request::Mode(mode) => mode,
+        Request::Category(_) => StaticMode::Checks,
     };
     let msg = format!(
         "{} forbids {what} in `{}`: {}",
@@ -123,14 +210,7 @@ fn violation(
         _ => d.note("static mode requires memory safety to be proven at compile time: the analysis could not prove \
                      that this check always succeeds, for the reasons above"),
     };
-    let flag = match mode {
-        StaticMode::Strict => "--strict",
-        _ => "--static",
-    };
-    let d = match attr {
-        Some((module, span)) => d.label(module, span, format!("{} is declared here", mode.name())),
-        None => d.note(format!("{} is requested for the whole program (`{flag}`)", mode.name())),
-    };
+    let d = requested_at(d, request, origin);
     let about = match &e.verdict {
         Verdict::Residual(reasons) => reasons.iter().flat_map(|r| &r.about).copied().collect(),
         _ => Vec::new(),

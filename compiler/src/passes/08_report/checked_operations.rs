@@ -63,7 +63,7 @@ pub fn notes(
 ) -> Notes {
     let mut seen = FxHashSet::default();
     let mut out = Notes::default();
-    each_remaining(program, typed, bodies, hbc, |sites, op| {
+    each_remaining(program, typed, bodies, hbc, |f| is_own(program, f), |sites, op| {
         if seen.insert((op.module, op.site.span, op.op.check)) {
             let list = if op.is_arithmetic() { &mut out.arithmetic } else { &mut out.slices };
             list.push(op.note(sites));
@@ -72,17 +72,18 @@ pub fn notes(
     out
 }
 
-/// The report entries of the integer operations of the program's own functions whose checks remain (D-2026-12-17a),
-/// each with its function and sort key: numbered per function and letter in source order. Every instance of a
-/// generic function has entries of its own, like the other checks of the report.
+/// The report entries of the integer operations whose checks remain (D-2026-12-17a) in the functions that `include`
+/// accepts, each with its function and sort key: numbered per function and letter in source order. Every instance
+/// of a generic function has entries of its own, like the other checks of the report.
 pub(super) fn arithmetic_entries(
     program: &Program,
     typed: &Typed,
     bodies: &FxHashMap<DefId, Body>,
     hbc: &HbcOutput,
+    include: impl Fn(DefId) -> bool,
 ) -> Vec<(DefId, SortKey, ReportEntry)> {
     let mut out: Vec<(DefId, SortKey, ReportEntry)> = Vec::new();
-    each_remaining(program, typed, bodies, hbc, |sites, op| {
+    each_remaining(program, typed, bodies, hbc, include, |sites, op| {
         if op.is_arithmetic() {
             out.push((op.body.owner, (op.site.span.lo, op.code() as u8, 0), op.entry(sites)));
         }
@@ -106,23 +107,27 @@ pub(crate) fn note(rel: &TypeRel, sites: &Sites, body: &Body, module: ModuleId, 
     Some(Operation { rel, body, module, site, op }.note(sites))
 }
 
-/// Calls `visit` with every integer operation and slice of the program's own functions whose check remains in the
-/// final `bodies`, by function (in the order of their ids) and in the order of their blocks.
+/// Whether `f` is one of the program's own functions (not of the library): only those are in the report and the
+/// notes.
+pub(super) fn is_own(program: &Program, f: DefId) -> bool {
+    !program.module(def_module(program, f)).is_library()
+}
+
+/// Calls `visit` with every integer operation and slice whose check remains in the final `bodies` of the functions
+/// that `include` accepts, by function (in the order of their ids) and in the order of their blocks.
 fn each_remaining(
     program: &Program,
     typed: &Typed,
     bodies: &FxHashMap<DefId, Body>,
     hbc: &HbcOutput,
+    include: impl Fn(DefId) -> bool,
     mut visit: impl FnMut(&Sites, &Operation),
 ) {
     let tcx = TyCx::new(program, typed);
     let rel = TypeRel::new(&tcx);
     let sites = Sites::new(&rel, hbc, bodies);
-    for f in sorted_defs(bodies) {
+    for f in sorted_defs(bodies).into_iter().filter(|f| include(*f)) {
         let module = def_module(program, f);
-        if program.module(module).is_library() {
-            continue;
-        }
         let body = &bodies[&f];
         for site in sites.checked_operations(body) {
             if let Some(op) = site.checked {
