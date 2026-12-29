@@ -8,6 +8,27 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- **Breaking:** the standard library is flat and has one module for each subject. The methods of texts, arrays and slices
+  are unchanged and need no `use`. The compiler names the new place for each of the old names. To adapt a program:
+
+  | Before | Now |
+  |---|---|
+  | `use std.string`, `use std.slice` | not needed; the methods are in `std.str` and `std.array` |
+  | `use std.mem` for `append`, `fill`, `clear`, `try_push`, ... | not needed; `std.mem` keeps `size_of` and `HeapErr` |
+  | `use std.fs.path::{ Path }` | `use std.fs::{ Path }` |
+  | `std.env`: `env::args()`, `env::arg(1)`, `env::current_dir()`, ... | `std.process`: `process::args()`, `process::arg(1)`, `process::current_dir()`, ... |
+  | `env::var(name)` | `process::env_var(name)` |
+  | `std.term`: `RawMode`, `term::is_terminal()`, `term::wait_input(d)` | `std.io`: `RawMode`, `io::is_terminal()`, `io::wait_input(d)` |
+  | `term::size()`, `term::Size`, `term::size_changed()`, `term::RESET_CAP` | `io::terminal_size()`, `io::TerminalSize`, `io::terminal_size_changed()`, `RawMode::RESET_CAP` |
+  | `random::u64_value()`, `random::try_u64_value()` | `random::next()`, `random::try_next()` |
+  | `time::unix_secs()`, `time::unix_nanos()` | `time::now().unix_secs()`, `time::now().unix_nanos()` |
+
+- `xs.try_sum()`, `xs.wrapping_sum()` and `xs.saturating_sum()` add integers without a check: where a sum does not fit into
+  the type, they return `none`, wrap around or stop at the limit of the type. The report names them where it lists the check
+  of `xs.sum()`.
+- `Child.wait` and `try_wait` of `std.process` read and discard what the program writes to pipes that were not taken. Until
+  now they closed these pipes first, and a program that still wrote to them was killed
+  (`c.pipe_stdout(); c.spawn()!!->wait()` returned `Signaled(signal: 13)`).
 - Deadlocks in safe code are fixed: a `lock` block that holds several places could wait for a part of one of them, while
   another task held that part and waited for one of the other places. The compiler did not compare such inner locks with what
   the thread holds. Now only the last place of a block can be locked further: fields count in the order of their
