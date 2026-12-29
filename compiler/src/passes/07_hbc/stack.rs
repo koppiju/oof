@@ -296,7 +296,7 @@ fn writes(body: &Body, local: Local) -> usize {
 /// Whether the argument `arg` is `param - c` with a constant `c >= 1`: a temporary written once, by that subtraction,
 /// and not changeable through a link (`changeable`, [`TypeRel::writable_through_links`]).
 fn is_decrement(body: &Body, changeable: &FxHashSet<Local>, arg: &Operand, param: Local) -> bool {
-    let Some(temp) = arg.place().filter(|p| p.projection.is_empty() && p.global.is_none()).map(|p| p.local) else {
+    let Some(temp) = arg.place().and_then(Place::whole_local) else {
         return false;
     };
     if writes(body, temp) != 1 || changeable.contains(&temp) {

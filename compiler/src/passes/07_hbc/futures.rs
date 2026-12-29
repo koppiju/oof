@@ -82,7 +82,7 @@ impl<'r> Futures<'r> {
 
     /// Whether `p` is a destination of type `u0`, which keeps nothing.
     fn forgets(&self, p: &Place) -> bool {
-        p.global.is_none() && p.projection.is_empty() && matches!(self.rel.kind(self.ty(p.local)), TyKind::Unit)
+        p.whole_local().is_some_and(|l| matches!(self.rel.kind(self.ty(l)), TyKind::Unit))
     }
 
     /// The holder that `p` names as a whole.

@@ -703,7 +703,7 @@ impl<'b> Temporaries<'b> {
         let n = body.locals.len();
         let (callee, assigned, moved_into) = (vec![None; n], vec![Vec::new(); n], vec![None; n]);
         let mut index = TempIndex { body, callee, assigned, moved_into };
-        let whole = |p: &Place| (p.projection.is_empty() && p.global.is_none()).then_some(p.local.0 as usize);
+        let whole = |p: &Place| p.whole_local().map(|l| l.0 as usize);
         for bb in &body.blocks {
             for st in &bb.statements {
                 let mir::StatementKind::Assign(dest, rv) = &st.kind else { continue };
@@ -753,7 +753,7 @@ impl<'b> Temporaries<'b> {
         match self {
             Temporaries::Scan(body) => Box::new(body.blocks.iter().flat_map(|b| &b.statements).filter_map(move |st| {
                 let mir::StatementKind::Assign(dest, rv) = &st.kind else { return None };
-                (dest.local == t && dest.projection.is_empty() && dest.global.is_none()).then_some(rv)
+                (dest.whole_local() == Some(t)).then_some(rv)
             })),
             Temporaries::Index(index) => Box::new(index.assigned[t.0 as usize].iter().copied()),
         }
@@ -792,12 +792,12 @@ fn temporary_ref(desc: &str, whole: &str) -> Option<String> {
 
 /// Whether `o` moves the whole local `t`.
 fn is_moved_whole(o: &Operand, t: Local) -> bool {
-    matches!(o, Operand::Move(p) if p.local == t && p.projection.is_empty() && p.global.is_none())
+    matches!(o, Operand::Move(p) if p.whole_local() == Some(t))
 }
 
 /// Whether `o` is the whole local `t` (copied or moved).
 fn is_whole_local(o: &Operand, t: Local) -> bool {
-    matches!(o, Operand::Move(p) | Operand::Copy(p) if p.local == t && p.projection.is_empty() && p.global.is_none())
+    o.place().and_then(Place::whole_local) == Some(t)
 }
 
 #[cfg(test)]
