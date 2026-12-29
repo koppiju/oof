@@ -1,6 +1,7 @@
 # Getting started
 
-The script `tools/install/install.sh` in the repository installs `poof` together with the compiler. To build only `poof`, run
+The script `tools/install/install.sh` in the repository (on Windows `tools/install/install.ps1`) installs `poof` together with
+the compiler. To build only `poof`, run
 `cargo build -p poof` in the directory `compiler`.
 
 ## Create a project

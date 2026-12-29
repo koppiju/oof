@@ -50,7 +50,7 @@ order says nothing about when a feature comes, and details may still change.
 - **C interface**: functions with a variable number of arguments (`printf`), structs passed by value, C callbacks, oof
   functions that C can call, and global variables of C ([`extern`](items/extern.md)).
 - **Interrupt handlers** as declarations of the language ([Capabilities](items/capabilities.md#interrupt-handlers)).
-- **Ports** of the library to Windows, WASI and machines without an operating system
+- **Ports** of the library to WASI and machines without an operating system
   ([The library](stdlib/index.md)).
 - **More intrinsics**: fixed-point arithmetic and instructions of single architectures ([cix](stdlib/cix.md)).
 - **A warning for raw writes** that overwrite a value whose destructor has not run ([Unsafe code](unsafe.md)).

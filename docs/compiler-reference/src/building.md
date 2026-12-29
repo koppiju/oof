@@ -11,6 +11,7 @@ as a library, which proves the conditions the compiler's own facts do not:
 | Debian, Ubuntu | `apt install libz3-dev` |
 | Fedora | `dnf install z3-devel` |
 | macOS | `brew install z3` |
+| Windows | `tools\install\install.ps1` downloads it |
 
 Without a system z3, `cargo build --features bundled-z3` builds it from source and links it statically. That is slow and
 needs CMake and a C++ compiler.
@@ -22,7 +23,7 @@ cargo run -- build program.oof -o program   # compile to an executable
 cargo run -- check program.oof --report     # check only and print the instrumentation report
 ```
 
-[Testing the compiler](testing.md) describes the tests. `tools/install/install.sh` installs `oofc`, `poof` and the VS Code
+[Testing the compiler](testing.md) describes the tests. `tools/install/install.sh` (on Windows `install.ps1`) installs `oofc`, `poof` and the VS Code
 extension from the source tree.
 
 ## Repository layout

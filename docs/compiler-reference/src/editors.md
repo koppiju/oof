@@ -15,7 +15,7 @@ There are extensions for [VS Code](#vs-code) and for [Vim and Neovim](#vim-and-n
 
 ## VS Code
 
-`tools/install/install.sh` installs the extension together with the compiler. It colours `.oof` files, starts the language
+`tools/install/install.sh` (on Windows `install.ps1`) installs the extension together with the compiler. It colours `.oof` files, starts the language
 server and can [debug](debugging.md#in-vs-code) programs. Its settings:
 
 ### `oof.server.path` {#setting-server-path}

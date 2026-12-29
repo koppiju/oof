@@ -27,6 +27,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   are gone, and `std.num` no longer exports the type `Overflowing`. The `value` of their result looked like the exact one but
   was silently wrong after an overflow. Use `x.try_add(y)` and the other `try_` methods, or `x.wrapping_add(y)`; the functions
   `add_overflow`, `sub_overflow` and `mul_overflow` of `cix.arith` still return the wrapped result with an overflow flag.
+- The compiler, `poof` and compiled programs run on Windows (x86-64). `tools/install/install.ps1` installs Rust, LLVM-MinGW and
+  z3 if they are missing, and then `oofc`, `poof` and the VS Code extension. Paths may be written with `/` or `\`, and
+  `Path` knows drives (`C:/data`) and network shares; programs get paths back with `/`. Not available on Windows: Unix
+  sockets, owners and groups of files, and changing permissions other than read-only.
+- `oofc test` reports an error if the program that runs the tests ends too early. Before, tests without a result
+  counted as passed.
 - `xs.try_sum()`, `xs.wrapping_sum()` and `xs.saturating_sum()` add integers without a check: where a sum does not fit into
   the type, they return `none`, wrap around or stop at the limit of the type. The report names them where it lists the check
   of `xs.sum()`.

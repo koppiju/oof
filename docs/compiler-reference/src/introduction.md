@@ -51,4 +51,5 @@ The two lines are a summary of what the compiler could prove:
 - [poof](poof.md): the build tool for programs with more than one file or with dependencies.
 
 For the compiler and `poof`, clang must be installed: `oofc` translates a program to LLVM IR and C, which clang turns
-into machine code. The script `tools/install/install.sh` in the repository installs `oofc`, `poof` and the VS Code extension.
+into machine code. The script `tools/install/install.sh` in the repository (on Windows `install.ps1`)
+installs `oofc`, `poof` and the VS Code extension.
