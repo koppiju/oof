@@ -127,7 +127,8 @@ impl Documents<'_> {
             "textDocument/hover" => {
                 let p: HoverParams = request_params(params)?;
                 let at = p.text_document_position_params;
-                to_value(self.with_file(&at.text_document.uri, |file| file.hover(at.position)).flatten())
+                let has_links = self.settings.reference_links;
+                to_value(self.with_file(&at.text_document.uri, |file| file.hover(at.position, has_links)).flatten())
             }
             "textDocument/definition" => {
                 let p: GotoDefinitionParams = request_params(params)?;

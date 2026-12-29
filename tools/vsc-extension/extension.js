@@ -42,6 +42,7 @@ function activate(context) {
         },
         inferredAttributes: settings.get("inferredAttributes", "codelens"),
         diagnostics: { delay: settings.get("diagnostics.delay", 200) },
+        flags: settings.get("flags", []),
       },
       synchronize: { configurationSection: "oof" },
       middleware: {

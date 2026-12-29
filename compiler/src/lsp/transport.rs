@@ -40,6 +40,12 @@ struct RawMessage {
 }
 
 impl Message {
+    /// The message of the JSON text `body`.
+    pub fn parse(body: &[u8]) -> io::Result<Message> {
+        let raw: RawMessage = serde_json::from_slice(body).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
+        Ok(Message::from_raw(raw))
+    }
+
     fn from_raw(raw: RawMessage) -> Message {
         match (raw.id, raw.method) {
             (Some(id), Some(method)) => Message::Request { id, method, params: raw.params },
@@ -64,9 +70,7 @@ impl<R: Read> Receiver<R> {
         let Some(length) = self.read_headers()? else { return Ok(None) };
         let mut body = vec![0; length];
         self.input.read_exact(&mut body)?;
-        let raw: RawMessage =
-            serde_json::from_slice(&body).map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e))?;
-        Ok(Some(Message::from_raw(raw)))
+        Message::parse(&body).map(Some)
     }
 
     /// Reads the header part of a message and returns its `Content-Length`, or `None` at the end of the input.
@@ -95,17 +99,39 @@ impl<R: Read> Receiver<R> {
             }
         }
     }
+}
 
+/// How the messages to the client are told apart on their stream.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Framing {
+    /// a `Content-Length` header before each, as the protocol asks
+    Header,
+    /// a line for each (the JSON text of a message has no line breaks), for a client that calls the server in its own
+    /// process ([`super::session`])
+    Lines,
 }
 
 /// The outgoing half of the connection to the client: writes messages to `output`.
 pub struct Sender<W> {
     output: W,
+    framing: Framing,
+}
+
+impl Sender<Vec<u8>> {
+    /// Collects the messages, one per line, until the client [takes](Sender::take) them.
+    pub fn collecting() -> Self {
+        Sender { output: Vec::new(), framing: Framing::Lines }
+    }
+
+    /// The messages sent since the last call.
+    pub fn take(&mut self) -> Vec<u8> {
+        std::mem::take(&mut self.output)
+    }
 }
 
 impl<W: Write> Sender<W> {
     pub fn new(output: W) -> Self {
-        Sender { output }
+        Sender { output, framing: Framing::Header }
     }
 
     /// Sends the successful response to the request `id`.
@@ -130,7 +156,10 @@ impl<W: Write> Sender<W> {
 
     fn send(&mut self, message: &Value) -> io::Result<()> {
         let body = message.to_string();
-        write!(self.output, "Content-Length: {}\r\n\r\n{body}", body.len())?;
+        match self.framing {
+            Framing::Header => write!(self.output, "Content-Length: {}\r\n\r\n{body}", body.len())?,
+            Framing::Lines => writeln!(self.output, "{body}")?,
+        }
         self.output.flush()
     }
 }

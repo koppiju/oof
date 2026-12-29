@@ -45,6 +45,11 @@ name.
 
 How many milliseconds you must stop typing before the program is checked. The default is 200, the maximum 10000.
 
+### `oof.flags` {#setting-flags}
+
+[Options](options.md) of `oofc check` with which the programs are checked, for example `["--strict"]`. The default is an
+empty list. An option that the compiler does not know is ignored.
+
 ### `oof.debug.lldbDap`, `oof.debug.poofPath` {#setting-debug}
 
 The programs used for debugging; see the README of the extension.
@@ -92,7 +97,8 @@ The settings are passed as `initializationOptions`, or later with `workspace/did
     "implicitConversions": false
   },
   "inferredAttributes": "codelens",
-  "diagnostics": { "delay": 200 }
+  "diagnostics": { "delay": 200 },
+  "flags": []
 }
 ```
 
@@ -157,8 +163,9 @@ Also marked are
 If a function has a [capability](../../language-reference/book/items/capabilities.html#what-breaks-a-capability) such as `@nopanic`,
 every operation that violates it is an error at its own place.
 
-The checks shown are those of `oofc check` without options. Where the source demands
-[static or strict mode](../../language-reference/book/hbc/static-mode.html), a check that remains is an error.
+The checks shown are those of `oofc check` with the options in the setting [`oof.flags`](#setting-flags), none by
+default. Where the source demands [static or strict mode](../../language-reference/book/hbc/static-mode.html), a check
+that remains is an error.
 
 If strict mode forbids a check, a quick fix inserts the `assume` that states it, for example `assume i < xs.len` in front of the
 statement. Where a precondition of the function would solve the problem, this is offered first. If the `assume` cannot simply

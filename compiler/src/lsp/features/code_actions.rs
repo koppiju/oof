@@ -14,7 +14,7 @@ impl FileView<'_> {
     /// division). The first fix of each diagnostic is the preferred one.
     pub fn code_actions(&self, uri: &Url, range: Range) -> Vec<CodeAction> {
         let notes = self.analysis.compiler_diags().chain(self.analysis.runtime_notes());
-        let fixable = notes.filter(|(d, _)| d.module == self.module && !d.fixes.is_empty());
+        let fixable = notes.filter(|(d, _)| d.module == self.module && !d.fixes.is_empty() && !d.undecided);
         let mut actions = Vec::new();
         for (d, source) in fixable {
             let Some((_, diagnostic)) = self.files.diagnostic(d, source) else { continue };

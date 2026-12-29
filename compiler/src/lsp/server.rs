@@ -19,7 +19,7 @@ use serde_json::{Value, json};
 use crate::passes::resolver::Overlay;
 
 use super::analysis::{FileDiagnostics, Snapshot};
-use super::background::{Kind, Outcome, Run};
+use super::background::{Kind, Outcome, Place, Run};
 use super::requests::{self, Documents, RequestError, to_value};
 use super::settings::Settings;
 use super::stale::Change;
@@ -59,30 +59,30 @@ impl ClientSupport {
     }
 }
 
-/// What the main loop of the server waits for.
-enum Event {
+/// What the server reacts to.
+pub enum Event {
     /// the next message of the client (`None` at the end of the input)
     Message(io::Result<Option<Message>>),
     /// the run in the background for the texts of the generation `generation` ended
     Finished { generation: u64, outcome: Outcome },
 }
 
-/// The events of the main loop: the channel the reader thread and the runs send them to, and the events taken from
+/// The events of the server: the channel the reader thread and the runs send them to, and the events taken from
 /// it but not handled yet.
-struct Mailbox {
+pub struct Mailbox {
     sender: mpsc::Sender<Event>,
     inbox: mpsc::Receiver<Event>,
     queue: VecDeque<Event>,
 }
 
 impl Mailbox {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let (sender, inbox) = mpsc::channel();
         Mailbox { sender, inbox, queue: VecDeque::new() }
     }
 
     /// The next event that has arrived already, if any.
-    fn arrived(&mut self) -> Option<Event> {
+    pub fn arrived(&mut self) -> Option<Event> {
         self.queue.extend(self.inbox.try_iter());
         self.queue.pop_front()
     }
@@ -148,6 +148,8 @@ pub struct Server {
     due: Option<Instant>,
     /// the run in the background, if any
     run: Option<Run>,
+    /// where the runs work
+    place: Place,
     /// the document edited last, whose diagnostics are published first
     last_edited: Option<PathBuf>,
     /// the settings given by the client
@@ -158,8 +160,9 @@ pub struct Server {
     requests_sent: u64,
 }
 
-impl Default for Server {
-    fn default() -> Self {
+impl Server {
+    /// A server whose runs work at `place`, before the client initializes it.
+    pub fn new(place: Place) -> Self {
         Server {
             state: State::Uninitialized,
             overlay: Overlay::default(),
@@ -170,15 +173,14 @@ impl Default for Server {
             failed: None,
             due: None,
             run: None,
+            place,
             last_edited: None,
             settings: Settings::default(),
             client: ClientSupport::default(),
             requests_sent: 0,
         }
     }
-}
 
-impl Server {
     /// Serves the client (messages from `input`, answers to `out`) until `exit` or the end of the input; returns the
     /// process exit code (0 after an orderly `shutdown`/`exit`, 1 otherwise).
     ///
@@ -198,17 +200,25 @@ impl Server {
                     }
                 }
             };
-            match event {
-                Event::Message(message) => match message? {
-                    None => return Ok(1),
-                    Some(message) => {
-                        if let Some(code) = self.message(out, &mut mailbox, message)? {
-                            return Ok(code);
-                        }
-                    }
-                },
-                Event::Finished { generation, outcome } => self.finished(out, generation, outcome)?,
+            if let Some(code) = self.handle(out, &mut mailbox, event)? {
+                return Ok(code);
             }
+        }
+    }
+
+    /// Handles an event; returns the exit code once the client exits or the input ends.
+    pub fn handle<W: Write>(
+        &mut self,
+        out: &mut Sender<W>,
+        mailbox: &mut Mailbox,
+        event: Event,
+    ) -> io::Result<Option<i32>> {
+        match event {
+            Event::Message(message) => match message? {
+                None => Ok(Some(1)),
+                Some(message) => self.message(out, mailbox, message),
+            },
+            Event::Finished { generation, outcome } => self.finished(out, generation, outcome).map(|()| None),
         }
     }
 
@@ -335,7 +345,11 @@ impl Server {
             "textDocument/didSave" => self.changed(None, Duration::ZERO),
             "workspace/didChangeConfiguration" => {
                 if let Some(options) = params.pointer("/settings/oof") {
+                    let before = self.settings;
                     self.settings.update(options);
+                    if self.settings.checks_differ(&before) {
+                        self.changed(None, Duration::ZERO);
+                    }
                     // the settings decide which hints and lenses show
                     self.refresh_views(out)?;
                 }
@@ -408,13 +422,13 @@ impl Server {
     /// analysis is older, otherwise the back end once the diagnostics are due (or publishes the diagnostics if the
     /// analysis needs no back end). Once the errors of a program are published, the run that finds what holds despite
     /// them follows.
-    fn schedule<W: Write>(&mut self, out: &mut Sender<W>, mailbox: &Mailbox) -> io::Result<()> {
+    pub fn schedule<W: Write>(&mut self, out: &mut Sender<W>, mailbox: &Mailbox) -> io::Result<()> {
         if self.run.is_some() {
             return Ok(());
         }
         if self.current.generation != self.edits && self.failed != Some(self.edits) {
             let notify = mailbox.notifier(self.edits);
-            self.run = Some(Run::analyse(self.edits, self.roots(), self.overlay.clone(), notify));
+            self.run = Some(Run::analyse(self.place, self.edits, self.roots(), self.overlay.clone(), notify));
             return Ok(());
         }
         if self.due.is_some_and(|due| due > Instant::now()) {
@@ -429,8 +443,8 @@ impl Server {
             // the front end failed on the newest texts
             return Ok(());
         }
-        match self.current.analysis.back_end_job() {
-            Some(job) => self.run = Some(Run::check(self.edits, job, mailbox.notifier(self.edits))),
+        match self.current.analysis.back_end_job(self.settings.options()) {
+            Some(job) => self.run = Some(Run::check(self.place, self.edits, job, mailbox.notifier(self.edits))),
             None => {
                 self.publish_diagnostics(out)?;
                 self.start_rest(mailbox);
@@ -443,14 +457,14 @@ impl Server {
     /// diagnostics of the current analysis are published.
     fn start_rest(&mut self, mailbox: &Mailbox) {
         if self.current.generation == self.edits
-            && let Some(job) = self.current.analysis.rest_job()
+            && let Some(job) = self.current.analysis.rest_job(self.settings.options())
         {
-            self.run = Some(Run::check_rest(self.edits, job, mailbox.notifier(self.edits)));
+            self.run = Some(Run::check_rest(self.place, self.edits, job, mailbox.notifier(self.edits)));
         }
     }
 
     /// When the main loop has to wake up without an event: when the diagnostics are due while nothing runs.
-    fn wake_up(&self) -> Option<Instant> {
+    pub fn wake_up(&self) -> Option<Instant> {
         self.due.filter(|_| self.run.is_none())
     }
 

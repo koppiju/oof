@@ -193,14 +193,15 @@ impl Analysis {
 
     /// The inputs of the back end for the programs whose back end has not run yet (copies, so that the back end can
     /// run in the background while the requests are answered from the front end), or `None` if there are none. The
-    /// programs count as checked from now on; a [superseded](Analysis::superseded) program is not checked.
-    pub fn back_end_job(&mut self) -> Option<BackEndJob> {
-        self.start(Step::BackEnd).map(|programs| BackEndJob { programs })
+    /// programs count as checked from now on; a [superseded](Analysis::superseded) program is not checked. `options`:
+    /// how the programs are checked.
+    pub fn back_end_job(&mut self, options: Options) -> Option<BackEndJob> {
+        self.start(Step::BackEnd).map(|programs| BackEndJob { programs, options })
     }
 
     /// Like [`Analysis::back_end_job`], the inputs for finding what holds in the programs with errors despite them.
-    pub fn rest_job(&mut self) -> Option<RestJob> {
-        self.start(Step::Rest).map(|programs| RestJob { programs })
+    pub fn rest_job(&mut self, options: Options) -> Option<RestJob> {
+        self.start(Step::Rest).map(|programs| RestJob { programs, options })
     }
 
     /// Copies of the programs whose next step is `step`, which counts as done from now on; `None` if there are none.
@@ -313,11 +314,13 @@ struct ProgramCopy {
 /// The back end of the programs of an [`Analysis`] that the front end accepted (see [`Analysis::back_end_job`]).
 pub struct BackEndJob {
     programs: Vec<ProgramCopy>,
+    options: Options,
 }
 
 /// The search for what holds in the programs of an [`Analysis`] despite their errors (see [`Analysis::rest_job`]).
 pub struct RestJob {
     programs: Vec<ProgramCopy>,
+    options: Options,
 }
 
 /// The results of a [`RestJob`], for [`Analysis::apply_rest`]: by the index of the program.
@@ -349,7 +352,7 @@ impl RestResults {
 impl BackEndJob {
     /// Runs the passes after the front end, through hybrid borrow checking, on every program of the job.
     pub fn run(self) -> BackEndResults {
-        let programs = self.programs.into_iter().map(ProgramCopy::run_back_end).collect();
+        let programs = self.programs.into_iter().map(|p| p.run_back_end(self.options)).collect();
         BackEndResults { programs }
     }
 }
@@ -359,7 +362,8 @@ impl RestJob {
     pub fn run(self) -> RestResults {
         let rest = |p: ProgramCopy| {
             let errors = (p.diags.as_slice(), p.follow_ups.as_slice());
-            let rest = despite_errors::check_rest(&p.program, &p.typed, errors, Options::default(), EDITOR_REPORT);
+            let report = editor_report(self.options);
+            let rest = despite_errors::check_rest(&p.program, &p.typed, errors, self.options, report);
             (p.index, rest)
         };
         RestResults { programs: self.programs.into_iter().map(rest).collect() }
@@ -367,16 +371,18 @@ impl RestJob {
 }
 
 /// What the editor marks: the arithmetic checks are entries of the report like the others (D-2026-12-17d), and so are
-/// the checks of `assume`, which may panic like any other check.
-const EDITOR_REPORT: report::Contents = report::Contents { explicit: false, assumptions: true, arithmetic: true };
+/// the checks of `assume`, which may panic like any other check. The flags of the settings can leave out the arithmetic
+/// checks (`--no-arith-report`).
+fn editor_report(options: Options) -> report::Contents {
+    report::Contents { explicit: false, assumptions: true, arithmetic: !options.no_arith_report }
+}
 
 impl ProgramCopy {
-    fn run_back_end(self) -> BackEndResult {
+    fn run_back_end(self, options: Options) -> BackEndResult {
         let ProgramCopy { index, mut program, typed, diags, .. } = self;
-        let options = Options::default();
         match driver::back_end(&mut program, typed, diags, options) {
             Ok(BackEnd { typed, mir, hbc, impure, warnings }) => {
-                let findings = Findings::of(&program, &typed, (mir, &hbc, &impure), EDITOR_REPORT, options);
+                let findings = Findings::of(&program, &typed, (mir, &hbc, &impure), editor_report(options), options);
                 BackEndResult { index, diags: warnings, findings: Some(findings) }
             }
             Err(diags) => BackEndResult { index, diags, findings: None },
@@ -445,7 +451,7 @@ mod tests {
         let mut analysis = analyse([util.as_path(), main.as_path()], &sources);
         assert_eq!(analysis.programs.len(), 2);
         assert!(analysis.is_complete_root(&main) && !analysis.is_complete_root(&util));
-        let job = analysis.back_end_job().expect("the program is checked");
+        let job = analysis.back_end_job(Options::default()).expect("the program is checked");
         let checked: Vec<usize> = job.programs.iter().map(|p| p.index).collect();
         assert_eq!(checked, [1], "only the complete program runs its back end");
         // the diagnostics are those of the complete program

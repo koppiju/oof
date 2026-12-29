@@ -11,7 +11,7 @@ use crate::passes::lexer::{
 
 use super::super::capitalized;
 use super::super::semantic_tokens::attribute_span;
-use super::keywords::{AttrDoc, SyntaxDoc, attr_doc, page_name, syntax_doc};
+use super::keywords::{AttrDoc, SyntaxDoc, attr_doc, page_name, section_link, syntax_doc};
 
 /// What hover explains at a position.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -29,8 +29,8 @@ impl SyntaxHover {
     }
 
     /// The hover text: the form as the heading with the version it exists since, the explanation, the example and the
-    /// section of the reference.
-    pub fn markdown(&self) -> String {
+    /// section of the reference, as a link if `has_links`.
+    pub fn markdown(&self, has_links: bool) -> String {
         let (heading, text, example, book, since) = match self {
             SyntaxHover::Syntax(d) => (format!("**`{}`**", d.form), d.text.to_string(), d.example, d.book, d.since),
             SyntaxHover::Attribute { spec, doc, written } => {
@@ -51,7 +51,9 @@ impl SyntaxHover {
         if !example.is_empty() {
             out.push_str(&format!("\n\n```oof\n{example}\n```"));
         }
-        out.push_str(&format!("\n\n{}", page_name(book)));
+        let page = page_name(book);
+        out.push_str("\n\n");
+        out.push_str(&if has_links { format!("[{page}]({})", section_link(book)) } else { page });
         out
     }
 }
@@ -371,7 +373,7 @@ mod tests {
     fn the_hover_text_has_the_form_the_version_the_example_and_the_reference() {
         let src = "@nowait u0 f() {}";
         let (found, _) = syntax_at(src, 1).unwrap();
-        let text = found.markdown();
+        let text = found.markdown(false);
         assert!(
             text.starts_with(
                 "**`@nowait`** · *attribute on functions* · *since 0.0.13 (preview)*\n\nThe function never blocks"
@@ -384,6 +386,7 @@ mod tests {
             "{text}"
         );
         let (found, _) = syntax_at("x := 1", 2).unwrap();
-        assert!(found.markdown().starts_with("**`[mut|sync] x := e`**\n\nDeclares a variable"), "{}", found.markdown());
+        let text = found.markdown(false);
+        assert!(text.starts_with("**`[mut|sync] x := e`**\n\nDeclares a variable"), "{text}");
     }
 }

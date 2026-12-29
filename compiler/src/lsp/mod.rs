@@ -10,6 +10,8 @@
 //! - [`transport`]: the base protocol (JSON-RPC messages with `Content-Length` headers)
 //! - [`server`]: the lifecycle, the document notifications and the scheduling of the analysis
 //! - [`background`]: the runs of the front end and the back end in the background, which can be cancelled
+//! - [`session`]: the server without threads and streams, for a program that calls it; [`exports`]: the functions
+//!   through which the host of the WebAssembly build does so
 //! - [`stale`]: which requests the analysis of older texts may answer
 //! - [`requests`]: the capabilities and the dispatch of the document requests
 //! - [`analysis`]: running the pipeline, collecting the diagnostics of every file and keeping the front end output
@@ -19,22 +21,40 @@
 //! - [`settings`]: the settings the client gives (e.g. which inlay hints to show)
 
 mod analysis;
+// (the WebAssembly build has no use for the threads and streams of the server)
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 mod background;
 mod convert;
+#[cfg(target_family = "wasm")]
+mod exports;
 mod features;
 mod library;
 mod requests;
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 mod server;
+mod session;
 mod settings;
 mod stale;
+#[cfg_attr(target_family = "wasm", allow(dead_code))]
 mod transport;
 
+pub use session::Session;
+
+#[cfg(not(target_family = "wasm"))]
 use std::io;
 
+/// Prepares the language server for the calls of the host ([`exports`]): the WebAssembly build has no threads and
+/// cannot wait for input. Returns the exit code 0; the instance stays usable.
+#[cfg(target_family = "wasm")]
+pub fn main() -> i32 {
+    0
+}
+
 /// Runs the language server on stdin/stdout until the client exits; returns the process exit code.
+#[cfg(not(target_family = "wasm"))]
 pub fn main() -> i32 {
     let mut out = transport::Sender::new(io::stdout().lock());
-    match server::Server::default().serve(transport::Receiver::new(io::stdin()), &mut out) {
+    match server::Server::new(background::Place::Thread).serve(transport::Receiver::new(io::stdin()), &mut out) {
         Ok(code) => code,
         Err(e) => {
             eprintln!("oofc lsp: {e}");

@@ -209,6 +209,13 @@
           "minimum": 0,
           "maximum": 10000,
           "description": "How many milliseconds the files must stay unchanged after an edit before the language server checks them for diagnostics, so that a burst of keystrokes is checked once. Hover, completion and go to definition never wait for it."
+        },
+        "oof.flags": {
+          "type": "array",
+          "items": { "type": "string" },
+          "default": [],
+          "examples": [["--strict"], ["--static=bounds"]],
+          "description": "Options of `oofc check` with which the language server checks the programs, for example `--strict`."
         }
       }
     }

@@ -54,6 +54,14 @@ pub fn page_name(section: &str) -> String {
     format!("{book}: {title}")
 }
 
+/// The reference section `section` as a link for a client that shows the books: `oof-docs:`, then the page below the
+/// directory of the books and the anchor (`oof-docs:language-reference/items/capabilities.html#pure-functions-pure`).
+pub fn section_link(section: &str) -> String {
+    let (file, anchor) = section.split_once('#').map_or((section, String::new()), |(f, a)| (f, format!("#{a}")));
+    let page = file.replacen("/src/", "/", 1).replace("README.md", "index.md");
+    format!("oof-docs:{}.html{anchor}", page.trim_end_matches(".md"))
+}
+
 /// The titles of the pages the entries refer to: the page's heading, without a list or keyword after a colon. The
 /// tests compare them with the pages, so that a renamed page cannot leave an old title here.
 const PAGES: &[(&str, &str)] = &[

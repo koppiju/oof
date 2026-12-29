@@ -2,9 +2,12 @@
 //! `oof` section of `workspace/didChangeConfiguration` (in VS Code the `oof.*` settings, compiler reference:
 //! `docs/compiler-reference/src/editors.md`).
 
+use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::Value;
+
+use crate::driver::{Job, Options};
 
 /// How long the server waits after an edit before it checks the program for its diagnostics, unless the client
 /// gives `diagnostics.delay`.
@@ -40,7 +43,7 @@ impl AttributeDisplay {
 }
 
 /// The settings of the server; each has a default that applies until the client gives the setting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy)]
 pub struct Settings {
     /// whether variables declared without a type show their inferred type as an inlay hint before the name, and
     /// written generic types their inferred type arguments after the type (`oof.inlayHints.types.enabled`, on by
@@ -60,6 +63,15 @@ pub struct Settings {
     /// (`oof.diagnostics.delay` in milliseconds, 200 by default), so that a burst of keystrokes is checked once;
     /// requests do not wait for it
     pub diagnostics_delay: Duration,
+    /// how the programs are checked: the options of the compiler that `oof.flags` gives (such as `--strict`; none by
+    /// default), so that the editor reports what the build does
+    options: Options,
+    /// whether the solver can be asked (`solverAvailable`, on by default): off for a client that loads it later, as the
+    /// website does; what it would decide is shown as not decided until the client turns the setting on
+    solver_available: bool,
+    /// whether a hover links the section of the reference it names (`referenceLinks`, off by default), as
+    /// `oof-docs:PAGE#ANCHOR`: for a client that shows the books and knows where they are
+    pub reference_links: bool,
 }
 
 impl Default for Settings {
@@ -70,8 +82,22 @@ impl Default for Settings {
             implicit_conversion_hints: false,
             inferred_attributes: AttributeDisplay::CodeLens,
             diagnostics_delay: DEFAULT_DIAGNOSTICS_DELAY,
+            options: Options::default(),
+            solver_available: true,
+            reference_links: false,
         }
     }
+}
+
+/// The options that `flags` give, a list of command line options of `oofc check`; unknown ones, and those that do not
+/// concern what is checked (such as `--report`), change nothing.
+fn options_of(flags: &[Value]) -> Options {
+    let mut job = Job::new(PathBuf::new(), None);
+    for flag in flags.iter().filter_map(Value::as_str) {
+        // (an error is about a value the compiler does not know: the setting of a newer compiler)
+        let _ = job.apply_flag(flag);
+    }
+    job.options
 }
 
 impl Settings {
@@ -79,7 +105,8 @@ impl Settings {
     /// others, and settings of the wrong type or with an unknown value, keep their values. The type hints are
     /// switched by `{ "types": { "enabled": b } }` (the form of the VS Code settings, where
     /// `oof.inlayHints.types.whenObvious` sits under `oof.inlayHints.types`) or by the shorter `{ "types": b }`. The
-    /// delay of the diagnostics is `{ "diagnostics": { "delay": ms } }`, the display of the inferred attributes
+    /// options of the compiler are `{ "flags": ["--strict"] }`, the delay of the diagnostics is
+    /// `{ "diagnostics": { "delay": ms } }`, the display of the inferred attributes
     /// `{ "inferredAttributes": "inlay" }`.
     pub fn update(&mut self, options: &Value) {
         let flag = |pointer: &str| options.pointer(pointer).and_then(Value::as_bool);
@@ -99,6 +126,28 @@ impl Settings {
         if let Some(ms) = options.pointer("/diagnostics/delay").and_then(Value::as_u64) {
             self.diagnostics_delay = Duration::from_millis(ms).min(MAX_DIAGNOSTICS_DELAY);
         }
+        if let Some(flags) = options.pointer("/flags").and_then(Value::as_array) {
+            self.options = options_of(flags);
+        }
+        if let Some(available) = flag("/solverAvailable") {
+            self.solver_available = available;
+        }
+        if let Some(links) = flag("/referenceLinks") {
+            self.reference_links = links;
+        }
+    }
+
+    /// How the programs are checked.
+    pub fn options(&self) -> Options {
+        let mut options = self.options;
+        options.solver.available = self.solver_available;
+        options
+    }
+
+    /// Whether the programs are checked in another way than with the settings `other`, so that their diagnostics may
+    /// differ.
+    pub fn checks_differ(&self, other: &Settings) -> bool {
+        self.options() != other.options()
     }
 }
 
@@ -107,6 +156,7 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+    use crate::datastructures::instrumentation::{StaticDecl, StaticMode, StaticOrigin};
 
     #[test]
     fn settings_take_over_what_the_options_give() {
@@ -157,6 +207,29 @@ mod tests {
         assert_eq!(settings.inferred_attributes, AttributeDisplay::Off);
         settings.update(&json!({ "inlayHints": { "types": true } }));
         assert_eq!(settings.inferred_attributes, AttributeDisplay::Off, "not mentioned: unchanged");
+    }
+
+    #[test]
+    fn flags_are_options_of_the_compiler() {
+        let mut settings = Settings::default();
+        settings.update(&json!({ "flags": ["--strict", "--report", "--no-such-flag"] }));
+        let strict = StaticDecl::new(StaticMode::Strict, None, StaticOrigin::Program);
+        assert_eq!(settings.options().static_checks, strict);
+        assert!(settings.checks_differ(&Settings::default()));
+        settings.update(&json!({ "inlayHints": {} }));
+        assert_eq!(settings.options().static_checks, strict, "not mentioned: unchanged");
+        settings.update(&json!({ "flags": [] }));
+        assert!(!settings.checks_differ(&Settings::default()), "the list replaces the one before");
+    }
+
+    #[test]
+    fn the_solver_is_available_unless_the_client_says_otherwise() {
+        let mut settings = Settings::default();
+        assert!(settings.options().solver.available);
+        settings.update(&json!({ "solverAvailable": false }));
+        assert!(!settings.options().solver.available);
+        settings.update(&json!({ "flags": ["--strict"] }));
+        assert!(!settings.options().solver.available, "the flags do not turn it on");
     }
 
     #[test]

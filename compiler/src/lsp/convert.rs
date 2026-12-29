@@ -2,7 +2,7 @@
 //! file URIs.
 
 use lsp_types::{
-    Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, Position, Range, Url,
+    Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, Location, NumberOrString, Position, Range, Url,
 };
 
 use crate::datastructures::span::Span;
@@ -160,6 +160,9 @@ impl<'p> ProgramFiles<'p> {
                 Some(DiagnosticRelatedInformation { location, message: l.msg.clone() })
             })
             .collect();
+        if d.undecided {
+            return Some((location.uri, undecided_diagnostic(location.range)));
+        }
         let notes = d.shown_notes().filter(|_| !source.notes_in_hover());
         let message = std::iter::once(d.msg.as_str()).chain(notes).collect::<Vec<_>>();
         let diagnostic = Diagnostic {
@@ -171,6 +174,23 @@ impl<'p> ProgramFiles<'p> {
             ..Diagnostic::default()
         };
         Some((location.uri, diagnostic))
+    }
+}
+
+/// The code of the diagnostics that stand for [undecided](Diag::undecided) ones.
+const UNDECIDED: &str = "undecided";
+
+/// What the editor shows in place of an [undecided](Diag::undecided) diagnostic at `range`: a hint that says that
+/// nothing is known yet, instead of a message the solver may prove wrong.
+fn undecided_diagnostic(range: Range) -> Diagnostic {
+    let message = "not decided yet: whether this holds is a question for the solver, which is not loaded";
+    Diagnostic {
+        range,
+        severity: Some(DiagnosticSeverity::HINT),
+        code: Some(NumberOrString::String(UNDECIDED.to_string())),
+        source: Some(DiagSource::Compiler.name().to_string()),
+        message: message.to_string(),
+        ..Diagnostic::default()
     }
 }
 

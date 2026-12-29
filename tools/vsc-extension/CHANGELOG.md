@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- *(preview)* Parameters with default values (`u32 width = 20`) are highlighted like other parameters.
+- *(preview)* Setting `oof.flags`, passed to the language server: options of `oofc check` such as `--strict`, with which
+  the programs are checked.
 - *(preview)* `never` is highlighted like the other primitive types.
 - *(preview)* `.oof` files have an icon, the logo of oof, in file icon themes that show the icons of languages (such as the
   default theme Seti).

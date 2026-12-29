@@ -21,19 +21,20 @@ use super::FileView;
 impl FileView<'_> {
     /// The declaration of the symbol named at `position` (the type, signature or inferred type and the doc comment)
     /// or what the keyword, attribute or sigil there means, the runtime operations that remain at the position and
-    /// what an error exit there gives up, and the implicit constructor call of a converted value there.
-    pub fn hover(&self, position: Position) -> Option<Hover> {
+    /// what an error exit there gives up, and the implicit constructor call of a converted value there. `has_links`: a
+    /// section of the reference is a link (`keywords::section_link`).
+    pub fn hover(&self, position: Position, has_links: bool) -> Option<Hover> {
         let offset = self.offset(position)?;
         let symbol = self.table().at(self.module, offset).filter(|(_, name)| !self.operator_after(*name, offset));
         let residual: Vec<(String, Span)> = self
             .analysis
             .runtime_notes()
             .map(|(d, _)| d)
-            .filter(|d| self.covers(d, offset))
+            .filter(|d| self.covers(d, offset) && !d.undecided)
             .filter_map(|d| Some((residual_text(d)?, d.span)))
             .collect();
         let element = if symbol.is_none() { self.tuple_element_at(offset) } else { None };
-        let syntax = self.syntax_at(offset, symbol.map(|(_, span)| span));
+        let syntax = self.syntax_at(offset, symbol.map(|(_, span)| span), has_links);
         let release = self.error_release_at(offset);
         let implicit = self.implicit_call_at(offset);
         let expansion = self.expansion_at(offset);
@@ -81,11 +82,11 @@ impl FileView<'_> {
     /// The explanation of the keyword, attribute or sigil at `offset` (see [`syntax::syntax_at`]), with its span;
     /// none on a name (`name`: the span of the symbol named at `offset`), except on the keyword `impl`, where the
     /// symbol of the impl block is located.
-    fn syntax_at(&self, offset: usize, name: Option<Span>) -> Option<(String, Span)> {
+    fn syntax_at(&self, offset: usize, name: Option<Span>, has_links: bool) -> Option<(String, Span)> {
         let source = &self.analysis.program.module(self.module).source;
         let (doc, span) = syntax::syntax_at(source, offset)?;
         let on_name = name.is_some_and(|name| name != span || !doc.is_keyword());
-        (!on_name).then(|| (doc.markdown(), span))
+        (!on_name).then(|| (doc.markdown(has_links), span))
     }
 
     /// The hover text of the tuple element whose index (`0` in `t.0`, D153) is at `offset`, with the span of the
