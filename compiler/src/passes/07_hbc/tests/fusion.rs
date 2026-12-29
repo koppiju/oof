@@ -323,3 +323,11 @@ fn a_link_in_an_object_that_may_be_destroyed_stays_counted() {
         0
     ));
 }
+
+#[test]
+fn a_link_into_a_local_without_a_header_hands_over_no_count() {
+    // `a` carries no header, `b` does (`append` checks the ownership of what it is given). `spawn` and `ids` are
+    // called on both: the links into `a` have no count to hand over, and those into `b` still arrive without theirs.
+    let o = run(include_str!("../../../../tests/programs/object_invariants_scheduler_spliced.oof"));
+    assert_eq!(o.retains("main"), 0);
+}

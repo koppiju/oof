@@ -27,7 +27,10 @@
 //! not covered, see below), that
 //! reaches the end of the function, or that exists on one path into a join and not on the other, is *invalid*:
 //! the count updates it stands for stay. A link known to be `none` (assigned, or tested by `is_some`) has no
-//! count, so its tokens vanish.
+//! count, so its tokens vanish. Neither has a link created into a local without a header
+//! (`Body::uncounted_roots`): its root is null, and the runtime ignores the count updates of such a link. A slot
+//! holding one is treated like one holding `none`; so a function called with such a link by one caller can still
+//! take over the deficits of its other callers.
 //!
 //! **Covered links.** Most observers do not read a count, they only test whether it is zero: the lifetime check
 //! of a destruction group and the relocation check of an element buffer ([`observers::Observed`]). A token may
