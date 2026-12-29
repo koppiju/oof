@@ -1560,14 +1560,14 @@ impl Client {
 #[test]
 fn definitions_lead_into_the_library_sources() {
     let main = uri(&workspace("library_definitions").join("main.oof"));
-    let text = "use std.time::{Duration, unix_secs}\nuse sal.time as clock\nuse cix.bits\n\n\
-                u8 main() {\n    Duration d = Duration::from_secs(2)\n    _ms := d.as_millis()\n    _now := unix_secs()\n    \
+    let text = "use std.time::{Duration, now}\nuse sal.time as clock\nuse cix.bits\n\n\
+                u8 main() {\n    Duration d = Duration::from_secs(2)\n    _ms := d.as_millis()\n    _date := now()\n    \
                 _mono := clock::monotonic_ns()\n    u32 seven = 7\n    _ones := bits::popcount(seven)\n    0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
     let library = |file: &str| std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof").join(file)).unwrap();
     let cases = [
-        ("unix_secs", 1, "std/time.oof", "unix_secs() { time::", 0),
+        ("now", 1, "std/time.oof", "now() {\n    ns", 0),
         ("Duration", 1, "std/time.oof", "Duration(pub", 0),
         ("as_millis", 0, "std/time.oof", "as_millis", 0),
         ("popcount", 0, "cix/bits.oof", "popcount", 0),
@@ -1582,14 +1582,14 @@ fn definitions_lead_into_the_library_sources() {
     }
 
     // the references with the declaration include the declaration in the library
-    let mut params = at(&main, text, "unix_secs", 1);
+    let mut params = at(&main, text, "now", 1);
     params["context"] = json!({ "includeDeclaration": true });
     let references = client.request("textDocument/references", params);
     let files: Vec<PathBuf> = references.as_array().unwrap().iter().map(|l| path_of(&l["uri"])).collect();
     assert!(files.iter().any(|f| f.ends_with("std/time.oof")), "{references}");
 
     // a second jump, from inside std: `Instant::now` calls `time::monotonic_ns` of sal
-    let (path, std_text, _) = client.definition_in_file(&main, text, "unix_secs", 1);
+    let (path, std_text, _) = client.definition_in_file(&main, text, "now", 1);
     let std_time = format!("file://{}", path.display());
     client.open(&std_time, &std_text);
     let (sal, _, _) = client.definition_in_file(&std_time, &std_text, "monotonic_ns", 0);
@@ -1598,7 +1598,7 @@ fn definitions_lead_into_the_library_sources() {
     assert!(hover.contains("struct Duration"), "{hover}");
     let symbols = client.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": std_time } }));
     let names: Vec<&str> = symbols.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap()).collect();
-    assert!(names.contains(&"Duration") && names.contains(&"unix_secs"), "{names:?}");
+    assert!(names.contains(&"Duration") && names.contains(&"now"), "{names:?}");
     // the library file is not checked on its own and gets no diagnostics; the program's definitions still work
     client.change(&main, 2, text);
     loop {

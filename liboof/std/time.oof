@@ -1,5 +1,5 @@
-// Durations, the monotonic clock (`Instant`), the wall clock as a date (`time::now()`) or as a number, and sleeping
-// (`d.sleep()`). Built on `sal.time`.
+// Durations, the monotonic clock (`Instant`), the wall clock (`time::now()`, a date that `unix_secs()` and
+// `unix_nanos()` turn into a number), and sleeping (`d.sleep()`). Built on `sal.time`.
 
 use sal.time
 
@@ -97,6 +97,8 @@ pub struct DateTime(
     pub u32 nanos,
 )
 
+/// The nanoseconds of a second.
+i64 SECOND = 1_000_000_000
 /// The seconds of a day.
 i64 DAY = 86_400
 /// The days of 400 years, after which the calendar repeats.
@@ -123,6 +125,16 @@ impl DateTime {
         if days >= 0 { return days.saturating_mul(DAY) +| rest }
         // the first day of the range of `i64` is not complete: its start is out of range, its end is not
         (days +% 1).saturating_mul(DAY) +| (rest - DAY)
+    }
+
+    /// The nanoseconds from 1970-01-01 00:00 UTC to this time, negative before 1970: `time::now().unix_nanos()`. A time out
+    /// of the range of `i64` (the years 1677 to 2262) gives its nearest limit.
+    pub i64 .unix_nanos() {
+        secs := this.unix_secs()
+        nanos := this.nanos as i64
+        if secs >= 0 { return secs.saturating_mul(SECOND) +| nanos }
+        // like in `unix_secs`: the start of the first second of the range is out of range, its end is not
+        (secs +% 1).saturating_mul(SECOND) +| (nanos - SECOND)
     }
 }
 
@@ -167,12 +179,5 @@ DateTime date_time(i64 secs, u32 nanos) {
 /// `io::println(time::now())`. For measuring durations, use `Instant::now()`.
 pub DateTime now() {
     ns := time::wall_ns()
-    date_time(floor_div(ns, 1_000_000_000), floor_rem(ns, 1_000_000_000) as u32)
+    date_time(floor_div(ns, SECOND), floor_rem(ns, SECOND) as u32)
 }
-
-/// Nanoseconds since 1970-01-01 00:00 UTC by the wall clock, which may jump when the system time is set: for
-/// timestamps, not for measuring durations.
-pub i64 unix_nanos() { time::wall_ns() }
-
-/// Seconds since 1970-01-01 00:00 UTC by the wall clock.
-pub i64 unix_secs() { time::wall_ns() / 1_000_000_000 }

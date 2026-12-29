@@ -24,7 +24,7 @@ u8 main() {
     Duration::from_millis(5).sleep()
     io::println(f"slept at least 5 ms: {start.elapsed().as_millis() >= 5}")
     io::println(f"since a later instant: {start.since(Instant::now()).as_nanos()}")
-    io::println(f"wall clock after 2020: {time::unix_secs() > 1_577_836_800}")
+    io::println(f"wall clock after 2020: {time::now().unix_secs() > 1_577_836_800}")
 
     mut a := Rng::seeded(1)
     io::println(f"{a.next()} {a.next()} {a.below(10)} {Rng::seeded(0).next() != 0}")
@@ -35,8 +35,8 @@ u8 main() {
     mut [u8; 16] bytes = [0; 16]
     random::fill(&mut bytes)
     random::try_fill(&mut bytes) catch { return 1 }
-    discard random::u64_value()
-    discard random::try_u64_value() catch { return 1 }
+    discard random::next()
+    discard random::try_next() catch { return 1 }
     io::println(f"pid positive: {process::pid() > 0}")
     process::exit(0)
 }

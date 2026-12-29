@@ -33,7 +33,7 @@ enum Change {
 }
 
 /// The typed heap of `sal.heap` (D229) and the typed raw memory operations of `cix.mem` (D231) replaced their
-/// byte-level functions.
+/// byte-level functions; `std.random` and `std.time` have one name for each thing (D-2026-12-29g).
 const RETIRED: &[Retired] = &[
     Retired {
         module: "sal.heap",
@@ -80,6 +80,30 @@ const RETIRED: &[Retired] = &[
         why: "`cix.mem` is typed: `set[T](#mut T dst, u8 byte, usize count)` sets every byte of `count` values of type \
               `T` (not `count` bytes)",
         change: Change::Signature { hint: MEM_HINT },
+    },
+    Retired {
+        module: "std.random",
+        name: "u64_value",
+        why: "`random::u64_value()` is now `random::next()`, like `next` of the generator `Rng`",
+        change: Change::Renamed("next"),
+    },
+    Retired {
+        module: "std.random",
+        name: "try_u64_value",
+        why: "`random::try_u64_value()` is now `random::try_next()`, like `next` of the generator `Rng`",
+        change: Change::Renamed("try_next"),
+    },
+    Retired {
+        module: "std.time",
+        name: "unix_secs",
+        why: "`time::unix_secs()` was removed: the date and time `time::now()` has the method `unix_secs`",
+        change: Change::Renamed("now().unix_secs"),
+    },
+    Retired {
+        module: "std.time",
+        name: "unix_nanos",
+        why: "`time::unix_nanos()` was removed: the date and time `time::now()` has the method `unix_nanos`",
+        change: Change::Renamed("now().unix_nanos"),
     },
 ];
 

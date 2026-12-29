@@ -64,7 +64,7 @@ pub u0 system(Child child) {
     discard process::try_current_dir() catch { new [char] }
     mut [u8; 8] b = [0; 8]
     random::try_fill(&mut b) catch {}
-    discard random::try_u64_value() catch { 0 }
+    discard random::try_next() catch { 0 }
     discard Rng::try_from_entropy() catch { Rng::seeded(1) }
     discard child->try_wait() catch { return }
 }

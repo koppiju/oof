@@ -61,15 +61,15 @@ u8 main() {
 4
 ```
 
-### `u64_value`, `try_u64_value` {#u64_value}
+### `next`, `try_next` {#next}
 
 ```oof,item
-pub u64 u64_value()
-@nopanic pub u64 try_u64_value() !RandomErr
+pub u64 next()
+@nopanic pub u64 try_next() !RandomErr
 ```
 
 A random number of the operating system; every `u64` value is equally likely. If the system provides no random bytes,
-`u64_value` panics and `try_u64_value` returns the error.
+`next` panics and `try_next` returns the error.
 
 ### `RandomErr` {#RandomErr}
 

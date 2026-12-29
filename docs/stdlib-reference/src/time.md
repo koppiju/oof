@@ -25,8 +25,8 @@ true
 There are two clocks:
 
 - `Instant` uses a clock that only runs forward. Use it to measure how long something takes.
-- `time::now()` tells the date and the time of day, `time::unix_secs()` and `time::unix_nanos()` the same as a number.
-  This clock can jump when the system time is set, so use it for timestamps, not for measuring.
+- `time::now()` tells the date and the time of day; `time::now().unix_secs()` is the same as a number. This
+  clock can jump when the system time is set, so use it for timestamps, not for measuring.
 
 No function of this module fails. A duration that would be too long becomes the longest one, about 584 years.
 
@@ -194,19 +194,12 @@ pub DateTime from_unix(i64 secs)
 The date and time a number of seconds after 1 January 1970, 00:00 UTC, or before it if the number is negative. The
 calendar is the Gregorian one for all years, and there are no leap seconds.
 
-### `unix_secs` of a date {#datetime-unix_secs}
+### `unix_secs`, `unix_nanos` {#datetime-unix_secs}
 
 ```oof,item
 pub i64 .unix_secs()
+pub i64 .unix_nanos()
 ```
 
-The reverse: the seconds from 1 January 1970, 00:00 UTC to this time.
-
-### `unix_secs`, `unix_nanos` {#unix_secs}
-
-```oof,item
-pub i64 unix_secs()
-pub i64 unix_nanos()
-```
-
-The time since 1 January 1970, 00:00 UTC, in seconds and in nanoseconds.
+The reverse: the seconds or the nanoseconds from 1 January 1970, 00:00 UTC to this time, negative before 1970. The
+nanoseconds of a time before 1677 or after 2262 don't fit in an `i64`; the result is then the nearest limit.

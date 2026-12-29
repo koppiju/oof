@@ -1,4 +1,4 @@
-// Random numbers: bytes from the operating system (`fill`, `u64_value`) and a fast seeded generator (`Rng`, not
+// Random numbers: bytes from the operating system (`fill`, `next`) and a fast seeded generator (`Rng`, not
 // suitable for cryptography). Built on `sal.random`.
 
 use sal.random
@@ -11,17 +11,17 @@ pub use sal.random::{ RandomErr }
 /// provides none, which is rare (`try_fill` returns the error instead).
 pub u0 fill([]mut u8 buf) { try_fill(buf)!! }
 
-/// A random number of the operating system. Panics if the system provides none (`try_u64_value` returns the error
+/// A random number of the operating system. Panics if the system provides none (`try_next` returns the error
 /// instead).
-pub u64 u64_value() { try_u64_value()!! }
+pub u64 next() { try_next()!! }
 
 /// Like `fill`: fills all of `buf` with random bytes of the operating system. Errors: `Unsupported`, `Other`.
 @nopanic
 pub u0 try_fill([]mut u8 buf) !RandomErr { random::fill(buf)! }
 
-/// Like `u64_value`: a random number of the operating system. Errors: `Unsupported`, `Other`.
+/// Like `next`: a random number of the operating system. Errors: `Unsupported`, `Other`.
 @nopanic
-pub u64 try_u64_value() !RandomErr {
+pub u64 try_next() !RandomErr {
     mut [u8; 8] b = [0; 8]
     random::fill(&mut b)!
     mut u64 v = 0
@@ -48,9 +48,9 @@ impl Rng {
     /// (`try_from_entropy` returns the error instead).
     pub Rng from_entropy() { Rng::try_from_entropy()!! }
 
-    /// Like `from_entropy`: a generator seeded by the operating system. Errors: those of `try_u64_value`.
+    /// Like `from_entropy`: a generator seeded by the operating system. Errors: those of `try_next`.
     @nopanic
-    pub Rng try_from_entropy() !RandomErr { Rng::seeded(try_u64_value()!) }
+    pub Rng try_from_entropy() !RandomErr { Rng::seeded(try_next()!) }
 
     /// The next number, uniformly distributed over all `u64` values except 0.
     pub u64 mut.next() {

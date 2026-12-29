@@ -12,7 +12,7 @@ u8 main() {
     mut a := Rng::seeded(42)
     mut b := Rng::seeded(42)
     io::println(f"same seed, same numbers: {a.next() == b.next()}")
-    key := random::u64_value()
+    key := random::next()
     io::println(f"a random key: {key:x}")
     0
 }

@@ -1,7 +1,8 @@
 //@ run
 //@ report: 0 checks, 0 bookkeeping operations
 // `DateTime` of `std.time`: known dates in UTC (`date -u -d @N`), leap days, the turn of a century without one, times
-// before 1970, the year 0, years above 9999 and the limits of `i64`; `unix_secs` is the reverse of `from_unix`.
+// before 1970, the year 0, years above 9999 and the limits of `i64`; `unix_secs` is the reverse of `from_unix`;
+// `unix_nanos` and its limits.
 use std.io
 use std.time::{ DateTime }
 use std.time
@@ -29,6 +30,15 @@ u8 main() {
     // fields out of range give no panic
     io::println(DateTime(i64::MAX, 255, 255, 255, 255, 255, 0).unix_secs() == i64::MAX)
     io::println(DateTime(i64::MIN, 0, 0, 0, 0, 0, 0).unix_secs() == i64::MIN)
+    io::println(DateTime(2026, 12, 24, 20, 53, 48, 7).unix_nanos())
+    // the first and the last time in the range of `i64`, and one nanosecond further
+    first := DateTime(1677, 9, 21, 0, 12, 43, 145_224_192)
+    io::println(f"{first.unix_nanos() == i64::MIN} {DateTime(1969, 12, 31, 23, 59, 59, 999_999_999).unix_nanos()}")
+    io::println(DateTime(1677, 9, 21, 0, 12, 43, 145_224_193).unix_nanos() == i64::MIN + 1)
+    io::println(DateTime(1677, 9, 21, 0, 12, 43, 145_224_191).unix_nanos() == i64::MIN)
+    io::println(DateTime(2262, 4, 11, 23, 47, 16, 854_775_807).unix_nanos() == i64::MAX)
+    io::println(DateTime(2262, 4, 11, 23, 47, 16, 854_775_806).unix_nanos() == i64::MAX - 1)
+    io::println(DateTime(9999, 1, 1, 0, 0, 0, 0).unix_nanos() == i64::MAX)
     now := time::now()
     io::println(now > DateTime(2026, 1, 1, 0, 0, 0, 0) && now.nanos < 1_000_000_000)
     0

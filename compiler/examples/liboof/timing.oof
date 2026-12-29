@@ -18,6 +18,6 @@ u8 main() {
     t := Instant::now()
     Duration::from_millis(50).sleep()
     io::println(f"slept {t.elapsed().as_millis()} ms")
-    io::println(f"seconds since 1970: {time::unix_secs()}")
+    io::println(f"seconds since 1970: {time::now().unix_secs()}")
     0
 }
