@@ -24,6 +24,7 @@ u0 run(Path dir) !fs::FsErr | HeapErr {
         io::println(f"append failed: {e}")
         oof fs::FsErr::Other
     }
+
     f->try_close()!
     text := contents(a)!
     io::print(f"{text}")
@@ -66,6 +67,7 @@ u0 write_private(Path p, []char text) !fs::FsErr {
     discard f.write(text) catch e {
         oof e
     }
+
     f->try_close()!
 }
 
@@ -108,17 +110,16 @@ u0 trees(Path dir) !fs::FsErr | HeapErr {
     write_private(secret, "top secret")!
     write_private(secret, "again") catch e { io::println(f"create_new twice: {e}") }
     m := secret.symlink_metadata()!
-    io::println(f"private: {m.permissions.mode() == 0o600}, {m.size} bytes")
+    io::println(f"new file: {m.size} bytes")
     c_name := dir.join("x/y/copy.txt")
     Path copied = &c_name
-    io::println(f"copied {secret.copy(copied)!} bytes: {contents(copied)!}, private {copied.metadata()!.permissions.mode() == 0o600}")
+    io::println(f"copied {secret.copy(copied)!} bytes: {contents(copied)!}")
     copies(dir)!
-    copied.set_permissions(Permissions::from_mode(0o644))!
-    io::println(f"permissions changed: {copied.metadata()!.permissions.mode() == 0o644}")
     mut rw := fs::OpenOptions().read().write().open(copied)!
     discard rw.write("TOP") catch e {
         oof e
     }
+
     rw->try_close()!
     io::println(f"overwritten in place: {contents(copied)!}")
     h_name := dir.join("x/hard.txt")
@@ -140,6 +141,7 @@ u0 trees(Path dir) !fs::FsErr | HeapErr {
         io::println(f"read_link of a file: {e}")
         new [char]
     }
+
     top_name := dir.join("top")
     Path top = &top_name
     top.symlink_to("x")!
@@ -148,7 +150,10 @@ u0 trees(Path dir) !fs::FsErr | HeapErr {
     f_name := deep.join("f")
     put(&f_name, "x")!
     file_in_way := dir.join("x/secret.txt/sub")
-    (&file_in_way as Path).create_dir_all() catch e { io::println(f"create_dir_all through a file: {e == fs::FsErr::NotDir || e == fs::FsErr::Exists}") }
+    (&file_in_way as Path).create_dir_all() catch e {
+        io::println(f"create_dir_all through a file: {e == fs::FsErr::NotDir || e == fs::FsErr::Exists}")
+    }
+
     real := dir.canonicalize()!
     Path real_path = &real
     []char real_name = real_path.file_name() else ""
@@ -188,9 +193,13 @@ u0 tree_with_links(Path dir) !fs::FsErr | HeapErr {
     Path root_link = &rl_name
     root_link.symlink_to(t)!
     root_link.remove_dir_all()!
-    io::println(f"root link removed alone: {!root_link.is_symlink()}, tree intact {(&deep.join("bottom.txt") as Path).is_file()}")
+    io::println(
+        f"root link removed alone: {!root_link.is_symlink()}, tree intact {(&deep.join("bottom.txt") as Path).is_file()}"
+    )
     t.remove_dir_all()!
-    io::println(f"tree with links removed: {!t.exists()}, outside kept: {contents(keep)!}, {outside.read_dir()!.len} entry")
+    io::println(
+        f"tree with links removed: {!t.exists()}, outside kept: {contents(keep)!}, {outside.read_dir()!.len} entry"
+    )
     outside.remove_dir_all()!
 }
 
@@ -211,6 +220,7 @@ u0 listing(Path dir) !fs::FsErr {
         if kind == fs::Kind::Symlink && e.metadata()!.kind == fs::Kind::Dir { links += 1 }
         if (e.path() as []char) != l.join(e.name()) { io::println(f"wrong path {e.path()}") }
     }
+
     io::println(f"listed: {files} file, {dirs} directory, {links} link to a directory")
     l.remove_dir_all()!
 }
@@ -221,30 +231,36 @@ u8 main() {
         io::println(f"unexpected error {e}")
         return 1
     }
+
     Path d = &dir
     d.create_dir_all() catch e {
         io::println(f"unexpected error {e}")
         return 1
     }
+
     trees(&dir) catch e {
         io::println(f"unexpected error {e}")
         d.remove_dir_all() catch {}
         return 1
     }
+
     listing(&dir) catch e {
         io::println(f"unexpected error {e}")
         d.remove_dir_all() catch {}
         return 1
     }
+
     tree_with_links(&dir) catch e {
         io::println(f"unexpected error {e}")
         d.remove_dir_all() catch {}
         return 1
     }
+
     d.remove_dir() catch e {
         io::println(f"unexpected error {e}")
         return 1
     }
+
     Path missing_file = "/no/such/file"
     Path missing_dir_file = "/no/such/dir/file"
     Path missing_dir = "/no/such/dir"
@@ -252,10 +268,12 @@ u8 main() {
         io::println(f"read missing: {e}")
         new [char]
     }
+
     put(missing_dir_file, "x") catch e { io::println(f"write into a missing directory: {e}") }
     discard missing_dir.read_dir() catch e {
         io::println(f"list missing: {e}")
         new [fs::DirEntry]
     }
+
     0
 }

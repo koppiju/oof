@@ -5,3 +5,5 @@ changed: mode true, readonly true
 applied: true
 writable again: mode true
 bits above 0o7777 are ignored: true
+a copy has the same permissions: true
+created new for the owner only: true

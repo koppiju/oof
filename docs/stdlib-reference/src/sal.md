@@ -663,6 +663,32 @@ Waits until `a` or `b` can be read without blocking (data is there, the end of t
 Returns a bit set: bit 0 for `a`, bit 1 for `b`. For reading two pipes at once without one of them filling up while
 the reader waits on the other; `Interrupted` if a signal ends the wait.
 
+### `is_separator` {#fs-is_separator}
+
+```oof,item
+pub u1 is_separator(char c)
+```
+
+Whether `c` separates the components of a path: `/`, and on Windows also `\`.
+
+### `root_len` {#fs-root_len}
+
+```oof,item
+pub usize root_len([]char path)
+```
+
+The length of the root at the start of `path`, the part above which there is no directory; 0 if it has none. The
+root is `/`, and on Windows also a drive (`C:/`, or `C:` alone) or a share of another computer (`//server/share/`).
+
+### `is_absolute` {#fs-is_absolute}
+
+```oof,item
+pub u1 is_absolute([]char path)
+```
+
+Whether `path` starts at a root that does not depend on the current directory. On Windows, this needs a drive or a
+share: `/dir` is on the current drive.
+
 ### `metadata` {#fs-metadata}
 
 ```oof,item
@@ -819,7 +845,7 @@ pub ?DirEntry mut.next([]mut char name) !FsErr
 ```
 
 The next entry other than `.` and `..`, or `none` after the last one. Its name is written to the start of `name`
-(the entry says how long it is); `Invalid` if it does not fit. 256 bytes always suffice.
+(the entry says how long it is); `Invalid` if it does not fit. 768 bytes always suffice.
 
 ### `Dir::try_close` {#fs-Dir-try_close}
 

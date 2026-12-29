@@ -1,4 +1,5 @@
 //@ run
+//@ system: unix
 // `Permissions` (Q99c): who may read, write and execute a file. They are created from POSIX bits, read from the
 // metadata, changed through their setters and applied with `set_permissions`.
 use std.fs::{ OpenOptions, Path, Permissions, Who }
@@ -11,8 +12,12 @@ u8 main() {
     f->close()
     mut perm := p.metadata()!!.permissions
     io::println(f"mode {perm.mode() == 0o640}, readonly {perm.readonly()}")
-    io::println(f"owner reads {perm.readable(Who::Owner)}, writes {perm.writable(Who::Owner)}, runs {perm.executable(Who::Owner)}")
-    io::println(f"group reads {perm.readable(Who::Group)}, writes {perm.writable(Who::Group)}; others read {perm.readable(Who::Others)}")
+    io::println(
+        f"owner reads {perm.readable(Who::Owner)}, writes {perm.writable(Who::Owner)}, runs {perm.executable(Who::Owner)}"
+    )
+    io::println(
+        f"group reads {perm.readable(Who::Group)}, writes {perm.writable(Who::Group)}; others read {perm.readable(Who::Others)}"
+    )
     perm.set_readonly(true)
     perm.set_executable(Who::Owner, true)
     perm.set_readable(Who::Others, true)
@@ -24,6 +29,14 @@ u8 main() {
     p.set_permissions(perm)!!
     io::println(f"writable again: mode {p.metadata()!!.permissions.mode() == 0o764}")
     io::println(f"bits above 0o7777 are ignored: {Permissions::from_mode(0o100644).mode() == 0o644}")
+    p.set_permissions(Permissions::from_mode(0o600))!!
+    Path copied = "fs_permissions_copy.txt"
+    discard p.copy(copied)!!
+    io::println(f"a copy has the same permissions: {copied.metadata()!!.permissions.mode() == 0o600}")
+    copied.remove_file()!!
+    OpenOptions().write().create_new().mode(Permissions::from_mode(0o600)).open(copied)!!->close()
+    io::println(f"created new for the owner only: {copied.metadata()!!.permissions.mode() == 0o600}")
+    copied.remove_file()!!
     p.remove_file()!!
     0
 }

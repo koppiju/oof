@@ -452,7 +452,7 @@ A `Path` is a view of the text it was made from, like a slice, and can only be u
 pub char SEPARATOR = '/'
 ```
 
-The separator between the parts of a path.
+The separator between the parts of a path. It is the same on Windows, where paths may contain `\` as well.
 
 ## Taking paths apart
 
@@ -520,7 +520,8 @@ The path followed by `rest`, with a `/` in between if needed, as a new text. If 
 pub u1 .is_absolute()
 ```
 
-Whether the path starts with `/`.
+Whether the path starts with `/`. On Windows, an absolute path starts with a drive (`C:/`) or a share of another computer
+(`//server/share/`): `/dir` is on the current drive there.
 
 ## Asking about files and directories
 

@@ -81,7 +81,7 @@ the messages of panics, starts threads, waits for locks and asks for the limits 
 [stack](../hbc/stack.md#stack-checks). A thread is started with the stack size that its task needs (its
 [bound](../hbc/stack.md#bounds)), and the port adds what the system needs on top.
 
-These functions are named `oofport_…`. They are declared in `oofrt_port_posix.h`, together with the storage class of
+These functions are named `oofport_…`. They are declared in `oofrt_port.h`, together with the storage class of
 thread-local variables (`OOFPORT_TLS`), and implemented in `oofrt_port_posix.c`. No other part of the runtime or of the
-generated code uses the thread functions of the system. A port for a new system therefore supplies its own pair of these
-files. The modules `sal.heap`, `sal.rt`, `sal.thread` and `sal.sync` call the same functions.
+generated code uses the thread functions of the system. A port for a new system therefore supplies its own C file, as
+Windows does with `oofrt_port_windows.c`. The modules `sal.heap`, `sal.rt`, `sal.thread` and `sal.sync` call the same functions.

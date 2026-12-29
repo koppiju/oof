@@ -253,6 +253,7 @@ impl File {
     pub usize mut.read([]mut u8 buf) !FsErr {
         checked(unsafe sys::oofsal_read(this.fd, buf as #mut u8, buf.len))! as usize
     }
+
     /// Reads text into the start of `buf`, like `read([]mut u8)`. The bytes are not checked to be UTF-8.
     pub usize mut.read([]mut char buf) !FsErr {
         checked(unsafe sys::oofsal_read(this.fd, (buf as #mut char) as #mut u8, buf.len))! as usize
@@ -263,6 +264,7 @@ impl File {
     pub usize mut.write([]u8 bytes) !FsErr {
         checked(unsafe sys::oofsal_write(this.fd, bytes as #u8, bytes.len))! as usize
     }
+
     /// Writes `text`, like `write([]u8)`. Returns the number of bytes written, which may be smaller than `text.len`.
     pub usize mut.write([]char text) !FsErr {
         checked(unsafe sys::oofsal_write(this.fd, (text as #char) as #u8, text.len))! as usize
@@ -274,6 +276,7 @@ impl File {
     pub usize .read_at([]mut u8 buf, u64 offset) !FsErr {
         checked(unsafe sys::oofsal_read_at(this.fd, buf as #mut u8, buf.len, offset))! as usize
     }
+
     /// Reads text into the start of `buf` from the byte `offset`, like `read_at([]mut u8, u64)`. The bytes are not
     /// checked to be UTF-8.
     pub usize .read_at([]mut char buf, u64 offset) !FsErr {
@@ -286,6 +289,7 @@ impl File {
     pub usize mut.write_at([]u8 bytes, u64 offset) !FsErr {
         checked(unsafe sys::oofsal_write_at(this.fd, bytes as #u8, bytes.len, offset))! as usize
     }
+
     /// Writes `text` at the byte `offset`, like `write_at([]u8, u64)`.
     pub usize mut.write_at([]char text, u64 offset) !FsErr {
         checked(unsafe sys::oofsal_write_at(this.fd, (text as #char) as #u8, text.len, offset))! as usize
@@ -299,6 +303,7 @@ impl File {
             Current(o) => checked(unsafe sys::oofsal_seek(this.fd, o, 1))!,
             End(o) => checked(unsafe sys::oofsal_seek(this.fd, o, 2))!,
         }
+
         pos as u64
     }
 
@@ -389,6 +394,54 @@ impl File {
 pub u8 wait_readable(&File a, &File b) !FsErr {
     r := checked(unsafe sys::oofsal_wait_readable(a.fd, b.fd))!
     r as u8
+}
+
+/// Whether the program runs on Windows.
+u1 on_windows() {
+    // safe: gives a constant
+    unsafe sys::oofsal_on_windows() != 0
+}
+
+/// Whether `c` separates the components of a path: `/`, and on Windows also `\`.
+pub u1 is_separator(char c) { c == '/' || c == '\\' && on_windows() }
+
+/// The length of the root at the start of `path`, the part above which there is no directory; 0 if it has none. The root is
+/// `/`, and on Windows also a drive (`C:/`, or `C:` alone) or a share of another computer (`//server/share/`).
+pub usize root_len([]char path) {
+    if on_windows() {
+        if has_drive(path) { return if separator_at(path, 2) { 3 } else { 2 } }
+        if is_share(path) { return after_component(path, after_component(path, 2)) }
+    }
+
+    if separator_at(path, 0) { 1 } else { 0 }
+}
+
+/// Whether `path` starts at a root that does not depend on the current directory. On Windows, this needs a drive or a share:
+/// `/dir` is on the current drive.
+pub u1 is_absolute([]char path) {
+    if on_windows() { has_drive(path) && separator_at(path, 2) || is_share(path) } else { separator_at(path, 0) }
+}
+
+/// Whether there is a separator at the index `i` of `path`.
+u1 separator_at([]char path, usize i) { i < path.len && is_separator(path[i]) }
+
+/// Whether `path` starts with the letter of a drive: `C:`.
+u1 has_drive([]char path) {
+    if path.len < 2 || path[1] != ':' { return false }
+    c := path[0]
+    c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+/// Whether `path` starts with two separators and the name of a computer: `//server`.
+u1 is_share([]char path) { separator_at(path, 0) && separator_at(path, 1) && path.len > 2 && !separator_at(path, 2) }
+
+/// The index after the component of `path` that starts at `start`, and after the separator that ends it.
+usize after_component([]char path, usize start) {
+    for i in start..path.len {
+        if is_separator(path[i]) { return i +| 1 }
+    }
+
+    path.len
 }
 
 /// The metadata of `path`, following symbolic links. Errors: `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
@@ -505,10 +558,12 @@ pub Dir open_dir([]char path) !FsErr {
 
 impl Dir {
     /// The next entry other than `.` and `..`, or `none` after the last one. Its name is written to the start of `name`
-    /// (the entry says how long it is); `Invalid` if it does not fit. 256 bytes always suffice.
+    /// (the entry says how long it is); `Invalid` if it does not fit. 768 bytes always suffice.
     pub ?DirEntry mut.next([]mut char name) !FsErr {
         mut u8 kind = 0
-        n := checked(unsafe sys::oofsal_read_dir(this.handle, (name as #mut char) as #mut u8, name.len, &mut kind as #mut u8))!
+        n := checked(
+            unsafe sys::oofsal_read_dir(this.handle, (name as #mut char) as #mut u8, name.len, &mut kind as #mut u8)
+        )!
         if n == 0 { return none }
         DirEntry(n as usize, listed_kind(kind))
     }

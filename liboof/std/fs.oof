@@ -227,12 +227,14 @@ impl Metadata {
             size = size *% 2
             continue
         }
+
         return if n <= buf.len { some(buf[..n].to_array()) } else { none }
     }
+
     none
 }
 
-/// The separator of path components, `/`.
+/// The separator of path components, `/`, also on Windows, where paths may contain `\` as well.
 pub char SEPARATOR = '/'
 
 /// A borrowed path: a `[]char` of its own type. String literals, slices and links to growable arrays (`&name` for a
@@ -245,8 +247,8 @@ pub char SEPARATOR = '/'
 
 /// Taking paths apart, and working on the files and directories they name.
 impl Path {
-    /// Whether the path starts with `/`.
-    pub u1 .is_absolute() { is_absolute(*this) }
+    /// Whether the path starts with `/`; on Windows, whether it starts with a drive (`C:/`) or a share (`//server/share`).
+    pub u1 .is_absolute() { fs::is_absolute(*this) }
 
     /// The path and `rest` joined by one separator, as a new string; see `join`.
     pub [char] .join(Path rest) { join(*this, rest) }
@@ -387,40 +389,39 @@ impl DirEntry {
     pub Metadata .symlink_metadata() !FsErr { fs::symlink_metadata(&this.path)! }
 }
 
-/// Whether `p` starts with `/`.
-u1 is_absolute(Path p) {
-    first := 0usize
-    first < p.len && p[first] == SEPARATOR
-}
-
 /// Whether `p` ends with a separator.
 u1 ends_with_separator([]char p) {
     last := p.len -% 1
-    last < p.len && p[last] == SEPARATOR
+    last < p.len && fs::is_separator(p[last])
 }
 
-/// `base` and `rest` joined by one separator, as a new string owned by the caller; `rest` alone if it is absolute or
-/// `base` is empty. `join("a", "b")` and `join("a/", "b")` are `"a/b"`, `join("a", "/b")` is `"/b"`.
+/// `base` and `rest` joined by one separator, as a new string owned by the caller; `rest` alone if it starts
+/// at a root or `base` is empty. `join("a", "b")` and `join("a/", "b")` are `"a/b"`, `join("a", "/b")` is `"/b"`.
 [char] join(Path base, Path rest) {
     mut [char] out = new [char]
-    if is_absolute(rest) || base.len == 0 {
+    if fs::root_len(rest) > 0 || base.len == 0 {
         out.append(rest)
         return out
     }
+
     out.append(base)
-    if !ends_with_separator(base) { out.push(SEPARATOR) }
+    // `C:` is the current directory of the drive, `C:/` its root: a separator would lead to another directory
+    is_drive := base.len == 2 && fs::root_len(base) == 2 && base[1] == ':'
+    if !ends_with_separator(base) && !is_drive { out.push(SEPARATOR) }
     out.append(rest)
     out
 }
 
-/// `p` without trailing separators (except for the root `/` itself).
+/// `p` without trailing separators (except for those of its root).
 []char without_trailing([]char p) {
+    root := fs::root_len(p)
     mut usize hi = p.len
-    while 1 < hi && hi <= p.len {
+    while root < hi && hi <= p.len {
         last := hi - 1
-        if p[last] != SEPARATOR { return p[..hi] }
+        if !fs::is_separator(p[last]) { return p[..hi] }
         hi = last
     }
+
     if hi <= p.len { p[..hi] } else { p }
 }
 
@@ -429,13 +430,14 @@ u1 ends_with_separator([]char p) {
     mut usize i = p.len
     while i > 0 {
         i -= 1
-        if i < p.len && p[i] == SEPARATOR { return i }
+        if i < p.len && fs::is_separator(p[i]) { return i }
     }
+
     none
 }
 
-/// Whether `p` is empty or the root `/`: the paths without a last component.
-u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
+/// Whether `p` is empty or a root such as `/`: the paths without a last component.
+u1 empty_or_root([]char p) { p.len <= fs::root_len(p) }
 
 /// The last component of `p`, ignoring trailing separators (`"a/b.txt"` → `"b.txt"`, `"a/b/"` → `"b"`), or `none` for
 /// `""` and `"/"`. A slice of `p`.
@@ -460,18 +462,18 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
 ?[]char last_component([]char p) {
     q := without_trailing(p)
     if empty_or_root(q) { return none }
-    i := last_separator(q) else return q
-    if i < q.len { q[i + 1..] } else { q }
+    root := fs::root_len(q)
+    start := if some(i) = last_separator(q) => (i +| 1).max(root) else => root
+    if start <= q.len { q[start..] } else { q }
 }
 
 /// `p` without its last component, see `parent`.
 ?[]char without_last_component([]char p) {
     q := without_trailing(p)
     if empty_or_root(q) { return none }
-    i := last_separator(q) else return q[..0]
-    // the separator is kept only where it is the root (`"/a"` → `"/"`)
-    if i == 0 && 1 <= q.len { return q[..1] }
-    if i <= q.len { q[..i] } else { q[..0] }
+    // the root is kept whole (`"/a"` → `"/"`)
+    end := (last_separator(q) else 0).max(fs::root_len(q))
+    if end <= q.len { q[..end] } else { q }
 }
 
 /// The extension of the last component of `p`, see `extension`.
@@ -482,6 +484,7 @@ u1 empty_or_root([]char p) { p.len == 0 || p.len == 1 && is_absolute(p) }
         i -= 1
         if i < name.len && name[i] == '.' { return name[i + 1..] }
     }
+
     none
 }
 
@@ -524,11 +527,12 @@ u0 create_dir_all(Path p) !FsErr {
     create_dir_unless_there(q) catch e {
         if e != FsErr::NotFound { oof e }
         // a missing ancestor: create the directories from the first component on
-        mut usize i = 1
+        mut usize i = fs::root_len(q).max(1)
         while i < q.len {
-            if q[i] == SEPARATOR { create_dir_unless_there(q[..i])! }
+            if fs::is_separator(q[i]) { create_dir_unless_there(q[..i])! }
             i += 1
         }
+
         create_dir_unless_there(q)!
     }
 }
@@ -560,6 +564,7 @@ u0 remove_dir_all(Path p) !FsErr {
         fs::remove_file(p)!
         return
     }
+
     empty(root)!
     fs::remove_dir(p)!
 }
@@ -614,6 +619,7 @@ u0 descend(fs::DirHandle dir, [char] name, &mut [fs::DirHandle] dirs, &mut [Pend
         dir.remove_file(name)!
         return none
     }
+
     child
 }
 
@@ -671,6 +677,7 @@ u64 copy_offloaded(&mut File from, &mut File to) !FsErr {
             if e == FsErr::Unsupported { return total }
             oof e
         }
+
         if n == 0 { return total }
         total +|= n as u64
     }
@@ -700,7 +707,7 @@ u64 copy_buffered(&mut File from, &mut File to) !FsErr {
 
 /// Appends the remaining entries of `d`, the directory `dir`, to `entries`.
 u0 read_entries(Path dir, &mut fs::Dir d, &mut [DirEntry] entries) !FsErr {
-    mut [char; 256] buf = ['\0'; 256]
+    mut [char; 768] buf = ['\0'; 768]
     loop {
         e := d.next(&mut buf)! else return
         n := e.name_len
@@ -714,7 +721,7 @@ u0 read_entries(Path dir, &mut fs::Dir d, &mut [DirEntry] entries) !FsErr {
 
 /// Appends the names of the remaining entries of `d` to `names`.
 u0 read_names(&mut fs::Dir d, &mut [[char]] names) !FsErr {
-    mut [char; 256] buf = ['\0'; 256]
+    mut [char; 768] buf = ['\0'; 768]
     loop {
         e := d.next(&mut buf)! else return
         n := e.name_len

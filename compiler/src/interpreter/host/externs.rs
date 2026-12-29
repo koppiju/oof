@@ -36,6 +36,7 @@ impl<'a> Machine<'a> {
             "oofrt_console_print_error" => Ok(Val::Scalar(std::mem::take(&mut self.streams.print_error) as u64)),
             // the arguments reach the program through the host, not through `main`'s `argv`
             "oofsal_set_args" => Ok(Val::Zst),
+            "oofsal_on_windows" => Ok(Val::bool(cfg!(windows))),
             "oofsal_arg_count" => Ok(Val::Scalar(self.args.len() as u64)),
             "oofsal_arg" => self.arg(arg(0), Addr(arg(1))),
             "exit" => Err(Stop::Exit(i32::from(arg(0) as u8))),

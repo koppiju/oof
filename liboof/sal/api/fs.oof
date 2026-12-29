@@ -259,6 +259,17 @@ impl File {
 /// the reader waits on the other; `Interrupted` if a signal ends the wait.
 pub u8 wait_readable(&File a, &File b) !FsErr
 
+/// Whether `c` separates the components of a path: `/`, and on Windows also `\`.
+pub u1 is_separator(char c)
+
+/// The length of the root at the start of `path`, the part above which there is no directory; 0 if it has none. The root is
+/// `/`, and on Windows also a drive (`C:/`, or `C:` alone) or a share of another computer (`//server/share/`).
+pub usize root_len([]char path)
+
+/// Whether `path` starts at a root that does not depend on the current directory. On Windows, this needs a drive or a share:
+/// `/dir` is on the current drive.
+pub u1 is_absolute([]char path)
+
 /// The metadata of `path`, following symbolic links. Errors: `NotFound`, `Denied`, `NotDir`, `Invalid`, `Other`.
 pub Metadata metadata([]char path) !FsErr
 
@@ -330,7 +341,7 @@ pub Dir open_dir([]char path) !FsErr
 
 impl Dir {
     /// The next entry other than `.` and `..`, or `none` after the last one. Its name is written to the start of `name`
-    /// (the entry says how long it is); `Invalid` if it does not fit. 256 bytes always suffice.
+    /// (the entry says how long it is); `Invalid` if it does not fit. 768 bytes always suffice.
     pub ?DirEntry mut.next([]mut char name) !FsErr
 
     /// Closes the directory: `d->try_close()`. Consumes the handle, which is released also when closing fails.

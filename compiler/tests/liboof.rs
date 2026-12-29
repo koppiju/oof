@@ -267,6 +267,7 @@ const EXTERNS_WITHOUT_NOESCAPE: &[&str] = &[
     "oofrt_text_len",
     "oofrt_text_new",
     "oofsal_arg_count",
+    "oofsal_on_windows",
     "oofsal_set_args",
 ];
 

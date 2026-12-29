@@ -1,0 +1,30 @@
+//@ run
+//@ system: windows
+// The parts of a path on Windows: `/` and `\` separate, and the root is a drive or a share of another computer.
+use std.fs::{ Path }
+use std.io
+
+u8 main() {
+    paths := [
+        "",
+        "/a",
+        "a\\b.txt",
+        "C:",
+        "C:/",
+        "C:x",
+        "C:/a",
+        "C:\\a\\b.txt",
+        "//server/share",
+        "//server/share/x",
+        "\\\\server\\share\\x",
+    ]
+    for text in paths[..] {
+        Path p = text
+        io::println(
+            f"[{text}] absolute {p.is_absolute()}, name [{p.file_name() else "-"}], parent [{p.parent() else "-"}]"
+        )
+        io::println(f"    child [{p.join("q")}], below base [{("base" as Path).join(p)}]")
+    }
+
+    0
+}

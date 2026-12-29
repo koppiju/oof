@@ -1,0 +1,18 @@
+//@ run
+//@ system: unix
+// The parts of a path on Unix: `/` is the only root and the only separator, and `C:` is a name like any other.
+use std.fs::{ Path }
+use std.io
+
+u8 main() {
+    paths := ["", "/", "a/", "/a", "a/b.txt", "/a//b//", "//", "//server/share/x", "C:/a", "C:\\a"]
+    for text in paths[..] {
+        Path p = text
+        io::println(
+            f"[{text}] absolute {p.is_absolute()}, name [{p.file_name() else "-"}], parent [{p.parent() else "-"}]"
+        )
+        io::println(f"    child [{p.join("q")}], below base [{("base" as Path).join(p)}]")
+    }
+
+    0
+}

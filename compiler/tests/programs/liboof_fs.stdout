@@ -9,11 +9,10 @@ remove a directory as a file: IsDir
 cleaned up: true
 create_dir_all: true
 create_new twice: Exists
-private: true, 10 bytes
-copied 10 bytes: top secret, private true
+new file: 10 bytes
+copied 10 bytes: top secret
 copied 108890 bytes, same contents true
 copied a file of /proc: true
-permissions changed: true
 overwritten in place: TOP secret
 hard link keeps the contents: TOP secret
 hard link to a directory: Denied

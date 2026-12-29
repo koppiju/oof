@@ -12,6 +12,7 @@ u0 show_parse([]char s) {
         io::println(f"parse '{s}': {e}")
         return
     }
+
     io::println(f"parse '{s}' = {v}")
 }
 
@@ -41,7 +42,9 @@ u8 main() {
     show_parse("12x")
     u := u64::parse("18446744073709551615") catch { 0 }
     io::println(f"u64 max {u}")
-    io::println(f"{("a/b" as Path).join("c.txt")} {("a/" as Path).join("c")} {("a" as Path).join("/abs")} {("" as Path).join("c")}")
+    io::println(
+        f"{("a/b" as Path).join("c.txt")} {("a/" as Path).join("c")} {("a" as Path).join("/abs")} {("" as Path).join("c")}"
+    )
     show(("dir/file.tar.gz" as Path).file_name())
     show(("dir/sub/" as Path).file_name())
     show(("/" as Path).file_name())
@@ -52,7 +55,7 @@ u8 main() {
     show(("dir/file.tar.gz" as Path).extension())
     show(("dir/.profile" as Path).extension())
     show(("noext" as Path).extension())
-    io::println(f"{("/x" as Path).is_absolute()} {("x" as Path).is_absolute()}")
+    io::println(f"{("x" as Path).is_absolute()}")
     io::println(f"{3 in [1, 2, 3]} {'z' in "abc"} {2.max(7)} {3.cmp(&5) == cmp::Ordering::Less}")
     mut [u8; 3] dst = [0; 3]
     n := dst.copy_from([7u8, 8, 9, 10][..])
