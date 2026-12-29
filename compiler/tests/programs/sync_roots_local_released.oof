@@ -1,0 +1,22 @@
+//@ run
+// The link to the `sync` variable is stored in a global and cleared again before the variable ends: its count
+// is back at zero and the end of `inner` passes (the retain was erased and the release kept: the check saw -1).
+use std.io
+
+struct Cell(i64 v, [i64] items)
+sync ?&sync Cell stash = none
+
+u0 keep(&sync Cell l) { lock stash as mut s { s = some(l) } }
+u0 clear() { lock stash as mut s { s = none } }
+
+u0 inner() {
+    sync Cell c = Cell(41, new [1, 2, 3])
+    keep(&c)
+    clear()
+}
+
+u8 main() {
+    inner()
+    io::println("the stash was cleared before the variable ended")
+    0
+}
