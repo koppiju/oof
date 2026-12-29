@@ -39,6 +39,7 @@ mod thread_locals;
 mod transient_links;
 mod types;
 mod uncounted;
+mod unread_counts;
 mod versioning;
 
 use super::summaries;

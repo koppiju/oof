@@ -1,0 +1,63 @@
+//@ panic: runtime check L0003 in main failed: the object is destroyed or relocated while links to it still exist
+// Unread counts (`hbc/runtime-checks.md`, "Count fusion"): the list is proven, and its nodes keep metadata only for
+// the ownership check of `splice`; the destruction of an `A` stays checked. The links to an `A` must be released
+// exactly whatever happens to the list's: 300 rounds link the `A` and clear the link again before the `A` is
+// replaced, then one link is left behind and the replacement must fail.
+use std.io
+
+struct BNode(i64 v, ?*mut BNode next, ?&mut BNode prev)
+struct BList(?*mut BNode head, ?&mut BNode tail)
+
+impl BList {
+    u0 mut.push(i64 v) {
+        node := new BNode(v, none, this.tail)
+        &mut BNode t = &mut *node
+        if some(old) = this.tail { old.next = some(node) } else { this.head = some(node) }
+        this.tail = some(t)
+    }
+    u0 mut.splice(&mut BList other) {
+        ?&mut BNode last = other.tail
+        ?*mut BNode chain = other.head
+        other.tail = none
+        if some(c) = chain {
+            c.prev = this.tail
+            if some(t) = this.tail { t.next = some(c) } else { this.head = some(c) }
+            this.tail = last
+        }
+    }
+    i64 .sum_back() {
+        mut i64 s = 0
+        mut ?&BNode cur = this.tail
+        while some(n) = cur { s += n.v; cur = n.prev }
+        s
+    }
+}
+
+i64 lists(i64 k) {
+    mut a := BList(none, none)
+    mut b := BList(none, none)
+    for i in 0..20 { a.push(i as i64 + k); b.push(2 * (i as i64)) }
+    a.splice(&mut b)
+    a.sum_back()
+}
+
+struct A(i64 v)
+struct Holder(?&A seen)
+u0 look(&mut Holder h, &A a) { h.seen = some(a) }
+
+u8 main() {
+    mut a := new A(1)
+    h := new Holder(none)
+    mut i64 total = 0
+    for i in 0..300 {
+        look(&mut *h, &*a)
+        total += h.seen?!.v + lists(i as i64)
+        h.seen = none
+        a = new A(i as i64)
+    }
+    io::println(f"{total} {a.v}")
+    look(&mut *h, &*a)
+    a = new A(4)
+    io::println(f"{a.v}")
+    0
+}

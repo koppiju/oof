@@ -241,6 +241,59 @@ pub(crate) fn erase_link_counts(inspected: &TySet, retains: &[(InstrId, TySet)])
     retains.iter().filter(|(_, s)| !s.intersects(&not_c)).map(|(id, _)| *id).collect()
 }
 
+/// The link target types (element types, for slices) whose releases are *unread*: code generation emits no release
+/// for a link or slice of such a target type (`RootHeaders::unread_link_target`). `bodies` are the bodies as code
+/// generation will see them, `read` the root types whose counts their operations read
+/// (`verdicts::read_count_roots`). A target type `u` is unread if
+///
+/// 1. no operation reads the count of a root type that a link to a `u` may point into
+///    ([`TypeRel::containers`]), and
+/// 2. no retain or replacing store left in `bodies` is of a value that carries a link to a `u`
+///    ([`TypeRel::carried_link_targets`]).
+///
+/// *Soundness.* Both conditions are about the final program only. A release of a link `&u` (or of a slice of
+/// `u`s) lowers the count of the root that contains its target, whose type is in `containers(u)`: the
+/// over-approximation by which retains are erased ([`link_target_roots`]). By (1) no operation of the program reads
+/// that count, so leaving the release out changes no check outcome. The counts that are read are changed only
+/// through links whose target type has a root type that is read, and those keep their releases.
+///
+/// (2) keeps the counts that nothing reads consistent. The retains of single links to a `u` are erased where (1)
+/// holds, except those kept for a root type that only the link-flow analysis names (a carrier has one target set
+/// for all its links); and a retain that names a whole value (an enum payload, an inline optional) is kept for any
+/// link in it. Without (2) such a retain would raise a count that nothing lowers again. With it, no count update
+/// through a link to an unread `u` is left in the program at all.
+pub(crate) fn unread_link_targets(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, read: &TySet) -> BTreeSet<TyId> {
+    let target = |t: TyId| match rel.kind(t) {
+        TyKind::Link { target: u, .. } | TyKind::Slice { elem: u, .. } => Some(*u),
+        _ => None,
+    };
+    let types = (0..rel.tcx.typed.types.len() as u32).map(TyId);
+    let is_read = |u: &TyId| rel.containers(*u).intersects(read);
+    let mut unread: BTreeSet<TyId> = types.filter_map(target).filter(|u| !is_read(u)).collect();
+    for d in sorted_defs(bodies) {
+        let body = &bodies[&d];
+        for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
+            if unread.is_empty() {
+                return unread;
+            }
+            let StatementKind::Rt(op) = &st.kind else { continue };
+            let counted: &[&Place] = match &op.kind {
+                RtOpKind::Retain { link } => &[link],
+                RtOpKind::Replace { new, old } => &[new, old],
+                _ => continue,
+            };
+            for place in counted {
+                match rel.place_ty(&body.locals, place).and_then(|t| rel.carried_link_targets(t)) {
+                    Some(retained) => unread.retain(|u| !retained.contains(u)),
+                    // a value of unknown contents may carry any link
+                    None => unread.clear(),
+                }
+            }
+        }
+    }
+    unread
+}
+
 /// The element buffer type `[E]` of a buffer place (or of a link to a buffer).
 pub(crate) fn buffer_root(rel: &TypeRel, body: &Body, buf: &Place) -> Option<TyId> {
     let t = rel.place_ty(&body.locals, buf)?;

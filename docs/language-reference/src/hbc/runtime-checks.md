@@ -435,6 +435,14 @@ link that could point into the checked storage is either never counted or counte
 pair. Such a check reads a count that is zero whenever it runs, so it is proven and removed as well, together with
 the counting that only it read. `--no-untaken-counts` keeps these checks (for measuring what the step proves).
 
+*Preview.* A link count that no check reads needs no update at all. Where the counting of the links to a type is
+removed, the end of such a link's life updates nothing either: if no remaining check reads the count of any
+storage a link to a `T` can point into (an object or variable of type `T`, or of a type that holds a `T` inline),
+and no link to a `T` is counted any more when it is created or copied, then destroying a link to a `T` — the end
+of a variable that holds one, an overwritten field, the destruction of an object with such a field — releases
+nothing. Counts that a check reads keep all their updates. `--no-unread-counts` keeps the releases (for measuring
+what the step removes).
+
 ### Mirrored links
 
 Some links can be found from their target. A link stored in a field, `x.f = n`, is *mirrored* while an owner field

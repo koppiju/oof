@@ -145,7 +145,7 @@ impl Cx<'_> {
             RtOpKind::Release { link } => {
                 let pc = self.place(f, link);
                 let Some(ty) = self.place_ty(&pc) else { return String::new() };
-                match self.count_link("oofrt_release", ty, &pc.expr) {
+                match self.release_link(ty, &pc.expr) {
                     release if release.is_empty() => format!("/* {site}: uncounted link */"),
                     release => format!("{release} /* {site} */"),
                 }

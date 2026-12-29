@@ -52,7 +52,7 @@ impl Ll<'_, '_> {
             RtOpKind::Release { link } => {
                 let p = self.place(f, link)?;
                 let Some(ty) = p.sized() else { return Ok(()) };
-                let code = self.cx.count_link("oofrt_release", ty, "(*p)");
+                let code = self.cx.release_link(ty, "(*p)");
                 self.value_helper(f, ty, &code, &p.addr);
             }
             RtOpKind::Replace { new, old } => self.replace_link(f, new, old)?,

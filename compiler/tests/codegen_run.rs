@@ -1087,6 +1087,28 @@ fn links_are_c_pointers() {
     }
 }
 
+/// Where no operation reads the link count of any `Node` and no link to one is retained, the links to a `Node` are
+/// not released either (`hbc::lifetime`, "Unread counts"): the nodes of `book_overview_push_front.oof` keep their
+/// metadata for the destructor, so a release of `prev` would look the node up to lower a count that nothing reads.
+/// `--no-unread-counts` keeps the release.
+#[test]
+fn unread_link_counts_are_not_released() {
+    use oof::passes::{hbc, mir_build, resolver::load_source, type_checker::check_program};
+    use oof::utils::diag::Diags;
+    let src = include_str!("programs/book_overview_push_front.oof");
+    for unread_counts in [true, false] {
+        let mut diags = Diags::default();
+        let program = load_source(src, &mut diags);
+        let typed = check_program(&program, &mut diags);
+        assert!(!diags.has_errors());
+        let mut mir = mir_build::build(&program, &typed);
+        let checked = hbc::run(&program, &typed, &mut mir, hbc::Settings { unread_counts, ..hbc::Settings::default() });
+        let c = emit_c(&program, &typed, &mir.bodies, &checked.ownership, &checked.headers, &checked.mirrors);
+        assert!(!c.contains("oofrt_retain"), "no link is retained:\n{c}");
+        assert_eq!(c.contains("oofrt_release"), !unread_counts, "{c}");
+    }
+}
+
 /// The ownership check of an owner that is still attached to its tree (as `swap` and `replace` install them, without a
 /// temporary in between) sees the subtree below it, in both representations of the ownership forest: the label
 /// representation detaches the owner before comparing roots.

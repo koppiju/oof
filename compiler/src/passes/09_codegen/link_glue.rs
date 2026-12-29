@@ -23,7 +23,7 @@ impl<'a> Cx<'a> {
                 let inner = *inner;
                 self.retain_links(inner, ptr)
             }
-            _ if self.is_zst(ty) || !self.stores_counted_links(ty, false) => String::new(),
+            _ if self.is_zst(ty) || !self.stores_counted_links(ty) => String::new(),
             _ => {
                 let g = self.retain_glue(ty);
                 format!("{g}({ptr});")
@@ -47,6 +47,15 @@ impl<'a> Cx<'a> {
             // the runtime finds the root and its count in one step
             Metadata::Table => format!("{op}_at{sfx}({});", self.counted_address(ty, e)),
         }
+    }
+
+    /// The C statement releasing the link or slice value `e` of type `ty` (`oofrt_release`); empty if the value
+    /// never has a root, or if nothing observes the release (`RootHeaders::unread_link_target`).
+    pub(crate) fn release_link(&self, ty: TyId, e: &str) -> String {
+        if self.headers.unread_link_target(self.link_target(ty)) {
+            return String::new();
+        }
+        self.count_link("oofrt_release", ty, e)
     }
 
     /// Whether the link value of type `ty` (possibly optional; not a slice) points to the first byte of a live start

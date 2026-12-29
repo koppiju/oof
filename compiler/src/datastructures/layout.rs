@@ -100,6 +100,9 @@ pub struct RootHeaders {
     /// the start root types every link to which points to the first byte of a live object of the type: their
     /// count updates skip the lookup in the table (`passes::hbc::start_roots`, typed count updates)
     start_links: BTreeSet<TyId>,
+    /// the target types of links (the element types of slices) whose releases no check can observe and none of
+    /// whose retains is left (`passes::hbc::lifetime`, "Unread counts"): their releases are not emitted
+    unread_link_targets: BTreeSet<TyId>,
 }
 
 impl RootHeaders {
@@ -129,6 +132,18 @@ impl RootHeaders {
         debug_assert!(links.is_subset(&targets));
         self.start_roots = targets;
         self.start_links = links;
+    }
+
+    /// No check observes the releases of the links to the types `targets` (and of the slices of them), and the
+    /// program retains no such link.
+    pub fn set_unread_link_targets(&mut self, targets: BTreeSet<TyId>) {
+        self.unread_link_targets = targets;
+    }
+
+    /// Whether the release of a link to a `target` (of a slice of `target`s) is not emitted: no check can observe
+    /// it, and no such link is retained.
+    pub fn unread_link_target(&self, target: TyId) -> bool {
+        self.unread_link_targets.contains(&target)
     }
 
     /// Whether every link to a `target` points to the first byte of a live start root, so that its count update

@@ -250,7 +250,7 @@ impl<'a> Cx<'a> {
                 TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => typed.destructor(*def).is_some(),
                 _ => false,
             }),
-            Phase::Release => self.stores_counted_links(ty, true),
+            Phase::Release => self.stores_released_links(ty),
             Phase::Tally => self.stores_sync_links(ty),
             Phase::Check | Phase::Free => self.tcx().needs_check(ty),
             // the root of a `sync` object is checked by the glue of its owner: its own glue only looks for further
@@ -335,7 +335,7 @@ impl<'a> Cx<'a> {
         let kind = self.kind(ty).clone();
         let owner_target = self.owner_target(ty);
         // a link or slice, also in an optional (`none` has no root)
-        let release = format!("    {}\n", self.count_link("oofrt_release", ty, "(*p)"));
+        let release = format!("    {}\n", self.release_link(ty, "(*p)"));
         let tally = format!("    oofrt_tally_link({});\n", self.link_root(ty, "(*p)"));
         if let Some(target) = owner_target {
             let tcty = self.cty_ref(target);
