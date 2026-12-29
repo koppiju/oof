@@ -67,7 +67,7 @@ use std::hash::BuildHasher;
 
 use self::foreign::{Definitions, Param, param_facts, through_param};
 use self::views::{
-    BodyViews, CallUnderViews, CallerKind, Callers, Under, View, ViewSet, calls_under_views, under_views,
+    BodyViews, CallUnderViews, CallerKind, Callers, HeldAt, Under, View, ViewSet, calls_under_views, under_views,
 };
 use super::lifetime::Location;
 use super::lifetime::regions::{AnchorIndex, PrivateAnchors, Regions, RootsAt, ViewRoot};
@@ -196,13 +196,10 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, regions: 
         let body = &bodies[&d];
         let (views, under, defs) = (&views[&d], &under[&d], &defs[&d]);
         let none = Under::default();
-        // (computed for the views a check needs them for)
-        let anchors: Vec<OnceCell<PrivateAnchors>> = views.views.iter().map(|_| OnceCell::new()).collect();
+        let own_views = OwnViews::new(views);
         views.for_each_point(&mut |at, held| {
             let Some(StatementKind::Rt(op)) = body.blocks[at.0].statements.get(at.1).map(|st| &st.kind) else { return };
             let RtOpKind::CheckAccess { place, write, lent } = &op.kind else { return };
-            let held: Vec<(&View, &OnceCell<PrivateAnchors>)> =
-                held.views().iter().map(|v| (&views.views[v], &anchors[v])).collect();
             // an access through the target of a foreign-free parameter runs under no view of the callers (D243)
             let own: Option<Param> = through_param(rel, defs, place).map(|q| (d, q));
             let under = if own.is_some_and(|p| facts.free.contains(&p)) { &none } else { under };
@@ -211,7 +208,7 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, regions: 
             let callers = callers.of(d);
             let (write, lent, through_param) = (*write, *lent, own.is_some());
             let check = Access { id: op.id, at, place, write, lent, callers_lent, callers, through_param, monomorphic };
-            out.insert(op.id, check.verdict(rel, body, regions, &held, under));
+            out.insert(op.id, check.verdict(rel, body, regions, (&own_views, held), under));
         });
     }
     // checks in unreachable blocks
@@ -219,6 +216,58 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, regions: 
         out.entry(s.id).or_insert(Verdict::Proven);
     }
     out
+}
+
+/// The views of a body, as access checks test them ([`Access::verdict`]), with what may give each a private root.
+struct OwnViews<'v> {
+    views: &'v BodyViews<'v>,
+    /// computed for the views a check needs them for
+    anchors: Vec<OnceCell<PrivateAnchors>>,
+    /// the views by [`Self::anchors`], built at the first check on a private root
+    by_anchors: OnceCell<AnchorIndex>,
+}
+
+impl<'v> OwnViews<'v> {
+    fn new(views: &'v BodyViews<'v>) -> OwnViews<'v> {
+        let anchors = views.views.iter().map(|_| OnceCell::new()).collect();
+        OwnViews { views, anchors, by_anchors: OnceCell::new() }
+    }
+
+    /// What may give the view `v` a private root, computed at the first request.
+    fn anchors<'a>(&'a self, regions: &'a Regions, v: usize) -> impl Fn() -> &'a PrivateAnchors {
+        move || {
+            let view = &self.views.views[v];
+            self.anchors[v].get_or_init(|| regions.private_anchors(view.ops.iter().map(|(op, _)| *op)))
+        }
+    }
+
+    /// The views of `held` that an access may conflict with, in increasing order: all of them if the access may lie
+    /// in the shared root (`shared`); else, if it lies in a root of some type (`typed`), those that may share a
+    /// private root with it (`access`: what may give it one); else none.
+    fn tested<'a>(
+        &self,
+        regions: &Regions,
+        held: &HeldAt,
+        shared: bool,
+        typed: bool,
+        access: impl Fn() -> &'a PrivateAnchors,
+    ) -> Vec<usize> {
+        if shared {
+            return held.views().iter().collect();
+        }
+        if !typed {
+            return Vec::new();
+        }
+        let by_anchors = self.by_anchors.get_or_init(|| {
+            let mut index = AnchorIndex::default();
+            (0..self.views.views.len()).for_each(|v| index.insert(v, self.anchors(regions, v)()));
+            index
+        });
+        let mut out: Vec<usize> = by_anchors.meeting(access()).filter(|v| held.views().contains(*v)).collect();
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
 }
 
 /// An access check of a body.
@@ -244,14 +293,14 @@ struct Access<'b> {
 }
 
 impl Access<'_> {
-    /// The verdict of the check, given the views that may be held at it (`held`, with what may give them a private
-    /// root, once computed) and those the function runs under.
+    /// The verdict of the check, given the views of the function (`own`), those that may be held at it (`held`) and
+    /// those the function runs under.
     fn verdict(
         &self,
         rel: &TypeRel,
         body: &Body,
         regions: &Regions,
-        held: &[(&View, &OnceCell<PrivateAnchors>)],
+        (own, held): (&OwnViews, &HeldAt),
         under: &Under,
     ) -> Verdict {
         let types = place_roots(rel, body, self.place);
@@ -265,14 +314,14 @@ impl Access<'_> {
         let mut reasons = Vec::new();
         // the views of this function on the same root (of a lent access: those of its contexts only)
         let anchors = OnceCell::new();
-        for (view, on) in held.iter().filter(|(v, _)| (self.write || v.exclusive) && !(lent && v.is_lexical())) {
+        let anchors = || anchors.get_or_init(|| regions.private_anchors([self.id]));
+        let tested = own.tested(regions, held, shared, !types.is_empty(), anchors);
+        let tested = tested.into_iter().map(|v| (&own.views.views[v], own.anchors(regions, v)));
+        for (view, on) in tested.filter(|(v, _)| (self.write || v.exclusive) && !(lent && v.is_lexical())) {
             // (a view that can share no private root with the access, and no shared one of a common type, does not
             // conflict: its roots at the point need not be computed)
-            let may_conflict = shared && view.types.intersects(&types)
-                || !types.is_empty() && {
-                    let on = on.get_or_init(|| regions.private_anchors(view.ops.iter().map(|(op, _)| *op)));
-                    anchors.get_or_init(|| regions.private_anchors([self.id])).may_meet(on)
-                };
+            let may_conflict =
+                shared && view.types.intersects(&types) || !types.is_empty() && anchors().may_meet(on());
             if !may_conflict {
                 continue;
             }
