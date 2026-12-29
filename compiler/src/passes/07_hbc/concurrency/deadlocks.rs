@@ -26,12 +26,12 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::super::sorted_defs;
 use super::super::task_code::around_tasks;
 use super::super::types::TypeRel;
-use super::order::{Event, Explain, Held, Inferred, LockKey, ORDER_NOTE, Order, compare, events};
+use super::order::{Event, Explain, Held, Inferred, LockKey, ORDER_NOTE, Order, compare, events, locked_by};
 use super::sites::{Location, held_lock_sites};
 use super::super::call_summaries::{self, Summary, Wording};
 use super::waits;
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
-use crate::datastructures::ir::mir::{Body, Callee, InstrId, Place, TaskThread, TerminatorKind};
+use crate::datastructures::ir::mir::{Body, Callee, InstrId, Place, RtOpKind, StatementKind, TaskThread, TerminatorKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::passes::resolver::Program;
@@ -65,6 +65,7 @@ pub(super) fn classify(
         cyclic: &inferred.cyclic,
         infeasible,
     };
+    verdicts.extend(sorted_defs(bodies).into_iter().flat_map(|d| element_orders(rel, &bodies[&d])));
     for d in sorted_defs(bodies) {
         for (s, at, e) in &events[&d] {
             match e {
@@ -78,11 +79,38 @@ pub(super) fn classify(
                     verdicts.insert(*id, v);
                     diags.extend(diag);
                 }
+                Event::Open { id, span, opened, beside } => {
+                    let (v, diag) = checker.open(d, *at, (*id, *span), *opened, beside);
+                    verdicts.insert(*id, v);
+                    diags.extend(diag);
+                }
                 Event::Call { callee: Some(g), span } => diags.extend(checker.call(d, s, *at, *g, *span)),
                 Event::Call { callee: None, .. } => {}
             }
         }
     }
+}
+
+/// The verdicts of the order checks of inner locks on elements of one array: residual, until the facts of the conditions prove
+/// them (`conditions::checks`).
+fn element_orders(rel: &TypeRel, body: &Body) -> Vec<(InstrId, Verdict)> {
+    let name = |p: &Place| rel.tcx.place_desc(&body.locals, locked_by(body, p));
+    let ops = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+        StatementKind::Rt(op) => Some(op),
+        _ => None,
+    });
+    ops.filter_map(|op| match &op.kind {
+        RtOpKind::CheckOpenedElement { opened, beside, .. } => {
+            let detail = format!(
+                "what the compiler knows about the indices does not show that `{}` comes after `{}`",
+                name(opened),
+                name(beside)
+            );
+            Some((op.id, Verdict::Residual(vec![Reason::new(ReasonKind::ElementOrder, detail)])))
+        }
+        _ => None,
+    })
+    .collect()
 }
 
 /// The functions lifted from blocks spawned on a serial executor (`ts.spawn { .. }`, D232).
@@ -301,6 +329,43 @@ impl Checker<'_, '_> {
         }
     }
 
+    /// The verdict of the check that `opened`, a root that inner locks are taken in, comes after the other roots `beside`
+    /// of its block, and its error.
+    fn open(
+        &self,
+        d: DefId,
+        at: Location,
+        (id, span): (InstrId, Span),
+        opened: LockKey,
+        beside: &BTreeSet<LockKey>,
+    ) -> (Verdict, Option<Diag>) {
+        let wrong = beside.iter().copied().find(|h| compare(self.explain.order, *h, opened) != Order::Before);
+        let Some(h) = wrong else { return (Verdict::Proven, None) };
+        if on_cycle(self.cyclic, h, opened) {
+            return (Verdict::Refuted("the locks are nested in a cycle".into()), None);
+        }
+        let name = self.explain.key_name(opened);
+        let o = compare(self.explain.order, h, opened);
+        if certain(h, opened, o) && !self.infeasible.contains(&id) {
+            let msg = match o {
+                Order::Address => {
+                    format!("potential deadlock: a part of {name} is locked while the same block holds another lock")
+                }
+                _ => format!(
+                    "potential deadlock: a part of {name} is locked while a lock that comes later in the lock order is held"
+                ),
+            };
+            let diag = self.explain.held(Diag::error(self.module(d), span, msg.clone()), d, at, h);
+            let diag = diag.local_label(span, "the thread may wait here for a task that holds the part").note(ORDER_NOTE);
+            return (Verdict::Refuted(msg), Some(diag.hint(OPEN_HINT)));
+        }
+        let detail = format!(
+            "{name} is locked further while the block also holds {}: their order in the lock order is only known at run time",
+            self.explain.key_name(h)
+        );
+        (Verdict::Residual(vec![Reason::new(ReasonKind::LockOrder, detail)]), None)
+    }
+
     /// The error of a call of `g` made while a lock is definitely held, if `g` may join or lock out of order.
     fn call(&self, d: DefId, s: &Held, at: Location, g: DefId, span: Span) -> Option<Diag> {
         let held: Vec<LockKey> = s.definitely().collect();
@@ -356,6 +421,10 @@ const SERIAL_HINT: &str = "join the future in the code that spawned this task, o
 /// Why a task of a serial executor must not wait.
 const SERIAL_NOTE: &str = "a serial executor runs its tasks one after another on one thread: a task that waits for \
      another task could wait for one queued behind it on the same executor, which never starts";
+
+/// How to avoid inner locks in one of several roots whose order is not known.
+const OPEN_HINT: &str = "lock the storage for writing in the outer block (`as mut`): then its parts belong to the block and \
+     need no locks of their own";
 
 /// How to avoid acquiring a lock with the key `next` while one with the key `held` is held.
 fn order_hint(held: LockKey, next: LockKey) -> &'static str {

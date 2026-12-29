@@ -785,9 +785,69 @@ void oofrt_check_no_locks(const oofrt_site *site) {
     }
 }
 
+/* The locks of roots the running thread holds, for the assertions: a thread releases only what it holds, and acquires only what
+ * comes after everything it holds (the static rule of the compiler and its checks `D` guarantee both). */
+#ifdef OOFRT_ASSERTS
+#define OOFRT_MAX_OWNED (OOFRT_MAX_HELD * 4)
+static OOFPORT_TLS oofrt_lock_key oofrt_owned[OOFRT_MAX_OWNED];
+static OOFPORT_TLS uint32_t oofrt_nowned;
+
+static void oofrt_own_lock(oofrt_lock_key key) {
+    for (uint32_t i = 0; i < oofrt_nowned; i++) {
+        if (!oofrt_key_less(oofrt_owned[i], key)) {
+            oofrt_panic("runtime assertion: a lock is acquired that comes before a held one", "<runtime>", 0, 0);
+        }
+    }
+    if (oofrt_nowned == OOFRT_MAX_OWNED) {
+        oofrt_panic("runtime assertion: too many locks for the assertions", "<runtime>", 0, 0);
+    }
+    oofrt_owned[oofrt_nowned++] = key;
+}
+
+/* Inside the storage of `root` the thread waits while it holds all its roots, so `root` must be the last one. A root that the
+ * thread did not lock (in the runtime's own tests) is not looked at. */
+static void oofrt_assert_last_root(const oofrt_header *root) {
+    for (uint32_t i = 0; i < oofrt_nowned; i++) {
+        if (oofrt_owned[i].root == (uintptr_t)root && i + 1 != oofrt_nowned) {
+            oofrt_panic("runtime assertion: an inner lock waits while a later root is held", "<runtime>", 0, 0);
+        }
+    }
+}
+
+static void oofrt_disown_lock(const oofrt_header *root) {
+    for (uint32_t i = oofrt_nowned; i-- > 0;) {
+        if (oofrt_owned[i].root == (uintptr_t)root) {
+            memmove(&oofrt_owned[i], &oofrt_owned[i + 1], (oofrt_nowned - i - 1) * sizeof *oofrt_owned);
+            oofrt_nowned--;
+            return;
+        }
+    }
+    oofrt_panic("runtime assertion: a lock is released that the thread does not hold", "<runtime>", 0, 0);
+}
+#else
+#define oofrt_own_lock(key) ((void)(key))
+#define oofrt_disown_lock(root) ((void)(root))
+#endif
+
+static void oofrt_fail_lock_order(const oofrt_site *site) {
+    oofrt_fail(site, "acquiring a lock that comes before a held lock in the lock order could deadlock");
+}
+
 void oofrt_check_lock_order(uint32_t level, oofrt_header *root, const oofrt_site *site) {
     if (oofrt_held_locks && !oofrt_key_less(oofrt_top_key(), (oofrt_lock_key){level, (uintptr_t)root})) {
-        oofrt_fail(site, "acquiring a lock that comes before a held lock in the lock order could deadlock");
+        oofrt_fail_lock_order(site);
+    }
+}
+
+void oofrt_check_opened_root(oofrt_header *root, const oofrt_site *site) {
+    if (oofrt_top_key().root != (uintptr_t)root) {
+        oofrt_fail_lock_order(site);
+    }
+}
+
+void oofrt_check_opened_element(const void *opened, const void *beside, const oofrt_site *site) {
+    if ((uintptr_t)opened <= (uintptr_t)beside) {
+        oofrt_fail_lock_order(site);
     }
 }
 
@@ -1048,6 +1108,7 @@ void oofrt_lock(oofrt_header **roots, const oofrt_lock_mode *modes, size_t n, co
     }
     size_t m = oofrt_lock_order(roots, modes, levels, n, order, order_modes);
     for (size_t i = 0; i < m; i++) {
+        oofrt_own_lock(order[i]);
         oofrt_acquire((oofrt_header *)order[i].root, order_modes[i]);
     }
     oofrt_push_held(order[m - 1]);
@@ -1055,11 +1116,14 @@ void oofrt_lock(oofrt_header **roots, const oofrt_lock_mode *modes, size_t n, co
 
 void oofrt_lock1(oofrt_header *root, oofrt_lock_mode mode, uint32_t level, const oofrt_site *site) {
     (void)site;
+    oofrt_lock_key key = {level, (uintptr_t)root};
+    oofrt_own_lock(key);
     oofrt_acquire(root, mode);
-    oofrt_push_held((oofrt_lock_key){level, (uintptr_t)root});
+    oofrt_push_held(key);
 }
 
 void oofrt_unlock1(oofrt_header *root, oofrt_lock_mode mode) {
+    oofrt_disown_lock(root);
     oofrt_release_lock(root, mode);
     oofrt_pop_held();
 }
@@ -1087,6 +1151,7 @@ void oofrt_unlock(oofrt_header **roots, const oofrt_lock_mode *modes, size_t n) 
     oofrt_lock_mode order_modes[OOFRT_MAX_LOCKS];
     size_t m = oofrt_lock_order(roots, modes, NULL, n, order, order_modes);
     for (size_t i = m; i-- > 0;) {
+        oofrt_disown_lock((oofrt_header *)order[i].root);
         oofrt_release_lock((oofrt_header *)order[i].root, order_modes[i]);
     }
     oofrt_pop_held();
@@ -1117,6 +1182,8 @@ typedef struct oofrt_inner_entry {
     /* the inner block that holds the entry: the outermost one of the thread is 1 (`oofrt_inner_scope`) */
     uint32_t scope;
     uint8_t mode;
+    /* a target of its block, not a mark on the way to one */
+    bool target;
 } oofrt_inner_entry;
 
 typedef struct {
@@ -1185,6 +1252,48 @@ static bool oofrt_inner_blocked(const oofrt_inner_stripe *s, const oofrt_inner_e
     return false;
 }
 
+/* Asserts that the request `e` of an inner block comes after the targets of the block around it that the thread keeps while it
+ * waits. The first request starts in the storage of the target it opens, so that target contains its address, and the targets
+ * of a block lie in one piece of storage, whose addresses have the order of the places. A request that no target contains
+ * (behind an owner) follows a mark that was asserted. Inside a target held for writing or for reading the thread doesn't wait. */
+#ifdef OOFRT_ASSERTS
+/* the number of the outermost block that lies inside a target held for writing or for reading (0: none) */
+static OOFPORT_TLS uint32_t oofrt_covered_scope;
+
+static void oofrt_inner_assert_order(const oofrt_inner_stripe *s, const oofrt_inner_entry *e) {
+    if (!oofrt_covered_scope) {
+        oofrt_assert_last_root(oofrt_header_of((void *)e->root));
+    }
+    const oofrt_inner_entry *opened = NULL;
+    for (size_t i = 0; i < s->len; i++) {
+        const oofrt_inner_entry *h = &s->items[i];
+        if (h->root == e->root && h->tid == e->tid && h->scope + 1 == e->scope && h->target && e->lo < e->hi
+            && h->lo <= e->lo && e->hi <= h->hi) {
+            opened = h;
+        }
+    }
+    if (opened && (opened->mode == OOFRT_INNER_X || opened->mode == OOFRT_INNER_S) && !oofrt_covered_scope) {
+        oofrt_covered_scope = e->scope;
+    }
+    for (size_t i = 0; opened && !oofrt_covered_scope && i < s->len; i++) {
+        const oofrt_inner_entry *h = &s->items[i];
+        if (h->root == e->root && h->tid == e->tid && h->scope == opened->scope && h->target && h->lo > opened->lo) {
+            oofrt_panic("runtime assertion: an inner lock waits while a later place is held", "<runtime>", 0, 0);
+        }
+    }
+}
+
+/* the running thread leaves its innermost block of inner locks */
+static void oofrt_inner_assert_left(void) {
+    if (oofrt_covered_scope == oofrt_inner_scope) {
+        oofrt_covered_scope = 0;
+    }
+}
+#else
+#define oofrt_inner_assert_order(s, e) ((void)(s), (void)(e))
+#define oofrt_inner_assert_left() ((void)0)
+#endif
+
 /* waits until an entry of the stripe is released; the stripe is locked before and after */
 static void oofrt_inner_wait(oofrt_inner_stripe *s) {
     uint32_t seen = __atomic_load_n(&s->releases, __ATOMIC_RELAXED);
@@ -1204,15 +1313,16 @@ static void oofrt_inner_add(oofrt_inner_stripe *s, const oofrt_inner_entry *e) {
 }
 
 static oofrt_inner_entry oofrt_inner_entry_of(const void *root, const void *addr, size_t size, uint32_t depth,
-                                              uint8_t mode) {
+                                              uint8_t mode, bool target) {
     return (oofrt_inner_entry){(uintptr_t)root, (uintptr_t)addr, (uintptr_t)addr + size, depth, oofrt_thread_id(),
-                               oofrt_inner_scope + 1, mode};
+                               oofrt_inner_scope + 1, mode, target};
 }
 
 void oofrt_inner_mark(const void *root, const void *addr, size_t size, uint32_t depth, bool write) {
-    oofrt_inner_entry e = oofrt_inner_entry_of(root, addr, size, depth, write ? OOFRT_INNER_IX : OOFRT_INNER_IS);
+    oofrt_inner_entry e = oofrt_inner_entry_of(root, addr, size, depth, write ? OOFRT_INNER_IX : OOFRT_INNER_IS, false);
     oofrt_inner_stripe *s = oofrt_inner_stripe_of(root);
     oofrt_mutex_lock(&s->mutex);
+    oofrt_inner_assert_order(s, &e);
     while (oofrt_inner_blocked(s, &e)) {
         oofrt_inner_wait(s);
     }
@@ -1227,7 +1337,7 @@ void oofrt_inner_lock(const void *root, size_t n, void *const *addrs, const size
         oofrt_fail(site, "too many locks in one `lock` block");
     }
     for (size_t i = 0; i < n; i++) {
-        entries[i] = oofrt_inner_entry_of(root, addrs[i], sizes[i], depths[i], modes[i]);
+        entries[i] = oofrt_inner_entry_of(root, addrs[i], sizes[i], depths[i], modes[i], true);
         for (size_t j = 0; j < i; j++) {
             if (oofrt_inner_conflict(&entries[j], &entries[i])) {
                 oofrt_fail(site, "a `lock` block locks overlapping places inside `sync` storage");
@@ -1236,6 +1346,9 @@ void oofrt_inner_lock(const void *root, size_t n, void *const *addrs, const size
     }
     oofrt_inner_stripe *s = oofrt_inner_stripe_of(root);
     oofrt_mutex_lock(&s->mutex);
+    for (size_t i = 0; i < n; i++) {
+        oofrt_inner_assert_order(s, &entries[i]);
+    }
     for (size_t i = 0; i < n;) {
         if (oofrt_inner_blocked(s, &entries[i])) {
             oofrt_inner_wait(s);
@@ -1274,6 +1387,7 @@ void oofrt_inner_exit(const void *root) {
     if (wake) {
         oofport_wake(&s->releases, true);
     }
+    oofrt_inner_assert_left();
     oofrt_inner_scope--;
 }
 

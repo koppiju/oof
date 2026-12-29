@@ -11,6 +11,10 @@
 //!   nesting on it: two threads running two of them at the same time can deadlock. Calls through function pointers
 //!   do not count as nestings (the levels must not depend on how well calls are resolved); their locks are checked
 //!   against the levels at run time instead, where the analysis cannot show the order.
+//! - **Inner locks** (D142) wait too, while the thread holds the other roots of the block that locks their root. So a block on
+//!   `a` and `b` inside which a part of `b` is locked is a nesting of `b` in `a`, and only the last root of a block can be
+//!   opened like that ([`Event::Open`]). The order of the places inside one root is checked by the type checker
+//!   (`inner_order`).
 //! - **Other storage** (`sync` locals, objects behind `*sync` owners) has the level `u32::MAX`: it comes after every
 //!   global, ordered by address, which the program does not control. A lock reached through a `&sync` link may be
 //!   one of the globals the program links ([`LockOrder::linked`]) or other storage: its key is looked up at run
@@ -94,6 +98,11 @@ pub(crate) fn target_key(rel: &TypeRel, body: &Body, place: &Place, order: &Lock
     let pointer = Place { projection: place.projection[..last].to_vec(), ..place.clone() };
     let owner = rel.place_ty(&body.locals, &pointer).is_some_and(|t| matches!(rel.kind(t), TyKind::Owner { .. }));
     if owner || order.linked.is_empty() { LockKey::Unnamed } else { LockKey::Linked }
+}
+
+/// The storage that a `lock` block locks for the binding that `p` dereferences.
+pub(super) fn locked_by<'b>(body: &'b Body, p: &'b Place) -> &'b Place {
+    body.sync_bindings.get(&p.local).unwrap_or(p)
 }
 
 /// The keys of the targets of a `lock` block.
@@ -187,6 +196,9 @@ impl Held {
 pub(super) enum Event {
     /// the lock-order check of a `lock` block, with the keys of its targets
     Lock { id: InstrId, span: Span, targets: Vec<Place>, keys: BTreeSet<LockKey> },
+    /// the check that `opened`, a root that the thread is about to take inner locks in, comes after the roots `beside` that
+    /// the same block locks
+    Open { id: InstrId, span: Span, opened: LockKey, beside: BTreeSet<LockKey> },
     /// the deadlock check of a join or cancel (`test`: the test `unlocked`, which is never an error)
     Join { id: InstrId, span: Span, test: bool },
     /// a call (or a destructor run by a destruction; `None`: an unknown callee)
@@ -223,6 +235,11 @@ pub(super) fn events(rel: &TypeRel, body: &Body, order: &LockOrder, entry: Held)
                 StatementKind::Rt(op) if let RtOpKind::CheckLockOrder { targets } = &op.kind => {
                     let keys = keys(rel, body, targets, order);
                     out.push((s.clone(), (b, k), Event::Lock { id: op.id, span, targets: targets.clone(), keys }));
+                }
+                StatementKind::Rt(op) if let RtOpKind::CheckOpenedRoot { opened, beside } = &op.kind => {
+                    let key = |p: &Place| target_key(rel, body, locked_by(body, p), order);
+                    let beside = beside.iter().map(key).collect();
+                    out.push((s.clone(), (b, k), Event::Open { id: op.id, span, opened: key(opened), beside }));
                 }
                 StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckNoLocksHeld) => {
                     out.push((s.clone(), (b, k), Event::Join { id: op.id, span, test: op.test.is_some() }));
@@ -269,6 +286,8 @@ struct Nesting {
     span: Span,
     /// the function called at `span` that locks `b` (`None`: a `lock` block on `b` at `span`)
     via: Option<DefId>,
+    /// only a part of `b` is locked at `span`, by an inner lock; the block that holds `a` holds `b` as well
+    part: bool,
 }
 
 /// Infers the levels of the shared-mutable globals from the nestings of their `lock` blocks; the errors name the
@@ -281,17 +300,19 @@ pub(crate) fn infer(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
     let mut nestings: BTreeMap<(DefId, DefId), Nesting> = BTreeMap::new();
     for d in sorted_defs(bodies) {
         for (s, at, e) in events(rel, &bodies[&d], &order, Held::default()) {
-            let (inner, span, via): (Vec<LockKey>, Span, Option<DefId>) = match e {
-                Event::Lock { keys, span, .. } => (keys.into_iter().collect(), span, None),
+            let held: BTreeSet<LockKey> = s.possibly().collect();
+            let (outer, inner, span, via, part): (_, Vec<LockKey>, Span, Option<DefId>, bool) = match e {
+                Event::Lock { keys, span, .. } => (held, keys.into_iter().collect(), span, None, false),
+                Event::Open { opened, beside, span, .. } => (beside, vec![opened], span, None, true),
                 Event::Call { callee: Some(g), span } => {
-                    (locks.get(&g).map(|m| m.keys().copied().collect()).unwrap_or_default(), span, Some(g))
+                    (held, locks.get(&g).map(|m| m.keys().copied().collect()).unwrap_or_default(), span, Some(g), false)
                 }
                 _ => continue,
             };
-            for outer in s.possibly() {
+            for outer in outer {
                 for k in &inner {
                     if let (LockKey::Global(a), LockKey::Global(b)) = (outer, *k) {
-                        nestings.entry((a, b)).or_insert(Nesting { body: d, at, span, via });
+                        nestings.entry((a, b)).or_insert(Nesting { body: d, at, span, via, part });
                     }
                 }
             }
@@ -448,7 +469,10 @@ impl Explain<'_, '_> {
             let module = def_module(self.program, n.body);
             d = self.held(d, n.body, n.at, LockKey::Global(*a));
             d = match n.via {
-                None => d.label(module, n.span, format!("{} is locked here, while {} is held", name(*b), name(*a))),
+                None => {
+                    let what = if n.part { "a part of " } else { "" };
+                    d.label(module, n.span, format!("{what}{} is locked here, while {} is held", name(*b), name(*a)))
+                }
                 Some(g) => {
                     let callee = item_path(self.program, g);
                     let d = d.label(module, n.span, format!("`{callee}` is called here, while {} is held", name(*a)));
@@ -457,6 +481,14 @@ impl Explain<'_, '_> {
             };
         }
         let d = d.note(ORDER_NOTE);
+        // a root that only parts of are locked further: nothing in it is waited for if the block holds all of it
+        if let Some((_, opened)) = edges.iter().find(|e| nestings[*e].part) {
+            let opened = name(*opened);
+            return d.hint(format!(
+                "lock all of {opened} for writing where parts of it are locked (`as mut`): then the parts need no locks of \
+                 their own, and one block takes all its locks in the lock order"
+            ));
+        }
         match cycle {
             [a] => d.hint(format!("use the binding of the block that holds {} instead of locking it again", name(*a))),
             _ => d.hint(

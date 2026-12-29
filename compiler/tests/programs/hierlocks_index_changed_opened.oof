@@ -1,0 +1,29 @@
+//@ panic: acquiring a lock that comes before a held lock in the lock order could deadlock
+//@ report: elements of one array are locked in the order of their indices
+// `r.v[i]` is element 1 for the first target and element 0 for the third, which is locked further: the check must not be left
+// out because both name `r.v[i]`. The change is hidden in a destructor.
+use std.io
+
+struct Leaf(u64 n, u64 m)
+struct Cell(Leaf x, Leaf y, Leaf z)
+struct World([Cell] v)
+struct Back(&mut usize i)
+impl Back { @implicit pub u0 drop(Self self) { *self.i = 0 } }
+
+Cell cell() { Cell(Leaf(0, 0), Leaf(0, 0), Leaf(0, 0)) }
+
+u8 main() {
+    sync World world = World([cell(), cell(), cell()])
+    mut i := 1usize
+    g := Back(&mut i)
+    lock world as frame r {
+        lock r.v[i].x as mut a, r.v[{ _h := g
+            2 }].y as mut b, r.v[i].z as frame c {
+            a.n += 1
+            b.n += 1
+            lock c.n as mut n { n += 1 }
+        }
+    }
+    io::println("not stopped")
+    0
+}

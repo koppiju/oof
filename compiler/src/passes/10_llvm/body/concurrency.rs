@@ -207,6 +207,21 @@ impl Ll<'_, '_> {
         Ok(())
     }
 
+    /// The deadlock check `D` that the frame lock on the root of `opened` is the last lock the thread holds.
+    pub(crate) fn check_opened_root(&mut self, f: &mut FnLl, opened: &Place, site: &Value) -> Gen<()> {
+        let mut values = self.roots(f, &[opened])?;
+        values.push(site.clone());
+        self.rt(&mut f.b, "oofrt_check_opened_root", &values);
+        Ok(())
+    }
+
+    /// The deadlock check `D` that the place `opened` comes after the place `beside` in the same storage.
+    pub(crate) fn check_opened_element(&mut self, f: &mut FnLl, opened: &Place, beside: &Place, site: &Value) -> Gen<()> {
+        let (opened, beside) = (self.place(f, opened)?.addr, self.place(f, beside)?.addr);
+        self.rt(&mut f.b, "oofrt_check_opened_element", &[opened, beside, site.clone()]);
+        Ok(())
+    }
+
     /// The access check `A` that the targets of each of the `pairs` are different roots (`check_distinct_locks`).
     pub(crate) fn check_distinct_locks(&mut self, f: &mut FnLl, pairs: &[(Place, Place)], site: &Value) -> Gen<()> {
         for (a, b) in pairs {

@@ -20,6 +20,7 @@ mod exhaustiveness;
 pub(super) mod for_loops;
 mod format;
 pub(super) mod inner_locks;
+pub(super) mod inner_order;
 mod read_locks;
 mod iterators;
 mod joint_assign;

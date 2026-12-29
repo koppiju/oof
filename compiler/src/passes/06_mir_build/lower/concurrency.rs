@@ -17,7 +17,7 @@ use crate::datastructures::ir::hir::{self, Capture, CaptureMode, Executor, ExprI
 use crate::datastructures::ir::mir::{
     Callee, LockMode, Operand, Place, Projection, RtKind, RtOpKind, Rvalue, Spawn, SpawnArg, TaskThread,
 };
-use super::inner_locks::InnerFrame;
+use super::inner_locks::{Beside, InnerFrame};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -77,12 +77,14 @@ impl Builder<'_, '_> {
                 self.body.sync_bindings.insert(l, p.clone());
             }
             if let Some(frame) = acquisition.filter(|_| t.sync && lock_mode(t) == LockMode::Frame) {
-                self.frames.insert(l, InnerFrame { root: Place::local(l).project(Projection::Deref), depth: 0, frame });
+                let root = Place::local(l).project(Projection::Deref);
+                self.frames.insert(l, InnerFrame { root, depth: 0, frame, beside: Beside::Roots(Vec::new()) });
             }
             if let Some(id) = registration {
                 self.body.lenders.insert(l, id);
             }
         }
+        self.record_roots_beside(targets);
         self.expr_into(dest, body);
         self.pop_scope();
     }
@@ -103,7 +105,7 @@ impl Builder<'_, '_> {
     }
 
     /// The text of the locked place `p` as the program writes it ([`Self::lock_target`] may have replaced it).
-    fn locked_desc(&self, p: &Place) -> String {
+    pub(super) fn locked_desc(&self, p: &Place) -> String {
         self.desc(self.body.as_locked(p))
     }
 

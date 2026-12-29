@@ -270,6 +270,12 @@ impl<'a> HeaderUses<'a> {
                 let roots = self.roots_of(body, targets.iter());
                 self.views.extend(&roots)
             }
+            RtOpKind::CheckOpenedRoot { opened, .. } => {
+                let roots = self.roots_of(body, [opened]);
+                self.views.extend(&roots)
+            }
+            // compares addresses inside the storage
+            RtOpKind::CheckOpenedElement { .. } => {}
             RtOpKind::CheckDistinctLocks { pairs } => {
                 let roots = self.roots_of(body, pairs.iter().flat_map(|(a, b)| [a, b]));
                 self.views.extend(&roots)

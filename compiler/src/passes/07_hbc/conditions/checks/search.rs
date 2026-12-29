@@ -106,20 +106,23 @@ fn failing_inputs(
     settings: SolverSettings,
     inputs: &[(String, Term<Place>)],
 ) -> Option<Vec<(String, i128)>> {
-    let (Check::Division(_, x, y) | Check::Overflow(_, x, y) | Check::Bounds(_, x, y, _) | Check::Measure(_, x, y)) =
-        check;
+    let (Check::Division(_, x, y)
+    | Check::Overflow(_, x, y)
+    | Check::Bounds(_, x, y, _)
+    | Check::Order(_, x, y)
+    | Check::Measure(_, x, y)) = check;
     let (vx, vy) = (operand_val(cx, s, x)?, operand_val(cx, s, y)?);
     let (tx, ty) = (operand_term(cx, s, x)?, operand_term(cx, s, y)?);
     // the condition the check tests: the arithmetic of the operation is defined (a comparison of the term with
-    // itself, which holds exactly where it is defined), or the index (the new measure) is below the length (the old
-    // one)
+    // itself, which holds exactly where it is defined), or the index (the held element, the new measure) is below the length
+    // (the element locked further, the old measure)
     let cond = match check {
         Check::Division(op, ..) | Check::Overflow(op, ..) => {
             let int = operation_ty(cx, x, y)?;
             let term = Term::Arith { op, lhs: Box::new(tx), rhs: Box::new(ty), ty: int };
             CondExpr::Cmp(CmpOp::Eq, term.clone(), term)
         }
-        Check::Bounds(..) | Check::Measure(..) => CondExpr::Cmp(CmpOp::Lt, tx, ty),
+        Check::Bounds(..) | Check::Order(..) | Check::Measure(..) => CondExpr::Cmp(CmpOp::Lt, tx, ty),
     };
     let mut facts = query_facts(cx, s, &[&vx, &vy], check.declared(cx));
     facts.sort();

@@ -877,6 +877,9 @@ The rules:
 - **Neighbours together.** Two parts next to each other are locked in one block:
   `lock f.players[i] as mut a, f.players[j] as mut b { .. }`. They must not overlap; with `i == j` the block panics.
   They must be reached through the same arrays, owners and optionals.
+- **The last one can be locked further.** Of the places that a block locks together, only the last one can be a frame with
+  inner locks, because the thread keeps the others while it waits: fields count in the order of their declaration,
+  elements by their index. See [below](#inner-order).
 - **Writes need frames.** A read lock keeps everything in its place unchanged, so no part can be locked for writing in
   it. All blocks around an inner write lock are frames, as in `score_everyone`.
 - **Parts, not the whole.** In a block that holds `players` as a frame, its parts can be locked, but not `players` as a
@@ -960,6 +963,51 @@ error: `f.players[1]` is not inside the place the innermost `lock` block holds
 error: `f` cannot be used here: other tasks may write parts of what it locks
 ```
 
+#### Which target can be locked further {#inner-order}
+
+A block that holds two places and waits for a part of one of them could meet a task that does it the other way round:
+
+```oof,error
+struct Stats(u64 hits, u64 misses)
+struct Team(Stats today, Stats total)
+struct World(Team red, Team blue)
+
+u0 forward(&mut sync World w) {
+    lock w as frame f {
+        lock f.red as mut a, f.blue as frame b {
+            // fine: `blue` is declared after `red`
+            lock b.total as mut t { t.hits += a.today.hits }
+        }
+    }
+}
+
+u0 backward(&mut sync World w) {
+    lock w as frame f {
+        lock f.red as frame a, f.blue as mut b {
+            lock a.total as mut t { t.hits += b.today.hits }     // error: `f.blue` is held
+        }
+    }
+}
+```
+
+```text
+error: potential deadlock: `a.total` is locked while `f.blue` is held, which comes later in the lock order
+hint: lock only the part, together with the others, and leave out the inner block:
+      `lock f.red.total as mut t, f.blue as mut b`
+hint: lock `f.red` for writing, then its parts need no lock of their own: `lock f.red as mut a, f.blue as mut b`
+```
+
+`forward` would hold `red` and wait for a part of `blue`, `backward` would hold `blue` and wait for a part of `red`. Both ways
+out hold everything from the start. A target that is locked with `as mut` or for reading can always be locked further:
+no other task can write in it, so the block never waits inside of it.
+
+For two elements, `lock v[i] as mut a, v[j] as frame b { lock b.stats as .. }` is right if `i < j`. The compiler proves that where
+it can, for example after `if i < j`, and keeps a [deadlock check](#deadlock-freedom) `D` otherwise. The indices of a block are
+evaluated from left to right, before it takes its locks. If one of them does more than read variables and compute with numbers,
+for example a call, it could change a `mut` variable that another index uses. The compiler then doesn't take two uses of that
+variable for the same element: `lock v[next(&mut i)].f as mut a, v[i].g as frame b { .. }` keeps the check if `b` is locked further. If a block locks several
+`sync` variables, the [lock order](#nested-locks) of the program decides.
+
 **What it costs.** Inner locks are kept in a table beside the value, so the layout of the types does not change, and
 values that are never locked inside cost nothing. An inner lock block takes one step in this table for each array,
 owner and optional on the way to its target, and one for the targets.
@@ -975,7 +1023,8 @@ calls:
 
 - join or cancel a future,
 - take a lock that does not come later in the [lock order](#nested-locks) than the ones already held. The simplest way
-  to take several locks is to name them in one block, which is always allowed.
+  to take several locks is to name them in one block, which is always allowed. [Locks inside a value](#inner-order) are part
+  of the order: a place comes before its parts, and its parts have the order in which they are declared.
 
 ```oof,error
 use std.thread
@@ -1019,7 +1068,8 @@ cannot happen if all threads take their locks in the same order. oof has one suc
 program, and nobody has to write it down:
 
 1. **Global `sync` variables** come first. The compiler reads their order off the program: if a block that locks `b`
-   runs inside a block that holds `a`, then `a` comes before `b`.
+   runs inside a block that holds `a`, then `a` comes before `b`. The same follows if one block locks both of them, and a
+   part of `b` is locked inside of it.
 2. **All other `sync` storage** — local variables and heap objects — comes after every global, in the order of its
    addresses. A program cannot know this order, so such locks are taken together in one block. A `@tls sync` variable
    belongs here as soon as the program takes a link to it: every task has its own, and through the link one task can lock

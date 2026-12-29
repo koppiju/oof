@@ -1,0 +1,19 @@
+//@ run
+use std.io
+struct Stats(u64 hits, u64 misses)
+struct Cell(Stats f, Stats g)
+struct World([Cell] v, u64 n)
+sync World a = World([Cell(Stats(0, 0), Stats(0, 0)), Cell(Stats(0, 0), Stats(0, 0)), Cell(Stats(0, 0), Stats(0, 0))], 0)
+// the destructor of `_h` changes `i` between the two uses: `x.v[i]` is element 2, then element 0
+struct Back(&mut usize i)
+impl Back { @implicit pub u0 drop(Self self) { *self.i = 0 } }
+u8 main() {
+    mut i := 2usize
+    g := Back(&mut i)
+    lock a as frame x { lock x.v[i].f as mut p, x.v[{ _h := g
+        1 }].f as mut q, x.v[i].g as mut r { p.hits += 1
+        q.hits += 1
+        r.hits += 1 } }
+    lock a as x { io::println(f"{x.v[0].g.hits} {x.v[2].f.hits} {x.v[2].g.hits}") }
+    0
+}

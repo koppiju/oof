@@ -1,0 +1,31 @@
+//@ run
+// Nothing waits inside of targets that are held for reading, so parts of both, or of the first one, can be locked.
+use std.io
+use std.thread
+
+struct Leaf(u64 n, u64 m)
+struct Node(Leaf f, Leaf g)
+struct Tree(Node l, Node r)
+sync Tree a = Tree(Node(Leaf(1, 0), Leaf(0, 0)), Node(Leaf(0, 0), Leaf(0, 0)))
+
+u0 add() {
+    for _ in 0..2000 {
+        lock a as frame x { lock x.l as p, x.r as mut q { lock p.f as c { q.f.n +%= c.n } } }
+    }
+}
+
+u64 sum() {
+    lock a as frame x { lock x.l as p, x.r as q { lock p.f as c, q.f as d { c.n +% d.n } } }
+}
+
+u64 inside() {
+    lock a as frame x { lock x.l as p { lock p.f as frame c, p.g as d { lock c.n as e { e +% d.n } } } }
+}
+
+u8 main() {
+    t := thread::spawn add()
+    add()
+    t->join()
+    io::println(f"{sum()} {inside()}")
+    0
+}

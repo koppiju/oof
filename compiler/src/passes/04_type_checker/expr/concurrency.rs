@@ -12,6 +12,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::place::{Change, PlaceMut};
 use super::inner_locks::{HeldBinding, HeldBlock, HeldKind, InnerTarget, normalized};
+use super::inner_order::{Opened, target_word};
 use super::sync_access::SyncOperand;
 
 /// Whether `name` is one of the associated functions that consume a future: `Future::join`, `Future::cancel`.
@@ -32,12 +33,19 @@ impl<'p> Checker<'p> {
     ) -> ExprId {
         let places: Vec<(ExprId, bool, Option<InnerTarget>)> =
             targets.iter().map(|t| self.check_lock_target(t)).collect();
+        for ((p, _, inner), t) in places.iter().zip(targets) {
+            if let Some(i) = inner {
+                let binding = format!("{}{}", target_word(t.mutable, t.frame.is_some()), t.binding.name);
+                self.record_opened(i.base, Opened { place: *p, span: t.place.span, binding, alone: targets.len() == 1 && t.frame.is_none() });
+            }
+        }
         let spans: Vec<(ExprId, Span, Option<hir::LocalId>)> = places
             .iter()
             .zip(targets)
             .map(|((p, _, inner), t)| (*p, t.place.span, inner.as_ref().map(|i| i.base)))
             .collect();
         self.check_inner_block(&spans);
+        self.check_opens_one(&spans);
         self.b.push_scope();
         let mut out = Vec::new();
         let mut held = HeldBlock { header: self.lock_header(targets, span), bindings: Vec::new() };
@@ -60,15 +68,28 @@ impl<'p> Checker<'p> {
             };
             let text = self.source_text(t.place.span);
             let frame = self.check_frame_target(t, kind).then_some(false);
-            held.bindings.push(HeldBinding { local: l, kind, place: p, text, mutable: t.mutable, frame, frame_word: t.frame });
+            held.bindings.push(HeldBinding {
+                local: l,
+                kind,
+                place: p,
+                text,
+                mutable: t.mutable,
+                frame,
+                frame_word: t.frame,
+                opened: None,
+            });
             let inner = inner.map(|i| i.base);
-            out.push(hir::LockTarget { binding: l, mutable: t.mutable, place: p, sync, inner, frame });
+            out.push(hir::LockTarget { binding: l, mutable: t.mutable, place: p, sync, inner, frame, beside: Vec::new() });
         }
         self.b.held_locks.push(held);
         let body = self.check_block(body, ex);
         let held = self.b.held_locks.pop().expect("the held block");
-        for (t, h) in out.iter_mut().zip(&held.bindings) {
+        for (i, (t, h)) in out.iter_mut().zip(&held.bindings).enumerate() {
             t.frame = h.frame;
+            t.beside = self.held_beside(&held, i);
+            if h.kind == HeldKind::SyncRead {
+                self.finish_inner_order(h.local, h.frame.is_some());
+            }
         }
         let frames: Vec<LocalId> = held.bindings.iter().filter(|h| h.frame.is_some()).map(|h| h.local).collect();
         if !frames.is_empty() {

@@ -482,6 +482,9 @@ pub enum ReasonKind {
     /// reached through a link, or a lock on unnamed storage (ordered by address) may be held on some paths or by
     /// the callers
     LockOrder,
+    /// two elements of one array are locked together, and more is locked inside one of them, which must have the greater
+    /// index: the facts the analysis knows about the indices don't show that
+    ElementOrder,
     /// an `unreachable` expression: the analysis of integer ranges and conditions finds a path to it on which nothing
     /// it knows rules the path out; the detail says which values it could not exclude
     MaybeReached,

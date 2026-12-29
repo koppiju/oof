@@ -2,6 +2,7 @@
 //! nested `lock` blocks.
 
 use super::*;
+use crate::datastructures::ir::mir::{LockMode, RtOpKind};
 
 /// The `sync` globals of the program by increasing level.
 fn by_level(o: &Out) -> Vec<String> {
@@ -143,4 +144,73 @@ fn erased_inner_locks_keep_the_order() {
     assert!(o.errors().is_empty(), "{:?}", o.errors());
     assert!(o.all_proven("main", RtKind::DeadlockCheck));
     assert_eq!((o.hbc.table.locks.erased, o.hbc.table.locks.kept), (1, 2));
+}
+
+/// The locks inside roots that `f` takes, in their order: the mode of the root, then marks (`write`) and targets.
+fn locks_taken(o: &Out, f: &str) -> Vec<String> {
+    let ops = o.mir.bodies[&o.def(f)].blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+        StatementKind::Rt(op) => Some(&op.kind),
+        _ => None,
+    });
+    ops.filter_map(|op| match op {
+        RtOpKind::AcquireLocks { targets } => {
+            Some(format!("root {:?}", targets.iter().map(|(_, m)| *m).collect::<Vec<LockMode>>()))
+        }
+        RtOpKind::InnerMark { depth, write, .. } => Some(format!("mark @{depth} write={write}")),
+        RtOpKind::InnerLock { targets, .. } => {
+            let targets: Vec<String> = targets.iter().map(|t| format!("@{} {:?}", t.depth, t.mode)).collect();
+            Some(format!("lock {}", targets.join(", ")))
+        }
+        _ => None,
+    })
+    .collect()
+}
+
+const TREE: &str = "struct Leaf(u64 n, u64 m)\nstruct Node(Leaf f, Leaf g)\nstruct Tree(Node a, [Node] v)\n";
+
+/// D142: a place is locked in the strongest mode that the blocks inside of it need, from the start. Raising it later would let
+/// two tasks that both hold it wait for each other. The marks on the way to a target are taken from the outside inwards; an
+/// element of a growable array is two levels below it, because the array owns its elements.
+#[test]
+fn outer_blocks_take_the_mode_that_inner_blocks_need() {
+    let write = format!(
+        "use std.thread\n{TREE}u0 f(&mut sync Tree w) {{ lock *w as frame r {{ lock r.v as frame v {{ if v.len > 0 {{ lock v[0] as frame e {{ lock e.g as frame g {{ \
+         lock g.n as mut n {{ n += 1 }} }} }} }} }} }} }}\n\
+         u8 main() {{ sync Tree t = Tree(Node(Leaf(0, 0), Leaf(0, 0)), [])\n p := thread::spawn f(&mut t)\n f(&mut t)\n \
+         p->join()\n 0 }}"
+    );
+    let o = run(&write);
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
+    assert_eq!(
+        locks_taken(&o, "f"),
+        [
+            "root [Frame]",
+            "lock @1 Intention(true)",
+            "mark @1 write=true",
+            "lock @3 Intention(true)",
+            "lock @4 Intention(true)",
+            "lock @5 Write",
+        ]
+    );
+}
+
+/// D142: of a block on several elements only the one with the greatest index is locked further. The check is proven from what is
+/// known about the indices, and stays where that isn't enough.
+#[test]
+fn elements_are_opened_in_the_order_of_their_indices() {
+    let program = |inner: &str| {
+        format!(
+            "{TREE}u0 f(&mut sync Tree w, usize i, usize j) {{ lock *w as frame r {{ lock r.v as frame v {{ if i < v.len && j < v.len {{ \
+             {inner} }} }} }} }}\nu8 main() {{ 0 }}"
+        )
+    };
+    let block = "lock v[i] as mut a, v[j] as frame b { a.f.n += 1\n lock b.g as mut g { g.n += 1 } }";
+    let o = run(&program(&format!("if i < j {{ {block} }}")));
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
+    assert!(o.all_proven("f", RtKind::DeadlockCheck));
+    for unknown in [block.to_string(), format!("if i <= j {{ {block} }}"), format!("if j < i {{ {block} }}")] {
+        let o = run(&program(&unknown));
+        assert!(o.errors().is_empty(), "{unknown}: {:?}", o.errors());
+        assert!(!o.all_proven("f", RtKind::DeadlockCheck), "{unknown}");
+    }
 }

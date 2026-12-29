@@ -1,0 +1,22 @@
+//@ compile-fail: may lock `b`, but it is called while a lock that comes later in the lock order is held
+// The lock of `b` that `two` waits for while it holds a part of `a` is taken by a destructor behind a lambda. `one` puts `b`
+// before `a`, because it locks a part of `a` while it holds `b`.
+use std.thread
+struct A(u64 p, u64 h)
+sync A a = A(0, 0)
+sync A b = A(0, 0)
+struct N(u64 k)
+impl N { @implicit pub u0 drop(Self self) { lock b as mut y { y.h +%= self.k } } }
+u0 one() { for _ in 0..300000 { lock a as frame x, b as y { lock x.p as mut q { q +%= 1 } } } }
+u0 touch() { n := N(1)
+  if n.k == 5 { return } }
+u0 two() { f := () => touch()
+ for _ in 0..300000 { lock a as frame x { lock x.p as mut q { q +%= 1
+  f() } } } }
+u8 main() {
+    s := thread::spawn one()
+    t := thread::spawn two()
+    s->join()
+    t->join()
+    0
+}

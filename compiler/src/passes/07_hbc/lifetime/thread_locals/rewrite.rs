@@ -205,6 +205,17 @@ impl Rewrite<'_> {
                 targets.iter_mut().for_each(|t| (self.place)(&mut t.place));
             }
             RtOpKind::CheckLockOrder { targets } => targets.iter_mut().for_each(|p| (self.place)(p)),
+            RtOpKind::CheckOpenedRoot { opened, beside } => {
+                beside.iter_mut().chain([opened]).for_each(|p| (self.place)(p))
+            }
+            RtOpKind::CheckOpenedElement { opened, beside, indices } => {
+                (self.place)(opened);
+                (self.place)(beside);
+                if let Some((a, b)) = indices {
+                    self.operand(a);
+                    self.operand(b);
+                }
+            }
             RtOpKind::CheckDistinctLocks { pairs } => pairs.iter_mut().for_each(|(a, b)| {
                 (self.place)(a);
                 (self.place)(b);

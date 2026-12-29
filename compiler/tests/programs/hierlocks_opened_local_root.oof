@@ -1,0 +1,16 @@
+//@ compile-fail: is locked while the same block holds another lock
+// Two `sync` locals are ordered by their addresses, which the program doesn't control: neither of them can be locked further.
+struct Part(u64 n, u64 m)
+struct World(Part a, Part b)
+
+u0 f(&mut sync World w) {
+    sync World own = World(Part(0, 0), Part(0, 0))
+    lock *w as frame x, own as y {
+        lock x.a as mut p { p.n += y.a.n }
+    }
+}
+u8 main() {
+    sync World world = World(Part(0, 0), Part(0, 0))
+    f(&mut world)
+    0
+}

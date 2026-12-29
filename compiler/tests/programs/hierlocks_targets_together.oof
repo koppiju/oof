@@ -1,0 +1,40 @@
+//@ run
+// The targets of one block are taken together, whatever their order in the header: a task that got the first one and then
+// waited for the second one would block a task that names them the other way round.
+use std.io
+use std.thread
+
+struct Leaf(u64 n)
+struct World(Leaf a, Leaf b)
+
+u0 forward(&mut sync World w) {
+    for _ in 0..200000 {
+        lock *w as frame r {
+            lock r.a as mut x, r.b as mut y {
+                x.n +%= 1
+                y.n +%= 1
+            }
+        }
+    }
+}
+
+u0 backward(&mut sync World w) {
+    for _ in 0..200000 {
+        lock *w as frame r {
+            lock r.b as mut y, r.a as mut x {
+                x.n +%= 1
+                y.n +%= 1
+            }
+        }
+    }
+}
+
+u8 main() {
+    sync World world = World(Leaf(0), Leaf(0))
+    s := thread::spawn forward(&mut world)
+    t := thread::spawn backward(&mut world)
+    s->join()
+    t->join()
+    lock world as w { io::println(f"{w.a.n} {w.b.n}") }
+    0
+}

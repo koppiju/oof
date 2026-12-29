@@ -1,0 +1,29 @@
+//@ compile-fail: `x` and `y` are locked in opposite orders
+// An inner lock that only reads waits as well, for a task that writes the part: `one` would hold `x.a` and wait for `y`, `two`
+// would hold `y` and wait for `x.a`.
+use std.thread
+
+struct W(u64 a, u64 b)
+sync W x = W(0, 0)
+sync u64 y = 0
+
+u0 one() {
+    lock x as frame f {
+        lock f.a as v {
+            lock y as mut w { w +%= v }
+        }
+    }
+}
+
+u0 two() {
+    lock x as frame f, y as r {
+        lock f.a as mut v { v +%= r }
+    }
+}
+
+u8 main() {
+    p := thread::spawn one()
+    two()
+    p->join()
+    0
+}

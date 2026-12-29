@@ -1,0 +1,18 @@
+//@ run
+use std.io
+struct Stats(u64 hits, u64 misses)
+struct Cell(Stats f, Stats g)
+struct World([Cell] v, u64 n)
+sync World a = World([Cell(Stats(0, 0), Stats(0, 0)), Cell(Stats(0, 0), Stats(0, 0)), Cell(Stats(0, 0), Stats(0, 0))], 0)
+// A call in an index that changes nothing is fine.
+struct Step(usize by)
+usize next(&Step w, usize i) { (i + w.by) % 3 }
+u8 main() {
+    other := Step(1)
+    mut i := 0usize
+    i += 1
+    lock a as frame x { lock x.v[i].f as mut p, x.v[next(&other, i)].f as mut q { p.hits += 1
+        q.hits += 1 } }
+    io::println("ok")
+    0
+}

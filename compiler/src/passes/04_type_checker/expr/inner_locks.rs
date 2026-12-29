@@ -12,6 +12,7 @@
 //!   block, or none is. Two of them must not overlap, and they may differ only after the last growable array, owner
 //!   or optional on their way: the places the block reads to find them are the same for all targets, which the
 //!   runtime marks before reading them.
+//! - **In order.** Of the targets of a block, only the last one is locked further ([`super::inner_order`]).
 //! - **Parts, not the whole.** An inner lock through the binding of a block that holds its place for reading locks
 //!   a part of that place (at least one projection), never the place itself: the frame keeps the structure of its
 //!   place unchanged while it reads it without a mark of its own (`ps.len` of the root), and a thread waiting for the
@@ -26,6 +27,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::inner_order::Opened;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic, LocalId};
 use crate::datastructures::span::Span;
@@ -56,6 +58,8 @@ pub(in crate::passes::type_checker) struct HeldBinding {
     pub frame: Option<bool>,
     /// the word `frame` of the header
     pub frame_word: Option<Span>,
+    /// the inner locks taken through the binding (`inner_order`)
+    pub opened: Option<Opened>,
 }
 
 /// What the binding of a held block holds.
@@ -108,6 +112,11 @@ impl Checker<'_> {
     pub(super) fn held(&self, l: LocalId) -> Option<(usize, &HeldBinding)> {
         let blocks = self.b.held_locks.iter().enumerate().rev();
         blocks.into_iter().find_map(|(i, b)| b.bindings.iter().find(|h| h.local == l).map(|h| (i, h)))
+    }
+
+    /// The held binding `l`, to change it.
+    pub(super) fn held_mut(&mut self, l: LocalId) -> Option<&mut HeldBinding> {
+        self.b.held_locks.iter_mut().rev().flat_map(|b| b.bindings.iter_mut()).find(|h| h.local == l)
     }
 
     /// If the lock target `place` (not shared-mutable storage itself) is an inner lock: the place is reached through
@@ -364,7 +373,8 @@ impl Checker<'_> {
             );
             return;
         }
-        let keys: Vec<Vec<String>> = inner.iter().map(|t| self.place_key(t.0)).collect();
+        let stay = self.indices_stay(&inner.iter().map(|t| t.0).collect::<Vec<_>>());
+        let keys: Vec<Vec<String>> = inner.iter().map(|t| self.place_key(t.0, stay)).collect();
         let texts: Vec<String> = inner.iter().map(|t| normalized(&self.source_text(t.1))).collect();
         for i in 0..keys.len() {
             for j in i + 1..keys.len() {
@@ -381,7 +391,7 @@ impl Checker<'_> {
                 }
             }
         }
-        let navigated: Vec<Vec<Vec<String>>> = inner.iter().map(|t| self.navigated_places(t.0)).collect();
+        let navigated: Vec<Vec<Vec<String>>> = inner.iter().map(|t| self.navigated_places(t.0, stay)).collect();
         if let Some(k) = navigated.iter().position(|n| *n != navigated[0]) {
             let d = self
                 .err(inner[k].1, "the places of this `lock` block are found through different storage")
@@ -397,7 +407,7 @@ impl Checker<'_> {
 
     /// The places (by [`Self::place_key`]) the lock target `e` is found through: the growable arrays and slices it
     /// indexes, and the owners and optionals it dereferences.
-    fn navigated_places(&mut self, e: ExprId) -> Vec<Vec<String>> {
+    fn navigated_places(&mut self, e: ExprId, stay: bool) -> Vec<Vec<String>> {
         let mut out = Vec::new();
         let mut cur = e;
         loop {
@@ -418,7 +428,7 @@ impl Checker<'_> {
                 _ => break,
             };
             if navigates {
-                out.push(self.place_key(next));
+                out.push(self.place_key(next, stay));
             }
             cur = next;
         }
@@ -427,22 +437,26 @@ impl Checker<'_> {
     }
 
     /// The place expression `e` as a path of steps from its base, compared to tell whether two places are the same
-    /// or one lies inside the other: fields by index, elements by their index if it is a constant or a local (any
-    /// other index expression is a step of its own).
-    fn place_key(&self, e: ExprId) -> Vec<String> {
+    /// or one lies inside the other: fields by index, elements by their index if it is a constant or a variable that
+    /// keeps its value in the block (`stay`, [`Self::indices_stay`]); any other index expression is a step of its own.
+    fn place_key(&self, e: ExprId, stay: bool) -> Vec<String> {
         let step = |k: &ExprKind| match k {
             ExprKind::Local(l) => Some(format!("l{}", l.0)),
             ExprKind::Lit(lit) => Some(format!("{lit:?}")),
             _ => None,
         };
         match &self.ex(e).kind {
-            ExprKind::Field { base, index, .. } => [self.place_key(*base), vec![format!(".{index}")]].concat(),
+            ExprKind::Field { base, index, .. } => [self.place_key(*base, stay), vec![format!(".{index}")]].concat(),
             ExprKind::Index { base, index } => {
-                let i = step(&self.ex(*index).kind).unwrap_or_else(|| format!("e{}", index.0));
-                [self.place_key(*base), vec![format!("[{i}]")]].concat()
+                let i = match &self.ex(*index).kind {
+                    ExprKind::Local(_) if self.index_variable(*index, stay).is_none() => None,
+                    k => step(k),
+                };
+                let i = i.unwrap_or_else(|| format!("e{}", index.0));
+                [self.place_key(*base, stay), vec![format!("[{i}]")]].concat()
             }
-            ExprKind::Unwrap(x) => [self.place_key(*x), vec!["!!".to_string()]].concat(),
-            ExprKind::Deref(x) => [self.place_key(*x), vec!["*".to_string()]].concat(),
+            ExprKind::Unwrap(x) => [self.place_key(*x, stay), vec!["!!".to_string()]].concat(),
+            ExprKind::Deref(x) => [self.place_key(*x, stay), vec!["*".to_string()]].concat(),
             k => vec![step(k).unwrap_or_else(|| format!("e{}", e.0))],
         }
     }
@@ -526,7 +540,7 @@ impl Checker<'_> {
 }
 
 /// The base of a place projection (`b.f`, `b[i]`, `b!!`, `*b`; uses of lock bindings are elaborated to `*v`).
-fn projection_base(kind: &ExprKind) -> Option<ExprId> {
+pub(super) fn projection_base(kind: &ExprKind) -> Option<ExprId> {
     match kind {
         ExprKind::Field { base, .. } | ExprKind::Index { base, .. } => Some(*base),
         ExprKind::Unwrap(x) | ExprKind::Deref(x) => Some(*x),

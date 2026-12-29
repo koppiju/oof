@@ -108,6 +108,8 @@ impl Ll<'_, '_> {
             RtOpKind::InnerMark { root, place, depth, write, .. } => self.inner_mark(f, root, place, *depth, *write)?,
             RtOpKind::InnerLock { root, targets, .. } => self.inner_lock(f, root, targets, &site)?,
             RtOpKind::CheckLockOrder { targets } => self.check_lock_order(f, targets, &site)?,
+            RtOpKind::CheckOpenedRoot { opened, .. } => self.check_opened_root(f, opened, &site)?,
+            RtOpKind::CheckOpenedElement { opened, beside, .. } => self.check_opened_element(f, opened, beside, &site)?,
             RtOpKind::CheckDistinctLocks { pairs } => self.check_distinct_locks(f, pairs, &site)?,
         }
         Ok(())

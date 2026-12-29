@@ -1,0 +1,38 @@
+//@ panic: acquiring a lock that comes before a held lock in the lock order could deadlock
+// `one` puts `b` before `a`, because it locks a part of `a` while it holds `b`. `two` holds a part of `a` and locks `b` behind a
+// function pointer that the compiler doesn't resolve (`_cast` may give a pointer of its type any value): the check of the
+// lock stops the program.
+use std.thread
+
+extern "C" { #mut u8 malloc(usize n) }
+@copy struct Callback(fn u0 () f)
+u0 _cast() {
+    p := unsafe malloc(8) as #mut Callback
+    g := unsafe (*p).f
+    g()
+}
+
+struct A(u64 p, u64 h)
+sync A a = A(0, 0)
+sync A b = A(0, 0)
+
+u0 one() { for _ in 0..30000 { lock a as frame x, b as y { lock x.p as mut q { q +%= y.p + 1 } } } }
+u0 touch() { lock b as mut y { y.h +%= 1 } }
+u0 two(fn u0 () f) {
+    for _ in 0..30000 {
+        lock a as frame x {
+            lock x.p as mut q {
+                q +%= 1
+                f()
+            }
+        }
+    }
+}
+
+u8 main() {
+    s := thread::spawn one()
+    t := thread::spawn two(touch)
+    s->join()
+    t->join()
+    0
+}

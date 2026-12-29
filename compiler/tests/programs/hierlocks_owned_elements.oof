@@ -1,0 +1,36 @@
+//@ compile-fail: the places of this `lock` block are found through different storage
+// Objects behind owners are not ordered like the owners in the array: two of them are not locked in one block.
+use std.io
+struct Stats(u64 hits, u64 misses)
+struct Player(Stats stats, Stats best)
+struct Boxed(*mut Player p, u64 n)
+struct World([*mut Player] v)
+struct World2([Boxed] w)
+
+u0 pair(&mut sync World w, usize i, usize j) {
+    lock *w as frame r {
+        lock *r.v[i] as mut a, *r.v[j] as frame b {
+            a.stats.hits += 1
+            lock b.best as mut x { x.hits += 1 }
+        }
+    }
+}
+u0 pair2(&mut sync World2 w, usize i, usize j) {
+    lock *w as frame r {
+        lock r.w[i].p.stats as mut a, *r.w[j].p as frame b {
+            a.hits += 1
+            lock b.best as mut x { x.hits += 1 }
+        }
+    }
+}
+*mut Player np() { new Player(Stats(0, 0), Stats(0, 0)) }
+u8 main() {
+    sync World w = World([np(), np(), np()])
+    pair(&mut w, 0, 1)
+    pair(&mut w, 1, 0)
+    sync World2 w2 = World2([Boxed(np(), 0), Boxed(np(), 0)])
+    pair2(&mut w2, 0, 1)
+    pair2(&mut w2, 1, 0)
+    io::println("done")
+    0
+}

@@ -1,0 +1,83 @@
+//@ run
+// The last target of a block is locked further, by several tasks at once: fields in the order of their declaration, elements
+// in the order of their indices, a tested order of two indices, and a target held for writing in any place.
+use std.io
+use std.thread
+
+struct Stats(u64 hits, u64 misses)
+struct Player(Stats stats, Stats best)
+struct World(Player first, Player second, [Player] players)
+
+Player player() { Player(Stats(0, 0), Stats(0, 0)) }
+
+u0 fields(&mut sync World w) {
+    for _ in 0..3000 {
+        lock *w as frame r {
+            lock r.first.stats as mut a, r.second as frame s {
+                a.hits +%= 1
+                lock s.best as mut b { b.hits +%= 1 }
+                lock s.stats as mut b { b.hits +%= 1 }
+            }
+        }
+    }
+}
+
+u0 constants(&mut sync World w) {
+    for _ in 0..3000 {
+        lock *w as frame r {
+            lock r.players as frame ps {
+                if ps.len == 3 {
+                    lock ps[0] as mut a, ps[2] as frame b {
+                        a.stats.hits +%= 1
+                        lock b.best as mut x { x.hits +%= 1 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+u0 indices(&mut sync World w, usize i, usize j) {
+    for _ in 0..3000 {
+        lock *w as frame r {
+            lock r.players as frame ps {
+                if i < j && j < ps.len {
+                    lock ps[j] as frame b, ps[i] as mut a {
+                        a.stats.hits +%= 1
+                        lock b.stats as mut x { x.hits +%= 1 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+u0 written(&mut sync World w) {
+    for _ in 0..3000 {
+        lock *w as frame r {
+            lock r.first as mut a, r.second as mut b {
+                lock a.stats as mut x { x.misses +%= 1 }
+                lock b.stats as mut x { x.misses +%= 1 }
+            }
+        }
+    }
+}
+
+u8 main() {
+    sync World world = World(player(), player(), [player(), player(), player()])
+    a := thread::spawn fields(&mut world)
+    b := thread::spawn constants(&mut world)
+    c := thread::spawn indices(&mut world, 0, 1)
+    d := thread::spawn indices(&mut world, 1, 2)
+    e := thread::spawn written(&mut world)
+    a->join()
+    b->join()
+    c->join()
+    d->join()
+    e->join()
+    lock world as w {
+        io::println(f"{w.first.stats.hits} {w.first.stats.misses} {w.second.best.hits} {w.second.stats.hits}")
+        for p in &w.players { io::println(f"{p.stats.hits} {p.best.hits}") }
+    }
+    0
+}

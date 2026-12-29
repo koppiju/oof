@@ -1,0 +1,23 @@
+//@ panic: acquiring a lock that comes before a held lock in the lock order could deadlock
+// Which of the two globals a link names decides whether it may be locked further next to `b`: the check compares them at run time.
+//@ report: their order in the lock order is only known at run time
+use std.io
+
+struct Part(u64 n, u64 m)
+struct World(Part x, Part y)
+sync World a = World(Part(0, 0), Part(0, 0))
+sync World b = World(Part(0, 0), Part(0, 0))
+sync World c = World(Part(0, 0), Part(0, 0))
+
+u0 add(&mut sync World w) {
+    lock b as other, *w as frame r {
+        lock r.x as mut p { p.n += 1 + other.x.n }
+    }
+}
+
+u8 main() {
+    add(&mut c)
+    lock c as w { io::println(f"{w.x.n}") }
+    add(&mut a)
+    0
+}

@@ -475,3 +475,55 @@ fn frames_are_only_navigated() {
     // a frame around an inner lock that only reads is a frame as well
     err(&format!("{WORLD}u8 main() {{\n lock world as frame w {{ _x := w.epoch\n lock w.players as ps {{ _n := ps.len }} }}\n 0\n}}"), read);
 }
+
+/// The error of a block on two parts of `World` whose first target `x` is locked further by `inner`.
+fn opened_first(inner: &str) -> (String, Diag) {
+    let src = format!(
+        "struct Leaf(u64 n)\nstruct Part(Leaf f, Leaf g)\nstruct World(Part a, Part b)\nu0 go(&mut sync World w) {{\n lock *w as frame r {{\n  \
+         lock r.a as frame x, r.b as mut y {{\n   {inner}\n  }}\n }}\n}}\nu8 main() {{ 0 }}"
+    );
+    let (_, diags) = check(&src);
+    let errors: Vec<&Diag> = diags.errors().collect();
+    assert_eq!(errors.len(), 1, "{errors:#?}");
+    let d = errors[0].clone();
+    (src, d)
+}
+
+/// D142: of the targets of a block only the last one is locked further; the error offers to lock the part in the outer
+/// block, and to lock the whole target for writing.
+#[test]
+fn inner_locks_open_the_last_target() {
+    let (src, d) = opened_first("lock x.f as mut p { p.n += y.g.n }");
+    assert_eq!(d.msg, "potential deadlock: `x.f` is locked while `r.b` is held, which comes later in the lock order");
+    assert_eq!(
+        d.labels_by_line(&src),
+        vec!["6: this `lock` block holds `r.b` until its end", "7: a part of `r.a` is locked here"]
+    );
+    assert_eq!(
+        d.hints(),
+        vec![
+            "lock only the part, together with the others, and leave out the inner block: \
+             `lock r.a.f as mut p, r.b as mut y`",
+            "lock `r.a` for writing, then its parts need no lock of their own: `lock r.a as mut x, r.b as mut y`",
+        ]
+    );
+    let fixed = src.replace("r.a as frame x", "r.a as mut x");
+    assert_eq!(d.fixed(&src), fixed);
+    ok(&fixed);
+    ok(&src.replace("lock r.a as frame x, r.b as mut y", "lock r.a.f as mut p, r.b as mut y").replace("lock x.f as mut p { p.n += y.g.n }", "p.n += y.g.n"));
+    // the last target, in any position of the header
+    ok(&src.replace("lock r.a as frame x, r.b as mut y", "lock r.b as frame x, r.a as mut y"));
+    // an inner lock that only reads waits as well, for a task that writes there; a target locked for reading needs none
+    let (src, d) = opened_first("lock x.f as p { y.g.n += p.n }");
+    assert_eq!(
+        d.hints(),
+        vec![
+            "nothing in `r.a` is written here: lock it for reading, then its parts are read without locks of their own: \
+             `lock r.a as x, r.b as mut y`"
+        ]
+    );
+    ok(&src.replace("r.a as frame x", "r.a as x").replace("lock x.f as p { y.g.n += p.n }", "y.g.n += x.f.n"));
+    // two inner blocks: the part alone is not enough
+    let (_, d) = opened_first("lock x.f as mut p { p.n += y.g.n }\n   lock x.g as mut p { p.n += 1 }");
+    assert_eq!(d.hints().len(), 1, "{:?}", d.hints());
+}

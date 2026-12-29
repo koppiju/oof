@@ -50,6 +50,8 @@ const RUNTIME: &[(&str, &str, &[&str])] = &[
     ("oofrt_enter_view", "void", &["oofrt_header *", "bool", "bool", "const oofrt_site *"]),
     ("oofrt_exit_view", "void", &["oofrt_header *", "bool", "bool"]),
     ("oofrt_check_no_locks", "void", &["const oofrt_site *"]),
+    ("oofrt_check_opened_root", "void", &["oofrt_header *", "const oofrt_site *"]),
+    ("oofrt_check_opened_element", "void", &["const void *", "const void *", "const oofrt_site *"]),
     ("oofrt_check_distinct_locks", "void", &["oofrt_header *", "oofrt_header *", "const oofrt_site *"]),
     ("oofrt_header_at", "oofrt_header *", &["void *", "unsigned"]),
     ("oofrt_root_at", "oofrt_header *", &["const void *"]),

@@ -75,7 +75,7 @@ const DISTINCT_GOAL: &str = "that the targets are different storage";
 
 /// Whether a deadlock check with these reasons is the lock-order check of a `lock` block (D142).
 fn is_order_check(reasons: &[Reason]) -> bool {
-    reasons.iter().any(|r| r.kind == ReasonKind::LockOrder)
+    reasons.iter().any(|r| matches!(r.kind, ReasonKind::LockOrder | ReasonKind::ElementOrder))
 }
 
 /// What an access check verifies, after the views it guards against: "that no match arm binding in place holds a
@@ -183,6 +183,7 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
         ReasonKind::MetadataUse => {
             "other runtime checks read what is recorded about this variable at run time, so links into it are counted"
         }
+        ReasonKind::ElementOrder => "elements of one array are locked in the order of their indices",
         ReasonKind::LockOrder => {
             "the compiler orders only the locks of `sync` globals that `lock` blocks name and locks held on every path"
         }
@@ -569,6 +570,10 @@ pub fn hints(kind: RtKind, operation: &str, reasons: &[Reason], bindings: &[Stri
              `match` on constants in the same function (`if c == '+' || c == '-'` before `match c`), narrow its type \
              (an enum with only the possible cases, an optional instead of a sentinel value), or restructure the \
              code so that the impossible case has no branch.",
+        ),
+        RtKind::DeadlockCheck if reasons.iter().any(|r| r.kind == ReasonKind::ElementOrder) => out.push(
+            "test the order of the indices before the block (`if i < j`), so that the element that is locked further has the \
+             greater one, or lock that element for writing (`as mut`): then its parts need no locks of their own.",
         ),
         RtKind::DeadlockCheck if is_order_check(reasons) => out.push(
             "lock `sync` globals by name (not through links) and nest them in the same order everywhere, or take the \

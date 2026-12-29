@@ -1,0 +1,23 @@
+//@ run
+// Indices that change nothing may use the variable of another target, also in a call and after a change before the block.
+use std.io
+
+struct Cell(u64 n, u64 m)
+struct World([Cell] v)
+
+usize before(usize i) { if i > 0 { i - 1 } else { 0 } }
+
+u8 main() {
+    sync World world = World([Cell(0, 0), Cell(0, 0), Cell(0, 0)])
+    mut i := 1usize
+    i += 1
+    lock world as frame r {
+        lock r.v[before(i)].n as mut a, r.v[i].n as mut b, r.v[i].m as mut c {
+            a += 1
+            b += 10
+            c += 100
+        }
+    }
+    lock world as w { for c in &w.v { io::println(f"{c.n} {c.m}") } }
+    0
+}

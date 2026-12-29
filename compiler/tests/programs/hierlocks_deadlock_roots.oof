@@ -1,0 +1,32 @@
+//@ compile-fail: `a` and `b` are locked in opposite orders
+// `one` waits for a part of `a` while it holds `b`, `two` for `b` while it holds a part of `a`.
+use std.io
+use std.thread
+struct A(u64 p, u64 h)
+sync A a = A(0, 0)
+sync A b = A(0, 0)
+u0 one() {
+    for _ in 0..300000 {
+        lock a as frame x, b as y {
+            lock x.p as mut q { q +%= 1 }
+        }
+    }
+}
+u0 two() {
+    for _ in 0..300000 {
+        lock a as frame x {
+            lock x.p as mut q {
+                q +%= 1
+                lock b as mut y { y.h +%= 1 }
+            }
+        }
+    }
+}
+u8 main() {
+    s := thread::spawn one()
+    t := thread::spawn two()
+    s->join()
+    t->join()
+    lock a as w { io::println(f"{w.p}") }
+    0
+}

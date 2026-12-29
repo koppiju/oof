@@ -1,0 +1,26 @@
+//@ run
+// The indices of a block are evaluated from left to right: the third target uses the changed `i`.
+use std.io
+
+struct Leaf(u64 n)
+struct Cell(Leaf x, Leaf y, Leaf z)
+struct World([Cell] v)
+
+usize back(&mut usize i) {
+    *i -= 1
+    *i
+}
+
+u8 main() {
+    sync World world = World([Cell(Leaf(0), Leaf(0), Leaf(0)), Cell(Leaf(0), Leaf(0), Leaf(0)), Cell(Leaf(0), Leaf(0), Leaf(0))])
+    mut i := 1usize
+    lock world as frame r {
+        lock r.v[i].x as mut a, r.v[back(&mut i)].y as mut b, r.v[i].z as mut c {
+            a.n += 1
+            b.n += 10
+            c.n += 100
+        }
+    }
+    lock world as w { for c in &w.v { io::println(f"{c.x.n} {c.y.n} {c.z.n}") } }
+    0
+}

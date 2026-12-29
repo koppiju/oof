@@ -846,6 +846,12 @@ void oofrt_check_no_locks(const oofrt_site *site);
 /* D: the running thread is about to acquire the lock of `root` with the level `level`, which must come after every
  * lock it holds in the lock order */
 void oofrt_check_lock_order(uint32_t level, oofrt_header *root, const oofrt_site *site);
+/* D: the running thread is about to take locks inside the storage of `root`, which it holds as a frame: `root` must be the
+ * last lock it holds in the lock order */
+void oofrt_check_opened_root(oofrt_header *root, const oofrt_site *site);
+/* D: the running thread is about to take locks inside `opened` while it holds `beside`, two places in one piece of the
+ * same storage: `opened` must come after `beside` (two places without bytes at one address have no order: this fails) */
+void oofrt_check_opened_element(const void *opened, const void *beside, const oofrt_site *site);
 /* A: two targets of a `lock` block, of which at least one is not only read, must be different roots: a root named
  * twice is locked once, and the block's bindings would alias */
 void oofrt_check_distinct_locks(oofrt_header *a, oofrt_header *b, const oofrt_site *site);

@@ -66,6 +66,8 @@ enum Check<'b> {
     Overflow(ArithOp, &'b Operand, &'b Operand),
     /// the bounds check `index < len` with its id, and whether it lies between the writes of a joint assignment
     Bounds(InstrId, &'b Operand, &'b Operand, bool),
+    /// the order check of two inner locks on elements with its id: the index of the held one is below the other one
+    Order(InstrId, &'b Operand, &'b Operand),
     /// the measure check `new < old` with its id
     Measure(InstrId, &'b Operand, &'b Operand),
 }
@@ -83,6 +85,9 @@ impl<'b> Check<'b> {
             StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckBounds { index, len }, test: None }) => {
                 Some(Check::Bounds(*id, index, len, st.origin.joint_assignment))
             }
+            StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckOpenedElement { indices: Some((held, opened)), .. }, .. }) => {
+                Some(Check::Order(*id, held, opened))
+            }
             StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckMeasure { new, old }, test: None }) => {
                 Some(Check::Measure(*id, new, old))
             }
@@ -97,7 +102,7 @@ impl<'b> Check<'b> {
     /// The site of an instrumented check (bounds, measure), which the caller marks proven.
     fn site(self) -> Option<InstrId> {
         match self {
-            Check::Bounds(id, ..) | Check::Measure(id, ..) => Some(id),
+            Check::Bounds(id, ..) | Check::Order(id, ..) | Check::Measure(id, ..) => Some(id),
             Check::Division(..) | Check::Overflow(..) => None,
         }
     }
@@ -107,7 +112,9 @@ impl<'b> Check<'b> {
     fn declared<'c>(self, cx: &'c Facts) -> Declared<'c> {
         match self {
             Check::Bounds(.., true) => Declared::BetweenWrites(&cx.joint_writes),
-            Check::Division(..) | Check::Overflow(..) | Check::Bounds(..) | Check::Measure(..) => Declared::All,
+            Check::Division(..) | Check::Overflow(..) | Check::Bounds(..) | Check::Order(..) | Check::Measure(..) => {
+                Declared::All
+            }
         }
     }
 
@@ -125,8 +132,11 @@ impl<'b> Check<'b> {
     /// the checked operation), the index of a bounds check is below the length. Only checks whose operands some fact
     /// relates are sent ([`solver::check_query`]).
     fn solver_query(self, cx: &Facts, s: &State) -> Option<String> {
-        let (Check::Division(_, x, y) | Check::Overflow(_, x, y) | Check::Bounds(_, x, y, _) | Check::Measure(_, x, y))
-            = self;
+        let (Check::Division(_, x, y)
+        | Check::Overflow(_, x, y)
+        | Check::Bounds(_, x, y, _)
+        | Check::Order(_, x, y)
+        | Check::Measure(_, x, y)) = self;
         let (vx, vy) = (operand_val(cx, s, x)?, operand_val(cx, s, y)?);
         let (tx, ty) = (operand_term(cx, s, x)?, operand_term(cx, s, y)?);
         let mut facts = query_facts(cx, s, &[&vx, &vy], self.declared(cx));
@@ -139,7 +149,7 @@ impl<'b> Check<'b> {
                 let term = Term::Arith { op, lhs: Box::new(tx), rhs: Box::new(ty), ty: int };
                 solver::check_query(cx, s, &facts, CheckGoal::Defined(&term))
             }
-            Check::Bounds(..) | Check::Measure(..) => {
+            Check::Bounds(..) | Check::Order(..) | Check::Measure(..) => {
                 let below = CondExpr::Cmp(CmpOp::Lt, tx, ty);
                 solver::check_query(cx, s, &facts, CheckGoal::Holds(&below))
             }
@@ -152,6 +162,7 @@ impl<'b> Check<'b> {
             Check::Division(..) => format!("the division check of {text}"),
             Check::Overflow(..) => format!("the overflow check of {text}"),
             Check::Bounds(..) => format!("the bounds check of {text}"),
+            Check::Order(..) => format!("the lock order check of {text}"),
             Check::Measure(..) => format!("the measure check of {text}"),
         }
     }
@@ -162,6 +173,7 @@ impl<'b> Check<'b> {
             Check::Division(_, x, y) => division_cannot_fail(cx, s, x, y),
             Check::Overflow(op, x, y) => cannot_overflow(cx, s, op, x, y),
             Check::Bounds(_, a, b, _) => below(cx, s, a, b, self.declared(cx)),
+            Check::Order(_, held, opened) => below(cx, s, held, opened, self.declared(cx)),
             Check::Measure(_, new, old) => measures::measure_below(cx, s, new, old),
         }
     }
@@ -321,7 +333,9 @@ fn proven_checks(
     };
     let (others, solver) = match scope {
         Scope::Divisions => (false, false),
-        Scope::All { solver } => (condition_facts(&cx) || has_measures(cx.body), solver),
+        Scope::All { solver } => {
+            (condition_facts(&cx) || has_measures(cx.body) || has_order_checks(cx.body), solver)
+        }
     };
     // (the relations at joins cost more: only for the bodies whose overflow, bounds and measure checks are decided
     // here)
@@ -408,6 +422,14 @@ fn has_measures(body: &Body) -> bool {
     let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
     statements.into_iter().any(|st| {
         matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckMeasure { .. }))
+    })
+}
+
+/// Whether the body compares the indices of inner locks (`CheckOpenedElement`), which only this pass decides.
+fn has_order_checks(body: &Body) -> bool {
+    let mut statements = body.blocks.iter().flat_map(|bb| &bb.statements);
+    statements.any(|st| {
+        matches!(&st.kind, StatementKind::Rt(op) if matches!(op.kind, RtOpKind::CheckOpenedElement { indices: Some(_), .. }))
     })
 }
 

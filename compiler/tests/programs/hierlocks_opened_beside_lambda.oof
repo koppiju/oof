@@ -1,0 +1,22 @@
+//@ run
+use std.io
+use std.thread
+struct Stats(u64 hits, u64 misses)
+struct Cell(Stats f, Stats g)
+struct World([Cell] v, u64 n)
+sync World a = World([Cell(Stats(0, 0), Stats(0, 0)), Cell(Stats(0, 0), Stats(0, 0)), Cell(Stats(0, 0), Stats(0, 0))], 0)
+// The block is in a function that contains a lambda, whose expressions get new numbers
+u0 work(usize i, usize j) {
+    f := (u64 k) => k + 1
+    n := f(1)
+    lock a as frame x { lock x.v[i] as mut p, x.v[j] as frame q { p.f.hits += n
+        lock q.g as mut s { s.hits += 1 } } }
+}
+u8 main() {
+    t := thread::spawn work(0, 2)
+    u := thread::spawn work(1, 2)
+    t->join()
+    u->join()
+    lock a as x { io::println(f"{x.v[0].f.hits} {x.v[2].g.hits}") }
+    0
+}

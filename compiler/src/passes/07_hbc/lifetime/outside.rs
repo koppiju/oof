@@ -139,6 +139,8 @@ fn waits_for_lock(op: &RtOpKind) -> bool {
         | RtOpKind::CheckBounds { .. }
         | RtOpKind::CheckNoLocksHeld
         | RtOpKind::CheckLockOrder { .. }
+        | RtOpKind::CheckOpenedRoot { .. }
+        | RtOpKind::CheckOpenedElement { .. }
         | RtOpKind::CheckDistinctLocks { .. }
         | RtOpKind::FailAssumption { .. }
         | RtOpKind::FailPrecondition { .. }

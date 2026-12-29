@@ -1,0 +1,15 @@
+//@ compile-fail: `a.x` is locked while `r.v[2]` is held, which comes later in the lock order
+// The constant indices show that the element that is locked further comes first.
+struct Stats(u64 hits)
+struct Part(Stats x, Stats y)
+struct World([Part] v)
+
+u0 f(&mut sync World w) {
+    lock *w as frame r {
+        lock r.v[1] as frame a, r.v[2] as mut b {
+            b.x.hits += 1
+            lock a.x as mut s { s.hits += 1 }
+        }
+    }
+}
+u8 main() { 0 }

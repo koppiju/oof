@@ -1,0 +1,27 @@
+//@ panic: acquiring a lock that comes before a held lock in the lock order could deadlock
+// Two elements are locked together and a part of one of them is locked further: whether it has the greater index is checked at
+// run time if the compiler can't tell.
+//@ report: elements of one array are locked in the order of their indices
+use std.io
+
+struct Stats(u64 hits, u64 misses)
+struct Cell(Stats inner)
+struct Grid([Cell] cells)
+
+u0 pair(&mut sync Grid g, usize i, usize j) {
+    lock *g as frame r {
+        lock r.cells[i] as mut a, r.cells[j] as frame b {
+            a.inner.hits += 1
+            lock b.inner as mut x { x.hits += 1 }
+        }
+    }
+    io::println(f"{i} {j}")
+}
+
+u8 main() {
+    sync Grid grid = Grid([Cell(Stats(0, 0)), Cell(Stats(0, 0)), Cell(Stats(0, 0))])
+    pair(&mut grid, 0, 2)
+    pair(&mut grid, 1, 2)
+    pair(&mut grid, 2, 1)
+    0
+}

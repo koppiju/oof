@@ -1,0 +1,23 @@
+//@ run
+// The length of an array is read without changing anything, so `i` is the same index in both targets.
+use std.io
+
+sync [[u64]] world = [[1, 2], [3, 4]]
+
+u8 main() {
+    n := [1, 2]
+    mut i := 0usize
+    while i < 2 {
+        lock world as frame w {
+            if i < w.len {
+                lock w[i][0] as mut p, w[i][n.len - 1] as mut q {
+                    p +%= q
+                    q = 0
+                }
+            }
+        }
+        i += 1
+    }
+    lock world as w { io::println(f"{w[0][0]} {w[0][1]} {w[1][0]} {w[1][1]}") }
+    0
+}

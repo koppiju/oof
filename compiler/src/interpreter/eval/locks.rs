@@ -11,7 +11,7 @@
 use super::Machine;
 use super::scheduler::{LockKey, Wait};
 use crate::datastructures::ir::mir::{InnerMode, InnerTarget, InstrId, LockMode, Place};
-use crate::interpreter::limits::Run;
+use crate::interpreter::limits::{Run, Stop};
 use crate::interpreter::memory::Addr;
 use crate::interpreter::views;
 
@@ -197,11 +197,28 @@ impl<'a> Machine<'a> {
         for p in targets {
             let key = self.lock_key(p)?;
             if !self.task().held.is_empty() && self.top_key() >= key {
-                let why = "acquiring a lock that comes before a held lock in the lock order could deadlock";
-                return Err(self.check_failed(site, why, self.span));
+                return Err(self.out_of_order(site));
             }
         }
         Ok(())
+    }
+
+    /// The panic of a lock that breaks the lock order.
+    fn out_of_order(&mut self, site: InstrId) -> Stop {
+        let why = "acquiring a lock that comes before a held lock in the lock order could deadlock";
+        self.check_failed(site, why, self.span)
+    }
+
+    /// `CheckOpenedRoot`: the root of `opened` is the last one the task holds (`oofrt_check_opened_root`).
+    pub(crate) fn check_opened_root(&mut self, opened: &Place, site: InstrId) -> Run<()> {
+        let root = self.place_root(opened)?.map_or(0, |a| a.0);
+        if self.top_key().root == root { Ok(()) } else { Err(self.out_of_order(site)) }
+    }
+
+    /// `CheckOpenedElement`: `opened` lies behind `beside` (`oofrt_check_opened_element`).
+    pub(crate) fn check_opened_element(&mut self, opened: &Place, beside: &Place, site: InstrId) -> Run<()> {
+        let (opened, beside) = (self.place(opened)?.addr, self.place(beside)?.addr);
+        if opened.0 > beside.0 { Ok(()) } else { Err(self.out_of_order(site)) }
     }
 
     /// `CheckDistinctLocks`: the two targets of each pair are different roots.

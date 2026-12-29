@@ -354,6 +354,22 @@ mod tests {
         assert_eq!(c_struct(&[]).0, Layout { size: 1, align: 1 }, "the dummy member of an empty struct");
     }
 
+    /// The order of inner locks takes the fields in the order of their declaration, and compares addresses at run time
+    /// (`type_checker::expr::inner_order`), so no field may be moved to fill padding.
+    #[test]
+    fn members_keep_the_order_of_their_declaration() {
+        let of = |size, align| Layout { size, align };
+        let members = [of(1, 1), of(8, 8), of(2, 2), of(24, 8), of(1, 1), of(4, 4), of(3, 1), of(16, 16)];
+        for n in 0..members.len() {
+            let mut turned = members;
+            turned.rotate_left(n);
+            let (_, offsets) = c_struct(&turned);
+            for (i, pair) in offsets.windows(2).enumerate() {
+                assert!(pair[0] + turned[i].size <= pair[1], "{turned:?}: {offsets:?}");
+            }
+        }
+    }
+
     #[test]
     fn sizes_that_do_not_fit_stay_too_large() {
         let huge = Layout { size: u64::MAX - 2, align: 8 };

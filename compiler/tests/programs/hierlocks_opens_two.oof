@@ -1,0 +1,17 @@
+//@ compile-fail: `x.f` and `y.f` are inside two different targets of the block around them
+// An inner block that locks parts of two targets waits for the first one while it holds the second one.
+struct Leaf(u64 n)
+struct Part(Leaf f, Leaf g)
+struct World(Part a, Part b)
+
+u0 f(&mut sync World w) {
+    lock *w as frame r {
+        lock r.a as frame x, r.b as frame y {
+            lock x.f as mut p, y.f as mut q {
+                p.n += 1
+                q.n += 1
+            }
+        }
+    }
+}
+u8 main() { 0 }

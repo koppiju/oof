@@ -1,0 +1,29 @@
+//@ panic: acquiring a lock that comes before a held lock in the lock order could deadlock
+// The order of places in nested arrays, tuples and structs is the order of their addresses, which the check compares: rows
+// first, then columns, and a field after the fields declared before it.
+use std.io
+
+struct Cell(u64 n, u64 m)
+struct Entry(u8 tag, (Cell, Cell) both, Cell last)
+struct Grid([[Entry; 3]; 3] rows)
+
+u0 columns(&mut sync Grid g, usize i, usize j, usize k, usize l) {
+    lock *g as frame r {
+        lock r.rows[i][j].last as mut a, r.rows[k][l] as frame b {
+            a.n += 1
+            lock b.both.1 as mut x { x.m += 1 }
+        }
+    }
+    io::println(f"{i}{j} {k}{l}")
+}
+
+Entry entry() { Entry(1, (Cell(0, 0), Cell(0, 0)), Cell(0, 0)) }
+
+u8 main() {
+    sync Grid grid = Grid([[entry(), entry(), entry()], [entry(), entry(), entry()], [entry(), entry(), entry()]])
+    columns(&mut grid, 0, 0, 0, 1)
+    columns(&mut grid, 0, 2, 1, 0)
+    columns(&mut grid, 1, 2, 2, 1)
+    columns(&mut grid, 2, 0, 1, 2)
+    0
+}

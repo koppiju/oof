@@ -1,0 +1,22 @@
+//@ panic: acquiring a lock that comes before a held lock in the lock order could deadlock
+use std.io
+use std.thread
+struct Stats(u64 hits, u64 misses)
+struct Cell(Stats f, Stats g)
+struct World([Cell] v, u64 n)
+sync World a = World([Cell(Stats(0, 0), Stats(0, 0)), Cell(Stats(0, 0), Stats(0, 0)), Cell(Stats(0, 0), Stats(0, 0))], 0)
+// The indices are compared as they were when the elements were locked, not as they are now.
+u0 work(usize i0, usize j0) {
+    mut i := i0
+    mut j := j0
+    lock a as frame x { lock x.v[i] as mut p, x.v[j] as frame q { p.f.hits += 1
+        i = 0
+        j = 2
+        if i < j { lock q.g as mut s { s.hits += 1 } } } }
+}
+u8 main() {
+    t := thread::spawn work(2, 0)
+    t->join()
+    io::println("not stopped")
+    0
+}

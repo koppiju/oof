@@ -8,6 +8,15 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- Deadlocks in safe code are fixed: a `lock` block that holds several places could wait for a part of one of them, while
+  another task held that part and waited for one of the other places. The compiler did not compare such inner locks with what
+  the thread holds. Now only the last place of a block can be locked further: fields count in the order of their
+  declaration, elements by their index, `sync` globals in the lock order of the program. Everything else is an error with a
+  way out, or a reported check `D` where the order depends on an index or a link. A place locked with `as mut` or for
+  reading can be locked further anywhere, since nothing waits inside of it.
+- Two targets of a `lock` block that use the same `mut` variable as an index are no longer taken for the same element if
+  another index of the block may change the variable in between, as in
+  `lock r.v[i].x as mut a, r.v[next(&mut i)] as mut b, r.v[i].z as mut c`. The indices are evaluated from left to right, as before.
 - A data race in safe code is fixed: the compiler could leave out an inner lock that is needed. It happened if a function locked
   parts of several `sync` variables one after the other and only one task used some of them: the locks of those can be left
   out, but the compiler left out that of another variable. Two tasks could then write the same part at the same time.

@@ -487,6 +487,13 @@ fn rt_locals(op: &RtOpKind, used: &mut Vec<Local>) {
             targets.iter().for_each(|t| place_locals(&t.place, used));
         }
         RtOpKind::CheckLockOrder { targets } => targets.iter().for_each(|p| place_locals(p, used)),
+        RtOpKind::CheckOpenedRoot { opened, beside } => {
+            beside.iter().chain([opened]).for_each(|p| place_locals(p, used))
+        }
+        RtOpKind::CheckOpenedElement { opened, beside, indices } => {
+            [opened, beside].into_iter().for_each(|p| place_locals(p, used));
+            indices.iter().flat_map(|(a, b)| [a, b]).for_each(|o| operand_locals(o, used));
+        }
         RtOpKind::CheckDistinctLocks { pairs } => pairs.iter().for_each(|(a, b)| {
             place_locals(a, used);
             place_locals(b, used);

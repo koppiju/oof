@@ -158,6 +158,8 @@ impl Observers {
             | RtOpKind::CheckMeasure { .. }
             | RtOpKind::CheckNoLocksHeld
             | RtOpKind::CheckLockOrder { .. }
+            | RtOpKind::CheckOpenedRoot { .. }
+            | RtOpKind::CheckOpenedElement { .. }
             | RtOpKind::CheckDistinctLocks { .. }
             | RtOpKind::FailAssumption { .. }
             | RtOpKind::FailPrecondition { .. }

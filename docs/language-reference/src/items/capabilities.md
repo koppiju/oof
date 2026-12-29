@@ -415,7 +415,9 @@ Without a proof remain, for example, loops that walk along links, loops whose co
 values whose type does not say `@halts`. Often a measure helps, as described in the next section.
 
 The proofs assume that foreign functions return, unless they are declared `@diverges` or `@halts(input)`. A `lock` block
-is proven to get its lock if all functions that may hold the lock halt.
+is proven to get its lock if all functions that may hold the lock halt. This relies on every waiting task getting its turn, which
+is so for locks on whole variables. [Locks on parts of a value](../concurrency.md#hierarchical-locks) are not fair yet: a
+task can wait for one without end while other tasks lock parts all the time.
 
 ### Measures: `decreases`
 

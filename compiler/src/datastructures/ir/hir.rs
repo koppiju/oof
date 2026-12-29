@@ -1062,6 +1062,19 @@ pub struct LockTarget {
     /// the target is locked `as frame`: the block only keeps the structure of its place, whose parts are locked
     /// further through the binding; `Some(true)` if an inner lock (or one nested in it) writes
     pub frame: Option<bool>,
+    /// the other targets of the block that the thread holds while it waits for a lock inside this one, if the program text
+    /// doesn't show that they come before it in the lock order
+    pub beside: Vec<HeldBeside>,
+}
+
+/// Another target of a `lock` block that must come before the one it is stored at (`LockTarget::beside`). It holds positions
+/// in the block and no ids, because the ids of expressions and locals change when a body is taken apart.
+#[derive(Debug, Clone, Copy)]
+pub struct HeldBeside {
+    /// its position among the targets of the block
+    pub target: usize,
+    /// the two places may part at this index of both, counted from their base (`None`: other roots, or it doesn't show)
+    pub index: Option<usize>,
 }
 
 /// How a collecting `for` loop stores the values of its body (D65,

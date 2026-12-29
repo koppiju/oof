@@ -220,6 +220,23 @@ static void inner_writer(void *p) {
     }
 }
 
+/* holds a frame of `root` until `done` */
+typedef struct {
+    oofrt_header *root;
+    uint32_t *entered, *done;
+} frame_env;
+
+static void frame_holder(void *p) {
+    frame_env *e = p;
+    oofrt_lock_mode frame = OOFRT_LOCK_FRAME;
+    oofrt_lock(&e->root, &frame, 1, NULL, &site);
+    __atomic_store_n(e->entered, 1, __ATOMIC_RELEASE);
+    while (!__atomic_load_n(e->done, __ATOMIC_ACQUIRE)) {
+        sleep_ms(1);
+    }
+    oofrt_unlock(&e->root, &frame, 1);
+}
+
 static void inner_lock_tests(void) {
     VARIABLE(world, true);
     hl_player players[2] = {{{0, 0}}, {{0, 0}}};
@@ -240,11 +257,20 @@ static void inner_lock_tests(void) {
 
     /* frames share the lock with frames, never with readers */
     oofrt_lock_mode frame = OOFRT_LOCK_FRAME, read = OOFRT_LOCK_READ;
-    oofrt_lock(&world, &frame, 1, NULL, &site);
+    uint32_t holds = 0, done = 0;
+    frame_env *fe = oofrt_env_alloc(sizeof *fe);
+    *fe = (frame_env){world, &holds, &done};
+    oofrt_task *holder = oofrt_task_new(frame_holder, fe, NULL);
+    oofrt_task_start(holder);
+    while (!__atomic_load_n(&holds, __ATOMIC_ACQUIRE)) {
+        sleep_ms(1);
+    }
     oofrt_lock(&world, &frame, 1, NULL, &site);
     assert(oofrt_thread_views(*oofrt_views_of(world)) == (OOFRT_SMU | OOFRT_SMU_FRAME | 2));
     oofrt_unlock(&world, &frame, 1);
-    oofrt_unlock(&world, &frame, 1);
+    __atomic_store_n(&done, 1, __ATOMIC_RELEASE);
+    oofrt_task_join(holder);
+    oofrt_task_free(holder);
     oofrt_lock(&world, &read, 1, NULL, &site);
     assert(oofrt_thread_views(*oofrt_views_of(world)) == (OOFRT_SMU | 1));
     oofrt_unlock(&world, &read, 1);

@@ -1242,6 +1242,14 @@ pub enum RtOpKind {
     /// `D`: the thread is about to acquire the locks of the targets of a `lock` block (before their `AcquireLocks`):
     /// each must come after every lock the thread holds in the lock order ([`LockOrder`])
     CheckLockOrder { targets: Vec<Place> },
+    /// `D`: the thread is about to take locks inside `opened`, shared-mutable storage it holds as a frame together with the
+    /// `beside` ones (the other targets of the same `lock` block), which must all come before it in the lock order
+    CheckOpenedRoot { opened: Place, beside: Vec<Place> },
+    /// `D`: the thread is about to take locks inside the inner lock `opened`, while it holds the inner lock `beside` of the
+    /// same `lock` block, which must come before it. The two are places of one piece of storage, found through different
+    /// indices (`indices`: the first ones that differ, of `beside` and `opened`), so their addresses have the order of the
+    /// places: fields and elements are laid out in their order
+    CheckOpenedElement { opened: Place, beside: Place, indices: Option<(Operand, Operand)> },
     /// `A`: the two targets of each pair, targets of one `lock` block on shared-mutable storage of which at least one
     /// is not only read, are different storage: the bindings of a block that writes never alias (before the
     /// block's `CheckLockOrder`)

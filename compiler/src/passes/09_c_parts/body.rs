@@ -118,6 +118,7 @@ impl Cx<'_> {
                         RtOpKind::SetParent { parent_place: Some(p), .. } => places.push(p),
                         RtOpKind::AcquireLocks { targets } => places.extend(targets.iter().map(|(p, _)| p)),
                         RtOpKind::CheckLockOrder { targets } => places.extend(targets),
+                        RtOpKind::CheckOpenedRoot { opened, .. } => places.push(opened),
                         RtOpKind::CheckDistinctLocks { pairs } => {
                             places.extend(pairs.iter().flat_map(|(a, b)| [a, b]))
                         }

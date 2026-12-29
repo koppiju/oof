@@ -1,0 +1,20 @@
+//@ run
+use std.io
+use std.thread
+struct Stats(u64 hits, u64 misses)
+struct Cell(Stats f, Stats g)
+struct World([Cell] v, u64 n)
+sync World a = World([Cell(Stats(0, 0), Stats(0, 0)), Cell(Stats(0, 0), Stats(0, 0)), Cell(Stats(0, 0), Stats(0, 0))], 0)
+// Two elements in the body of a started task, the greater index is opened
+u8 main() {
+    i := 0usize
+    j := 2usize
+    t := thread::spawn { lock a as frame x { lock x.v[i] as mut p, x.v[j] as frame q { p.f.hits += 1
+        lock q.g as mut s { s.hits += 1 } } } }
+    u := thread::spawn { lock a as frame x { lock x.v[i] as mut p, x.v[j] as frame q { p.f.hits += 1
+        lock q.g as mut s { s.hits += 1 } } } }
+    t->join()
+    u->join()
+    lock a as x { io::println(f"{x.v[0].f.hits} {x.v[2].g.hits}") }
+    0
+}

@@ -238,6 +238,13 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
         RtOpKind::CheckLockOrder { targets } => {
             format!("check_lock_order({})", targets.iter().map(place).collect::<Vec<_>>().join(", "))
         }
+        RtOpKind::CheckOpenedRoot { opened, beside } => {
+            let beside: Vec<String> = beside.iter().map(place).collect();
+            format!("check_opened_root({} after {})", place(opened), beside.join(", "))
+        }
+        RtOpKind::CheckOpenedElement { opened, beside, .. } => {
+            format!("check_opened_element({} after {})", place(opened), place(beside))
+        }
         RtOpKind::CheckDistinctLocks { pairs } => {
             let pairs: Vec<String> = pairs.iter().map(|(a, b)| format!("{} != {}", place(a), place(b))).collect();
             format!("check_distinct_locks({})", pairs.join(", "))

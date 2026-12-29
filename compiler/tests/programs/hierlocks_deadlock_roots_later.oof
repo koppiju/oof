@@ -1,0 +1,33 @@
+//@ compile-fail: `a` and `b` are locked in opposite orders
+// Like hierlocks_deadlock_roots; the first inner block of `two` ends before `b` is locked.
+use std.io
+use std.thread
+struct Pair(u64 m, u64 n)
+struct A(Pair p, u64 h)
+sync A a = A(Pair(0, 0), 0)
+sync A b = A(Pair(0, 0), 0)
+u0 one() {
+    for _ in 0..300000 {
+        lock a as frame x, b as y {
+            lock x.p as mut q { q.n +%= 1 }
+        }
+    }
+}
+u0 two() {
+    for _ in 0..300000 {
+        lock a as frame x {
+            lock x.p as frame q {
+                lock q.m as mut m { m +%= 1 }
+                lock b as mut y { y.h +%= 1 }
+            }
+        }
+    }
+}
+u8 main() {
+    s := thread::spawn one()
+    t := thread::spawn two()
+    s->join()
+    t->join()
+    lock a as w { io::println(f"{w.p.m} {w.p.n}") }
+    0
+}

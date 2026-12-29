@@ -110,6 +110,8 @@ impl<'a> Machine<'a> {
                 None => Ok(()),
             },
             RtOpKind::CheckLockOrder { targets } => self.check_lock_order(targets, site),
+            RtOpKind::CheckOpenedRoot { opened, .. } => self.check_opened_root(opened, site),
+            RtOpKind::CheckOpenedElement { opened, beside, .. } => self.check_opened_element(opened, beside, site),
             RtOpKind::CheckDistinctLocks { pairs } => self.check_distinct_locks(pairs, site),
             RtOpKind::CheckIsolated { place } => self.check_isolated(place, site),
         }

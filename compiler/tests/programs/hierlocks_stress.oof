@@ -1,0 +1,67 @@
+//@ run
+// Eight tasks nest inner locks over two roots in many ways, all in the lock order: every one of them finishes.
+use std.io
+use std.thread
+
+struct Leaf(u64 n, u64 m)
+struct Node(Leaf f, Leaf g)
+struct Tree(Node l, Node r, [Node] v)
+sync Tree a = tree()
+sync Tree b = tree()
+
+Node node() { Node(Leaf(0, 0), Leaf(0, 0)) }
+Tree tree() { Tree(node(), node(), [node(), node(), node(), node()]) }
+
+u0 both_roots(usize k) {
+    for i in 0..4000usize {
+        lock a as mut x, b as frame y {
+            x.l.f.n +%= 1
+            lock y.l.f as mut p, y.r as frame q {
+                p.n +%= 1
+                lock q.f as mut s { s.n +%= 1 }
+            }
+        }
+        lock a as frame x {
+            lock x.v as frame v {
+                if v.len == 4 {
+                    lock v[(i + k) % 4] as frame e {
+                        lock e.g as mut s { s.n +%= 1 }
+                        lock b as mut y { y.r.g.n +%= 1 }
+                    }
+                }
+            }
+        }
+    }
+}
+
+u0 one_root(usize k) {
+    for i in 0..4000usize {
+        lock b as frame y {
+            lock y.v as frame v {
+                lo := (i + k) % 2
+                hi := lo + 1 + i % 2
+                if hi < v.len {
+                    lock v[lo] as mut p, v[hi] as frame q {
+                        p.f.n +%= 1
+                        lock q.g as mut s { s.n +%= 1 }
+                    }
+                }
+            }
+            lock y.l as mut p, y.r as mut q {
+                lock p.f as mut s { s.m +%= 1 }
+                lock q.f as mut s { s.m +%= 1 }
+            }
+        }
+    }
+}
+
+u8 main() {
+    mut tasks := new [Future[u0]]
+    for k in 0..4usize {
+        tasks.push(thread::spawn both_roots(k))
+        tasks.push(thread::spawn one_root(k))
+    }
+    for t in tasks { t->join() }
+    lock a as x, b as y { io::println(f"{x.l.f.n} {y.l.f.n} {y.r.f.n} {y.r.g.n} {y.l.f.m} {y.r.f.m}") }
+    0
+}

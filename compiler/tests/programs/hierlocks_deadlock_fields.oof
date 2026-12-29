@@ -1,0 +1,38 @@
+//@ compile-fail: `y.f.r` is locked while `r.b.q` is held, which comes later in the lock order
+// Two tasks open different targets of the same two parts: `one` would hold `r.a.f` and wait for a part of `r.b`, `two` holds
+// `r.b.q` and waits for a part of `r.a`. Only the last target of a block may be locked further.
+use std.io
+use std.thread
+struct Leaf(u64 r, u64 s)
+struct A(Leaf f, u64 h)
+struct B(Leaf q, u64 k)
+struct World(A a, B b)
+u0 one(&mut sync World w) {
+    for _ in 0..300000 {
+        lock *w as frame r {
+            lock r.a.f as mut x, r.b as frame y {
+                x.r +%= 1
+                lock y.q.r as mut z { z +%= 1 }
+            }
+        }
+    }
+}
+u0 two(&mut sync World w) {
+    for _ in 0..300000 {
+        lock *w as frame r {
+            lock r.b.q as mut x, r.a as frame y {
+                x.r +%= 1
+                lock y.f.r as mut z { z +%= 1 }
+            }
+        }
+    }
+}
+u8 main() {
+    sync World world = World(A(Leaf(0, 0), 0), B(Leaf(0, 0), 0))
+    s := thread::spawn one(&mut world)
+    t := thread::spawn two(&mut world)
+    s->join()
+    t->join()
+    lock world as w { io::println(f"{w.a.f.r} {w.b.q.r}") }
+    0
+}
