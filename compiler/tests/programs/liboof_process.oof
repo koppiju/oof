@@ -30,6 +30,19 @@ u8 main() {
     chatty.arg("i=0; while [ $i -lt 20000 ]; do echo out; echo err >&2; i=$((i+1)); done; exit 4")
     both := chatty.output()!!
     io::println(f"both: {both.stdout.len} and {both.stderr.len} bytes, {both.status}")
+    // pipes that nobody reads: waiting reads and discards both, so the program can write everything it has
+    mut unread := Command("sh")
+    unread.arg("-c")
+    unread.arg("i=0; while [ $i -lt 20000 ]; do echo out; echo err >&2; i=$((i+1)); done; exit 5")
+    unread.pipe_stdout()
+    unread.pipe_stderr()
+    io::println(f"unread: {unread.spawn()!!->wait()}")
+    mut one := Command("sh")
+    one.arg("-c")
+    one.arg("i=0; while [ $i -lt 20000 ]; do echo out; i=$((i+1)); done; cat; exit 6")
+    one.pipe_stdin()
+    one.pipe_stdout()
+    io::println(f"input closed: {one.status()!!}")
     missing := Command("no-such-program-for-oof").status() catch e {
         io::println(f"missing: {e}")
         ExitStatus::Exited(127)

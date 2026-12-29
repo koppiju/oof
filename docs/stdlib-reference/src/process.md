@@ -295,9 +295,12 @@ pub ExitStatus wait(Self c)
 @nopanic pub ExitStatus try_wait(Self c) !ProcessErr
 ```
 
-Wait for the program to end and return how it ended: `child->wait()`. Pipes that were not taken are closed first. Both
-use up the child. Waiting only fails if the system already gave the result to someone else; `wait` panics then, and
-`try_wait` returns the error.
+Wait for the program to end and return how it ended: `child->wait()`. Both use up the child. Waiting only
+fails if the system already gave the result to someone else; `wait` panics then, and `try_wait` returns the error.
+
+Pipes that were not taken do not disturb the program. Its standard input is closed first, so that the program sees the
+end of its input. What it writes to standard output and standard error is read and discarded, until the program closes
+them. A program that never stops writing therefore blocks `wait` for ever.
 
 ### `pid` {#child-pid}
 

@@ -11,7 +11,6 @@
 use sal.env
 use sal.fs
 use sal.process
-use std.io::{ Read }
 use std.mem::{ HeapErr }
 
 // From `sal.process`: `ProcessErr`, why starting or waiting for a program failed; `ExitStatus`, how a process
@@ -127,7 +126,7 @@ impl Command {
 
 /// Reads the pipes `a` and `b` (`none`: not connected) to their ends into `out` and `err` and closes them. Errors
 /// end the reading of a pipe like its end.
-u0 collect(?fs::File a, ?fs::File b, &mut [u8] out, &mut [u8] err) {
+u0 collect[S: Sink](?fs::File a, ?fs::File b, &mut S out, &mut S err) {
     match a {
         some(fa) => match b {
             some(fb) => collect_both(fa, fb, out, err),
@@ -139,9 +138,27 @@ u0 collect(?fs::File a, ?fs::File b, &mut [u8] out, &mut [u8] err) {
     }
 }
 
+/// Where the data read from a pipe goes.
+trait Sink {
+    /// Takes the next bytes of the pipe.
+    u0 mut.take([]u8 bytes)
+}
+
+/// An array collects the data.
+impl Sink for [u8] {
+    u0 mut.take([]u8 bytes) { this.append(bytes) }
+}
+
+/// Discards the data.
+struct Nowhere()
+
+impl Sink for Nowhere {
+    u0 mut.take([]u8 _bytes) {}
+}
+
 /// Reads the pipes `a` and `b` whichever has data first, so that the program never blocks on a full pipe while
 /// the other is read; once one of them ends, the other is read to its end.
-u0 collect_both(fs::File a, fs::File b, &mut [u8] out, &mut [u8] err) {
+u0 collect_both[S: Sink](fs::File a, fs::File b, &mut S out, &mut S err) {
     mut fa := a
     mut fb := b
     loop {
@@ -161,18 +178,18 @@ u0 collect_both(fs::File a, fs::File b, &mut [u8] out, &mut [u8] err) {
 }
 
 /// Reads what is available from `f` into `out`; whether it may have more (false at its end or after an error).
-u1 read_some(&mut fs::File f, &mut [u8] out) {
+u1 read_some[S: Sink](&mut fs::File f, &mut S out) {
     mut [u8; 4096] buf = [0; 4096]
     n := f.read(&mut buf) catch { return false }
     if n == 0 || n > buf.len { return false }
-    if n <= buf.len { out.append(buf[..n]) }
+    if n <= buf.len { out.take(buf[..n]) }
     true
 }
 
 /// Reads `f` to its end into `out` (an error ends it early) and closes it.
-u0 drain(fs::File f, &mut [u8] out) {
+u0 drain[S: Sink](fs::File f, &mut S out) {
     mut g := f
-    g.read_to_end(out) catch {}
+    while read_some(&mut g, out) {}
 }
 
 /// What `Command::output` collected: how the program ended and the bytes it wrote to standard output and standard
@@ -201,24 +218,32 @@ impl Child {
     /// owns it.
     pub ?fs::File mut.take_stderr() { replace(&mut this.stderr, none) }
 
-    /// Closes the pipes that were not taken (standard input first, so that the program sees its end), waits for the
-    /// program to end and returns how it ended: `child->wait()`. Consumes the child. Panics if waiting fails, which
+    /// Waits for the program to end and returns how it ended: `child->wait()`. Pipes that were not taken do not disturb
+    /// the program: its standard input is closed first, so that it sees the end, and what it writes to standard output
+    /// and standard error is read and discarded until it closes them. Consumes the child. Panics if waiting fails, which
     /// happens only when the process was already waited for by other means (`try_wait` returns the error instead).
     pub ExitStatus wait(Self c) { c->try_wait()!! }
 
-    /// Like `wait`: closes the pipes that were not taken, waits for the program to end and returns how it ended.
-    /// Consumes the child. Errors: `ProcessErr` (`Interrupted` is retried, not reported).
+    /// Like `wait`, but returns the error if waiting fails. Errors: `ProcessErr` (`Interrupted` is retried, not
+    /// reported).
     @nopanic
     pub ExitStatus try_wait(Self c) !ProcessErr {
         child, stdin, stdout, stderr := c
         discard stdin
-        discard stdout
-        discard stderr
+        mut out := Nowhere()
+        mut err := Nowhere()
+        collect(stdout, stderr, &mut out, &mut err)
         child->wait()!
     }
 
-    /// Like `wait`, ignoring errors; used where a `Child` is given up.
+    /// Used where a `Child` is given up: closes all pipes that were not taken and waits for the program to end, ignoring
+    /// errors. Unlike `wait`, it does not read what the program still writes: a program that never stops writing would
+    /// block it for ever, while a closed pipe ends such a program.
     u0 drop(Self self) {
-        discard Child::try_wait(self) catch { ExitStatus::Exited(0) }
+        child, stdin, stdout, stderr := self
+        discard stdin
+        discard stdout
+        discard stderr
+        discard child->wait() catch { ExitStatus::Exited(0) }
     }
 }
