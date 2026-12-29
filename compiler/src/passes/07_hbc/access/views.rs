@@ -63,9 +63,7 @@ impl View {
 
 /// A set of views of a body (indices into [`BodyViews::views`]) as a bit set: built without sorting or allocating per
 /// view, and iterated in increasing order (a body with many tasks holds about as many views at most points).
-/// Views are only ever added, and the words grow only up to the highest view, so the last word is never 0 and equal
-/// sets have equal words (the derived equality is the equality of the sets).
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Debug, Clone, Default)]
 pub(crate) struct ViewSet(Vec<u64>);
 
 impl ViewSet {
@@ -110,14 +108,32 @@ impl FromIterator<usize> for ViewSet {
     }
 }
 
+/// The views of the contexts of one future, sorted and without repetitions: mostly one view (the context that
+/// made the future), so a sorted vector is the cheapest set to copy and to join into a [`ViewSet`] (a bit set of
+/// one future would span every view index below its own).
+#[derive(Debug, Clone, Default, PartialEq)]
+struct FutureViews(Vec<usize>);
+
+impl FutureViews {
+    fn insert(&mut self, v: usize) {
+        if let Err(i) = self.0.binary_search(&v) {
+            self.0.insert(i, v);
+        }
+    }
+
+    fn union_with(&mut self, o: &FutureViews) {
+        o.0.iter().for_each(|v| self.insert(*v));
+    }
+}
+
 /// The views that may be held at a point, as indices into the views of the body ([`BodyViews::views`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Held {
     /// lexical views with the number of their open registrations
     lexical: BTreeMap<usize, u8>,
     /// the views of the contexts whose futures are in these locals (a body may have many futures: clones share the
-    /// map, [`LocalMap`]; [`Self::views`] joins one bit set per future)
-    promised: LocalMap<ViewSet>,
+    /// map, [`LocalMap`])
+    promised: LocalMap<FutureViews>,
     /// the views of contexts whose futures left the locals of the body
     loose: BTreeSet<usize>,
 }
@@ -126,7 +142,7 @@ impl Held {
     /// The indices of the views.
     pub(crate) fn views(&self) -> ViewSet {
         let mut out: ViewSet = self.lexical_views().chain(self.loose.iter().copied()).collect();
-        self.promised.values().for_each(|vs| out.union_with(vs));
+        self.promised.values().flat_map(|vs| &vs.0).for_each(|v| out.insert(*v));
         out
     }
 
@@ -161,7 +177,7 @@ impl Held {
             Step::End(l) => {
                 self.promised.remove(&l);
             }
-            Step::Lost(l) => self.loose.extend(self.promised.remove(&l).iter().flat_map(ViewSet::iter)),
+            Step::Lost(l) => self.loose.extend(self.promised.remove(&l).unwrap_or_default().0),
         }
     }
 }
