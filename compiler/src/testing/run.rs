@@ -219,7 +219,10 @@ fn run_cases(exe: &Path, index: usize, space: &Space, budget: Duration, rerun: &
         if left().is_zero() {
             break;
         }
-        let ran = runner.run(index, batch, left(), left());
+        let ran = match runner.run(index, batch, left(), left()) {
+            Ok(ran) => ran,
+            Err(why) => return TestResult::failed(format!("{why}\n")),
+        };
         let complete = ran.len() == batch.len();
         outcomes.extend(ran);
         if !complete {
@@ -241,7 +244,7 @@ fn run_cases(exe: &Path, index: usize, space: &Space, budget: Duration, rerun: &
     let found = inputs.values[w].clone();
     let case = shrink(space, found.clone(), &mut |c| {
         let left = left();
-        match runner.run(index, &[c.to_vec()], left, left).pop()? {
+        match runner.run(index, &[c.to_vec()], left, left).ok()?.pop()? {
             Outcome::Pass => Some(false),
             Outcome::Panic { .. } | Outcome::Crash => Some(true),
             // a run stopped by the budget tells nothing

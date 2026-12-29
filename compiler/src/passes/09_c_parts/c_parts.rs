@@ -87,6 +87,7 @@ mod ownership;
 mod probe_main;
 pub mod stack_usage;
 mod symbols;
+mod target;
 mod test_main;
 mod traces;
 mod types;
@@ -109,6 +110,7 @@ use crate::passes::mir_build::{TyCx, viewed_globals};
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashMap;
 
+pub use self::target::Target;
 pub use self::c_compiler::{Foreign, ForeignBuild, build_with_foreign};
 pub(crate) use self::c_compiler::{FRAMES_EXTENSION, compiler_identity, runtime_headers};
 pub(crate) use self::body::c_spec;

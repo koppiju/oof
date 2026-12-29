@@ -1,9 +1,9 @@
-/* The interface between the runtime and the SAL port `posix` (design of liboof §7): everything the runtime needs
- * of its environment. The runtime uses only these declarations (and C11 atomics); the port implements them in
- * oofrt_port_posix.c. A port for another environment (a board without an OS) supplies its own pair of files:
- * `OOFPORT_TLS` may be empty on a target without threads, and the thread functions may fail. */
-#ifndef OOFRT_PORT_POSIX_H
-#define OOFRT_PORT_POSIX_H
+/* The interface between the runtime and its environment (design of liboof §7): everything the runtime needs of the
+ * system. The runtime uses only these declarations (and C11 atomics); they are implemented in oofrt_port_posix.c for
+ * Linux and macOS and in oofrt_port_windows.c for Windows. Another environment (a board without an OS) supplies a file
+ * of its own: `OOFPORT_TLS` may be empty on a target without threads, and the thread functions may fail. */
+#ifndef OOFRT_PORT_H
+#define OOFRT_PORT_H
 
 #include <stdbool.h>
 #include <stddef.h>
@@ -13,7 +13,7 @@
  * programs */
 #define OOFPORT_TLS _Thread_local
 
-/* The alignment malloc gives every block of at least that many bytes. C only futures `max_align_t`, which is 8
+/* The alignment malloc gives every block of at least that many bytes. C only promises `max_align_t`, which is 8
  * where `long double` is `double` (Apple silicon); Apple's malloc aligns every block to 16 bytes regardless. */
 #if defined(__APPLE__)
 #define OOFPORT_MALLOC_ALIGN 16

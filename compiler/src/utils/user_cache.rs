@@ -2,8 +2,8 @@
 //! language server, the compiled runtime), the content hash that names what is kept there, and writing files there
 //! safely while other runs may do the same.
 //!
-//! The directory is `$XDG_CACHE_HOME` if it is set to an absolute path, otherwise `~/Library/Caches` on macOS and
-//! `~/.cache` on other systems.
+//! The directory is `$XDG_CACHE_HOME` if it is set to an absolute path, otherwise `~/Library/Caches` on macOS,
+//! `%LOCALAPPDATA%` on Windows and `~/.cache` on other systems.
 
 use std::fs;
 use std::io::{self, Write};
@@ -15,6 +15,9 @@ pub fn dir() -> Option<PathBuf> {
     let absolute = |var: &str| std::env::var_os(var).map(PathBuf::from).filter(|p| p.is_absolute());
     if let Some(dir) = absolute("XDG_CACHE_HOME") {
         return Some(dir);
+    }
+    if cfg!(windows) {
+        return absolute("LOCALAPPDATA");
     }
     let home = absolute("HOME")?;
     Some(if cfg!(target_os = "macos") { home.join("Library/Caches") } else { home.join(".cache") })
@@ -53,5 +56,34 @@ pub fn write_read_only(file: &Path, contents: &str) -> io::Result<()> {
     permissions.set_readonly(true);
     out.set_permissions(permissions)?;
     drop(out);
-    fs::rename(&temporary, file)
+    move_into(&temporary, file)
+}
+
+/// Moves the finished file `temporary` to `file`, a cached file whose name or directory stands for its contents. Another run
+/// may have been faster: Windows does not replace a file that is read-only or open, and that one is as good.
+pub fn move_into(temporary: &Path, file: &Path) -> io::Result<()> {
+    fs::rename(temporary, file).or_else(|error| {
+        if !file.is_file() {
+            return Err(error);
+        }
+        let _ = fs::remove_file(temporary);
+        Ok(())
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_that_is_there_already_is_kept() {
+        let dir = std::env::temp_dir().join(format!("oof-user-cache-{}", unique()));
+        let file = dir.join("a.txt");
+        write_read_only(&file, "text").unwrap();
+        write_read_only(&file, "text").unwrap();
+        assert_eq!(fs::read_to_string(&file).unwrap(), "text");
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 1, "no temporary file is left");
+        assert!(move_into(&dir.join("missing"), &dir.join("b.txt")).is_err());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }

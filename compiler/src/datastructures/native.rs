@@ -82,7 +82,8 @@ impl NativeLibs {
     /// path), then the libraries (`-l`), so that the libraries resolve the symbols of the objects before them.
     pub fn link_args(&self) -> Vec<String> {
         let dirs = self.search.iter().map(|d| d.display());
-        let dirs = dirs.flat_map(|d| [format!("-L{d}"), format!("-Wl,-rpath,{d}")]);
+        // executables of Windows have no search path of their own: libraries are found next to them or in the PATH
+        let dirs = dirs.flat_map(|d| [Some(format!("-L{d}")), (!cfg!(windows)).then(|| format!("-Wl,-rpath,{d}"))]).flatten();
         dirs.chain(self.libs.iter().map(|l| format!("-l{}", l.name))).collect()
     }
 

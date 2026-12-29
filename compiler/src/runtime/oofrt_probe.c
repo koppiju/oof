@@ -18,6 +18,8 @@
  * of its own, which sets the program up itself (each case starts with the initial values of the globals) and whose
  * standard output is discarded.
  *
+ * Windows cannot fork: a child there is the same executable started again, which sets the program up itself.
+ *
  * For each input that ran, one record is written to standard output, in the order of the inputs:
  *
  *     <status> <length>\n<length bytes: what the run wrote to standard error>
@@ -25,23 +27,17 @@
  * with the status `pass` (the call returned), `panic` (the run panicked: the bytes are the runtime's panic message),
  * `timeout` (stopped after `timeout-ms`) or `crash` (ended otherwise). */
 
-#if !defined(__APPLE__)
+#if defined(_WIN32)
+#define _WIN32_WINNT 0x0A00 /* Windows 10: the functions that the headers declare */
+#elif !defined(__APPLE__)
 #define _DEFAULT_SOURCE 1
 #define _POSIX_C_SOURCE 200809L
 #endif
 
-#include <fcntl.h>
-#include <poll.h>
-#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/resource.h>
-#include <sys/time.h>
-#include <sys/wait.h>
-#include <time.h>
-#include <unistd.h>
 
 /* the inputs of one probe are at most this many words */
 #define OOFRT_PROBE_MAX_ARITY 16
@@ -69,97 +65,6 @@ typedef struct {
     uint64_t deadline_ms;
 } oofrt_probe_job;
 
-static uint64_t oofrt_probe_now_ms(void) {
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (uint64_t)t.tv_sec * 1000u + (uint64_t)t.tv_nsec / 1000000u;
-}
-
-/* ends a child on a fatal signal without a core dump: a core dump handler of the system (such as
- * systemd-coredump, which ignores RLIMIT_CORE) would cost a quarter of a second per panic */
-static void oofrt_probe_fatal(int sig) { _exit(128 + sig); }
-
-/* arms (or, with 0, disarms) the timer that stops a run */
-static void oofrt_probe_timer(uint64_t ms) {
-    struct itimerval timer = {{0, 0}, {(time_t)(ms / 1000u), (suseconds_t)(ms % 1000u) * 1000}};
-    setitimer(ITIMER_REAL, &timer, NULL);
-}
-
-/* the child: runs the inputs from `first` on, writing one byte to `pass_fd` per call that returned; exits when the
- * inputs or the budget are used up (a failing call ends it before) */
-_Noreturn static void oofrt_probe_child(const oofrt_probe_job *job, size_t first, int pass_fd, int err_fd) {
-    struct rlimit no_core = {0, 0};
-    setrlimit(RLIMIT_CORE, &no_core);
-    const int fatal[] = {SIGABRT, SIGSEGV, SIGBUS, SIGFPE, SIGILL, SIGTRAP};
-    for (size_t i = 0; i < sizeof fatal / sizeof fatal[0]; i++) {
-        signal(fatal[i], oofrt_probe_fatal);
-    }
-    signal(SIGALRM, SIG_DFL);
-    dup2(err_fd, 2);
-    close(err_fd);
-    size_t end = job->count;
-    if (job->fresh) {
-        int null_fd = open("/dev/null", O_WRONLY);
-        if (null_fd >= 0) {
-            dup2(null_fd, 1);
-            close(null_fd);
-        }
-        job->setup(job->argc, job->argv);
-        end = first + 1;
-    }
-    for (size_t i = first; i < end; i++) {
-        uint64_t now = oofrt_probe_now_ms();
-        if (now >= job->deadline_ms) {
-            break;
-        }
-        uint64_t args[OOFRT_PROBE_MAX_ARITY];
-        for (int k = 0; k < job->arity; k++) {
-            args[k] = strtoull(job->values[i * (size_t)job->arity + (size_t)k], NULL, 10);
-        }
-        uint64_t left = job->deadline_ms - now;
-        oofrt_probe_timer(job->timeout_ms < left ? job->timeout_ms : left);
-        job->call(job->probe, args);
-        oofrt_probe_timer(0);
-        if (write(pass_fd, "p", 1) != 1) {
-            _exit(3);
-        }
-    }
-    _exit(0);
-}
-
-/* reads the two pipes of a child until both are closed: the number of passing calls, and up to `cap` bytes of its
- * standard error into `text` (`*len`) */
-static size_t oofrt_probe_drain(int pass_fd, int err_fd, char *text, size_t cap, size_t *len) {
-    struct pollfd fds[2] = {{pass_fd, POLLIN, 0}, {err_fd, POLLIN, 0}};
-    size_t passes = 0;
-    char buf[512];
-    int open = 2;
-    while (open > 0) {
-        if (poll(fds, 2, -1) < 0) {
-            continue;
-        }
-        for (int k = 0; k < 2; k++) {
-            if (fds[k].fd < 0 || fds[k].revents == 0) {
-                continue;
-            }
-            ssize_t n = read(fds[k].fd, buf, sizeof buf);
-            if (n <= 0) {
-                fds[k].fd = -1;
-                open--;
-            } else if (k == 0) {
-                passes += (size_t)n;
-            } else {
-                size_t keep = cap - *len < (size_t)n ? cap - *len : (size_t)n;
-                memcpy(text + *len, buf, keep);
-                *len += keep;
-            }
-        }
-    }
-    close(pass_fd);
-    close(err_fd);
-    return passes;
-}
-
 /* the panic message among what a failing run wrote to standard error (a test may have written more before it): from
  * the last line that starts with `panic` on; `NULL` if there is none */
 static const char *oofrt_probe_panic(const char *text, size_t len, size_t *rest) {
@@ -181,45 +86,26 @@ static void oofrt_probe_record(const char *status, const char *text, size_t len)
     fwrite(text, 1, len, stdout);
 }
 
-/* runs the inputs from `first` on in a child and writes their records; returns the index of the next input to run,
- * `job->count` when the inputs or the budget are used up, or `(size_t)-1` if no child could be started */
-static size_t oofrt_probe_batch(const oofrt_probe_job *job, size_t first) {
-    int pass[2], err[2];
-    if (pipe(pass) != 0) {
-        return (size_t)-1;
+/* The input `i` of the job, converted from its decimal words, in `args`. */
+static void oofrt_probe_args(const oofrt_probe_job *job, size_t i, uint64_t *args) {
+    for (int k = 0; k < job->arity; k++) {
+        args[k] = strtoull(job->values[i * (size_t)job->arity + (size_t)k], NULL, 10);
     }
-    if (pipe(err) != 0) {
-        close(pass[0]);
-        close(pass[1]);
-        return (size_t)-1;
-    }
-    fflush(stdout);
-    pid_t pid = fork();
-    if (pid < 0) {
-        close(pass[0]);
-        close(pass[1]);
-        close(err[0]);
-        close(err[1]);
-        return (size_t)-1;
-    }
-    if (pid == 0) {
-        close(pass[0]);
-        close(err[0]);
-        oofrt_probe_child(job, first, pass[1], err[1]);
-    }
-    close(pass[1]);
-    close(err[1]);
-    char text[OOFRT_PROBE_MAX_OUTPUT];
-    size_t len = 0;
-    size_t passes = oofrt_probe_drain(pass[0], err[0], text, sizeof text, &len);
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-    }
+}
+
+/* how a child ended */
+typedef enum { OOFRT_PROBE_DONE, OOFRT_PROBE_TIMEOUT, OOFRT_PROBE_FAILED } oofrt_probe_end;
+
+/* Writes the records of a child that ran the inputs from `first` on: `passes` of them returned, then it ended as `end` says,
+ * having written `text`/`len` to standard error. Returns the index of the next input to run, `job->count` when the inputs or
+ * the budget are used up. */
+static size_t oofrt_probe_records(const oofrt_probe_job *job, size_t first, size_t passes, oofrt_probe_end end,
+                                  const char *text, size_t len) {
     for (size_t i = 0; i < passes; i++) {
         oofrt_probe_record("pass", "", 0);
     }
     size_t failed = first + passes;
-    if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
+    if (end == OOFRT_PROBE_DONE) {
         /* every input ran or the budget is used up; a fresh child ran its one input */
         return job->fresh && passes > 0 ? failed : job->count;
     }
@@ -230,13 +116,18 @@ static size_t oofrt_probe_batch(const oofrt_probe_job *job, size_t first) {
     const char *panic = oofrt_probe_panic(text, len, &panic_len);
     if (panic) {
         oofrt_probe_record("panic", panic, panic_len);
-    } else if (WIFSIGNALED(status) && WTERMSIG(status) == SIGALRM) {
-        oofrt_probe_record("timeout", text, len);
     } else {
-        oofrt_probe_record("crash", text, len);
+        oofrt_probe_record(end == OOFRT_PROBE_TIMEOUT ? "timeout" : "crash", text, len);
     }
     return failed + 1;
 }
+
+/* the clock, and running a batch of inputs in a child */
+#if defined(_WIN32)
+#include "oofrt_probe_windows.h"
+#else
+#include "oofrt_probe_posix.h"
+#endif
 
 /* the input of the one case a program built for testing runs (`OOF_TEST_ARGS`: `count` decimal words separated by
  * blanks) into `out`; 0 if the variable is missing or malformed */
@@ -282,10 +173,7 @@ int oofrt_probe_main(int argc, char **argv, oofrt_probe_setup setup, oofrt_probe
         .timeout_ms = strtoull(argv[3], NULL, 10),
         .deadline_ms = start + strtoull(argv[4], NULL, 10),
     };
-    if (!fresh) {
-        /* once for all children: the probed functions change no global */
-        setup(argc, argv);
-    }
+    oofrt_probe_prepare(&job);
     size_t next = 0;
     while (next < job.count && oofrt_probe_now_ms() < job.deadline_ms) {
         next = oofrt_probe_batch(&job, next);

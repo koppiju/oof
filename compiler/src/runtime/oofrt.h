@@ -109,7 +109,7 @@ void oofrt_fail(const oofrt_site *site, const char *msg);
 void *oofrt_check_oom(void *block);
 
 /* the SAL port: what the runtime needs of the environment (oofrt_port_<port>.h / .c) */
-#include "oofrt_port_posix.h"
+#include "oofrt_port.h"
 
 /* --------------------------------------------------------------------------------------------- */
 /* error traces                                                                                  */
@@ -1261,6 +1261,9 @@ int64_t oofrt_console_flush(void);
 /* The first write error of the `try_` prints of this thread since the last call (`-code`), or 0; forgets it. */
 int64_t oofrt_console_print_error(void);
 int64_t oofrt_console_read(uint8_t *buf, size_t len);
+#if defined(_WIN32)
+bool oofrt_read_ended(void *h);
+#endif
 
 /* Terminal control (`sal.console`, D233): whether standard input and output are terminals; the size of the terminal
  * (columns and rows); raw mode, entered with the bytes `leave` (at most OOFRT_TERM_LEAVE_CAP, e.g. the sequence that

@@ -105,8 +105,8 @@ impl Entry {
         let object = Path::new(source).with_extension("o");
         let frames = Path::new(source).with_extension(FRAMES_EXTENSION);
         let from = self.dir.join(scratch);
-        std::fs::rename(from.join(&frames), self.dir.join(&frames))?;
-        std::fs::rename(from.join(&object), self.dir.join(&object))
+        user_cache::move_into(&from.join(&frames), &self.dir.join(&frames))?;
+        user_cache::move_into(&from.join(&object), &self.dir.join(&object))
     }
 
     /// Removes the directory `scratch` with what is left in it.

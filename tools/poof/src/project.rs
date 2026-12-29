@@ -3,6 +3,7 @@
 
 use std::path::PathBuf;
 
+use oof::passes::c_parts::Target;
 use oof::utils::diag::Diag;
 use oof::utils::diag::pretty::{Renderer, SingleFile};
 
@@ -94,7 +95,7 @@ impl Project {
 
     /// The executable built in mode `mode`.
     pub fn executable(&self, mode: &str) -> PathBuf {
-        self.mode_dir(mode).join(&self.manifest.name)
+        Target::HOST.executable(&self.mode_dir(mode).join(&self.manifest.name))
     }
 }
 

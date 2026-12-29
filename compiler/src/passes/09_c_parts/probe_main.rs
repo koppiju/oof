@@ -1,5 +1,5 @@
 //! The C `main` of a probe executable (the test runs of preconditions, `passes::report::probe`): it hands two
-//! generated functions to the probe runner of the runtime (`runtime/oofrt_probe_posix.c`), which reads the inputs
+//! generated functions to the probe runner of the runtime (`runtime/oofrt_probe.c`), which reads the inputs
 //! from the command line and runs them in child processes. A program built for testing hands the cases of its
 //! parameterized tests to the same runner (`test_main.rs`).
 //!

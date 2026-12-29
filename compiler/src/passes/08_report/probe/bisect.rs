@@ -43,7 +43,7 @@ pub(super) fn refine(
         if left.is_zero() || !c.admits(&[mid]) {
             return None;
         }
-        match exe.run(probe, &[vec![mid]], RUN_TIMEOUT.min(left), left).pop()? {
+        match exe.run(probe, &[vec![mid]], RUN_TIMEOUT.min(left), left).ok()?.pop()? {
             Outcome::Pass => Some(false),
             o @ Outcome::Panic { .. } => {
                 outcome = o;

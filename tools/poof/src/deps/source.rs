@@ -289,7 +289,7 @@ pub fn parse_add_source(source: &str, pin: Pin, project: &Path) -> Result<Source
 /// The default name of a dependency added from `source`: the last component of its directory, or of the
 /// repository's URL without `.git`.
 pub fn default_name(source: &Source) -> String {
-    let last = |s: &str| s.trim_end_matches('/').rsplit(['/', ':']).next().unwrap_or_default().to_string();
+    let last = |s: &str| s.trim_end_matches(['/', '\\']).rsplit(['/', '\\', ':']).next().unwrap_or_default().to_string();
     match source {
         Source::Git { path: Some(path), .. } => last(path),
         Source::Git { url, path: None, .. } => last(url.trim_end_matches('/').trim_end_matches(".git")),

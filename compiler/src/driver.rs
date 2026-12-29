@@ -552,7 +552,8 @@ fn emit(
         // debugging needs the code unoptimized, unless the flags of the user ask otherwise (they come after)
         let debug_flags = options.debug_info.then_some(["-g", "-O0"]).into_iter().flatten();
         let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
-        let flags: Vec<&str> = layout_flags.chain(assert_flags).chain(debug_flags).chain(user_flags).collect();
+        let target_flags = c_parts::Target::default_flags().iter().copied();
+        let flags: Vec<&str> = target_flags.chain(layout_flags).chain(assert_flags).chain(debug_flags).chain(user_flags).collect();
         let symbols = c_parts::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));
         let generated = timing::time("LLVM codegen", || {
             let debug_info = options.debug_info;
@@ -958,7 +959,8 @@ pub(crate) fn parse_build_args(args: &[String], check_only: bool) -> Result<Job,
     }
     job.file = file.ok_or_else(|| USAGE.to_string())?;
     job.despite_errors = check_only;
-    job.out = (!check_only).then(|| out.unwrap_or_else(|| job.file.with_extension("")));
+    let default = || job.file.with_extension("");
+    job.out = (!check_only).then(|| c_parts::Target::HOST.executable(&out.unwrap_or_else(default)));
     Ok(job)
 }
 
@@ -1111,7 +1113,7 @@ pub fn main_run(args: &[String]) -> i32 {
     if interpret {
         return interpret_job(&job, argv, schedule_seed, assert_proofs);
     }
-    let exe = std::env::temp_dir().join(format!("oofc-run-{}", std::process::id()));
+    let exe = c_parts::Target::HOST.executable(&std::env::temp_dir().join(format!("oofc-run-{}", std::process::id())));
     job.out = Some(exe.clone());
     let built = run(&job);
     if built != 0 {
@@ -1219,7 +1221,7 @@ pub fn main_test(args: &[String]) -> i32 {
     match parse_test_args(args) {
         Ok((mut job, selection)) => {
             if !args.iter().any(|a| a == "-o") {
-                job.out = Some(job.file.with_extension("test"));
+                job.out = Some(c_parts::Target::HOST.executable(&job.file.with_extension("test")));
             }
             run_tests(&job, &selection)
         }
@@ -1292,7 +1294,7 @@ fn check_and_build_tests(job: &Job) -> Option<(Checked, PathBuf)> {
 /// of `job` (`job.out`, by default the root file with the extension `.test`); returns its absolute path and the
 /// instrumentation report, or the error of the compiler backend.
 pub(crate) fn build_tests(checked: &Checked, job: &Job) -> Result<(PathBuf, Report), String> {
-    let exe = job.out.clone().unwrap_or_else(|| job.file.with_extension("test"));
+    let exe = job.out.clone().unwrap_or_else(|| c_parts::Target::HOST.executable(&job.file.with_extension("test")));
     // without tests there is nothing to build (a library without `main` would not even link)
     let out = (!checked.typed.tests.is_empty()).then_some(exe.as_path());
     let instr_report = emit(checked, out, &job.cflags, &job.native, job.options.for_tests())?;

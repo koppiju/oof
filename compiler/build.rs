@@ -103,7 +103,7 @@ fn require_libz3() {
         "/usr/lib/aarch64-linux-gnu",
     ];
     let mut dirs = listed.chain(usual.into_iter().map(PathBuf::from));
-    let names = ["libz3.so", "libz3.dylib", "libz3.a", "libz3.lib"];
+    let names = ["libz3.so", "libz3.dylib", "libz3.a", "libz3.lib", "libz3.dll"];
     if dirs.any(|d| names.iter().any(|n| d.join(n).exists())) {
         return;
     }

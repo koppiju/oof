@@ -6,7 +6,7 @@
 //! The report lines are a test result, never an error or a warning, and absent when nothing panicked: not finding
 //! a witness proves nothing. Only pure functions run ([`candidates`]), so a run affects nothing outside the probe
 //! process and depends on its input alone; one process runs the inputs one after another, and a new one starts after
-//! each failing input ([`crate::testing::runner`], `runtime/oofrt_probe_posix.c`). The inputs
+//! each failing input ([`crate::testing::runner`], `runtime/oofrt_probe.c`). The inputs
 //! ([`crate::testing::domain`], chosen by [`PLAN`]) are every input the preconditions admit if there are at most 1024,
 //! otherwise the boundary values and then a seeded sequence, always filtered by the preconditions themselves; for a
 //! sampled function of one parameter, the smallest failing input is narrowed by bisection ([`bisect`]). What the runs
@@ -102,7 +102,8 @@ pub fn findings(
             break;
         }
         let start = Instant::now();
-        let outcomes = exe.run(i, &candidate.inputs.values, RUN_TIMEOUT.min(share), share);
+        // (runs that are impossible find nothing, like the ones above)
+        let Ok(outcomes) = exe.run(i, &candidate.inputs.values, RUN_TIMEOUT.min(share), share) else { break };
         let boundary = bisect::refine(&exe, i, candidate, &outcomes, start + share);
         out.extend(verdict::judge(program, candidate, &outcomes, boundary.as_ref()));
     }

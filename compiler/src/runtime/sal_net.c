@@ -1,5 +1,5 @@
-/* Network helpers of the SAL port `posix` (liboof/sal/ports/posix/net.oof): sockets, name resolution and readiness for
- * Linux, macOS and the other Unix systems. Compiled only into programs that call one of them; the error codes come
+/* Network helpers of the SAL port (liboof/sal/ports/posix/net.oof): sockets, name resolution and readiness. What differs
+ * between Unix systems and Windows is in sal_net_posix.h and sal_net_windows.h. Compiled only into programs that call one of them; the error codes come
  * from oofrt.c.
  *
  * The oof side never sees a `struct sockaddr`: its layout differs between the systems (BSD systems have a length
@@ -8,87 +8,31 @@
  *   a[0]  the first 8 bytes of the IP address, big-endian (0 for IPv4)
  *   a[1]  the last 8 bytes of the IP address, big-endian (IPv4: the address in the low 32 bits)
  *   a[2]  bits 0-7: the family (4, 6, or 0 for none), bits 8-23: the port, bits 32-63: the IPv6 flow information
- *   a[3]  the IPv6 scope id
- *
- * The differences between the systems, each handled in one place below:
- *
- * - close-on-exec and non-blocking sockets: `SOCK_CLOEXEC`/`SOCK_NONBLOCK` and `accept4` where the system has them
- *   (Linux), `fcntl` after `socket`/`accept` elsewhere (macOS); accepted sockets are always blocking (BSD systems
- *   let them inherit `O_NONBLOCK` from the listener, Linux does not);
- * - SIGPIPE: a write to a socket whose peer has closed must fail with `BROKEN_PIPE`, never kill the process:
- *   `MSG_NOSIGNAL` on every send where the system has it (Linux), the socket option `SO_NOSIGPIPE` set on every
- *   socket otherwise (macOS);
- * - `sin_len`/`sin6_len` in socket addresses on BSD systems;
- * - error codes: `errno` values are mapped by name in `oofrt_error_code` (oofrt.c), `getaddrinfo`'s `EAI_*` codes
- *   here (`EAI_NODATA` exists only on some systems).
- *
- * Defining OOFSAL_NET_PORTABLE selects the paths without `SOCK_CLOEXEC` and `accept4` also on Linux, so that the
- * code macOS runs can be compiled and tested there. */
+ *   a[3]  the IPv6 scope id */
 
-#if defined(__APPLE__)
-#define _DARWIN_C_SOURCE 1
+#if defined(_WIN32)
+#include "sal_net_windows.h"
 #else
-#define _GNU_SOURCE 1 /* accept4 */
+#include "sal_net_posix.h"
 #endif
 
-#include <errno.h>
-#include <fcntl.h>
-#include <limits.h>
-#include <netdb.h>
-#include <netinet/in.h>
-#include <netinet/tcp.h>
-#include <poll.h>
-#include <stddef.h>
-#include <stdint.h>
-#include <stdlib.h>
-#include <string.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <sys/types.h>
-#include <sys/un.h>
-#include <time.h>
-#include <unistd.h>
-
-#include "oofrt.h"
-
-#if defined(SOCK_CLOEXEC) && defined(SOCK_NONBLOCK) && defined(__linux__) && !defined(OOFSAL_NET_PORTABLE)
-#define OOFSAL_NET_ATOMIC_FLAGS 1 /* socket(.., SOCK_CLOEXEC | SOCK_NONBLOCK) and accept4 */
-#endif
-
-/* macOS suppresses SIGPIPE with the socket option SO_NOSIGPIPE, its documented way (MSG_NOSIGNAL is not its API) */
-#if defined(MSG_NOSIGNAL) && !defined(__APPLE__)
-#define OOFSAL_NET_SEND_FLAGS MSG_NOSIGNAL
-#else
-#define OOFSAL_NET_SEND_FLAGS 0
-#define OOFSAL_NET_NOSIGPIPE_OPTION 1 /* SO_NOSIGPIPE on every socket */
-#if !defined(SO_NOSIGPIPE)
-#error "the port needs MSG_NOSIGNAL or SO_NOSIGPIPE to keep a closed peer from raising SIGPIPE"
-#endif
-#endif
-
-#if defined(__APPLE__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__OpenBSD__) || defined(__DragonFly__)
-#define OOFSAL_NET_SA_LEN 1 /* socket addresses start with their length (`sin_len`, `sin6_len`) */
-#endif
 
 /* `-code` of the error `e`. */
 static int64_t oofsal_net_error(int e) {
     return -(int64_t)oofrt_error_code(e);
 }
 
-/* `-code` of the current `errno`. */
+/* `-code` of the last error of a socket function. */
 static int64_t oofsal_net_fail(void) {
-    return oofsal_net_error(errno);
+    return oofsal_net_error(oofsal_net_errno());
 }
 
-/* `-code` of the current `errno` after a read or write on `fd`: a blocking socket reports an expired read or write
- * timeout as EAGAIN, which becomes TIMED_OUT (WOULD_BLOCK only for non-blocking sockets). */
+/* `-code` of the last error after a read or write on `fd`: a blocking socket reports an expired read or write timeout as
+ * EAGAIN on some systems, which becomes TIMED_OUT (WOULD_BLOCK only for non-blocking sockets). */
 static int64_t oofsal_net_fail_io(int32_t fd) {
-    int e = errno;
-    if (e == EAGAIN || e == EWOULDBLOCK) {
-        int fl = fcntl(fd, F_GETFL);
-        if (fl >= 0 && !(fl & O_NONBLOCK)) {
-            return -(int64_t)OOFSAL_ETIMED_OUT;
-        }
+    int e = oofsal_net_errno();
+    if ((e == EAGAIN || e == EWOULDBLOCK) && oofsal_net_nonblocking(fd) == 0) {
+        return -(int64_t)OOFSAL_ETIMED_OUT;
     }
     return oofsal_net_error(e);
 }
@@ -166,34 +110,6 @@ static int oofsal_net_to_unix(const char *p, size_t n, struct sockaddr_un *sun, 
 
 /* ---- sockets ----------------------------------------------------------------------------------------------- */
 
-/* Sets or clears O_NONBLOCK of `fd`; false on failure. */
-static int oofsal_net_set_nonblocking(int fd, int on) {
-    int fl = fcntl(fd, F_GETFL);
-    if (fl < 0) {
-        return 0;
-    }
-    int want = on ? fl | O_NONBLOCK : fl & ~O_NONBLOCK;
-    return want == fl || fcntl(fd, F_SETFL, want) == 0;
-}
-
-#ifndef OOFSAL_NET_ATOMIC_FLAGS
-/* Prepares a socket that was created without the atomic flags: close-on-exec, the blocking mode `nonblocking`, and
- * (where sends cannot pass MSG_NOSIGNAL) no SIGPIPE. Closes `fd` and returns `-code` on failure, else `fd`. */
-static int64_t oofsal_net_prepare(int fd, int nonblocking) {
-    int ok = fcntl(fd, F_SETFD, FD_CLOEXEC) == 0 && oofsal_net_set_nonblocking(fd, nonblocking);
-#ifdef OOFSAL_NET_NOSIGPIPE_OPTION
-    int one = 1;
-    ok = ok && setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one) == 0;
-#endif
-    if (!ok) {
-        int64_t err = oofsal_net_fail();
-        close(fd);
-        return err;
-    }
-    return fd;
-}
-#endif
-
 /* A new socket: `domain` 4 (IPv4), 6 (IPv6) or 1 (Unix), `kind` 1 (stream) or 2 (datagram). Returns its
  * descriptor, close-on-exec. */
 int64_t oofsal_net_socket(uint8_t domain, uint8_t kind, uint8_t nonblocking) {
@@ -202,24 +118,13 @@ int64_t oofsal_net_socket(uint8_t domain, uint8_t kind, uint8_t nonblocking) {
     if (d < 0 || t < 0) {
         return -(int64_t)OOFSAL_EINVALID;
     }
-#ifdef OOFSAL_NET_ATOMIC_FLAGS
-    int fd = socket(d, t | SOCK_CLOEXEC | (nonblocking ? SOCK_NONBLOCK : 0), 0);
+    int fd = oofsal_net_open(d, t, nonblocking);
     return fd < 0 ? oofsal_net_fail() : fd;
-#else
-    int fd = socket(d, t, 0);
-    return fd < 0 ? oofsal_net_fail() : oofsal_net_prepare(fd, nonblocking);
-#endif
 }
 
-/* Takes over a descriptor made elsewhere: where sends cannot suppress SIGPIPE, the socket option does (a failure,
- * on a descriptor that is not a socket, is ignored: every socket call then fails anyway). */
+/* Takes over a socket made elsewhere. */
 int64_t oofsal_net_adopt(int32_t fd) {
-#ifdef OOFSAL_NET_NOSIGPIPE_OPTION
-    int one = 1;
-    (void)setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
-#else
-    (void)fd;
-#endif
+    oofsal_net_quiet(fd);
     return 0;
 }
 
@@ -252,30 +157,12 @@ int64_t oofsal_net_accept(int32_t fd, uint64_t *peer) {
     struct sockaddr_storage ss;
     socklen_t len = sizeof ss;
     memset(&ss, 0, sizeof ss);
-#ifdef OOFSAL_NET_ATOMIC_FLAGS
-    int c = accept4(fd, (struct sockaddr *)&ss, &len, SOCK_CLOEXEC);
+    int c = oofsal_net_accept_blocking(fd, (struct sockaddr *)&ss, &len);
     if (c < 0) {
         return oofsal_net_fail_io(fd);
     }
-#else
-    int c = accept(fd, (struct sockaddr *)&ss, &len);
-    if (c < 0) {
-        return oofsal_net_fail_io(fd);
-    }
-    int64_t prepared = oofsal_net_prepare(c, 0);
-    if (prepared < 0) {
-        return prepared;
-    }
-#endif
     oofsal_net_from_sockaddr((struct sockaddr *)&ss, peer);
     return c;
-}
-
-/* Nanoseconds of the monotonic clock. */
-static int64_t oofsal_net_now(void) {
-    struct timespec ts;
-    clock_gettime(CLOCK_MONOTONIC, &ts);
-    return (int64_t)ts.tv_sec * 1000000000 + ts.tv_nsec;
 }
 
 /* Milliseconds for `poll` from nanoseconds: -1 (forever) for a negative value, rounded up, at most INT_MAX. */
@@ -293,8 +180,8 @@ static int64_t oofsal_net_finish_connect(int fd, int64_t timeout_ns) {
     for (;;) {
         int64_t left = deadline - oofsal_net_now();
         struct pollfd p = {fd, POLLOUT, 0};
-        int r = poll(&p, 1, oofsal_net_poll_ms(left < 0 ? 0 : left));
-        if (r < 0 && errno == EINTR) {
+        int r = oofsal_net_wait(&p, 1, oofsal_net_poll_ms(left < 0 ? 0 : left));
+        if (r < 0 && oofsal_net_errno() == EINTR) {
             continue;
         }
         if (r < 0) {
@@ -305,10 +192,10 @@ static int64_t oofsal_net_finish_connect(int fd, int64_t timeout_ns) {
         }
         int err = 0;
         socklen_t len = sizeof err;
-        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) < 0) {
+        if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (void *)&err, &len) < 0) {
             return oofsal_net_fail();
         }
-        return err ? oofsal_net_error(err) : 0;
+        return err ? oofsal_net_error(oofsal_net_errno_of(err)) : 0;
     }
 }
 
@@ -322,21 +209,21 @@ int64_t oofsal_net_connect(int32_t fd, const uint64_t *addr, int64_t timeout_ns)
         return -(int64_t)OOFSAL_EINVALID;
     }
     if (timeout_ns < 0) {
-        if (connect(fd, (struct sockaddr *)&ss, len) == 0) {
+        if (oofsal_net_start_connect(fd, (struct sockaddr *)&ss, len) == 0) {
             return 0;
         }
-        return errno == EINPROGRESS ? 1 : oofsal_net_fail();
+        return oofsal_net_errno() == EINPROGRESS ? 1 : oofsal_net_fail();
     }
-    int fl = fcntl(fd, F_GETFL);
-    if (fl < 0 || (!(fl & O_NONBLOCK) && fcntl(fd, F_SETFL, fl | O_NONBLOCK) < 0)) {
+    int nonblocking = oofsal_net_nonblocking(fd);
+    if (nonblocking < 0 || (!nonblocking && !oofsal_net_set_nonblocking(fd, 1))) {
         return oofsal_net_fail();
     }
     int64_t r = 0;
-    if (connect(fd, (struct sockaddr *)&ss, len) < 0) {
-        r = errno == EINPROGRESS ? oofsal_net_finish_connect(fd, timeout_ns) : oofsal_net_fail();
+    if (oofsal_net_start_connect(fd, (struct sockaddr *)&ss, len) < 0) {
+        r = oofsal_net_errno() == EINPROGRESS ? oofsal_net_finish_connect(fd, timeout_ns) : oofsal_net_fail();
     }
-    if (!(fl & O_NONBLOCK)) {
-        (void)fcntl(fd, F_SETFL, fl);
+    if (!nonblocking) {
+        (void)oofsal_net_set_nonblocking(fd, 0);
     }
     return r;
 }
@@ -351,12 +238,12 @@ int64_t oofsal_net_connect_unix(int32_t fd, const char *path, size_t n) {
 }
 
 int64_t oofsal_net_recv(int32_t fd, uint8_t *buf, size_t len, uint8_t peek) {
-    ssize_t n = recv(fd, buf, len, peek ? MSG_PEEK : 0);
+    ssize_t n = oofsal_net_receive(fd, buf, len, peek ? MSG_PEEK : 0, NULL, NULL);
     return n < 0 ? oofsal_net_fail_io(fd) : (int64_t)n;
 }
 
 int64_t oofsal_net_send(int32_t fd, const uint8_t *bytes, size_t len) {
-    ssize_t n = send(fd, bytes, len, OOFSAL_NET_SEND_FLAGS);
+    ssize_t n = send(fd, (const void *)bytes, OOFSAL_NET_LENGTH(len), OOFSAL_NET_SEND_FLAGS);
     return n < 0 ? oofsal_net_fail_io(fd) : (int64_t)n;
 }
 
@@ -365,7 +252,7 @@ int64_t oofsal_net_recv_from(int32_t fd, uint8_t *buf, size_t len, uint8_t peek,
     struct sockaddr_storage ss;
     socklen_t sl = sizeof ss;
     memset(&ss, 0, sizeof ss);
-    ssize_t n = recvfrom(fd, buf, len, peek ? MSG_PEEK : 0, (struct sockaddr *)&ss, &sl);
+    ssize_t n = oofsal_net_receive(fd, buf, len, peek ? MSG_PEEK : 0, (struct sockaddr *)&ss, &sl);
     if (n < 0) {
         return oofsal_net_fail_io(fd);
     }
@@ -379,14 +266,14 @@ int64_t oofsal_net_send_to(int32_t fd, const uint8_t *bytes, size_t len, const u
     if (!oofsal_net_to_sockaddr(to, &ss, &sl)) {
         return -(int64_t)OOFSAL_EINVALID;
     }
-    ssize_t n = sendto(fd, bytes, len, OOFSAL_NET_SEND_FLAGS, (struct sockaddr *)&ss, sl);
+    ssize_t n = sendto(fd, (const void *)bytes, OOFSAL_NET_LENGTH(len), OOFSAL_NET_SEND_FLAGS, (struct sockaddr *)&ss, sl);
     return n < 0 ? oofsal_net_fail_io(fd) : (int64_t)n;
 }
 
 /* Closes the socket `fd`; the descriptor is released also on failure. Unlike closing a file, closing a socket never
  * waits: liboof never sets SO_LINGER (and `Socket::from_fd` requires that it is not set). */
 int64_t oofsal_net_close(int32_t fd) {
-    return close(fd) < 0 ? oofsal_net_fail() : 0;
+    return oofsal_net_close_socket(fd) < 0 ? oofsal_net_fail() : 0;
 }
 
 /* `how`: 0 reading, 1 writing, 2 both. */
@@ -476,33 +363,31 @@ int64_t oofsal_net_set_option(int32_t fd, uint8_t opt, int64_t value) {
         return oofsal_net_set_nonblocking(fd, value != 0) ? 0 : oofsal_net_fail();
     }
     if (opt == OOFSAL_OPT_READ_TIMEOUT || opt == OOFSAL_OPT_WRITE_TIMEOUT) {
-        /* a positive timeout below the resolution of `timeval` must not become 0, which means "no timeout" */
-        int64_t us = value / 1000 + (value > 0 && value < 1000);
-        struct timeval tv = {(time_t)(us / 1000000), (suseconds_t)(us % 1000000)};
-        return setsockopt(fd, SOL_SOCKET, oofsal_net_timeout_name(opt), &tv, sizeof tv) < 0 ? oofsal_net_fail() : 0;
+        return oofsal_net_set_timeout(fd, oofsal_net_timeout_name(opt), value) ? 0 : oofsal_net_fail();
     }
     int level, name;
     if (!oofsal_net_int_option(fd, opt, &level, &name) || value > INT_MAX) {
         return -(int64_t)OOFSAL_EINVALID;
     }
     int v = (int)value;
+#if defined(_WIN32)
+    if (opt == OOFSAL_OPT_REUSEADDR && oofsal_net_is_stream(fd)) {
+        return 0; /* see sal_net_windows.h */
+    }
+#endif
     /* IP_MULTICAST_LOOP and IP_MULTICAST_TTL take an unsigned char on some systems; every system accepts an int */
-    return setsockopt(fd, level, name, &v, sizeof v) < 0 ? oofsal_net_fail() : 0;
+    return setsockopt(fd, level, name, (const void *)&v, sizeof v) < 0 ? oofsal_net_fail() : 0;
 }
 
 /* The value of the option `opt` of `fd`, in the units of `oofsal_net_set_option`. */
 int64_t oofsal_net_option(int32_t fd, uint8_t opt) {
     if (opt == OOFSAL_OPT_NONBLOCKING) {
-        int fl = fcntl(fd, F_GETFL);
-        return fl < 0 ? oofsal_net_fail() : (fl & O_NONBLOCK) != 0;
+        int nonblocking = oofsal_net_nonblocking(fd);
+        return nonblocking < 0 ? oofsal_net_fail() : nonblocking;
     }
     if (opt == OOFSAL_OPT_READ_TIMEOUT || opt == OOFSAL_OPT_WRITE_TIMEOUT) {
-        struct timeval tv = {0, 0};
-        socklen_t len = sizeof tv;
-        if (getsockopt(fd, SOL_SOCKET, oofsal_net_timeout_name(opt), &tv, &len) < 0) {
-            return oofsal_net_fail();
-        }
-        return (int64_t)tv.tv_sec * 1000000000 + (int64_t)tv.tv_usec * 1000;
+        int64_t ns = oofsal_net_timeout(fd, oofsal_net_timeout_name(opt));
+        return ns < 0 ? oofsal_net_fail() : ns;
     }
     int level, name;
     if (!oofsal_net_int_option(fd, opt, &level, &name)) {
@@ -511,7 +396,7 @@ int64_t oofsal_net_option(int32_t fd, uint8_t opt) {
     /* a one-byte result (IP_MULTICAST_LOOP on some systems) fills only the first byte of the zeroed int */
     int v = 0;
     socklen_t len = sizeof v;
-    if (getsockopt(fd, level, name, &v, &len) < 0) {
+    if (getsockopt(fd, level, name, (void *)&v, &len) < 0) {
         return oofsal_net_fail();
     }
     if (len == 1) {
@@ -524,10 +409,10 @@ int64_t oofsal_net_option(int32_t fd, uint8_t opt) {
 int64_t oofsal_net_take_error(int32_t fd) {
     int err = 0;
     socklen_t len = sizeof err;
-    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, &err, &len) < 0) {
+    if (getsockopt(fd, SOL_SOCKET, SO_ERROR, (void *)&err, &len) < 0) {
         return oofsal_net_fail();
     }
-    return err ? (int64_t)oofrt_error_code(err) : 0;
+    return err ? (int64_t)oofrt_error_code(oofsal_net_errno_of(err)) : 0;
 }
 
 /* Joins (`join` 1) or leaves a multicast group: IPv4 with the local interface address `iface`, IPv6 with the
@@ -540,7 +425,7 @@ int64_t oofsal_net_membership(int32_t fd, uint8_t join, const uint64_t *group, c
         memset(&m, 0, sizeof m);
         m.imr_multiaddr.s_addr = htonl((uint32_t)group[1]);
         m.imr_interface.s_addr = htonl((uint32_t)iface[1]);
-        r = setsockopt(fd, IPPROTO_IP, join ? IP_ADD_MEMBERSHIP : IP_DROP_MEMBERSHIP, &m, sizeof m);
+        r = setsockopt(fd, IPPROTO_IP, join ? IP_ADD_MEMBERSHIP : IP_DROP_MEMBERSHIP, (const void *)&m, sizeof m);
     } else if (family == 6) {
         struct ipv6_mreq m;
         memset(&m, 0, sizeof m);
@@ -549,7 +434,7 @@ int64_t oofsal_net_membership(int32_t fd, uint8_t join, const uint64_t *group, c
             m.ipv6mr_multiaddr.s6_addr[8 + i] = (uint8_t)(group[1] >> (56 - 8 * i));
         }
         m.ipv6mr_interface = (unsigned)iface[3];
-        r = setsockopt(fd, IPPROTO_IPV6, join ? IPV6_JOIN_GROUP : IPV6_LEAVE_GROUP, &m, sizeof m);
+        r = setsockopt(fd, IPPROTO_IPV6, join ? IPV6_JOIN_GROUP : IPV6_LEAVE_GROUP, (const void *)&m, sizeof m);
     } else {
         return -(int64_t)OOFSAL_EINVALID;
     }
@@ -582,7 +467,7 @@ int64_t oofsal_net_poll(const int32_t *fds, const uint8_t *interest, uint8_t *re
         p[i].events = (short)(in | out);
         p[i].revents = 0;
     }
-    int r = poll(p, (nfds_t)n, oofsal_net_poll_ms(timeout_ns));
+    int r = oofsal_net_wait(p, n, oofsal_net_poll_ms(timeout_ns));
     int64_t result = r < 0 ? oofsal_net_fail() : r;
     for (size_t i = 0; i < n; i++) {
         short e = r < 0 ? 0 : p[i].revents;
@@ -609,7 +494,9 @@ static int64_t oofsal_net_gai_error(int e) {
     case EAI_BADFLAGS:
     case EAI_SERVICE:
     case EAI_SOCKTYPE: return -(int64_t)OOFSAL_EINVALID;
+#if defined(EAI_SYSTEM)
     case EAI_SYSTEM: return oofsal_net_fail();
+#endif
     default: return -(int64_t)OOFSAL_EOTHER;
     }
 }

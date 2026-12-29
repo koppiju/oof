@@ -5,7 +5,7 @@
 //! (`Typed::test_plans`). `oof_test_case` stores the globals' values for `test::any()` (`oofrt_test_slot`) and calls
 //! the test with the parameters converted to their types ([`Cx::runner_call`]). The program runs one case, the one
 //! in `OOF_TEST_ARGS` (decimal words separated by blanks), when `OOF_TEST` names the test; with `OOF_TEST_CASES` set
-//! it hands the cases on its command line to the runner of the runtime instead (`runtime/oofrt_probe_posix.c`),
+//! it hands the cases on its command line to the runner of the runtime instead (`runtime/oofrt_probe.c`),
 //! which runs each in a child process of its own that sets the program up anew.
 
 use std::fmt::Write as _;

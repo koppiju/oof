@@ -10,6 +10,7 @@ use std::sync::Mutex;
 use super::clang::{self, C_FLAGS, Job};
 use super::rt_cache;
 use super::stack_usage::{self, Frames, Symbols};
+use super::target::Target;
 use super::units::{CSources, HEADER_FILE};
 use crate::datastructures::native::NativeLibs;
 use crate::datastructures::stack::StackUse;
@@ -21,22 +22,33 @@ const OOFRT_H: &str = include_str!("../../runtime/oofrt.h");
 pub const OOFRT_TABLE_H: &str = include_str!("../../runtime/oofrt_table.h");
 /// Source of the runtime's C implementation.
 const OOFRT_C: &str = include_str!("../../runtime/oofrt.c");
+/// The parts of the runtime that stand on Windows, included by `oofrt.c` there: the port and the console.
+const OOFRT_PORT_WINDOWS_C: &str = include_str!("../../runtime/oofrt_port_windows.c");
+const OOFRT_CONSOLE_WINDOWS_C: &str = include_str!("../../runtime/oofrt_console_windows.c");
+/// The console of the other systems, included by `oofrt.c`.
+const OOFRT_CONSOLE_C: &str = include_str!("../../runtime/oofrt_console_posix.c");
+/// Source of the C helpers of the SAL port on Windows, with the functions of [`SAL_POSIX_C`].
+const SAL_WINDOWS_C: &str = include_str!("../../runtime/sal_windows.c");
 /// Source of the part of the SAL port `posix` the runtime stands on (heap, panic output, threads, waiting), included
 /// by `oofrt.c`.
 pub const OOFRT_PORT_C: &str = include_str!("../../runtime/oofrt_port_posix.c");
 /// The interface between the runtime and the port, included by `oofrt.h`.
-pub const OOFRT_PORT_H: &str = include_str!("../../runtime/oofrt_port_posix.h");
+pub const OOFRT_PORT_H: &str = include_str!("../../runtime/oofrt_port.h");
 /// Source of the C helpers of the SAL port `posix` (`liboof/sal/ports/posix/sys.oof`).
 pub const SAL_POSIX_C: &str = include_str!("../../runtime/sal_posix.c");
-/// Source of the network helpers of the SAL port `posix` (`sal.net`).
-pub const SAL_POSIX_NET_C: &str = include_str!("../../runtime/sal_posix_net.c");
+/// Source of the network helpers of the SAL port (`sal.net`), and what differs between the systems, which it includes.
+pub const SAL_NET_C: &str = include_str!("../../runtime/sal_net.c");
+const SAL_NET_POSIX_H: &str = include_str!("../../runtime/sal_net_posix.h");
+const SAL_NET_WINDOWS_H: &str = include_str!("../../runtime/sal_net_windows.h");
 /// Source of the runner of the test runs of preconditions (`passes::report::probe`), compiled only into probe
 /// executables.
-pub const OOFRT_PROBE_C: &str = include_str!("../../runtime/oofrt_probe_posix.c");
+pub const OOFRT_PROBE_C: &str = include_str!("../../runtime/oofrt_probe.c");
+const OOFRT_PROBE_POSIX_H: &str = include_str!("../../runtime/oofrt_probe_posix.h");
+const OOFRT_PROBE_WINDOWS_H: &str = include_str!("../../runtime/oofrt_probe_windows.h");
 
 /// The prefix of the C helpers of the SAL port: [`SAL_POSIX_C`] is compiled only into programs that call one.
 const SAL_HELPER_PREFIX: &str = "oofsal_";
-/// The prefix of the network helpers: [`SAL_POSIX_NET_C`] is compiled only into programs that call one (they call
+/// The prefix of the network helpers: [`SAL_NET_C`] is compiled only into programs that call one (they call
 /// helpers of [`SAL_POSIX_C`] as well).
 const SAL_NET_HELPER_PREFIX: &str = "oofsal_net_";
 /// The entry of the probe runner: [`OOFRT_PROBE_C`] is compiled only into the programs whose `main` calls it.
@@ -87,10 +99,11 @@ pub fn build_with_foreign(
     }
     drop(writing);
 
-    let cc = CCompiler { flags: extra_flags };
+    let target = Target::of(extra_flags);
+    let cc = CCompiler { flags: extra_flags, target };
     let mut units: Vec<Unit> = program_units.into_iter().map(|source| Unit::beside(source, &dir)).collect();
     let mut runtime = Runtime::new(&cc, rt_cache::root_from_env().as_deref());
-    for (name, text) in runtime_units(sources) {
+    for (name, text) in runtime_units(sources, target) {
         units.extend(runtime.unit(name, text, &dir)?);
     }
     if !runtime.cached.is_empty() {
@@ -111,18 +124,25 @@ pub fn build_with_foreign(
     write_file(&bounds, &stack_usage::definitions(&stack, symbols))?;
     inputs.push(bounds);
     let mut link = cc.linker();
-    // the math functions of `cix.math` (part of libc on macOS, where `-lm` is accepted as well)
-    link.arg("-o").arg(out_path).args(&inputs).args(native.link_args()).arg("-lm");
+    link.arg("-o").arg(out_path).args(&inputs).args(native.link_args()).args(target.system_libraries());
     // the linker's messages untranslated, so that a missing native library is recognized
     link.env("LC_ALL", "C");
-    timing::time("link", || link_with(&linker_program(), link.output(), native))?;
+    timing::time("link", || link_with(&linker_program(target), link.output(), native))?;
     runtime.keep_compiled();
     Ok(stack)
 }
 
-/// The program that links the executables: `$CC`, by default `cc`.
-fn linker_program() -> String {
-    std::env::var("CC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "cc".to_string())
+/// The program that links the executables for `target`: `$CC`, by default `cc`. For Windows it is clang, which also builds
+/// there from other systems.
+fn linker_program(target: Target) -> String {
+    let default = || match target {
+        Target::Posix => "cc".to_string(),
+        Target::Windows => clang::program(),
+    };
+    match target == Target::HOST {
+        true => std::env::var("CC").ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(default),
+        false => default(),
+    }
 }
 
 /// The result of the link step that ran with `output`: a library of `native` that the linker did not find is an
@@ -163,44 +183,62 @@ fn write_file(path: &Path, text: &str) -> Result<(), String> {
 }
 
 /// The headers of the runtime, which the program's unit and the runtime's units include.
-const RUNTIME_HEADERS: [(&str, &str); 4] = [
+const RUNTIME_HEADERS: [(&str, &str); 11] = [
     ("oofrt.h", OOFRT_H),
     ("oofrt_table.h", OOFRT_TABLE_H),
     ("oofrt_port_posix.c", OOFRT_PORT_C),
-    ("oofrt_port_posix.h", OOFRT_PORT_H),
+    ("oofrt_port.h", OOFRT_PORT_H),
+    ("oofrt_port_windows.c", OOFRT_PORT_WINDOWS_C),
+    ("oofrt_console_posix.c", OOFRT_CONSOLE_C),
+    ("oofrt_console_windows.c", OOFRT_CONSOLE_WINDOWS_C),
+    ("sal_net_posix.h", SAL_NET_POSIX_H),
+    ("sal_net_windows.h", SAL_NET_WINDOWS_H),
+    ("oofrt_probe_posix.h", OOFRT_PROBE_POSIX_H),
+    ("oofrt_probe_windows.h", OOFRT_PROBE_WINDOWS_H),
 ];
 
 /// The headers of the runtime (file name and text), which the C parts include.
-pub(crate) fn runtime_headers() -> [(&'static str, &'static str); 4] {
+pub(crate) fn runtime_headers() -> [(&'static str, &'static str); 11] {
     RUNTIME_HEADERS
 }
 
 /// The runtime's translation units a program with the C code `sources` needs (file name and text): `oofrt.c`,
-/// the C helpers of the SAL port it calls, and the probe runner if it is a probe executable.
-fn runtime_units(sources: &CSources) -> Vec<(&'static str, &'static str)> {
+/// the C helpers of the SAL port for `target` it calls, and the probe runner if it is a probe executable.
+fn runtime_units(sources: &CSources, target: Target) -> Vec<(&'static str, &'static str)> {
     let mut units = vec![("oofrt.c", OOFRT_C)];
     if sources.contains(SAL_HELPER_PREFIX) {
-        units.push(("sal_posix.c", SAL_POSIX_C));
+        units.push(match target {
+            Target::Posix => ("sal_posix.c", SAL_POSIX_C),
+            Target::Windows => ("sal_windows.c", SAL_WINDOWS_C),
+        });
     }
     if sources.contains(SAL_NET_HELPER_PREFIX) {
-        units.push(("sal_posix_net.c", SAL_POSIX_NET_C));
+        units.push(("sal_net.c", SAL_NET_C));
     }
     if sources.contains(PROBE_MAIN) {
-        units.push(("oofrt_probe_posix.c", OOFRT_PROBE_C));
+        units.push(("oofrt_probe.c", OOFRT_PROBE_C));
     }
     units
 }
 
 /// All sources of the runtime: what its compiled units depend on (the key of the cache entry).
-const RUNTIME_SOURCES: [(&str, &str); 8] = [
+const RUNTIME_SOURCES: [(&str, &str); 16] = [
     ("oofrt.c", OOFRT_C),
     ("sal_posix.c", SAL_POSIX_C),
-    ("sal_posix_net.c", SAL_POSIX_NET_C),
-    ("oofrt_probe_posix.c", OOFRT_PROBE_C),
+    ("sal_windows.c", SAL_WINDOWS_C),
+    ("sal_net.c", SAL_NET_C),
+    ("oofrt_probe.c", OOFRT_PROBE_C),
     RUNTIME_HEADERS[0],
     RUNTIME_HEADERS[1],
     RUNTIME_HEADERS[2],
     RUNTIME_HEADERS[3],
+    RUNTIME_HEADERS[4],
+    RUNTIME_HEADERS[5],
+    RUNTIME_HEADERS[6],
+    RUNTIME_HEADERS[7],
+    RUNTIME_HEADERS[8],
+    RUNTIME_HEADERS[9],
+    RUNTIME_HEADERS[10],
 ];
 
 /// The runtime's units of one build and where they come from: a cache entry (compiled before, or compiled into the
@@ -334,6 +372,7 @@ fn identity(program: &str) -> Option<String> {
 /// The compilers of a build: clang for the C units, `$CC` for the link, with the flags of the build.
 struct CCompiler<'a> {
     flags: &'a [&'a str],
+    target: Target,
 }
 
 impl CCompiler<'_> {
@@ -344,8 +383,8 @@ impl CCompiler<'_> {
 
     /// The linker with the flags of the build.
     fn linker(&self) -> Command {
-        let mut cmd = Command::new(linker_program());
-        cmd.arg("-pthread").args(self.flags);
+        let mut cmd = Command::new(linker_program(self.target));
+        cmd.args(self.target.link_flags()).args(self.flags);
         cmd
     }
 

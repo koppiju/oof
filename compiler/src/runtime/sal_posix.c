@@ -536,6 +536,9 @@ void oofsal_set_args(int argc, char **argv) {
     oofsal_argv = argv;
 }
 
+/* Whether the program runs on Windows, whose paths have other rules (`liboof/sal/ports/posix/fs.oof`). */
+uint8_t oofsal_on_windows(void) { return 0; }
+
 size_t oofsal_arg_count(void) {
     return oofsal_argc > 0 ? (size_t)oofsal_argc : 0;
 }
