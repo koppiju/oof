@@ -330,6 +330,33 @@ impl PrivateAnchors {
     }
 }
 
+/// Items (indices) by their [`PrivateAnchors`], to find the items that may share a private root with an operation
+/// without testing every item.
+#[derive(Debug, Default)]
+pub(crate) struct AnchorIndex {
+    by_frame: FxHashMap<Local, Vec<usize>>,
+    owned: Vec<usize>,
+}
+
+impl AnchorIndex {
+    pub(crate) fn insert(&mut self, item: usize, anchors: &PrivateAnchors) {
+        for x in &anchors.frames {
+            self.by_frame.entry(*x).or_default().push(item);
+        }
+        if anchors.owned {
+            self.owned.push(item);
+        }
+    }
+
+    /// The items whose anchors may meet `anchors` ([`PrivateAnchors::may_meet`]), in no particular order and possibly
+    /// repeated.
+    pub(crate) fn meeting<'a>(&'a self, anchors: &'a PrivateAnchors) -> impl Iterator<Item = usize> + 'a {
+        let owned = if anchors.owned { self.owned.as_slice() } else { &[] };
+        let framed = anchors.frames.iter().flat_map(|x| self.by_frame.get(x).into_iter().flatten());
+        owned.iter().chain(framed).copied()
+    }
+}
+
 /// The view roots of operations judged at one point ([`Regions::at`]).
 pub(crate) struct RootsAt<'r> {
     regions: &'r Regions,
