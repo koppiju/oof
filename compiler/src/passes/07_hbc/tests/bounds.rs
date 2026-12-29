@@ -432,6 +432,29 @@ fn length_summaries_of_callees() {
     }
 }
 
+/// A fact about an index read from an element of a growable array behind a link ends at a call that replaces a
+/// value holding that array: the struct around it (`*w = W(..)`) or an array of arrays (`*m = new [..]`). The
+/// elements are not stored inline in the array's handle, so the types the call writes overlap the handle, not the
+/// element (`writes`); a call that writes neither keeps the fact.
+#[test]
+fn index_facts_from_array_elements_end_at_calls_replacing_the_array() {
+    let in_struct = "struct W([usize] idx)\nstruct S(W w, [u64] v)\n\
+                     u0 reset(&mut W w) { *w = W(new [100 as usize]) }\nu0 keep(&mut W w) { }\n\
+                     u64 f(&mut S s, usize i) { if i < s.w.idx.len { if s.w.idx[i] < s.v.len { CALL(&mut s.w)\n \
+                     return s.v[s.w.idx[i]] } }\n 0 }\nu8 main() { 0 }";
+    let nested = "struct S([[usize]] m, [u64] v)\n\
+                  u0 reset(&mut [[usize]] m) { *m = new [new [100 as usize]] }\nu0 keep(&mut [[usize]] m) { }\n\
+                  u64 f(&mut S s, usize i) { if i < s.m.len && i < s.m[i].len { if s.m[i][i] < s.v.len { \
+                  CALL(&mut s.m)\n return s.v[s.m[i][i]] } }\n 0 }\nu8 main() { 0 }";
+    // (after `reset`, the index into `s.v` is checked, and so are the indices into the replaced arrays)
+    for (src, checks) in [(in_struct, 2), (nested, 3)] {
+        assert!(run(&src.replace("CALL", "keep")).all_proven("f", RtKind::BoundsCheck), "{src}");
+        let o = run(&src.replace("CALL", "reset"));
+        let residual = o.verdicts("f", RtKind::BoundsCheck).into_iter().filter(|v| *v != Verdict::Proven).count();
+        assert_eq!(residual, checks, "{src}");
+    }
+}
+
 /// Replacing an array through a link replaces the arrays inside its elements too, and so does a `pop` (a later push
 /// puts another element where the last one was): the length summary names every array type the replaced value
 /// contains, so no length of a caller's nested array survives the call (`writes`).
