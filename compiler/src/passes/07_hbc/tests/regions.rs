@@ -156,6 +156,40 @@ fn region_summaries_list_owners_moved_through_found_links() {
     });
 }
 
+/// The storage behind a parameter whose type has no place for a link (`[]char`) is no destination of the links a
+/// callee stores in what it reaches: the nodes keep slices of `src`, and the links to them stay in `reg`. The
+/// second look of the region analysis proves the checks of such a body.
+#[test]
+fn storage_behind_a_parameter_without_link_places_receives_no_links() {
+    let desk = "struct Node([]char name, i64 v)\nstruct Reg([&Node] seen)\nstruct Desk(&mut Reg reg)\n\
+                u0 note(&mut Desk d, &Node n) { d.reg.seen.push(n) }\n";
+    let o = run(&format!(
+        "{desk}i64 run([]char src) {{ mut reg := Reg(new [&Node])\n a := new Node(src, 1)\n b := new Node(src, 2)\n \
+         mut desk := Desk(&mut reg)\n note(&mut desk, &*a)\n note(&mut desk, &*b)\n desk.reg.seen[0].v }}\n\
+         u8 main() {{ i64 v = run(\"abc\")\n 0 }}"
+    ));
+    assert!(o.all_proven("run", RtKind::LifetimeCheck), "the nodes, the desk and its links die together");
+    // a node that dies before the list that links to it keeps its check
+    let o = run(&format!(
+        "{desk}i64 run([]char src) {{ mut reg := Reg(new [&Node])\n a := new Node(src, 1)\n \
+         mut desk := Desk(&mut reg)\n note(&mut desk, &*a)\n {{ b := new Node(src, 2)\n note(&mut desk, &*b) }}\n \
+         desk.reg.seen[1].v }}\nu8 main() {{ i64 v = run(\"abc\")\n 0 }}"
+    ));
+    let v = o.verdicts("run", RtKind::LifetimeCheck);
+    assert!(v.iter().any(|v| *v != Verdict::Proven), "`reg` links into `b`: {v:?}");
+    // a link that is held where a node is destroyed keeps the check as well, and is no error: only what no holder
+    // links into is proven by the types of the parameters
+    let o = run(&format!(
+        "{desk}i64 run([]char src) {{ mut nodes := new [*Node]\n nodes.push(new Node(src, 1))\n \
+         nodes.push(new Node(src, 2))\n l := &*nodes[0]\n {{ mut reg := Reg(new [&Node])\n \
+         mut desk := Desk(&mut reg)\n note(&mut desk, &*nodes[1])\n note(&mut desk, &*nodes[1]) }}\n {{ _gone := nodes.pop()?! }}\n l.v }}\n\
+         u8 main() {{ i64 v = run(\"abc\")\n 0 }}"
+    ));
+    let v = o.verdicts("run", RtKind::LifetimeCheck);
+    assert!(v.iter().any(|v| matches!(v, Verdict::Residual(_))), "`l` may link into the popped node: {v:?}");
+    assert!(o.hbc.diags.is_empty(), "the program compiled before the second look: {:?}", o.hbc.diags);
+}
+
 #[test]
 fn parameter_regions_are_closed_if_every_call_passes_a_closed_region() {
     let reset = "u0 reset(&mut Box b) { b.p = new N(9) }\n";
