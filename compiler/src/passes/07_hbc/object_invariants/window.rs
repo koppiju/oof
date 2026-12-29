@@ -1129,6 +1129,7 @@ impl<'w, 'r> Exec<'w, 'r> {
             (Loc::Ix(x, _), _) => {
                 if moved {
                     self.st.ixs[x].tainted = true;
+                    self.st.untrack_ix(x);
                 }
                 V::Unknown
             }
@@ -1496,7 +1497,10 @@ impl<'w, 'r> Exec<'w, 'r> {
                     self.st.ixs[x].holder = o;
                     field
                 }
-                V::Ix(_) => V::Unknown,
+                V::Ix(x) => {
+                    self.st.untrack_ix(x);
+                    V::Unknown
+                }
                 other => other,
             };
             self.st.obj_mut(o).cur.insert(i, field);

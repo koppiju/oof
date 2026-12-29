@@ -955,12 +955,27 @@ impl State {
     }
 
     /// A link to the slot is stored where the state does not follow it: from now on the slot may be written
-    /// without the state seeing it, so nothing is known about its value.
+    /// without the state seeing it, so nothing is known about its value. What it holds may be read from there: an
+    /// object it points to, and the objects the links stored into an index it holds point to, escape.
     pub(super) fn lose(&mut self, slot: Slot) {
+        match self.get(slot) {
+            Some(V::Ptr(o) | V::Agg(o)) => self.obj_mut(o).escaped = true,
+            Some(V::Ix(x)) => self.untrack_ix(x),
+            _ => {}
+        }
         self.set(slot, V::Unknown);
         self.rare.lost.insert(slot);
         if let Slot::Local(l) = slot {
             self.rare.exposed.insert(l);
+        }
+    }
+
+    /// The links stored into index `x` in this window leave the storage the state follows (the index value is moved
+    /// or reached where it is not followed): the objects they point to may be reached from there, as escaped objects
+    /// are ([`State::may_be`]).
+    pub(super) fn untrack_ix(&mut self, x: usize) {
+        for o in self.ixs[x].added.iter().map(|a| a.obj).collect::<Vec<_>>() {
+            self.obj_mut(o).escaped = true;
         }
     }
 
@@ -992,9 +1007,14 @@ impl State {
     /// Writes the slot.
     pub(super) fn set(&mut self, slot: Slot, v: V) {
         let lost = self.rare.lost.contains(&slot);
-        // (a link that is stored in lost storage is no longer followed)
-        if lost && let V::At(Slot::Local(l)) = v {
-            self.rare.exposed.insert(l);
+        // (a link that is stored in lost storage is no longer followed; an object it points to may be reached from
+        // there, as an escaped object is: [`State::may_be`])
+        match v {
+            V::At(Slot::Local(l)) if lost => {
+                self.rare.exposed.insert(l);
+            }
+            V::Ptr(o) | V::Agg(o) if lost => self.obj_mut(o).escaped = true,
+            _ => {}
         }
         let v = if lost { V::Unknown } else { v };
         match slot {
@@ -1102,6 +1122,12 @@ impl State {
 
     /// The named objects of type `ty` that an object found now may be: `from_start` for the value of storage that
     /// was not written in this window (it existed at the start), else anything that existed at the start or escaped.
+    ///
+    /// A new object that did not escape is not among them: the state knows every place that points to it. That holds
+    /// as long as storing a link to it into storage the state does not follow place by place marks it as escaped
+    /// (lost storage, [`State::set`]; an index value that leaves the state, [`State::untrack_ix`]),
+    /// or that storage names what was stored into it (the elements of an array of owners, [`Buf::now`]; the links
+    /// stored into an index, [`Ix::added`], which `Exec::read_elem` adds to these).
     ///
     /// A pointer of unknown origin denotes *storage*. So the storage that a value was moved out of
     /// ([`State::vacate`]) is among the objects although it holds no value: a link to it lives on while the value
@@ -1530,7 +1556,7 @@ impl State {
 
 #[cfg(test)]
 mod tests {
-    use super::{Kind, Nums, Slot, State, V, When};
+    use super::{Ix, IxAdd, Kind, Nums, Slot, State, V, When};
     use crate::datastructures::ir::mir::Local;
     use crate::datastructures::types::ty::TyId;
 
@@ -1569,6 +1595,31 @@ mod tests {
         st.set(Slot::Field(shell, 1), V::None);
         assert!(!st.objs[shell].dead && !st.objs[shell].vacant);
         assert_eq!(st.val(o, 0), Some(V::Ptr(target)));
+    }
+
+    #[test]
+    fn a_new_object_stored_in_lost_storage_may_be_found_through_a_pointer_of_unknown_origin() {
+        let mut st = State::default();
+        let fresh = st.add(TyId(1), Kind::New);
+        assert!(st.may_be(TyId(1), false).is_empty());
+        st.lose(Slot::Local(Local(1)));
+        st.set(Slot::Local(Local(1)), V::Ptr(fresh));
+        assert_eq!(st.get(Slot::Local(Local(1))), Some(V::Unknown));
+        assert_eq!(st.may_be(TyId(1), false), vec![fresh]);
+    }
+
+    #[test]
+    fn the_links_stored_into_an_index_in_lost_storage_may_be_found_through_pointers_of_unknown_origin() {
+        let mut st = State::default();
+        let [holder, entry, held] = [Kind::New, Kind::New, Kind::New].map(|kind| st.add(TyId(1), kind));
+        let mut ix = Ix::new(0, holder, false);
+        ix.added.push(IxAdd { bucket: None, obj: entry, placed: Vec::new(), fresh: Vec::new() });
+        st.ixs.push(ix.into());
+        st.set(Slot::Field(holder, 0), V::Ix(0));
+        st.set(Slot::Field(holder, 1), V::Ptr(held));
+        st.lose(Slot::Field(holder, 0));
+        st.lose(Slot::Field(holder, 1));
+        assert_eq!(st.may_be(TyId(1), false), vec![entry, held]);
     }
 
     #[test]
