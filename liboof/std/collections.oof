@@ -4,8 +4,8 @@
 // copy types). Every collection implements the iterator traits of the prelude (D225), so that `for` loops visit its
 // elements. Like all of liboof, every function is proven statically.
 
-use .fmt::{ Fmt, Formatter }
-use .hash::{ Hash }
+use std.fmt::{ Fmt, Formatter }
+use std.hash::{ Hash }
 use cix.arith
 
 // --------------------------------------------------------------------------------------------
