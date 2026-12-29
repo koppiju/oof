@@ -633,6 +633,18 @@ fn build_prints_the_stack_bounds() {
     assert!(stderr.contains("stack: not bounded statically, the stack checks keep "), "{stderr}");
 }
 
+/// The task of a program gets the stack that `@stack_size` states for the C function it calls, and `main`, which does not
+/// call it, does not.
+#[test]
+fn the_stated_size_of_a_c_function_is_part_of_the_bounds() {
+    let (code, stdout, stderr) = build_program("extern_stack_size", &["--report=json"]);
+    assert_eq!(code, Some(0), "{stderr}");
+    assert!(stderr.contains("C functions count with their `@stack_size`, at most 3000000 bytes, or with 16384 bytes"), "{stderr}");
+    let report: serde_json::Value = serde_json::from_str(&stdout).expect("the report is JSON");
+    let bytes: Vec<u64> = report["stack"]["entries"].as_array().unwrap().iter().map(|e| e["bytes"].as_u64().unwrap()).collect();
+    assert!(bytes[0] < 100_000 && bytes[1] > 3_000_000, "{bytes:?}");
+}
+
 /// `--static-stack` makes a stack check a compile error and accepts a program whose stack is proven.
 #[test]
 fn static_stack_forbids_stack_checks() {

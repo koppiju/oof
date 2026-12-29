@@ -153,6 +153,15 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
               does not escape and a call of it destroys nothing",
     },
     AttrSpec {
+        name: "stack_size",
+        targets: &[AttrTarget::Fn],
+        args: &["256_000"],
+        optional_args: false,
+        doc: "on a function of an `extern` block: the most stack that a call of it needs, in bytes, with everything it \
+              calls; the stack of tasks is made large enough for it (without the attribute, a C function counts with \
+              16 KiB)",
+    },
+    AttrSpec {
         name: "readonly",
         targets: &[AttrTarget::Fn],
         args: &[],

@@ -46,6 +46,35 @@ The compiler cannot check what a foreign function does with its arguments. There
 The C standard library is always linked. Other libraries are named on the command line, with `--link-lib <name>` and
 `--link-search <dir>`, or in the table `[native]` of `poof.toml`.
 
+## `@stack_size`
+
+The compiler computes [how much stack](../hbc/stack.md) `main` and every task need, and gives a task a stack of that size. It
+cannot look into C functions, so it assumes that a call of one needs at most 16 KiB. For a function that needs more,
+`@stack_size` states the number of bytes, with everything that the function calls:
+
+```oof
+use std.io
+use std.thread
+
+extern "C" {
+    @noescape @stack_size(256_000) i64 strtol(#char s, usize end, i32 base)
+}
+
+u8 main() {
+    f := thread::spawn { unsafe strtol("42" as #char, 0, 10) }
+    io::println(f"{f->join()}")
+    0
+}
+```
+
+```text
+42
+```
+
+This is a promise that the compiler cannot check. If a function needs more stack than its declaration says, a task that
+calls it can crash. The number may also be smaller than 16 KiB, for a program that must do with little memory. If several
+declarations name the same C function, the largest number counts.
+
 ## `@noescape`
 
 A C function might keep a pointer that it receives, and use it later. The compiler must assume this. If the pointer was

@@ -44,8 +44,8 @@ The numbers come from the finished machine code. With `--report=json`, they are 
 - A call through a function pointer counts as a call of every function that the pointer can hold
   ([function pointers](../types/functions.md)). If the compiler does not know them, it counts every function whose
   address is taken.
-- The compiler cannot look into C functions. Each call of one counts with a fixed allowance of 16 KiB. This is an
-  assumption, not a proof.
+- The compiler cannot look into C functions. Each call of one counts with a fixed allowance of 16 KiB, or with the size
+  that its declaration states ([`@stack_size`](../items/extern.md#stack_size)). This is an assumption, not a proof.
 - Destroying a list or a tree needs the same amount of stack for every size ([Destruction](destruction.md#stack-usage)).
 
 ## Recursion with a proven depth
@@ -221,7 +221,7 @@ the other categories: `--static=memory,bounds,arith,contract`.
 | functions of the program, lambdas, tasks | the machine code |
 | the runtime, and functions that the compiler generates | the same; a recursion there without a check makes the bound fail, never wrong |
 | calls through function pointers | all functions the pointer can hold |
-| the C library, `extern` functions | a fixed allowance per call (an assumption) |
+| the C library, `extern` functions | 16 KiB per call, or their `@stack_size` (an assumption) |
 
 `oofc check`, the language server and the playground do not build the program, so they show no numbers.
 

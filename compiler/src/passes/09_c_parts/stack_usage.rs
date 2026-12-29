@@ -13,8 +13,8 @@
 //!   such a call needs nothing (like the call of a checking function, which needs its frame only); the check asks for
 //!   a budget ([`analyze`]): per round, the frames of all the recursion's functions; once, the largest frame of a
 //!   caller and the largest need of what the recursion calls;
-//! - a function the C compiler did not compile (the C library, `extern` functions) needs the allowance
-//!   [`EXTERNAL_FRAMES`], and if it may call back into the program ([`Symbols::calling_back`]), the largest need of a
+//! - a function the C compiler did not compile (the C library, `extern` functions) needs the size
+//!   its declaration states ([`Symbols::foreign_sizes`]), else the allowance [`EXTERNAL_FRAMES`], and if it may call back into the program ([`Symbols::calling_back`]), the largest need of a
 //!   function it may call (a call through a pointer counts the same for the foreign functions the pointer may hold,
 //!   [`Symbols::foreign_targets`]);
 //! - every other cycle, a frame of unbounded size and a call through a pointer with unknown targets have no bound
@@ -33,12 +33,8 @@ use std::fmt::Write as _;
 
 use super::units::{DataDef, DataLinkage};
 use super::work_list;
-use crate::datastructures::stack::{EntryStack, StackPlan, StackUse};
+use crate::datastructures::stack::{EXTERNAL_FRAMES, EntryStack, StackPlan, StackUse};
 use crate::datastructures::types::def::DefId;
-
-/// The stack allowed for a call of a function the C compiler did not compile, in bytes. Formatted output of the C
-/// library is the deepest such call of the runtime.
-pub const EXTERNAL_FRAMES: u64 = 16 * 1024;
 
 /// The stack a function of a recursion bounded by the input is assumed to need per activation where the build
 /// computes no bound (the counterpart of the default reserve of the stack checks, `OOFRT_STACK_DEFAULT_RESERVE`).
@@ -107,6 +103,8 @@ pub struct Symbols {
     pub pointer_targets: BTreeSet<String>,
     /// the foreign functions among those (the runtime may define some of them)
     pub foreign_targets: BTreeSet<String>,
+    /// the stack sizes stated by the declarations of foreign functions
+    pub foreign_sizes: BTreeMap<String, u64>,
     /// the foreign functions that may call back into the program, and the functions they may call
     pub calling_back: BTreeSet<String>,
     pub called_back: BTreeSet<String>,
@@ -140,6 +138,7 @@ impl Symbols {
             recursions: plan.bounded.iter().map(|b| (b.funcs.iter().map(|f| body_symbol(*f)).collect(), b.depth)).collect(),
             pointer_targets: plan.pointer_targets.iter().map(|f| body_symbol(*f)).collect(),
             foreign_targets: plan.foreign_targets.clone(),
+            foreign_sizes: plan.foreign_sizes.clone(),
             calling_back: plan.calling_back.clone(),
             called_back: plan.called_back.iter().map(|f| body_symbol(*f)).collect(),
             measured: plan
@@ -211,6 +210,11 @@ fn function_name(node: &str) -> &str {
 }
 
 impl Frames {
+    /// Whether a function calls `function` by its name.
+    fn calls(&self, function: &str) -> bool {
+        self.frames.values().any(|f| f.callees.contains(function))
+    }
+
     /// The frames in a text form that [`Frames::parse`] reads back (the runtime cache keeps those of the runtime):
     /// one function per line, `node<TAB>bytes<TAB>kind<TAB>callees`, where the bytes are `-` if unknown, the kind is
     /// `dynamic` or `static`, and the callees are separated by spaces.
@@ -380,7 +384,8 @@ impl<'f> Needs<'f> {
             for callback in self.callbacks(node) {
                 below = below.max(self.call(callback)?);
             }
-            return Ok(EXTERNAL_FRAMES.saturating_add(below));
+            let own = self.symbols.foreign_sizes.get(node).copied().unwrap_or(EXTERNAL_FRAMES);
+            return Ok(own.saturating_add(below));
         };
         if frame.dynamic {
             return Err(Unbounded::DynamicFrame(function_name(node).to_string()));
@@ -517,7 +522,9 @@ pub fn analyze(frames: &Frames, symbols: &Symbols) -> StackUse {
     let checking: Vec<&String> = frames.frames.keys().filter(|n| needs.checked(n)).collect();
     let reserve = checking.iter().try_fold(0u64, |most, node| Ok::<_, Unbounded>(most.max(needs.need(node)?)));
     let budgets = symbols.measured.iter().map(|m| needs.budget(m).ok()).collect();
-    StackUse { entries, reserve: reserve.ok().filter(|_| !checking.is_empty()), external: EXTERNAL_FRAMES, budgets }
+    let stated = symbols.foreign_sizes.iter().filter(|(name, _)| frames.calls(name)).map(|(_, size)| *size).max();
+    let reserve = reserve.ok().filter(|_| !checking.is_empty());
+    StackUse { entries, reserve, external: EXTERNAL_FRAMES, stated, budgets }
 }
 
 /// The C definitions of the constants of the runtime and of the generated code that hold the bounds of `stack`
@@ -546,6 +553,18 @@ pub fn definitions(stack: &StackUse, symbols: &Symbols) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_foreign_function_counts_with_the_size_it_states() {
+        let frames = call_graph(&[("main", 16)], &[("main", "deep"), ("main", "other")]);
+        let sizes = |size: u64| Symbols { foreign_sizes: [("deep".to_string(), size)].into(), ..Symbols::default() };
+        let large = analyze(&frames, &sizes(256_000));
+        assert_eq!((large.entries[0].bytes, large.stated), (Some(16 + 256_000), Some(256_000)));
+        // (the other function still counts with the allowance)
+        assert_eq!(analyze(&frames, &sizes(100)).entries[0].bytes, Some(16 + EXTERNAL_FRAMES));
+        let unused = Symbols { foreign_sizes: [("absent".to_string(), 256_000)].into(), ..Symbols::default() };
+        assert_eq!(analyze(&frames, &unused).stated, None);
+    }
 
     /// The frames of the functions `nodes` (name, frame size; 0: not compiled) with the calls `edges`.
     fn call_graph(nodes: &[(&str, u64)], edges: &[(&str, &str)]) -> Frames {

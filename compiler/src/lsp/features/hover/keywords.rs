@@ -1003,6 +1003,12 @@ pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
         "language-reference/src/items/extern.md#noescape",
         "since 0.0.8",
     ),
+    attr(
+        "stack_size",
+        "extern \"C\" {\n    @stack_size(256_000) i32 sqlite3_step(#mut u8 stmt)\n}",
+        "language-reference/src/items/extern.md#stack_size",
+        "",
+    ),
     attr("readonly", "", "language-reference/src/unsafe.md#raw-pointers", ""),
     attr("tls", "@tls\nmut u64 request_count = 0", "language-reference/src/items/globals.md#tls", ""),
     attr(

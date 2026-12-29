@@ -55,9 +55,9 @@ impl FileView<'_> {
                     if t == AttrTarget::Fn && self.before_constructor(start) {
                         written.push("implicit_discardable");
                     }
-                    // only foreign functions promise what they do with their pointers
+                    // only foreign functions promise what they do with their pointers and the stack
                     if t == AttrTarget::Fn && !self.in_extern_block(start) {
-                        written.push("noescape");
+                        written.extend(["noescape", "stack_size"]);
                     }
                     // tests and generators are functions of a module
                     if t == AttrTarget::Fn && self.in_member_block(start) {

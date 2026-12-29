@@ -2,7 +2,7 @@
 //! `passes::hbc::stack`) and the bounds computed on the generated code ([`StackUse`],
 //! `passes::c_parts::stack_usage`); book: `hbc/stack.md`.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
 
@@ -12,6 +12,11 @@ use crate::datastructures::types::def::DefId;
 
 /// The report id of the stack check of a function (a function has at most one).
 pub const STACK_CHECK_ID: &str = "P0001";
+
+/// The stack allowed for a call of a function whose frames the compiler does not know, in bytes, unless its
+/// declaration states another size (`@stack_size`). Formatted output of the C library is the deepest such call of the
+/// runtime.
+pub const EXTERNAL_FRAMES: u64 = 16 * 1024;
 
 /// Stands for the symbol of a foreign function that the program does not name: a function pointer that foreign code
 /// has written may hold one.
@@ -31,6 +36,8 @@ pub struct StackPlan {
     /// the foreign functions that such a call may reach, by their symbols ([`UNNAMED_FOREIGN`]: one that the program
     /// does not name)
     pub foreign_targets: BTreeSet<String>,
+    /// the stack sizes stated by the declarations of foreign functions (`@stack_size`), by their symbols
+    pub foreign_sizes: BTreeMap<String, u64>,
     /// the foreign functions that may call back into the program, by their symbols
     pub calling_back: BTreeSet<String>,
     /// the functions they may call
@@ -166,6 +173,8 @@ pub struct StackUse {
     /// the allowance for each call of a function whose frames the compiler does not know (the C library, `extern`
     /// functions); part of the bounds
     pub external: u64,
+    /// the largest size that a called foreign function states instead (`@stack_size`)
+    pub stated: Option<u64>,
     /// the budget of the checks before the calls that enter each recursion bounded by the input (by its index in the
     /// stack plan): bytes per round of the recursion, bytes once (`None`: no budget is known, the default holds)
     pub budgets: Vec<Option<[u64; 2]>>,

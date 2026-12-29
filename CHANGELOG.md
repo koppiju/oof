@@ -10,6 +10,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 
 - `@implicit_discardable` also works for functions that can fail: `f()!`, `f()!!` and `f() catch {}` may ignore the value.
   The call needs no `;` any more, also at the end of a block without a value: `for x in xs { set.insert(x) }`.
+- `@stack_size(256_000)` on a function of an `extern` block states how much stack the C function needs. The compiler makes the
+  stack of a task large enough for it. Without the attribute, a C function counts with 16 KiB, and a task that called one that
+  needs more crashed.
 - **Breaking:** the standard library is flat and has one module for each subject. The methods of texts, arrays and slices
   are unchanged and need no `use`. The compiler names the new place for each of the old names. To adapt a program:
 

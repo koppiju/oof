@@ -8,6 +8,7 @@ use super::Checker;
 use crate::datastructures::ir::ast;
 use crate::datastructures::capabilities::{CapDecl, Capability};
 use crate::datastructures::span::Span;
+use crate::datastructures::stack::EXTERNAL_FRAMES;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, ParamSig, StructSig, VariantSig};
 use crate::datastructures::types::consts::ArrayLen;
@@ -306,6 +307,7 @@ impl<'p> Checker<'p> {
         let module_static = self.module_static.get(&module).copied().unwrap_or_default();
         let static_mode = self.static_mode(&item.attrs).max(impl_static).max(module_static);
         let noescape = self.noescape_attr(&item.attrs, is_extern);
+        let stack_size = self.stack_size_attr(&item.attrs, is_extern);
         let readonly = self.readonly_attr(module, &item.attrs, is_extern);
         let method_or_generic = self_ty.is_some() || !f.sig.generics.is_empty();
         let entry_hook = self.check_entry_hook(def, (module, &item.attrs), (&params, ret, error_ty), method_or_generic);
@@ -322,6 +324,7 @@ impl<'p> Checker<'p> {
             is_unsafe: sig.is_unsafe || is_extern,
             is_extern,
             noescape,
+            stack_size,
             readonly,
             entry_hook,
             export,
@@ -400,6 +403,35 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
         is_extern
+    }
+
+    /// The stack size in bytes that the declaration of a foreign function states (`@stack_size(n)`); reports the attribute
+    /// on a function that is not foreign and an argument that is not a size.
+    fn stack_size_attr(&mut self, attrs: &[ast::Attribute], is_extern: bool) -> Option<u64> {
+        let a = attrs.iter().find(|a| a.name.name == "stack_size")?;
+        let size = match a.args.as_slice() {
+            [ast::Expr { kind: ast::ExprKind::Lit(ast::Lit::Int { value, suffix: None }), .. }] => (*value > 0).then_some(*value),
+            _ => None,
+        };
+        if !is_extern {
+            let d = self
+                .err(a.span, "`@stack_size` applies only to functions of `extern` blocks")
+                .note("the compiler computes the stack that an oof function needs from its code; it cannot look into C functions")
+                .hint("remove `@stack_size`");
+            self.emit(d);
+            return None;
+        }
+        if size.is_none() {
+            let d = self
+                .err(a.span, "`@stack_size` takes the number of bytes that the function needs at most")
+                .note(format!(
+                    "the stack of `main` and of tasks is computed with this number; without the attribute, a C function \
+                     counts with {EXTERNAL_FRAMES} bytes"
+                ))
+                .hint("write a positive number, e.g. `@stack_size(256_000)`");
+            self.emit(d);
+        }
+        size
     }
 
     /// Whether the function is declared `@readonly`; reports the attribute outside the `extern` blocks of liboof.

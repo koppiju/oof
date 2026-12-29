@@ -1,0 +1,15 @@
+//@ run
+// `@stack_size`: the stack of a task is large enough for the C function it calls. `strtol` stands for a
+// function that needs much.
+use std.io
+use std.thread
+
+extern "C" {
+    @noescape @stack_size(3_000_000) i64 strtol(#char s, usize end, i32 base)
+}
+
+u8 main() {
+    f := thread::spawn { unsafe strtol("42" as #char, 0, 10) }
+    io::println(f"{f->join()}")
+    0
+}

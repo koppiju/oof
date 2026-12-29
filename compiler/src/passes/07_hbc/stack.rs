@@ -46,7 +46,7 @@ use crate::datastructures::ir::mir::{
     Body, Callee, Const, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
-use crate::datastructures::stack::{CycleCall, StackCheck, StackPlan, Through, UNNAMED_FOREIGN};
+use crate::datastructures::stack::{CycleCall, EXTERNAL_FRAMES, StackCheck, StackPlan, Through, UNNAMED_FOREIGN};
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermBase};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
@@ -113,6 +113,7 @@ fn targets_without_name(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, unnamed:
     let mut out = StackPlan {
         pointer_targets,
         foreign_targets: foreign.into_iter().map(symbol).collect(),
+        foreign_sizes: foreign_sizes(rel),
         calling_back: rel.tcx.typed.fns.keys().filter(|f| may_call_back(rel, **f)).map(|f| symbol(*f)).collect(),
         called_back: unnamed.called_back().iter().copied().filter(|f| bodies.contains_key(f)).collect(),
         ..StackPlan::default()
@@ -122,6 +123,21 @@ fn targets_without_name(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, unnamed:
         out.calling_back.insert(UNNAMED_FOREIGN.to_string());
     }
     out
+}
+
+/// The stack sizes that the declarations of foreign functions state (`@stack_size`), by symbol. Several declarations may
+/// name one function: the largest size counts, where a declaration without one stands for the usual allowance.
+fn foreign_sizes(rel: &TypeRel) -> BTreeMap<String, u64> {
+    let fns = &rel.tcx.typed.fns;
+    let foreign = || fns.iter().filter(|(_, sig)| sig.is_extern).map(|(f, sig)| (&rel.tcx.program.def(*f).name, sig.stack_size));
+    let mut sizes: BTreeMap<String, u64> =
+        foreign().filter_map(|(name, size)| Some((name.clone(), size?))).collect();
+    for (name, size) in foreign() {
+        if let Some(largest) = sizes.get_mut(name) {
+            *largest = (*largest).max(size.unwrap_or(EXTERNAL_FRAMES));
+        }
+    }
+    sizes
 }
 
 /// Whether the body calls through a pointer that foreign code may have written.

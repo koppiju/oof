@@ -380,7 +380,13 @@ pub fn summary_line(stack: &StackUse) -> String {
         Some(most) => format!(", a task at most {most} bytes"),
         None => String::new(),
     };
-    let external = format!("{} bytes of each bound are the allowance for the C library", stack.external);
+    let external = match stack.stated {
+        None => format!("{} bytes of each bound are the allowance for the C library", stack.external),
+        Some(most) => format!(
+            "C functions count with their `@stack_size`, at most {most} bytes, or with {} bytes",
+            stack.external
+        ),
+    };
     match stack.reserve {
         Some(reserve) if !stack.proven() => format!(
             "stack: not bounded statically, the stack checks keep {reserve} bytes in reserve; up to its first check \
@@ -408,7 +414,7 @@ mod tests {
         let stack = StackUse {
             entries: vec![entry("main", Some(500), false, None), entry("worker", Some(900), false, None)],
             reserve: None,
-            external: 100,
+            external: 100, stated: None,
             budgets: Vec::new(),
         };
         let line = summary_line(&stack);
@@ -419,7 +425,7 @@ mod tests {
     fn the_summary_says_when_main_needs_more_than_its_usual_stack() {
         let line = |bytes| {
             let entries = vec![entry("main", Some(bytes), false, None)];
-            summary_line(&StackUse { entries, reserve: None, external: 100, budgets: Vec::new() })
+            summary_line(&StackUse { entries, reserve: None, external: 100, stated: None, budgets: Vec::new() })
         };
         assert!(line((8 << 20) + 1).contains("8388609 bytes, more than the 8 MiB a main thread usually has ("));
         assert!(!line(8 << 20).contains("more than"));
@@ -427,20 +433,20 @@ mod tests {
 
     #[test]
     fn the_summary_names_the_reserve_of_the_checks() {
-        let stack = StackUse { entries: vec![entry("main", Some(64), true, None)], reserve: Some(312), external: 100, budgets: Vec::new() };
+        let stack = StackUse { entries: vec![entry("main", Some(64), true, None)], reserve: Some(312), external: 100, stated: None, budgets: Vec::new() };
         assert!(summary_line(&stack).contains("the stack checks keep 312 bytes in reserve"));
     }
 
     #[test]
     fn a_missing_bound_explains_itself() {
         let why = "recursion without a stack check: oof_check_1 -> oofrt_work_run -> oof_check_1";
-        let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100, budgets: Vec::new() };
+        let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100, stated: None, budgets: Vec::new() };
         let request = |named| ModeRequest { mode: StaticMode::Checks, named, origin: StaticOrigin::Program };
         let error = missing_bound(&stack, request(None)).expect("no bound");
         assert!(error.contains("(`--static`)") && error.contains("build with `--static=memory,bounds,arith,contract`"), "{error}");
         assert!(error.contains(&format!("the generated code of `main` has none: {why}")), "{error}");
         assert!(error.contains("\n  note: ") && error.contains("\n  hint: "), "{error}");
-        let proven = StackUse { entries: vec![entry("main", Some(64), false, None)], reserve: None, external: 100, budgets: Vec::new() };
+        let proven = StackUse { entries: vec![entry("main", Some(64), false, None)], reserve: None, external: 100, stated: None, budgets: Vec::new() };
         assert_eq!(missing_bound(&proven, request(None)), None);
         let only_stack = request(Some(CheckCategories::default().with(CheckCategory::Stack)));
         let error = missing_bound(&stack, only_stack).expect("no bound");
@@ -450,7 +456,7 @@ mod tests {
     #[test]
     fn the_summary_says_why_there_is_no_bound() {
         let why = "recursion without a stack check: a -> a";
-        let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100, budgets: Vec::new() };
+        let stack = StackUse { entries: vec![entry("main", None, false, Some(why))], reserve: None, external: 100, stated: None, budgets: Vec::new() };
         assert_eq!(summary_line(&stack), format!("stack: no bound for main: {why}"));
     }
 }
