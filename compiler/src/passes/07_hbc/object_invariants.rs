@@ -27,9 +27,9 @@
 //! # Claim and proof scheme
 //!
 //! At every *sync point* — function entry and return, every call that is not a transparent intrinsic, a
-//! destruction that runs a user destructor, every loop head — every live object satisfies every invariant of the
-//! returned set, and every assumed fact about locals ([`Fact`]) holds. Between two sync points (a *window*) a
-//! function may break them.
+//! destruction that runs a user destructor, every loop head, every join of a body that is executed in pieces
+//! (below) — every live object satisfies every invariant of the returned set, and every assumed fact about locals
+//! ([`Fact`]) holds. Between two sync points (a *window*) a function may break them.
 //!
 //! All shapes over all fields are candidates. [`scan`] drops those the check cannot follow (writes that reach a
 //! field without naming it, copies of the struct, raw pointers, globals, foreign code; any thread construct turns
@@ -39,6 +39,16 @@
 //! is proven assuming the candidates left, which is the induction step of the claim. The program starts with no
 //! objects. The induction also assumes that no stored pointer dangles, which is what the lifetime checks ensure:
 //! those that stay at run time, and those proven here from the state at the start of the same window.
+//!
+//! # Bodies with many paths
+//!
+//! Every path of a window is executed apart, and a body may have more paths than the check follows (each guarded
+//! statement doubles them). Such a body is executed *in pieces* ([`through::Through::cut_at_joins`]): every block
+//! at which paths join becomes a sync point of this body, like a loop head without facts. The invariants must hold
+//! there, the window ends, and the paths go on as one from a window start. Any point between two statements may
+//! be a sync point: the claim is proven for the sync points the check has used, and the window behind one starts
+//! in the heap the one before it ends in. So only precision is at stake — an invariant that is broken over a join
+//! of such a body is dropped, and what a piece knew of the heap ends with it.
 //!
 //! # Loops
 //!
@@ -2365,6 +2375,16 @@ fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: 
                     executed.insert(*d, plain);
                     outcome = as_it_is;
                 }
+            }
+            // A body with too many paths is executed in pieces from now on: its joins end its windows
+            // ([`through::Through::cut_at_joins`]). Only this place decides that, never a check on its own, so
+            // that the proofs of the destructions ([`prove_destructions`]) are made with the sync points at
+            // which the invariants were checked.
+            if outcome.exploded && executed.get_mut(d).is_some_and(through::Through::cut_at_joins) {
+                if trace {
+                    eprintln!("{}: executed in pieces (too many paths)", rel.tcx.program.def(*d).name);
+                }
+                outcome = window::check(rel, &executed[d], &assumed);
             }
             if outcome.exploded {
                 exploded.insert(*d);

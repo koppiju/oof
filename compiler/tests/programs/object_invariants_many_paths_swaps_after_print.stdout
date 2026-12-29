@@ -1,0 +1,17 @@
+6
+cell 5 leaf 50 home 5
+cell 6 leaf 80 home 6
+cell 7 leaf 70 home 7
+spare 21 home -1
+spare 61 home -1
+spare 71 home -1
+cell 1 leaf 10 home 1
+cell 2 leaf 20 home 2
+cell 3 leaf 30 home 3
+spare 11 home -1
+spare 51 home -1
+spare 31 home -1
+cell 1 leaf 10 home 1
+cell 2 leaf 20 home 2
+spare 11 home -1
+spare 51 home -1

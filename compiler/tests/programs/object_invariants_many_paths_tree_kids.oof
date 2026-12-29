@@ -1,0 +1,74 @@
+//@ panic: runtime check L
+//@ report: 13 checks (3 lifetime
+//@ warning: the function `fix` is never used
+//@ warning: the function `idE` is never used
+//@ warning: the function `idO` is never used
+//@ warning: the function `pause` is never used
+//@ warning: the function `sw` is never used
+//@ warning: the function `swe` is never used
+//@ warning: the variable `t1` is never used
+// A tree with children in fields and in an array; `op0` swaps children between two nodes, also through links in
+// variables and with a local node. Its body has too many paths to be followed as one piece and is executed in
+// pieces: `grow` keeps no check for the body as a whole.
+use std.io
+struct Node(i64 id, ?*mut Node left, ?*mut Node right, ?&mut Node parent, [*mut Node] kids)
+u0 show(&Node n, i64 depth) {
+    io::println(f"{depth}: {n.id} up {n.parent?.id else -1}")
+    if some(l) = &n.left { show(l, depth + 1) }
+    if some(x) = &n.right { show(x, depth + 1) }
+    for k in 0..n.kids.len { show(&*n.kids[k], depth + 1) }
+}
+u0 fix(&mut Node n) {
+    if some(l) = &mut n.left { l.parent = some(n) }
+    if some(x) = &mut n.right { x.parent = some(n) }
+    for k in 0..n.kids.len { n.kids[k].parent = some(n) }
+}
+u0 grow(&mut Node n, i64 id) {
+    n.left = new Node(id, none, none, some(n), new [*mut Node])
+    n.right = new Node(id + 1, none, none, some(n), new [*mut Node])
+    n.kids.push(new Node(id + 2, none, none, some(n), new [*mut Node]))
+    n.kids.push(new Node(id + 3, none, none, some(n), new [*mut Node]))
+}
+u0 sw(&mut ?*mut Node x, &mut ?*mut Node y) { swap(x, y) }
+u0 swe(&mut *mut Node x, &mut *mut Node y) { swap(x, y) }
+&mut ?*mut Node idO(&mut ?*mut Node x) { x }
+&mut *mut Node idE(&mut *mut Node x) { x }
+u0 pause() { io::println("-") }
+u0 op0(&mut Node a, &mut Node b, usize i, usize j) {
+    mut t1 := new Node(92, none, none, none, new [*mut Node])
+    mut t2 := new Node(95, none, none, none, new [*mut Node])
+    if 0 < a.kids.len && 0 < b.kids.len {
+        la3 := &mut a.kids[0]
+        lb4 := &mut b.kids[0]
+        swap(la3, lb4)
+    }
+    if j > 0 {
+        if j < a.kids.len {
+            la5 := &mut a.kids[j]
+            lb6 := &mut t2
+            swap(la5, lb6)
+        }
+        if some(c) = b.kids.pop() {
+            c.parent = none
+            b.kids.push(c)
+        }
+    }
+    if i < b.kids.len && j < b.kids.len {
+        swap(&mut b.kids[i], &mut b.kids[j])
+    }
+}
+u8 main() {
+    r1 := new Node(1, none, none, none, new [*mut Node])
+    grow(&mut *r1, 10)
+    {
+        r2 := new Node(2, none, none, none, new [*mut Node])
+        grow(&mut *r2, 20)
+        if r1.kids.len > 0 && r2.kids.len > 0 { op0(&mut *r1.kids[0], &mut *r2.kids[0], 2, 1) }
+        op0(&mut *r2, &mut *r1, 0, 1)
+        show(&*r2, 0)
+    }
+    show(&*r1, 0)
+    discard r1.kids.pop()
+    show(&*r1, 0)
+    0
+}

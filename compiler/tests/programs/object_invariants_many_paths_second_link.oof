@@ -1,0 +1,100 @@
+//@ run
+//@ report: 3 checks (3 lifetime
+//@ warning: the variable `c1` is never used
+//@ warning: the variable `c2` is never used
+//@ warning: the variable `t1` is never used
+// Two operations with many paths, on cells that also link to their leaf (`last`). `op1` is executed in pieces; the
+// checks that stay are those of the `last` links, which nothing repairs, and not one for the body as a whole.
+use std.io
+struct Leaf(i64 v, ?&mut Cell home)
+struct Cell(i64 id, *mut Leaf leaf, ?&mut Leaf last)
+struct Pool([*mut Leaf] spare, [*mut Cell] cells)
+u0 add(&mut Pool p, i64 id) {
+    c := new Cell(id, new Leaf(id * 10, none), none)
+    c.leaf.home = some(&mut *c)
+    c.last = some(&mut *c.leaf)
+    p.cells.push(c)
+    p.spare.push(new Leaf(id * 10 + 1, none))
+}
+u0 show(&Pool p) {
+    for k in 0..p.cells.len {
+        c := &*p.cells[k]
+        io::println(f"cell {c.id} leaf {c.leaf.v} home {c.leaf.home?.id else -1} last {c.last?.v else -1}")
+    }
+    for k in 0..p.spare.len { io::println(f"spare {p.spare[k].v} home {p.spare[k].home?.id else -1}") }
+}
+u0 drop_cell(&mut Pool p) { discard p.cells.pop() }
+u0 drop_spare(&mut Pool p) { discard p.spare.pop() }
+u0 pause() { io::println("-") }
+u0 op0(&mut Pool p, &mut Pool q, usize i, usize j) {
+    if i < p.cells.len && j < q.cells.len {
+        c1 := &mut *p.cells[i]
+        c2 := &mut *q.cells[j]
+        mut t1 := new Leaf(98, none)
+        io::println(f"{c1.id}")
+        if i > 1 {
+            for k in 0..p.spare.len { p.spare[k].home = none }
+            if i < q.spare.len {
+                swap(&mut q.spare[i], &mut q.spare[i])
+            }
+            if i < q.spare.len {
+                q.spare[i].home = none
+            }
+            if i < q.spare.len {
+                q.spare[i].home = none
+            }
+        }
+    }
+}
+u0 op1(&mut Pool p, &mut Pool q, usize i, usize j) {
+    if i < p.cells.len && j < q.cells.len {
+        c1 := &mut *p.cells[i]
+        c2 := &mut *q.cells[j]
+        if 0 < p.spare.len && i < q.spare.len {
+            swap(&mut q.spare[i], &mut p.spare[0])
+        }
+        if i < q.spare.len {
+            q.spare[i].home = none
+        }
+        if 0 < p.spare.len {
+            p.spare[0].home = none
+        }
+        if j < q.spare.len {
+            swap(&mut q.spare[j], &mut q.spare[j])
+        }
+        if j < q.spare.len {
+            q.spare[j].home = none
+        }
+        if j < q.spare.len {
+            q.spare[j].home = none
+        }
+        discard p.spare.pop()
+        c2.leaf.home = some(c2)
+        if 0 < p.spare.len && j < q.spare.len {
+            swap(&mut p.spare[0], &mut p.spare[0])
+        }
+        if 0 < p.spare.len {
+            p.spare[0].home = none
+        }
+        if j < q.spare.len {
+            q.spare[j].home = none
+        }
+    }
+}
+u8 main() {
+    mut a := Pool(new [*mut Leaf], new [*mut Cell])
+    for i in 1..4 { add(&mut a, i) }
+    {
+        mut b := Pool(new [*mut Leaf], new [*mut Cell])
+        for i in 5..6 { add(&mut b, i) }
+        pause()
+        op0(&mut b, &mut a, 1, 1)
+        op1(&mut a, &mut b, 1, 1)
+        show(&b)
+    }
+    show(&a)
+    drop_cell(&mut a)
+    drop_spare(&mut a)
+    show(&a)
+    0
+}

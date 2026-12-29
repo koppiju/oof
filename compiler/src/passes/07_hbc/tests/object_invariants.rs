@@ -883,3 +883,96 @@ fn an_owner_that_may_hold_the_queue_keeps_its_ownership_check() {
     );
     assert!(ownership_checks(&run(&src), "append") >= 1);
 }
+
+/// Two pools of cells. A cell owns a leaf that links back to it (`home`); the spare leaves of a pool are held by no
+/// cell and link to none. `op` are the statements of `op(p, q, i, j)` behind `c := &mut *p.cells[i]`, `main` the
+/// statements of `main` after the pools `a` (three cells) and `b` (one) are built.
+fn pools(op: &str, main: &str) -> String {
+    let indented = |text: &str, by: &str| text.lines().map(|l| format!("{by}{}\n", l.trim())).collect::<String>();
+    let template = r#"struct Leaf(i64 v, ?&mut Cell home)
+struct Cell(i64 id, *mut Leaf leaf)
+struct Pool([*mut Leaf] spare, [*mut Cell] cells)
+u0 add(&mut Pool p, i64 id) {
+    c := new Cell(id, new Leaf(id * 10, none))
+    c.leaf.home = some(&mut *c)
+    p.cells.push(c)
+    p.spare.push(new Leaf(id * 10 + 1, none))
+}
+u0 drop_cell(&mut Pool p) { discard p.cells.pop() }
+u0 op(&mut Pool p, &mut Pool q, usize i, usize j) {
+    if i < p.cells.len {
+        c := &mut *p.cells[i]
+OP    }
+}
+u8 main() {
+    a := new Pool(new [*mut Leaf], new [*mut Cell])
+    for i in 1..4 { add(&mut *a, i) }
+    b := new Pool(new [*mut Leaf], new [*mut Cell])
+    add(&mut *b, 5)
+MAIN    0
+}
+"#;
+    template.replace("OP", &indented(op, "        ")).replace("MAIN", &indented(main, "    "))
+}
+
+/// Spare leaves are swapped between the two pools and their links cleared, each statement behind its own guards:
+/// every round multiplies the paths of the body (the two arrays may be one), and four rounds are more than the
+/// window check follows as one piece.
+fn guarded_swaps(rounds: usize) -> String {
+    let round = "if j < p.spare.len && i < q.spare.len { swap(&mut p.spare[j], &mut q.spare[i]) }\n\
+                 if j < p.spare.len { p.spare[j].home = none }\n\
+                 if i < q.spare.len { q.spare[i].home = none }\n";
+    round.repeat(rounds)
+}
+
+/// All lifetime checks of the pool program that stay.
+fn pool_checks(o: &Out) -> usize {
+    ["add", "drop_cell", "op", "main"].iter().map(|f| checks(o, f)).sum()
+}
+
+/// A body with too many paths is executed in pieces: its joins end its windows, and the invariants that hold at
+/// every join are kept. With them the program needs no check, as it does when the body is short enough to be
+/// executed whole.
+#[test]
+fn a_body_with_too_many_paths_keeps_the_invariants_that_hold_at_its_joins() {
+    let main = "op(&mut *a, &mut *b, 2, 0)\ndrop_cell(&mut *a)";
+    let whole = run(&pools(&format!("{}c.leaf.home = some(c)", guarded_swaps(1)), main));
+    assert_eq!(pool_checks(&whole), 0, "one round is executed whole");
+    let pieces = run(&pools(&format!("{}c.leaf.home = some(c)", guarded_swaps(4)), main));
+    assert_eq!(pool_checks(&pieces), 0, "four rounds are executed in pieces");
+    for f in ["op", "drop_cell", "main"] {
+        assert!(!pieces.remaining_ops(f).contains(&RtKind::LinkCount), "{f}: {:?}", pieces.remaining_ops(f));
+    }
+}
+
+/// A join of such a body is a sync point: an invariant that does not hold there is dropped, also if a later piece
+/// re-establishes it, and the report names the join. Here a spare leaf links to a cell of the other pool over the
+/// joins of the last three rounds.
+#[test]
+fn an_invariant_that_is_broken_at_a_join_of_a_body_in_pieces_is_dropped() {
+    let op = |last: &str| format!("if j < q.spare.len {{ q.spare[j].home = some(c) }}\n{}{last}", guarded_swaps(4));
+    let main = "op(&mut *a, &mut *b, 2, 0)\ndrop_cell(&mut *a)";
+    for last in ["discard 0", "if j < q.spare.len { q.spare[j].home = none }\nif j < p.spare.len { p.spare[j].home = none }"] {
+        let o = run(&pools(&op(last), main));
+        assert!(checks(&o, "drop_cell") >= 1, "the cell may go while a spare leaf of the other pool links to it:\n{last}");
+        let details: Vec<String> = o
+            .verdicts("drop_cell", RtKind::LifetimeCheck)
+            .into_iter()
+            .flat_map(|v| match v {
+                Verdict::Residual(reasons) => reasons,
+                _ => Vec::new(),
+            })
+            .map(|r| r.detail)
+            .collect();
+        assert!(details.iter().any(|d| d.contains("at a join of the many paths of op")), "{details:?}");
+    }
+}
+
+/// What a piece knew ends with it: a link that was taken before a join is a link of unknown origin behind it, and a
+/// write through it may reach the `home` of any leaf.
+#[test]
+fn a_link_taken_in_one_piece_is_of_unknown_origin_in_the_next() {
+    let op = format!("{}if j < q.spare.len {{\nh := &mut q.spare[j].home\nif i > 5 {{ discard 0 }}\n*h = some(c)\n}}", guarded_swaps(4));
+    let o = run(&pools(&op, "op(&mut *a, &mut *b, 2, 0)\ndrop_cell(&mut *a)"));
+    assert!(checks(&o, "drop_cell") >= 1, "a spare leaf of `b` links to the cell that `a` drops");
+}
