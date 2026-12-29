@@ -14,6 +14,8 @@
 //! These tests run in parallel, so every run of a program gets a fresh working directory of its own
 //! ([`ScratchDir`]): programs that create files with fixed names (`Path p = "notes.txt"`) cannot collide.
 
+mod common;
+
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -130,7 +132,6 @@ impl Drop for ScratchDir {
 
 /// Runs `exe` in a fresh working directory with `stdin` as its standard input and collects its output.
 fn run_exe(exe: &Path, stdin: &str) -> Result<std::process::Output, String> {
-    use std::io::Write as _;
     use std::process::Stdio;
     let cannot = |e: std::io::Error| format!("cannot run {}: {e}", exe.display());
     let cwd = ScratchDir::for_run(exe);
@@ -141,11 +142,7 @@ fn run_exe(exe: &Path, stdin: &str) -> Result<std::process::Output, String> {
         .stderr(Stdio::piped())
         .spawn()
         .map_err(cannot)?;
-    // a program that does not read its input may end before it is written
-    match child.stdin.take().expect("piped").write_all(stdin.as_bytes()) {
-        Err(e) if e.kind() != std::io::ErrorKind::BrokenPipe => return Err(cannot(e)),
-        _ => {}
-    }
+    common::write_input(&mut child, stdin.as_bytes()).map_err(cannot)?;
     child.wait_with_output().map_err(cannot)
 }
 
