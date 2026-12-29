@@ -1,0 +1,30 @@
+//@ compile-fail: overwriting `g.slot` destroys the `Item` it holds, but `h` may still link into it and is used afterwards
+// `rearrange` is given `g` and, through the link stored in the player, the room that owns the item `g` points
+// into: it is not confined to the storage below the target of `g`, and moves the item `h` links to below it.
+use std.io
+
+struct Item(i64 w, ?*mut Pack pack)
+struct Pack(?*mut Item slot)
+struct Room([*mut Item] items, ?*mut Pack spare)
+struct Player(&mut Room here)
+
+// through the link found in the player: takes the pack out of the first item, puts it into the room, and the
+// item into the pack
+u0 rearrange(&mut Pack g, &mut Player p) {
+    pk := replace(&mut p.here.items[0].pack, none)
+    p.here.spare = pk
+    item := p.here.items.pop()?!
+    if some(s) = &mut p.here.spare { _old := replace(&mut s.slot, some(item)) }
+}
+
+u8 main() {
+    mut room := Room(new [*mut Item], none)
+    room.items.push(new Item(7, some(new Pack(none))))
+    mut player := Player(&mut room)
+    h := &mut *room.items[0]
+    g := &mut *h.pack?!
+    rearrange(g, &mut player)
+    g.slot = none
+    io::println(f"{h.w}")
+    0
+}
