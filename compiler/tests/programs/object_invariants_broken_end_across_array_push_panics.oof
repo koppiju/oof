@@ -1,0 +1,34 @@
+//@ panic: runtime check L0002 in List::twice failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (a push onto an array of owners in the middle of a window): `twice` breaks "the node `tail` points to has no successor"
+// (`t.next = ..`) and then works on the array of owners `spare`. That operation is a statement of the window, no
+// sync point: the invariants need not hold behind it, so the second `t2.next = ..` is not known to overwrite an
+// empty slot. It destroys the node `extra` links to and must keep its check.
+use std.io
+
+struct Node (i64 value, ?*mut Node next)
+struct List (?*mut Node head, ?&mut Node tail, [*mut Node] spare, ?&mut Node extra)
+impl List {
+    u0 mut.push(i64 value) {
+        if some(t) = this.tail { t.next = new Node(value, none); this.tail = t.next }
+        else { this.head = new Node(value, none); this.tail = this.head }
+    }
+    u0 mut.twice(i64 value) {
+        if some(t) = this.tail {
+            t.next = new Node(value, none)
+            this.extra = t.next
+            this.spare.push(new Node(0, none))
+            if some(t2) = this.tail {
+                t2.next = new Node(value + 1, none)
+                this.tail = t2.next
+            }
+        }
+    }
+}
+
+u8 main() {
+    mut List l = List(none, none, [], none)
+    l.push(1)
+    l.twice(5)
+    if some(e) = l.extra { io::println(f"extra {e.value}") }
+    0
+}

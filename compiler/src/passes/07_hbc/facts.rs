@@ -726,9 +726,12 @@ impl Facts<'_> {
         // a call is a sync point: every invariant holds when it returns (unless the callee is executed as a part
         // of its callers, which restore what it leaves broken later)
         kill(s, |f| *f == Fact::Clean);
+        // (No intrinsic is one: the invariant check executes operations on arrays of owners and on indexes, and
+        // the memory predicates, as statements in the middle of a window, in which an invariant may be broken.)
         let synced = match callee {
             Callee::Fn(f) => self.invariants.hold_behind(*f),
-            _ => true,
+            Callee::Indirect(_) => true,
+            Callee::Intrinsic { .. } | Callee::Spawn(_) => false,
         };
         if !is_transparent(callee)
             && synced
