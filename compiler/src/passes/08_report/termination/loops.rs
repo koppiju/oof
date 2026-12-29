@@ -102,6 +102,7 @@ pub(crate) enum Measure {
 /// places that decide when it ends, each with what it is.
 #[derive(Debug, Clone)]
 pub(crate) struct Loop {
+    /// the head of the loop (`while i < n`): its body would only hide what the diagnostics are about
     pub span: Span,
     pub proof: Result<Measure, Unproven>,
     pub related: Vec<(Span, String)>,
@@ -147,7 +148,7 @@ pub(super) fn loops(descent: &Descent, by_descent: bool) -> Vec<Loop> {
             }
         };
         work.extend(cycles(&cx.succ, &|b| inside[b] && !cut[b]).into_iter().rev());
-        out.push(Loop { span: body.blocks[at].terminator.origin.span, proof, related, deciders });
+        out.push(Loop { span: cx.head(&blocks, at), proof, related, deciders });
     }
     out
 }
@@ -213,6 +214,21 @@ impl Cx<'_> {
     fn entry(&self, blocks: &[usize], inside: &[bool]) -> usize {
         let entered = |b: usize| b == 0 || (0..self.succ.len()).any(|p| !inside[p] && self.succ[p].contains(&b));
         blocks.iter().copied().find(|b| entered(*b)).unwrap_or(blocks[0])
+    }
+
+    /// The head of the loop with the blocks `blocks`, as written ([`Body::loop_heads`]): that of the innermost loop of the
+    /// source that all jumps of these blocks belong to. (Jumps outside of every loop are generated or inlined code.) A
+    /// cycle that is no loop of the source is at the jump of its block `at`.
+    fn head(&self, blocks: &[usize], at: usize) -> Span {
+        let jump = |b: usize| self.body.blocks[b].terminator.origin.span;
+        let heads = &self.body.loop_heads;
+        let in_loops = |span: &Span| heads.keys().any(|whole| whole.contains(*span));
+        let jumps: Vec<Span> = blocks.iter().map(|b| jump(*b)).filter(in_loops).collect();
+        let around = heads.iter().filter(|(whole, _)| jumps.iter().all(|span| whole.contains(*span)));
+        match around.min_by_key(|(whole, _)| whole.hi - whole.lo) {
+            Some((_, head)) if !jumps.is_empty() => *head,
+            _ => jump(at),
+        }
     }
 
     /// The writes of the blocks of a loop to places of the body's own locals, with their blocks.

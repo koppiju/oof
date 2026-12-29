@@ -109,6 +109,9 @@ pub struct Body {
     /// statement, mapped to the span of the operation (`s + x`), which the notes of its check mark. The statement
     /// keeps the span of the assignment, since the checks of the write to its place belong there.
     pub operation_spans: std::collections::BTreeMap<Span, Span>,
+    /// The heads of the loops: the span of each loop, mapped to that of its part before the body (`while i < n`,
+    /// `for x in xs`, `loop`), which the diagnostics about the loop mark.
+    pub loop_heads: std::collections::BTreeMap<Span, Span>,
     /// The evaluations of the measures (`decreases e`) of the body: where all their checks are proven, hybrid
     /// borrow checking removes the temporaries that compute them (`passes::hbc::measures`).
     pub measures: Vec<MeasureEval>,
@@ -271,6 +274,7 @@ impl Body {
             locks: Default::default(),
             pinned: Vec::new(),
             operation_spans: Default::default(),
+            loop_heads: Default::default(),
             measures: Vec::new(),
             measured_loops: Vec::new(),
             measured_calls: Vec::new(),

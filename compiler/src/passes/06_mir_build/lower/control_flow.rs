@@ -5,6 +5,7 @@ use super::scopes::{LoopCx, ScopeKind};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{self, Claim, Cond, ExprId, LoopMeasure, PatId};
 use crate::datastructures::ir::mir::{BlockId, Const, Operand, Place, Projection, Rvalue, TerminatorKind};
+use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyKind;
 
 /// The invariant and the measure of a loop, as written.
@@ -87,8 +88,22 @@ impl Builder<'_, '_> {
         self.cur = join;
     }
 
+    /// Notes the head of the loop that is being lowered, which ends with `last` (the condition, or what a `for` loop goes
+    /// over), or is the word `loop` ([`Body::loop_heads`]).
+    ///
+    /// [`Body::loop_heads`]: crate::datastructures::ir::mir::Body::loop_heads
+    pub(super) fn loop_head(&mut self, last: Option<ExprId>) {
+        let whole = self.origin.span;
+        let end = last.map_or(whole.lo + "loop".len(), |e| self.hir.expr(e).span.hi);
+        // (generated code and macros: the parts need not lie within the loop)
+        if whole.lo < end && end <= whole.hi {
+            self.body.loop_heads.insert(whole, Span::new(whole.lo, end));
+        }
+    }
+
     /// `loop` with its invariant and measure; every iteration that goes on passes the measure's latch.
     pub(super) fn loop_into(&mut self, dest: &Place, body: ExprId, (invariant, measure): LoopClaims) {
+        self.loop_head(None);
         let header = self.new_block();
         let exit = self.new_block();
         let inv = self.loop_invariant(invariant, None);
@@ -108,6 +123,8 @@ impl Builder<'_, '_> {
     /// `while` with its invariant and measure; every iteration that goes on passes the measure's latch. A `break` or
     /// `continue` in the condition belongs to this loop, like those in the body.
     pub(super) fn while_into(&mut self, cond: &Cond, body: ExprId, (invariant, measure): LoopClaims) {
+        let (Cond::Expr(tested) | Cond::Pattern { expr: tested, .. }) = cond;
+        self.loop_head(Some(*tested));
         let header = self.new_block();
         let exit = self.new_block();
         let inv = self.loop_invariant(invariant, None);

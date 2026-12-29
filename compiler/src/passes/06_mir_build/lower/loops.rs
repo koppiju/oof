@@ -79,6 +79,12 @@ impl Builder<'_, '_> {
         collect: Option<Collect>,
         invariant: Option<&Claim>,
     ) {
+        let (ForIter::Range { hi: last, .. }
+        | ForIter::RangeValue { range: last }
+        | ForIter::Elements { seq: last, .. }
+        | ForIter::Consume { seq: last }
+        | ForIter::Next { init: last, .. }) = iter;
+        self.loop_head(Some(*last));
         self.push_scope(ScopeKind::Block);
         let body = ForBody { expr: body, collector: self.start_collection(dest, collect, (iter, body)), invariant };
         let body = &body;

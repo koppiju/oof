@@ -418,7 +418,7 @@ fn unproven_loops_get_the_termination_advice() {
     assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
     let d = &diagnostics[0];
     assert_eq!(d["severity"], json!(3), "information");
-    assert_eq!(d["range"]["start"]["line"], json!(3), "{d}");
+    assert_eq!(d["range"], range_of(text, "while y > 1", 0), "only the head of the loop is marked");
     let message = d["message"].as_str().unwrap();
     assert!(message.contains("this loop is not proven to end"), "{message}");
     let hover = client.hover(&main, text, "while", 0).unwrap();
@@ -430,6 +430,76 @@ fn unproven_loops_get_the_termination_advice() {
     assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
     assert_eq!(diagnostics[0]["message"], json!("this calls `steps`, which may run forever"));
     assert_eq!(diagnostics[0]["range"], range_of(&diverging, "steps(27)", 0));
+    client.shutdown();
+}
+
+/// The advice on a loop marks its head only, whatever the kind of loop; also as an error of a `@halts` function.
+#[test]
+fn the_termination_advice_marks_the_heads_of_loops() {
+    let main = uri(&workspace("loop_heads").join("main.oof"));
+    let mut client = Client::start();
+    let text = r#"struct Ones(u32 step)
+impl Iterator[u32] for Ones {
+    ?u32 mut.next() { some(this.step) }
+}
+
+u32 sum() {
+    mut n := 0u32
+    for x in Ones(1) {
+        n +%= x
+    }
+    n
+}
+
+u32 first(u32 from) {
+    mut n := from
+    loop {
+        n +%= 2
+        if n == 7 { return n }
+    }
+}
+
+u32 repeat(&mut [?u32; 1] v) {
+    mut n := 0u32
+    while some(x) = v[0] {
+        n +%= x
+    }
+    n
+}
+
+u32 nested(u32 from) {
+    mut u32 a = from
+    while a != 7 {
+        mut u32 b = a
+        while b != 9 { b +%= 2 }
+        a = b *% 3
+    }
+    a
+}
+
+u8 main() {
+    _a := sum()
+    _b := first(1)
+    _d := nested(2)
+    mut v := [some(1u32)]
+    _c := repeat(&mut v)
+    0
+}
+"#;
+    client.open(&main, text);
+    let marked = |client: &mut Client, text: &str, heads: &[&str]| {
+        let diagnostics = client.diagnostics(&main);
+        let loops: Vec<_> = diagnostics.iter().filter(|d| d["message"].as_str().unwrap().contains("this loop")).collect();
+        let ranges: Vec<_> = loops.iter().map(|d| d["range"].clone()).collect();
+        let expected: Vec<_> = heads.iter().map(|head| range_of(text, head, 0)).collect();
+        assert_eq!(ranges, expected, "{diagnostics:#?}");
+    };
+    let heads = ["for x in Ones(1)", "loop", "while some(x) = v[0]", "while a != 7", "while b != 9"];
+    marked(&mut client, text, &heads);
+    let promised = text.replace("u32 sum()", "@halts\nu32 sum()");
+    client.change(&main, 2, &promised);
+    // (beside an error there is no advice)
+    marked(&mut client, &promised, &heads[..1]);
     client.shutdown();
 }
 

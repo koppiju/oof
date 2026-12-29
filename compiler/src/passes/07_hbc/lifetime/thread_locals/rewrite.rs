@@ -39,6 +39,7 @@ impl Rewrite<'_> {
             locks,
             pinned,
             operation_spans: _,
+            loop_heads: _,
             measures,
             measured_loops: _,
             measured_calls: _,
