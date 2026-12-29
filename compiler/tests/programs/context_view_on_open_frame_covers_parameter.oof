@@ -1,0 +1,29 @@
+//@ run
+//@ report: 3 checks (2 access, 1 lifetime)
+// A context view on a frame whose link escaped before the start (`keep` stores `&mut p` in `s`) lies in the shared
+// root: it may cover the target of any link parameter. So the call `inc(q)` while the task runs passes `q` under a
+// foreign view, and the accesses in `inc` stay checked (the view is a candidate through the open frame of `p`).
+use std.io
+use std.thread
+struct Point(u32 x, u32 y)
+struct Keep(?&mut Point k)
+
+u0 inc(&mut Point a) { a.x += 1 }
+u0 keep(&mut Keep s, &mut Point a) { s.k = some(a) }
+
+u0 f(&mut Point q, &mut Keep s) {
+    mut p := Point(1, 2)
+    keep(s, &mut p)
+    fut := thread::spawn { p.x += 1 }
+    inc(q)
+    fut->join()
+    s.k = none
+}
+
+u8 main() {
+    mut q := Point(3, 4)
+    mut s := Keep(none)
+    f(&mut q, &mut s)
+    io::println(f"{q.x}")
+    0
+}
