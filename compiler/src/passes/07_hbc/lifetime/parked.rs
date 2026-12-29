@@ -20,7 +20,11 @@
 //! region analysis merges with what the callee reaches through parked links as with anything else it finds, and
 //! also opens the regions it reaches only through them ([`LinkFlow::parked_regions`]): no check on them is proven
 //! from that point on, and a holder labelled with them cannot make the program an error there (D124), which a link
-//! the callee may as well not have read must not do.
+//! the callee may as well not have read must not do. This covers the region events only. A link the callee returns
+//! or stores is resolved in the parked state too, and the link flow does not tell the fields of one storage apart:
+//! a callee that parks a link in `s.spot` and returns one read from `s.other` may return the parked one as far as
+//! the caller can see, so a holder of the result that outlives the parked target is still an error (D124). A
+//! field-sensitive park would accept such programs.
 //!
 //! # Parameter facts
 //!
