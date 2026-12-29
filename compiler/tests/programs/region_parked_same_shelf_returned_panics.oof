@@ -1,6 +1,6 @@
-//@ compile-fail: destroying `_gone` at the end of the scope, but `l` may still link into it and is used afterwards
-// `sub` parks the player's link in the shelf and returns what it reads back there: the result links into
-// `room1`, although the shelf was empty before the call.
+//@ panic: runtime check L0002 in main failed
+// `sub` returns the link it parked in the shelf through `s` and reads back through `t`: the result links
+// into `room1`, whose destroyed item `l` still links to.
 use std.io
 
 struct Item(i64 w)
@@ -8,17 +8,18 @@ struct Room([*Item] items)
 struct Player(&mut Room here)
 struct Shelf(?&mut Room spot)
 
-&mut Room sub(&mut Shelf s, &mut Player p) {
+&mut Room sub(&mut Shelf s, &mut Shelf t, &mut Player p) {
     s.spot = some(p.here)
-    s.spot?!
+    t.spot?!
 }
 u8 main() {
     room1 := new Room(new [*Item])
     room1.items.push(new Item(7))
     mut player := Player(&mut *room1)
     mut shelf := Shelf(none)
-    r := sub(&mut shelf, &mut player)
+    r := sub(&mut shelf, &mut shelf, &mut player)
     l := &*r.items[0]
+    shelf = Shelf(none)
     { _gone := room1.items.pop()?! }
     io::println(f"{l.w}")
     0

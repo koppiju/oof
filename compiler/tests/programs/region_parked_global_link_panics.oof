@@ -1,6 +1,6 @@
-//@ panic: runtime check L0002 in main failed: the object is destroyed or relocated while links to it still exist
-// `stash` parks a link to a global behind the shelf and moves the item out of the bag through it: the callers
-// cannot follow that link, so the item may lie anywhere afterwards and the check of the pop stays.
+//@ panic: runtime check L0002 in main failed
+// `stash` parks a link to a global in the shelf (a store of a link the caller cannot follow) and moves the
+// item out of the bag through it: the item comes from the player's region, and storage nobody tracks receives it.
 use std.io
 
 struct Item(i64 w)
@@ -9,6 +9,7 @@ struct Player(&mut Room here, [*Item] bag)
 struct Shelf(?&mut Room spot)
 @tls mut Room vault = Room(new [*Item])
 
+// the item leaves the bag through a link to a global parked behind the shelf
 u0 stash(&mut Player p, &mut Shelf s) {
     s.spot = some(&mut vault)
     if some(r) = s.spot { r.items.push(p.bag.pop()?!) }

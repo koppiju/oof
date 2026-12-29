@@ -1,0 +1,28 @@
+//@ panic: runtime check L0003 in main failed
+// `grab` stores behind `k` a link it takes through the link it parked in the shelf (read back through the
+// other argument for the same shelf): `keep` links into `room1` after the call.
+use std.io
+
+struct Item(i64 w)
+struct Room([*Item] items)
+struct Player(&mut Room here)
+struct Shelf(?&mut Room spot)
+struct Keep(?&Item l)
+u0 grab(&mut Shelf s, &mut Shelf t, &mut Player p, &mut Keep k) {
+    s.spot = some(p.here)
+    if some(r) = t.spot { k.l = some(&*r.items[0]) }
+    s.spot = none
+}
+u8 main() {
+    room1 := new Room(new [*Item])
+    room1.items.push(new Item(7))
+    mut keep := Keep(none)
+    {
+        mut player := Player(&mut *room1)
+        mut shelf := Shelf(none)
+        grab(&mut shelf, &mut shelf, &mut player, &mut keep)
+    }
+    { _gone := room1.items.pop()?! }
+    io::println(f"{keep.l?!.w}")
+    0
+}

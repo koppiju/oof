@@ -97,18 +97,6 @@ impl LinkFlow<'_> {
         self.reachable(s, &found)
     }
 
-    /// [`Self::found_through`] for the callee of the call `call`, at any time while it runs: also what it reaches
-    /// through the links it parks behind the argument itself ([`Self::parked_by`]).
-    fn found_during(&self, s: &Pts, call: &Call, behind: usize) -> BTreeSet<Tgt> {
-        let Some(arg) = call.args.get(behind) else { return BTreeSet::new() };
-        let mut out = self.found_through(s, arg);
-        if let Some(parked) = call.parked.get(behind).filter(|p| !p.is_empty()) {
-            out.extend(self.reachable(s, parked));
-            out.extend(parked.iter().filter(|t| **t == Tgt::Other));
-        }
-        out
-    }
-
     /// The callee may move owning values between the regions of its slots and storage it reaches through the links
     /// found behind its parameters (`RegionSummary::strays`, `stray_opens`): the regions that storage may lie in
     /// merge with the regions of the slots, or are opened if what arrives there may be linked from anywhere; what
@@ -116,10 +104,8 @@ impl LinkFlow<'_> {
     fn stray_events(&self, s: &Pts, call: &Call, summary: &RegionSummary, ev: Sink) {
         let result = summary.class.len() - 1;
         for (slot, behind) in &summary.strays {
-            if *behind >= call.args.len() {
-                continue;
-            }
-            let there = Reach::of_targets(&self.found_during(s, call, *behind));
+            let Some(arg) = call.args.get(*behind) else { continue };
+            let there = Reach::of_targets(&self.found_through(s, arg));
             // the regions of the slot, and whether the callee can move owning values into them
             let (here, writable) = match call.reaches.get(*slot) {
                 Some(a) => (a.reach.clone(), a.link),
@@ -142,8 +128,8 @@ impl LinkFlow<'_> {
         // owning values the callee moves between places it finds behind these parameters: the regions found there
         // are one from here on, and what lies behind a parameter of this function is its callers' to connect
         let mut shuffled = Reach::default();
-        for behind in &summary.shuffles {
-            shuffled.extend(&Reach::of_targets(&self.found_during(s, call, *behind)));
+        for arg in summary.shuffles.iter().filter_map(|behind| call.args.get(*behind)) {
+            shuffled.extend(&Reach::of_targets(&self.found_through(s, arg)));
         }
         if !shuffled.found.is_empty() {
             self.arrives_behind(&shuffled, &shuffled.found, ev);
@@ -151,8 +137,8 @@ impl LinkFlow<'_> {
         if !shuffled.roots.is_empty() {
             ev(Event::Owners { into: shuffled.roots.clone(), from: shuffled, labelled: None });
         }
-        for behind in &summary.stray_opens {
-            let there = Reach::of_targets(&self.found_during(s, call, *behind));
+        for arg in summary.stray_opens.iter().filter_map(|behind| call.args.get(*behind)) {
+            let there = Reach::of_targets(&self.found_through(s, arg));
             if !there.found.is_empty() {
                 ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: there.found });
             }
@@ -411,6 +397,9 @@ impl LinkFlow<'_> {
     fn call_events(&self, s: &Pts, during: &Pts, point: &RegionPoint, f: DefId, dest: BTreeSet<Root>, ev: Sink) {
         let TerminatorKind::Call { args, .. } = &point.block.terminator.kind else { return };
         let Some(summary) = self.summaries.region(f) else { return self.unknown_call(s, args, dest, ev) };
+        // the callee's effects are resolved in the state with the links it may park (`parked`)
+        let with_parked = self.parked_state(s, f, args);
+        let (before, s) = (s, with_parked.as_ref().unwrap_or(s));
         let mut reaches: Vec<ArgReach> = args.iter().map(|a| self.arg_reach(s, a)).collect();
         for (reach, arg) in reaches.iter_mut().zip(args).filter(|(r, _)| r.link) {
             reach.copied_from = self.copied_from(point.at.0, arg);
@@ -466,16 +455,21 @@ impl LinkFlow<'_> {
         if !linked.is_empty() {
             ev(Event::HeapLink(linked));
         }
-        if !summary.keeps_found_storage() {
-            let given: Vec<_> = args.iter().map(|a| self.arg(s, a)).collect();
-            let mut parked = self.parked_by(s, f, &given);
-            // a link the callee stores there that its callers cannot follow leads into storage nobody tracks
-            for (i, parked) in parked.iter_mut().enumerate() {
-                if self.summaries.stores_into(f, i) != Some(false) {
-                    parked.insert(Tgt::Other);
-                }
+        self.stray_events(s, &Call { args, reaches: &reaches, dest: &dest }, summary, ev);
+        // what the callee finds only through links it parked may be what it acts on, or not: no check on those
+        // regions is proven from here on (`parked`)
+        if with_parked.is_some() {
+            let parked = self.parked_regions(before, args, &reaches, |j| self.reads_found(f, j, summary));
+            if !parked.found.is_empty() {
+                ev(Event::Strays { from: BTreeSet::new(), opened: true, behind: parked.found });
             }
-            self.stray_events(s, &Call { args, reaches: &reaches, dest: &dest, parked: &parked }, summary, ev);
+            if !parked.roots.is_empty() {
+                ev(Event::Opens(parked.roots));
+            }
+            // the parameter facts are judged by what the callee finds when it starts (`parked`, "Parameter facts")
+            for (reach, arg) in reaches.iter_mut().zip(args) {
+                reach.found = Reach::of_targets(&self.found_through(before, arg));
+            }
         }
         ev(Event::CallSite(CallSite { callee: f, args: reaches, holders: self.heap_holders(during) }));
     }
@@ -581,8 +575,6 @@ struct Call<'c> {
     args: &'c [Operand],
     reaches: &'c [ArgReach],
     dest: &'c BTreeSet<Root>,
-    /// per argument, the targets of the links the callee may park behind it (`LinkFlow::parked_by`)
-    parked: &'c [BTreeSet<Tgt>],
 }
 
 /// Whether the terminator is a call whose result is stored into the whole local `l`.

@@ -1,0 +1,28 @@
+//@ compile-fail: destroying `player`, `room1` at the end of the scope, but `keep` may still link into it and is used afterwards
+// `sub` returns the link to `room1` it parked in the shelf and read back through the other argument for the
+// same shelf: `keep` outlives the frame of `room1` (D124). Before, the result was taken for a link found in
+// the shelf before the call, which was empty.
+use std.io
+
+struct Item(i64 w)
+struct Room([*Item] items)
+struct Player(&mut Room here)
+struct Shelf(?&mut Room spot)
+
+&mut Room sub(&mut Shelf s, &mut Shelf t, &mut Player p) {
+    s.spot = some(p.here)
+    t.spot?!
+}
+u8 main() {
+    mut shelf := Shelf(none)
+    mut ?&mut Room keep = none
+    {
+        mut room1 := Room(new [*Item])
+        room1.items.push(new Item(7))
+        mut player := Player(&mut room1)
+        keep = some(sub(&mut shelf, &mut shelf, &mut player))
+        shelf = Shelf(none)
+    }
+    io::println(f"{keep?!.items.len}")
+    0
+}

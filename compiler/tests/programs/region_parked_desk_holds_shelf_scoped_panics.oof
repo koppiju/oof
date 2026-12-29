@@ -1,0 +1,32 @@
+//@ panic: runtime check L0003 in main failed
+// As `region_parked_desk_holds_shelf_panics`, with an optional link from the desk to a shelf of an inner scope.
+use std.io
+
+struct Item(i64 w)
+struct Room([*Item] items)
+struct Player(&mut Room here)
+struct Shelf(?&mut Room spot)
+struct Desk(?&mut Shelf sh, [*Item] bag)
+
+u0 stash(&mut Player p, &mut Shelf s, &mut Desk d) {
+    s.spot = some(p.here)
+    if some(r) = d.sh?!.spot {
+        r.items.push(d.bag.pop()?!)
+    }
+}
+u8 main() {
+    mut room1 := Room(new [*Item])
+    mut desk := Desk(none, new [*Item])
+    desk.bag.push(new Item(7))
+    l := &*desk.bag[0]
+    {
+        mut player := Player(&mut room1)
+        mut shelf := Shelf(none)
+        desk.sh = some(&mut shelf)
+        stash(&mut player, &mut shelf, &mut desk)
+        desk.sh = none
+    }
+    { _gone := room1.items.pop()?! }
+    io::println(f"{l.w}")
+    0
+}

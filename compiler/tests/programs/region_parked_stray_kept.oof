@@ -1,6 +1,7 @@
-//@ compile-fail: destroying `_gone` at the end of the scope, but `l` may still link into it and is used afterwards
-// `stash` parks the player's link in the shelf and moves an item of the bag into the room it reads back there:
-// the item lies in `room1` afterwards, although the shelf was empty before the call.
+//@ run
+// `stash` moves an item through the link it parked in the shelf. Whether it reads that link back is not known,
+// so `room1` is opened at the call rather than merged with the player's region: the destruction of the other item
+// keeps a runtime check, which passes, instead of being rejected for `l`, which may link into the class (D124).
 use std.io
 
 struct Item(i64 w)
@@ -8,7 +9,6 @@ struct Room([*Item] items)
 struct Player(&mut Room here, [*Item] bag)
 struct Shelf(?&mut Room spot)
 
-// the other direction: an item of the player's own bag goes into storage found behind the shelf
 u0 stash(&mut Player p, &mut Shelf s) {
     s.spot = some(p.here)
     if some(r) = s.spot {
@@ -19,6 +19,7 @@ u8 main() {
     mut room1 := Room(new [*Item])
     mut player := Player(&mut room1, new [*Item])
     player.bag.push(new Item(7))
+    player.bag.push(new Item(9))
     l := &*player.bag[0]
     {
         mut shelf := Shelf(none)
