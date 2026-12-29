@@ -10,7 +10,7 @@ struct Player([char] name, Stats stats)
 sync [Player] players = []
 
 u0 reward(usize i) {
-    lock players as ps {
+    lock players as frame ps {
         if i < ps.len {
             lock ps[i].stats as mut s { s.score += 10 }
         }

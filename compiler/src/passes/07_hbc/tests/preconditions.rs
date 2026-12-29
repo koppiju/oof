@@ -125,7 +125,7 @@ const WORLD: &str = "struct Stats(u64 score)\nstruct Player([char] name, Stats s
 #[test]
 fn an_index_into_shared_storage_gets_a_test_inside_the_lock() {
     let src = format!(
-        "{WORLD}u0 reward(usize i) {{\n    lock world as w {{\n        lock w.players as ps {{\n            \
+        "{WORLD}u0 reward(usize i) {{\n    lock world as frame w {{\n        lock w.players as frame ps {{\n            \
          lock ps[i].stats as mut s {{\n                s.score += 10\n            }}\n        }}\n    }}\n}}\n\
          u8 main() {{ reward(0)\n 0 }}\n"
     );
@@ -142,7 +142,7 @@ fn an_index_into_shared_storage_gets_a_test_inside_the_lock() {
     let fixed = fixed(&src, &o, "reward");
     assert!(
         fixed.contains(
-            "        lock w.players as ps {\n            if i < ps.len {\n                lock ps[i].stats as mut s {\n                    \
+            "        lock w.players as frame ps {\n            if i < ps.len {\n                lock ps[i].stats as mut s {\n                    \
              s.score += 10\n                }\n            }\n        }\n"
         ),
         "{fixed}"

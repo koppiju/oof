@@ -11,7 +11,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::place::Change;
-use crate::utils::diag::{Diag, Fix, Label};
+use crate::utils::diag::{Diag, Edit, Label};
 
 use super::inner_locks::HeldKind;
 
@@ -33,25 +33,38 @@ impl Checker<'_> {
             HeldKind::SyncWrite | HeldKind::View => return false,
         };
         let holder = held.text.clone();
+        let frame = held.frame.is_some();
         // a read-only owner (or a link) inside the storage freezes the place under any lock
         if self.frozen(e) != Some(base_use) {
             return false;
         }
         let text = self.source_text(self.ex(e).span);
+        // (the use of the frame's binding needs no report of its own)
+        self.b.navigations.insert(base_use);
+        let how = if frame { "locked as part of a frame" } else { "locked for reading" };
         let title = match change {
-            Change::Assign(_) => format!("cannot write `{text}` here: it is only locked for reading"),
-            Change::Other(what) => format!("{what}: `{text}` is only locked for reading"),
+            Change::Assign(_) => format!("cannot write `{text}` here: it is only {how}"),
+            Change::Other(what) => format!("{what}: `{text}` is only {how}"),
         };
         let header = self.b.held_locks[block].header;
         let root_label = self.sync_root_label(root);
         let mut d = self
             .err(span, title)
-            .local_label(header, format!("this block locks `{holder}` only for reading"))
+            .local_label(header, match frame {
+                true => format!("this block locks `{holder}` as a frame"),
+                false => format!("this block locks `{holder}` only for reading"),
+            })
             .with_label_opt(root_label)
-            .note(
-                "tasks share `sync` storage: other tasks may hold read locks on it at the same time, so a read lock \
-                 keeps it unchanged; a write lock makes the change exclusive",
-            );
+            .note(match frame {
+                true => {
+                    "a frame only keeps the structure of its place: other tasks may write the same part at the same \
+                     time; a write lock makes the change exclusive"
+                }
+                false => {
+                    "tasks share `sync` storage: other tasks may hold read locks on it at the same time, so a read \
+                     lock keeps it unchanged; a write lock makes the change exclusive"
+                }
+            });
         if let Some(via) = self.root_place(root).and_then(|p| self.read_only_sync(p)) {
             let (via_text, ts) = (self.source_text(self.ex(via).span), self.ty_str(self.ety(via)));
             let d = d.hint(format!(
@@ -63,20 +76,26 @@ impl Checker<'_> {
         }
         let part = self.inner_lock_part(e, base_use);
         if let Some(part) = part {
-            d = self.with_inner_lock_hint(d, part, block, change);
+            d = self.with_inner_lock_hint(d, part, base, block, change);
         }
-        let binding = self.b.local(base);
-        let (name, at) = (binding.name.clone(), Span::new(binding.span.lo, binding.span.lo));
-        let or = if part.is_some() { "or " } else { "" };
-        let whole = format!("{or}lock all of `{holder}` for writing: `lock {holder} as mut {name}`");
-        self.emit(d.fix(Fix::replace(whole, at, "mut ")));
+        let whole = if part.is_some() { "or lock all of" } else { "lock all of" };
+        let fix = self.write_lock_fix(base, whole);
+        self.emit(d.fix(fix));
         true
     }
 
     /// Adds the hint to change `part` (around the changed place) under an inner write lock to `d`: a fix
     /// that wraps an assignment into the inner `lock` block if the block holding `part` is the innermost one and the
-    /// assignment reads no other place under the lock, the text of the block otherwise.
-    fn with_inner_lock_hint(&mut self, d: Diag, part: ExprId, block: usize, change: Change<'_>) -> Diag {
+    /// assignment reads no other place under the lock, the text of the block otherwise. The blocks around it that hold
+    /// their places for reading, from the one with the binding `base` outwards, have to become frames.
+    fn with_inner_lock_hint(
+        &mut self,
+        d: Diag,
+        part: ExprId,
+        base: LocalId,
+        block: usize,
+        change: Change<'_>,
+    ) -> Diag {
         let part_span = self.ex(part).span;
         let part_text = self.source_text(part_span);
         let assignment = match change {
@@ -85,13 +104,15 @@ impl Checker<'_> {
         };
         let rest = assignment.map_or(String::new(), |a| self.source_text(Span::new(part_span.hi, a.hi)));
         let name = self.fresh_binding_name(part, &rest);
+        let readers = self.reading_holders(base);
         let innermost = block + 1 == self.b.held_locks.len();
         if !innermost {
             let inner = self.source_text(self.b.held_locks[self.b.held_locks.len() - 1].header);
-            return d.hint(format!(
+            let hint = format!(
                 "locks nest in tree order: write it outside of the inner block `{inner} {{ .. }}`, locking just the \
                  part you change: `lock {part_text} as mut {name} {{ .. }}`"
-            ));
+            );
+            return d.hint(self.with_frames(hint, readers).title);
         }
         let held_names: Vec<String> =
             self.b.held_locks.iter().flat_map(|b| &b.bindings).map(|h| self.b.local(h.local).name.clone()).collect();
@@ -99,9 +120,12 @@ impl Checker<'_> {
         if let Some(a) = assignment.filter(|_| !reads_held) {
             let block = format!("lock {part_text} as mut {name} {{ {name}{} }}", rest.trim_end());
             let title = format!("lock just the part you change for writing: `{block}`");
-            return d.fix(Fix::replace(title, a, block));
+            let mut fix = self.with_frames(title, readers);
+            fix.edits.push(Edit { span: a, text: block });
+            return d.fix(fix);
         }
-        d.hint(format!("lock just the part you change for writing: `lock {part_text} as mut {name} {{ .. }}`"))
+        let hint = format!("lock just the part you change for writing: `lock {part_text} as mut {name} {{ .. }}`");
+        d.hint(self.with_frames(hint, readers).title)
     }
 
     /// The part of the changed place `e` (reached through the binding used at `base_use`) to propose for an inner

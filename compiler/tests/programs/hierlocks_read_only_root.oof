@@ -8,7 +8,7 @@ struct Stats(u64 hits)
 struct World([Stats] v)
 
 u0 hit(&sync World w, usize i) {
-    lock *w as r {
+    lock *w as frame r {
         lock r.v[i] as mut s { s.hits += 1 }
     }
 }

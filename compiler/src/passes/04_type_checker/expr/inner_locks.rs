@@ -1,7 +1,7 @@
 //! Inner locks (D142, `docs/language-reference/src/concurrency.md#hierarchical-locks`): inside a `lock` block that
-//! read-locks a shared-mutable root, places inside the root are locked further through the block's binding
-//! (`lock w as r { lock r.players[i].stats as mut s { .. } }`), so that several tasks write different parts at the
-//! same time.
+//! holds a shared-mutable root as a *frame*, places inside the root are locked further through the block's binding
+//! (`lock w as frame f { lock f.players[i].stats as mut s { .. } }`), so that several tasks write different parts at
+//! the same time.
 //!
 //! The rules checked here keep them free of data races and deadlocks:
 //!
@@ -16,20 +16,22 @@
 //!   a part of that place (at least one projection), never the place itself: the frame keeps the structure of its
 //!   place unchanged while it reads it without a mark of its own (`ps.len` of the root), and a thread waiting for the
 //!   place it already marks would wait for other threads that mark it as well (a cycle).
-//! - **Frames are only navigated.** A block that holds a lock on the root for reading and whose inner locks (or the
-//!   ones nested in them) write is a *frame*: other tasks write parts of the storage meanwhile, so its binding — and
-//!   the binding of every inner read lock in it that locks further — is only used to name the places of inner
-//!   locks, and for the length of a growable array it holds itself (`ps.len()`), which no other task can change.
+//! - **Writes need frames.** A read lock keeps everything in its place unchanged, so no inner lock in it writes: all
+//!   blocks around an inner write lock, up to the root or an inner write lock, are frames (D-2026-12-17f).
+//! - **Frames are only navigated.** Other tasks write parts of a place held as a frame, so its binding is only used to
+//!   name the places of inner locks, and for the length of a growable array it holds itself (`ps.len`), which no other
+//!   task can change.
 //!
 //! Links taken through the binding of an inner lock cannot outlive its block (the rule for all `lock` bindings).
 
 use std::collections::{HashMap, HashSet};
 
+use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic, LocalId};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::type_checker::Checker;
-use crate::utils::diag::Fix;
+use crate::utils::diag::{Edit, Fix};
 
 /// A `lock` block whose body is being checked.
 #[derive(Debug)]
@@ -50,8 +52,10 @@ pub(in crate::passes::type_checker) struct HeldBinding {
     pub text: String,
     /// the place is locked for writing
     pub mutable: bool,
-    /// inner locks are taken through the binding: `Some(true)` if one of them, or one nested in them, writes
+    /// the place is held `as frame`: `Some(true)` if an inner lock in it, or one nested in them, writes
     pub frame: Option<bool>,
+    /// the word `frame` of the header
+    pub frame_word: Option<Span>,
 }
 
 /// What the binding of a held block holds.
@@ -119,9 +123,27 @@ impl Checker<'_> {
         Some(InnerTarget { base, base_use, root })
     }
 
-    /// Checks the tree order of the inner lock target `place` (see the module documentation) and records that its
-    /// base is a frame.
-    pub(super) fn check_inner_target(&mut self, t: &InnerTarget, place: ExprId, span: Span, mutable: bool) {
+    /// Whether the lock target `t` holds its place as a frame. Only `sync` storage locked for reading and its parts
+    /// can be frames; `as frame` on other storage is reported.
+    pub(super) fn check_frame_target(&mut self, t: &ast::LockTarget, kind: HeldKind) -> bool {
+        let Some(word) = t.frame else { return false };
+        if matches!(kind, HeldKind::SyncRead | HeldKind::Inner { .. }) {
+            return true;
+        }
+        let text = self.source_text(t.place.span);
+        let d = self
+            .err(t.place.span, format!("cannot lock `{text}` as a frame: no other task can use it in this block"))
+            .note(
+                "a frame lets several tasks write different parts of one `sync` value at the same time; other storage, \
+                 and the parts of a value locked for writing, belong to the block alone",
+            )
+            .hint(format!("lock it with `as {0}` or `as mut {0}` and use `{0}` directly", t.binding.name));
+        self.emit(d.fix(Fix::replace(format!("lock it for writing: `as mut {}`", t.binding.name), word, "mut")));
+        false
+    }
+
+    /// Checks the tree order of the inner lock target `place` (see the module documentation).
+    pub(super) fn check_inner_target(&mut self, t: &InnerTarget, place: ExprId, span: Span) {
         self.b.navigations.insert(t.base_use);
         let innermost = self.b.held_locks.len().saturating_sub(1);
         let (block, _) = self.held(t.base).expect("held base");
@@ -151,47 +173,130 @@ impl Checker<'_> {
                 .hint(hint);
             self.emit(d);
         }
-        let mut cur = Some(t.base);
-        while let Some(l) = cur {
-            let Some(h) = self.b.held_locks.iter_mut().rev().flat_map(|b| b.bindings.iter_mut()).find(|h| h.local == l)
-            else {
-                break;
-            };
-            h.frame = Some(h.frame.unwrap_or(false) || mutable);
-            cur = match h.kind {
+    }
+
+    /// Checks that the blocks around an inner write lock at `span` hold their places as frames (or for writing), and
+    /// records in the frames that a lock in them writes. All blocks that only read are reported together, with the fix
+    /// that makes them frames.
+    pub(super) fn check_writable_holders(&mut self, t: &InnerTarget, span: Span) {
+        let mut readers = Vec::new();
+        let mut next = Some(t.base);
+        while let Some(local) = next {
+            let Some((block, held)) = self.held(local) else { break };
+            next = match held.kind {
                 HeldKind::Inner { base, .. } => Some(base),
                 _ => None,
             };
+            let index = self.b.held_locks[block].bindings.iter().position(|h| h.local == local).expect("held binding");
+            let held = &mut self.b.held_locks[block].bindings[index];
+            match held.frame.as_mut() {
+                Some(writes) => *writes = true,
+                None if !held.mutable => readers.push((block, local)),
+                None => {}
+            }
+        }
+        if !readers.is_empty() {
+            self.report_reading_holders(&readers, span);
         }
     }
 
+    /// Reports the inner write lock at `span` in the blocks `readers` (with their bindings), which hold their places
+    /// for reading.
+    fn report_reading_holders(&mut self, readers: &[(usize, LocalId)], span: Span) {
+        let this = self.source_text(span);
+        let mut d = self.err(span, format!("cannot lock `{this}` for writing inside a read lock"));
+        for (block, local) in readers {
+            let holder = self.held(*local).map(|(_, h)| h.text.clone()).unwrap_or_default();
+            let header = self.b.held_locks[*block].header;
+            d = d.local_label(header, format!("this block holds `{holder}` for reading: nothing in it changes meanwhile"));
+        }
+        let fix = self.frame_fix(readers.iter().map(|(_, l)| *l), "lock what is around it as a frame");
+        let d = d
+            .note(
+                "a read lock keeps a whole value unchanged for the tasks that read it; a frame keeps only its structure \
+                 (the lengths of arrays, which object is where), so that tasks can write different parts at the same \
+                 time",
+            )
+            .fix(fix);
+        self.emit(d);
+    }
+
+    /// The fix, described by `what`, that holds the places of the lock bindings `readers` as frames.
+    pub(super) fn frame_fix(&self, readers: impl Iterator<Item = LocalId>, what: &str) -> Fix {
+        let mut edits = Vec::new();
+        let mut headers = Vec::new();
+        for l in readers {
+            let binding = self.b.local(l);
+            let holder = self.held(l).map(|(_, h)| h.text.clone()).unwrap_or_default();
+            headers.push(format!("`lock {holder} as frame {}`", binding.name));
+            edits.push(Edit { span: Span::new(binding.span.lo, binding.span.lo), text: "frame ".to_string() });
+        }
+        headers.reverse();
+        Fix { title: format!("{what}: {}", headers.join(", ")), edits }
+    }
+
     /// Checks that the inner lock target `place` (at `span`) is a part of what its base binding holds, not all of it,
-    /// if the base holds its place for reading (see the module documentation): `lock ps as mut q` inside
-    /// `lock players as ps { .. }` is an error.
-    pub(super) fn check_inner_part(&mut self, t: &InnerTarget, place: ExprId, span: Span) {
+    /// if the base does not hold its place for writing (see the module documentation): `lock ps as mut q` inside
+    /// `lock players as frame ps { .. }` is an error. Returns whether it is a part.
+    pub(super) fn check_inner_part(&mut self, t: &InnerTarget, place: ExprId, span: Span) -> bool {
         if !matches!(self.ex(place).kind, ExprKind::Deref(x) if x == t.base_use) {
-            return;
+            return true;
         }
-        let Some((block, held)) = self.held(t.base) else { return };
+        let Some((block, held)) = self.held(t.base) else { return true };
         if held.mutable {
-            return;
+            return true;
         }
+        let how = if held.frame.is_some() { "as a frame" } else { "for reading" };
         let (holder, header) = (held.text.clone(), self.b.held_locks[block].header);
-        let binding = self.b.local(t.base);
-        let (name, at) = (binding.name.clone(), Span::new(binding.span.lo, binding.span.lo));
+        let name = self.b.local(t.base).name.clone();
         let d = self
-            .err(span, format!("cannot lock all of `{name}` inside the block that holds it for reading"))
+            .err(span, format!("cannot lock all of `{name}` inside the block that holds it {how}"))
             .local_label(
                 header,
-                format!("this block holds `{holder}` for reading: other tasks hold it at the same time"),
+                format!("this block holds `{holder}` {how}: other tasks hold it at the same time"),
             )
             .note(
-                "inner locks lock parts of what a read lock holds; the read lock keeps the structure of its place (the \
-                 length of an array, which object is where) unchanged, because other tasks read it while they lock \
-                 other parts, so the place itself cannot be locked again inside the block",
+                "inner locks lock parts of what a block holds; the block keeps the structure of its place (the length \
+                 of an array, which object is where) unchanged, because other tasks read it while they lock other \
+                 parts, so the place itself cannot be locked again inside the block",
             );
-        let fix = format!("lock all of `{holder}` for writing: `lock {holder} as mut {name}`");
-        self.emit(d.fix(Fix::replace(fix, at, "mut ")));
+        let fix = self.write_lock_fix(t.base, "lock all of");
+        self.emit(d.fix(fix));
+        false
+    }
+
+    /// The fix, described by `what`, that locks the place of the held binding `l` for writing instead of for reading or
+    /// as a frame. The blocks around it that only read have to become frames.
+    pub(super) fn write_lock_fix(&self, l: LocalId, what: &str) -> Fix {
+        let binding = self.b.local(l);
+        let at = binding.span.lo;
+        let held = self.held(l).map(|(_, h)| h);
+        let holder = held.map(|h| h.text.clone()).unwrap_or_default();
+        let edit = match held.and_then(|h| h.frame_word) {
+            Some(span) => Edit { span, text: "mut".to_string() },
+            None => Edit { span: Span::new(at, at), text: "mut ".to_string() },
+        };
+        let outer = self.reading_holders(l).into_iter().filter(|r| *r != l);
+        let mut fix = self.with_frames(format!("{what} `{holder}` for writing: `lock {holder} as mut {}`", binding.name), outer);
+        fix.edits.push(edit);
+        fix
+    }
+
+    /// The bindings of the held blocks from that of `base` outwards that hold their places only for reading.
+    pub(super) fn reading_holders(&self, base: LocalId) -> Vec<LocalId> {
+        let outwards = std::iter::successors(self.held(base), |(_, h)| match h.kind {
+            HeldKind::Inner { base, .. } => self.held(base),
+            _ => None,
+        });
+        outwards.filter(|(_, h)| h.frame.is_none() && !h.mutable).map(|(_, h)| h.local).collect()
+    }
+
+    /// The fix `title` with the edits that hold the places of the lock bindings `readers`, from the inside out, as
+    /// frames; the title names them, if there are any.
+    pub(super) fn with_frames(&self, title: String, readers: impl IntoIterator<Item = LocalId>) -> Fix {
+        let frames = self.frame_fix(readers.into_iter(), "with a frame around it");
+        let title = if frames.edits.is_empty() { title } else { format!("{title} ({})", frames.title) };
+        Fix { title, edits: frames.edits }
     }
 
     /// Checks that the inner write lock on `place` (at `span`) has the right to write: the root is writable shared
@@ -342,9 +447,8 @@ impl Checker<'_> {
         }
     }
 
-    /// At the end of the root lock block with the binding `root`, a frame whose inner locks write (D142): its
-    /// binding and those of the inner read locks in it that lock further may only be used to name the places of
-    /// inner locks and to read the length of what they hold (see the module documentation).
+    /// At the end of a `lock` block with the given `body`: the bindings `frames` of its frames may only be used to name
+    /// the places of inner locks and to read the length of what they hold (see the module documentation).
     pub(super) fn check_frame_uses(&mut self, body: ExprId, frames: &[LocalId]) {
         let mut allowed = self.b.navigations.clone();
         let mut stack = vec![body];
@@ -378,9 +482,9 @@ impl Checker<'_> {
             let d = self
                 .err(span, format!("`{name}` cannot be used here: other tasks may write parts of what it locks"))
                 .note(
-                    "the block locks parts of its place further for writing, so other tasks hold write locks on other \
-                     parts meanwhile; its binding only names the places of the inner `lock` blocks (and the length of \
-                     a growable array it holds)",
+                    "the block holds its place as a frame, so other tasks may hold write locks on parts of it meanwhile; \
+                     its binding only names the places of the inner `lock` blocks (and the length of a growable array \
+                     it holds)",
                 )
                 .hint(hint);
             self.emit(d);

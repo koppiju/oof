@@ -160,8 +160,10 @@ fn writes_under_inner_read_locks() {
     assert_eq!(
         d.hints(),
         vec![
-            "lock just the part you change for writing: `lock ps[i].stats as mut s { s.score += 10 }`",
-            "or lock all of `w.players` for writing: `lock w.players as mut ps`",
+            "lock just the part you change for writing: `lock ps[i].stats as mut s { s.score += 10 }` \
+             (with a frame around it: `lock world as frame w`, `lock w.players as frame ps`)",
+            "or lock all of `w.players` for writing: `lock w.players as mut ps` \
+             (with a frame around it: `lock world as frame w`)",
         ]
     );
     ok(&d.fixed(&src));
@@ -170,7 +172,7 @@ fn writes_under_inner_read_locks() {
     // an element is locked on its own; the binding's name does not hide a variable in scope
     let src = format!("{WORLD}u8 main() {{\n s := 1u64\n lock world as w {{ lock w.players as ps {{ ps[0] = Player(\"a\", Stats(s)) }} }}\n 0\n}}");
     let d = error_with(&src, "cannot write `ps[0]` here");
-    assert_eq!(d.hints()[0], "lock just the part you change for writing: `lock ps[0] as mut p { p = Player(\"a\", Stats(s)) }`");
+    assert_eq!(d.hints()[0], "lock just the part you change for writing: `lock ps[0] as mut p { p = Player(\"a\", Stats(s)) }` (with a frame around it: `lock world as frame w`, `lock w.players as frame ps`)");
     ok(&d.fixed(&src));
     // the array an inner read lock holds keeps its length: a guard inside the block holds there (D142)
     let src = format!(
@@ -193,7 +195,8 @@ fn writes_under_read_locks_of_roots() {
     assert_eq!(
         d.hints(),
         vec![
-            "lock just the part you change for writing: `lock w.epoch as mut e { e = 3 }`",
+            "lock just the part you change for writing: `lock w.epoch as mut e { e = 3 }` \
+             (with a frame around it: `lock world as frame w`)",
             "or lock all of `world` for writing: `lock world as mut w`",
         ]
     );
@@ -201,11 +204,11 @@ fn writes_under_read_locks_of_roots() {
     ok(&d.fixes[1].apply(&src));
     let src = format!("{WORLD}u8 main() {{ lock world as w {{ w.players.push(Player(\"a\", Stats(0))) }}\n 0 }}");
     let d = error_with(&src, "cannot modify this growable array: `w.players` is only locked for reading");
-    assert_eq!(d.hints()[0], "lock just the part you change for writing: `lock w.players as mut p { .. }`");
+    assert_eq!(d.hints()[0], "lock just the part you change for writing: `lock w.players as mut p { .. }` (with a frame around it: `lock world as frame w`)");
     assert_eq!(d.fixes.len(), 1, "only the write lock of the root is a fix");
     let src = format!("{WORLD}u8 main() {{ lock world as w {{ w.epoch = w.epoch + 1 }}\n 0 }}");
     let d = error_with(&src, "cannot write `w.epoch` here");
-    assert_eq!(d.hints()[0], "lock just the part you change for writing: `lock w.epoch as mut e { .. }`");
+    assert_eq!(d.hints()[0], "lock just the part you change for writing: `lock w.epoch as mut e { .. }` (with a frame around it: `lock world as frame w`)");
     // locks nest in tree order: a write through the outer binding inside an inner block
     let src = format!("{WORLD}u8 main() {{ lock world as w {{ lock w.players as ps {{ w.epoch = 1 }} }}\n 0 }}");
     let d = error_with(&src, "cannot write `w.epoch` here");
@@ -225,7 +228,7 @@ fn writes_under_read_locks_of_roots() {
 #[test]
 fn inner_write_locks_need_a_writable_path() {
     let types = "struct Stats(u64 hits)\nstruct Box(*mut Stats m)\nstruct World([Stats] v, *Stats o, Box b)\n";
-    let src = format!("{types}u0 f(&sync World w) {{\n lock *w as r {{ lock r.v[0] as mut s {{ s.hits += 1 }} }}\n}}\nu8 main() {{ 0 }}");
+    let src = format!("{types}u0 f(&sync World w) {{\n lock *w as frame r {{ lock r.v[0] as mut s {{ s.hits += 1 }} }}\n}}\nu8 main() {{ 0 }}");
     let d = error_with(&src, "cannot lock this place for writing: it is reached through the read-only `&sync World`");
     assert_eq!(
         d.labels_by_line(&src),
@@ -234,14 +237,14 @@ fn inner_write_locks_need_a_writable_path() {
     ok(&d.fixed(&src));
     // through an inner read lock, and through a read-only owner
     err(
-        &format!("{types}u0 f(*sync World w) {{ lock *w as r {{ lock r.v as x {{ lock x[0] as mut h {{ h.hits += 1 }} }} }} }}\nu8 main() {{ 0 }}"),
+        &format!("{types}u0 f(*sync World w) {{ lock *w as frame r {{ lock r.v as frame x {{ lock x[0] as mut h {{ h.hits += 1 }} }} }} }}\nu8 main() {{ 0 }}"),
         "cannot lock this place for writing: it is reached through the read-only `*sync World`",
     );
-    let src = format!("{types}u0 f(&mut sync World w) {{ lock *w as r {{ lock r.o as x {{ lock x.hits as mut h {{ h += 1 }} }} }} }}\nu8 main() {{ 0 }}");
+    let src = format!("{types}u0 f(&mut sync World w) {{ lock *w as frame r {{ lock r.o as frame x {{ lock x.hits as mut h {{ h += 1 }} }} }} }}\nu8 main() {{ 0 }}");
     let d = error_with(&src, "cannot lock this place for writing: it is reached through the read-only `*Stats`");
     assert!(d.hints()[0].starts_with("give the owner the type `*mut Stats`"));
     // a mutable owner reached through the read-only binding of an inner read lock, and inner read locks, may be locked
-    ok(&format!("{types}u0 f(&mut sync World w) {{ lock *w as r {{ lock r.b as x {{ lock x.m as mut h {{ h.hits += 1 }} }} }} }}\nu8 main() {{ 0 }}"));
+    ok(&format!("{types}u0 f(&mut sync World w) {{ lock *w as frame r {{ lock r.b as frame x {{ lock x.m as mut h {{ h.hits += 1 }} }} }} }}\nu8 main() {{ 0 }}"));
     ok(&format!("{types}u0 f(&sync World w) {{ lock *w as r {{ lock r.v[0] as s {{ u64 n = s.hits }} }} }}\nu8 main() {{ 0 }}"));
 }
 
@@ -251,28 +254,28 @@ fn inner_write_locks_need_a_writable_path() {
 #[test]
 fn inner_locks_lock_parts() {
     let src = "struct Stats(u64 score)\nstruct Player([char] name, Stats stats)\nsync [Player] players = []\n\
-               u0 grow() {\n lock players as ps {\n  lock ps as mut q { q.push(Player(\"x\", Stats(0))) }\n }\n}\n\
+               u0 grow() {\n lock players as frame ps {\n  lock ps as mut q { q.push(Player(\"x\", Stats(0))) }\n }\n}\n\
                u8 main() { 0 }";
-    let d = error_with(src, "cannot lock all of `ps` inside the block that holds it for reading");
+    let d = error_with(src, "cannot lock all of `ps` inside the block that holds it as a frame");
     assert_eq!(
         d.labels_by_line(src),
-        vec!["5: this block holds `players` for reading: other tasks hold it at the same time"]
+        vec!["5: this block holds `players` as a frame: other tasks hold it at the same time"]
     );
     assert_eq!(d.hints(), vec!["lock all of `players` for writing: `lock players as mut ps`"]);
     assert!(d.fixed(src).contains(" lock players as mut ps {\n"));
     ok(&d.fixed(src));
     // also for reading, and through the binding of an inner read lock
-    err(&src.replace("as mut q", "as q"), "cannot lock all of `ps` inside the block that holds it for reading");
+    err(&src.replace("as mut q", "as q"), "cannot lock all of `ps` inside the block that holds it as a frame");
     let types = "struct Stats(u64 hits)\nstruct World([Stats] v)\n";
     let src = format!(
-        "{types}u0 f(&mut sync World w) {{\n lock *w as r {{\n  lock r.v as ps {{\n   lock ps as mut q {{ q.push(Stats(0)) }}\n  }}\n }}\n}}\n\
+        "{types}u0 f(&mut sync World w) {{\n lock *w as frame r {{\n  lock r.v as frame ps {{\n   lock ps as mut q {{ q.push(Stats(0)) }}\n  }}\n }}\n}}\n\
          u8 main() {{ 0 }}"
     );
-    let d = error_with(&src, "cannot lock all of `ps` inside the block that holds it for reading");
-    assert_eq!(d.fixed(&src), src.replace("lock r.v as ps", "lock r.v as mut ps"));
+    let d = error_with(&src, "cannot lock all of `ps` inside the block that holds it as a frame");
+    assert_eq!(d.fixed(&src), src.replace("as frame ps", "as mut ps"));
     ok(&d.fixed(&src));
     // parts are locked, and a write lock holds the whole place
-    ok(&format!("{types}u0 f(&mut sync World w) {{ lock *w as r {{ lock r.v as mut ps {{ lock ps[0] as mut s {{ s.hits += 1 }} }} }} }}\nu8 main() {{ 0 }}"));
+    ok(&format!("{types}u0 f(&mut sync World w) {{ lock *w as frame r {{ lock r.v as mut ps {{ lock ps[0] as mut s {{ s.hits += 1 }} }} }} }}\nu8 main() {{ 0 }}"));
     ok(&format!("{types}u0 f(&mut sync World w) {{ lock *w as mut r {{ lock r as mut q {{ q.v.push(Stats(0)) }} }} }}\nu8 main() {{ 0 }}"));
 }
 
@@ -388,13 +391,13 @@ fn sync_globals_with_run_time_initializers() {
 #[test]
 fn frame_reads_name_the_place_to_lock() {
     let src = format!(
-        "{WORLD}u0 f() {{\n lock world as w {{\n  e := w.epoch\n  lock w.players[0].stats as mut s {{ s.score += e }}\n }}\n}}\n\
+        "{WORLD}u0 f() {{\n lock world as frame w {{\n  e := w.epoch\n  lock w.players[0].stats as mut s {{ s.score += e }}\n }}\n}}\n\
          u8 main() {{ 0 }}"
     );
     let d = error_with(&src, "`w` cannot be used here: other tasks may write parts of what it locks");
     assert_eq!(d.hints(), vec!["lock what is read here in an inner block: `lock w.epoch as v { .. }`"]);
     let src = format!(
-        "{WORLD}u0 f() {{\n lock world as w {{\n  n := w.players.len\n  lock w.players[0].stats as mut s {{ s.score += n }}\n }}\n}}\n\
+        "{WORLD}u0 f() {{\n lock world as frame w {{\n  n := w.players.len\n  lock w.players[0].stats as mut s {{ s.score += n }}\n }}\n}}\n\
          u8 main() {{ 0 }}"
     );
     let d = error_with(&src, "`w` cannot be used here");
@@ -432,4 +435,43 @@ fn write_locks_through_read_only_links_fix_the_parameter() {
         vec!["4: this has the type `&sync u1`, which only reads", "3: the parameter `l` is declared here"]
     );
     assert_eq!(d.fixed(src), src.replace("(u8 w, &sync u1 l)", "(u8 w, &mut sync u1 l)"));
+}
+
+/// An inner write lock needs frames around it (D-2026-12-17f): all blocks that only read are named, and the fix makes
+/// them frames; an inner lock in them may still read.
+#[test]
+fn inner_write_locks_need_frames() {
+    let src = format!(
+        "{WORLD}u0 f() {{\n lock world as w {{\n  lock w.players as ps {{\n   lock ps[0].stats as mut s {{ s.score = 1 }}\n  }}\n }}\n}}\n\
+         u8 main() {{ 0 }}"
+    );
+    let d = error_with(&src, "cannot lock `ps[0].stats` for writing inside a read lock");
+    assert_eq!(
+        d.labels_by_line(&src),
+        vec![
+            "7: this block holds `w.players` for reading: nothing in it changes meanwhile",
+            "6: this block holds `world` for reading: nothing in it changes meanwhile",
+        ]
+    );
+    assert_eq!(
+        d.hints(),
+        vec!["lock what is around it as a frame: `lock world as frame w`, `lock w.players as frame ps`"]
+    );
+    ok(&d.fixed(&src));
+    ok(&src.replace("as mut s { s.score = 1 }", "as s { _x := s.score }"));
+}
+
+/// The binding of a frame only names the places of inner locks: writes through it are errors, reported once.
+#[test]
+fn frames_are_only_navigated() {
+    let src = format!("{WORLD}u8 main() {{\n lock world as frame w {{ w.epoch = 3 }}\n 0\n}}");
+    let d = error_with(&src, "cannot write `w.epoch` here: it is only locked as part of a frame");
+    ok(&d.fixed(&src));
+    ok(&d.fixes[1].apply(&src));
+    let spaced = src.replace("frame w", "frame  w");
+    ok(&error_with(&spaced, "cannot write `w.epoch` here").fixes[1].apply(&spaced));
+    let read = "`w` cannot be used here: other tasks may write parts of what it locks";
+    err(&format!("{WORLD}u8 main() {{\n lock world as frame w {{ _x := w.epoch }}\n 0\n}}"), read);
+    // a frame around an inner lock that only reads is a frame as well
+    err(&format!("{WORLD}u8 main() {{\n lock world as frame w {{ _x := w.epoch\n lock w.players as ps {{ _n := ps.len }} }}\n 0\n}}"), read);
 }

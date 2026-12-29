@@ -66,8 +66,8 @@ fn writes_need_a_lock_for_writing() {
         ("sync S s = S(new K(1), 2)\nu8 main() { lock s as mut v { v.o = new K(2) }\n 0 }", "`s`"),
         ("sync S s = S(new K(1), 2)\nu8 main() { lock s as mut v { l := &mut *v.o\n l.v = 3 }\n 0 }", "`s`"),
         ("u0 f(&mut sync K l) { lock l as mut v { v.v = 2 } }\nu8 main() { sync K k = K(1)\n f(&mut k)\n 0 }", "`*l`"),
-        (&format!("{inner}u8 main() {{ lock w as r {{ lock r.xs as mut ys {{ ys[0] = 5 }} }}\n 0 }}"), "`r.xs`"),
-        (&format!("{inner}u8 main() {{ lock w as r {{ lock r.xs as ys {{ lock ys[1] as mut y {{ y = 5 }} }} }}\n 0 }}"), "`ys[..]`"),
+        (&format!("{inner}u8 main() {{ lock w as frame r {{ lock r.xs as mut ys {{ ys[0] = 5 }} }}\n 0 }}"), "`r.xs`"),
+        (&format!("{inner}u8 main() {{ lock w as frame r {{ lock r.xs as frame ys {{ lock ys[1] as mut y {{ y = 5 }} }} }}\n 0 }}"), "`ys[..]`"),
     ];
     for (src, locked) in programs {
         assert_eq!(unlocked(src, |_| {}), Vec::<String>::new(), "{src}");

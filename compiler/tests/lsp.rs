@@ -1282,7 +1282,7 @@ fn hover_explains_keywords_attributes_and_sigils() {
     assert!(on_error.starts_with("**`@implicit(on_error)`**") && on_error.contains("only where an error exit"), "{on_error}");
     assert!(on_error.contains("Language reference: "), "{on_error}");
     let lock = hover(&mut client, "lock");
-    assert!(lock.contains("**`lock x as [mut] v, .. { .. }`** · *preview since 0.0.1*"), "{lock}");
+    assert!(lock.contains("**`lock x as [mut | frame] v, .. { .. }`** · *preview since 0.0.1*"), "{lock}");
     assert!(lock.contains("```oof\nlock counter as mut c") && lock.contains("Language reference: "), "{lock}");
     let r#unsafe = hover(&mut client, "unsafe malloc");
     assert!(r#unsafe.contains("An unsafe context") && r#unsafe.contains("Language reference: "), "{unsafe}");

@@ -306,6 +306,7 @@ mod tests {
             "sync i32 x",
             "lock fz_shared as ",
             "= lock fz_shared as ",
+            "lock fz_world as frame ",
             "lock fz_world as ",
             "fz_slot = ",
             "&FZ_K",

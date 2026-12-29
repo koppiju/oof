@@ -164,7 +164,7 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
 
 /// Whether a `lock` target of `body` registers a held view: it is ordinary storage, or an inner lock (D142) that
 /// is not taken in the side table of a frame. Shared-mutable targets acquire their lock instead, and so do the inner
-/// targets under a frame lock (a read lock on the root whose inner locks write), at any depth.
+/// targets under a frame lock on the root, at any depth.
 fn registers_view(body: &hir::Body) -> impl Fn(&hir::LockTarget) -> bool + '_ {
     let mut by_binding: HashMap<LocalId, &hir::LockTarget> = HashMap::new();
     for e in &body.exprs {

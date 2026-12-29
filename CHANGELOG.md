@@ -8,6 +8,10 @@ the version is 0.x, the language may change incompatibly between versions.
 A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language reference for the details marked
 "since 0.0.6" to "since 0.0.9". Install with `tools/install/install.sh`.
 
+- **Breaking:** the block around inner write locks says that it is a frame: `lock w as frame f { lock f.players[i] as mut p
+  { .. } }`. A frame keeps only the structure of the value (the lengths of arrays, which object is where), so that several
+  tasks write different parts at the same time. A read lock (`lock w as r`) now always keeps everything unchanged: an
+  inner write lock in it is an error, and editors offer to insert `frame`.
 - Loops that compare the square, a multiple or a sum of their counter are proven to end, for example
   `while d * d <= n { d += 1 }`, and so are loops whose limit is a part of a fixed value (`while d <= n / d`).
 - Where a loop is not proven to end, editors and diagnostics mark only its head (`while i < n`), not its whole body.

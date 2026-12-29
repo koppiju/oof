@@ -8,8 +8,8 @@ struct Stats(u64 hits, u64 misses)
 struct World([Stats] v, u64 epoch)
 
 u0 shift(&mut sync World w) {
-    lock *w as r {
-        lock r.v as vs {
+    lock *w as frame r {
+        lock r.v as frame vs {
             for i in 1..vs.len {
                 lock vs[i - 1] as mut a, vs[i] as mut b {
                     a.hits += 1
@@ -22,7 +22,7 @@ u0 shift(&mut sync World w) {
 }
 
 u0 both(&mut sync World w, usize i, usize j) {
-    lock *w as r {
+    lock *w as frame r {
         lock r.v[i] as mut a, r.v[j] as mut b {
             a.hits += 1
             b.hits += 1

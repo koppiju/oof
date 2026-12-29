@@ -5,7 +5,7 @@ struct Stats(u64 hits, u64 misses)
 struct World([Stats] v)
 pub u64 f(&mut sync World w) {
     mut u64 total = 0
-    lock *w as r {
+    lock *w as frame r {
         mut &u64 keep = &total
         lock r.v[0] as mut s {
             s.hits += 1

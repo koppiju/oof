@@ -3,7 +3,7 @@
 struct Stats(u64 hits, u64 misses)
 struct World([Stats] v)
 u0 f(&mut sync World w) {
-    lock *w as r {
+    lock *w as frame r {
         lock r.v[0] as mut a, r.v[0].hits as mut b { b += 1 }
     }
 }

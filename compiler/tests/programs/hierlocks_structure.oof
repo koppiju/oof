@@ -10,7 +10,7 @@ struct Player([char] name, Stats stats)
 struct World([Player] players, u64 epoch)
 
 u0 add_player(&mut sync World w) {
-    lock *w as r {
+    lock *w as frame r {
         lock r.players as mut ps {
             ps.push(Player("new", Stats(0, 0)))
         }
@@ -18,8 +18,8 @@ u0 add_player(&mut sync World w) {
 }
 
 u0 score_all(&mut sync World w) {
-    lock *w as r {
-        lock r.players as ps {
+    lock *w as frame r {
+        lock r.players as frame ps {
             for i in 0..ps.len {
                 lock ps[i].stats as mut s { s.hits += 1 }
             }
@@ -28,7 +28,7 @@ u0 score_all(&mut sync World w) {
 }
 
 u0 rename(&mut sync World w, usize i) {
-    lock *w as r {
+    lock *w as frame r {
         lock r.players[i] as mut p {
             p.name.push('x')
             p.stats.misses += 1

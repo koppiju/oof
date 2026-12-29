@@ -245,7 +245,7 @@ for_target      = [ "mut" | "&" [ "mut" ] ] [ type ] identifier
 match_expr      = "match" expression "{" { match_arm } "}" ;
 match_arm       = pattern [ "if" expression ] "=>" ( expression "," | block_like [ "," ] ) ;
 lock_block      = "lock" lock_target { "," lock_target } block ;
-lock_target     = prefix "as" [ "mut" ] identifier ;            // the first part must be a place
+lock_target     = prefix "as" [ "mut" | "frame" ] identifier ;  // the first part must be a place; `frame` is no keyword
 ```
 
 What the rules do not show:

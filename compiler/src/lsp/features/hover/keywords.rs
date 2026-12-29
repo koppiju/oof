@@ -295,12 +295,12 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     ),
     doc(
         "lock",
-        "lock x as [mut] v, .. { .. }",
+        "lock x as [mut | frame] v, .. { .. }",
         "Gives the block shared (`as v`) or exclusive (`as mut v`) access to a place. On `sync` storage it takes the \
          reader-writer lock (`as v` a read lock that several readers share) and may wait; all locks of one block are taken together, and safe code never waits \
-         while holding a lock, so it cannot deadlock. Inside a read lock on `sync` storage, places within it can be \
-         locked further (`lock r.players[i] as mut p`), nested in tree order: tasks then write different parts at \
-         the same time (hierarchical locks, preview).",
+         while holding a lock, so it cannot deadlock. `as frame f` only keeps the structure of `sync` storage (the lengths \
+         of arrays, which object is where): places within it are locked further (`lock f.players[i] as mut p`), nested \
+         in tree order, so that tasks write different parts at the same time (hierarchical locks, preview).",
         "lock counter as mut c { c += 1 }",
         "language-reference/src/concurrency.md#lock-blocks",
         "preview since 0.0.1",

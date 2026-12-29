@@ -1,0 +1,10 @@
+//@ compile-fail: cannot lock `n` as a frame: no other task can use it in this block
+// D-2026-12-17f: a frame lets tasks write different parts of one `sync` value; a local variable has no other tasks.
+struct Pair(u64 a, u64 b)
+
+u8 main() {
+    mut n := Pair(1, 2)
+    n.a = 3
+    lock n as frame f { _x := f.a }
+    0
+}

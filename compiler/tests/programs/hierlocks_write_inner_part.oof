@@ -11,8 +11,8 @@ struct World([Player] players)
 sync World world = World([Player("ada", Stats(0)), Player("bob", Stats(0)), Player("cy", Stats(0))])
 
 u0 reward(usize i) {
-    lock world as w {
-        lock w.players as ps {
+    lock world as frame w {
+        lock w.players as frame ps {
             lock ps[i].stats as mut s { s.score += 10 }
         }
     }

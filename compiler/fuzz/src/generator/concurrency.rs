@@ -266,8 +266,8 @@ impl Gen {
         let k = self.rng.below(4);
         let lines: Vec<String> = match self.rng.below(6) {
             0 => vec![
-                format!("lock fz_world as {w} {{"),
-                format!("    lock {w}.cells as {cs} {{"),
+                format!("lock fz_world as frame {w} {{"),
+                format!("    lock {w}.cells as frame {cs} {{"),
                 format!("        lock {cs}[{k} % {cs}.len] as mut {a} {{"),
                 format!("            {a}.n = ({a}.n + {t}) % 1000"),
                 format!("            {a}.xs.push({t})"),
@@ -276,13 +276,13 @@ impl Gen {
                 "}".into(),
             ],
             1 => vec![
-                format!("lock fz_world as {w} {{"),
+                format!("lock fz_world as frame {w} {{"),
                 format!("    lock {w}.cells as mut {cs} {{ {cs}.push(FzCell({t}, [])) }}"),
                 "}".into(),
             ],
             2 => vec![
-                format!("lock fz_world as {w} {{"),
-                format!("    lock {w}.cells as {cs} {{"),
+                format!("lock fz_world as frame {w} {{"),
+                format!("    lock {w}.cells as frame {cs} {{"),
                 format!("        if {cs}.len > 1 {{"),
                 format!("            lock {cs}[0] as mut {a}, {cs}[{cs}.len - 1] as {b} {{ {a}.n = ({a}.n + {b}.n) % 1000 }}"),
                 "        }".into(),
@@ -290,7 +290,7 @@ impl Gen {
                 "}".into(),
             ],
             3 => vec![
-                format!("lock fz_world as {w} {{"),
+                format!("lock fz_world as frame {w} {{"),
                 format!("    lock {w}.epoch as mut {a} {{ {a} = ({a} + {t}) % 1000 }}"),
                 format!("    lock {w}.cells[0] as mut {b} {{ {b}.n = ({b}.n + 1) % 1000 }}"),
                 "}".into(),

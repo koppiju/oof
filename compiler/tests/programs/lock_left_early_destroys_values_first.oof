@@ -89,7 +89,7 @@ u0 out_of_nested_locks(&mut sync Table table, i64 by) {
 }
 
 u0 out_of_inner_lock(&mut sync Table table, i64 by) {
-    lock *table as t {
+    lock *table as frame t {
         lock t.second as mut s {
             mut target := Target(&mut s)
             mut last := Writer(by, none)

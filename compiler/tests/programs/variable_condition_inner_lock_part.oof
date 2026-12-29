@@ -6,7 +6,7 @@ struct P(usize at, usize other)
 sync P p: p.at < 4 = P(0, 1)
 
 u8 main() {
-    lock p as r { lock r.at as mut v { v = 100000000 } }
+    lock p as frame r { lock r.at as mut v { v = 100000000 } }
     lock p as v { discard get(&data, v.at) }
     0
 }

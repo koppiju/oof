@@ -1,4 +1,4 @@
-//@ compile-fail: cannot lock all of `ps` inside the block that holds it for reading
+//@ compile-fail: cannot lock all of `ps` inside the block that holds it as a frame
 // D142: a frame reads the structure of its root without a mark of its own (`ps.len`), so no task may lock the root
 // itself as an inner lock under its frame and change that structure (a push) meanwhile; it locks the root for
 // writing instead (`hierlocks_root_write_lock.oof`).
@@ -8,7 +8,7 @@ struct Player([char] name, Stats stats)
 sync [Player] players = []
 
 u0 reward(usize i) {
-    lock players as ps {
+    lock players as frame ps {
         if i < ps.len {
             lock ps[i].stats as mut s { s.score += 10 }
         }
@@ -16,7 +16,7 @@ u0 reward(usize i) {
 }
 
 u0 grow() {
-    lock players as ps {
+    lock players as frame ps {
         lock ps as mut q { q.push(Player("x", Stats(0))) }
     }
 }

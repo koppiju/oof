@@ -1,5 +1,5 @@
 //! Inner locks (D142, `docs/language-reference/src/concurrency.md#hierarchical-locks`): a `lock` block on places
-//! inside a shared-mutable root, nested in a frame lock on the root (a read lock whose inner locks write).
+//! inside a shared-mutable root, nested in a frame lock on the root (`lock root as frame f`).
 //!
 //! The block takes its locks in the side table of the root (runtime `oofrt_inner_*`). Each target is reached from
 //! the binding it is named through by projections; where a projection reads the place it starts from — the length
@@ -13,8 +13,8 @@
 //! of projections from the root, with every implicit dereference made explicit), which tells a place from the
 //! first field inside it that has the same range.
 //!
-//! Under a root lock that is not a frame (no inner lock in it writes) or a write lock, nothing can conflict and the
-//! inner `lock` blocks are held views like on other storage.
+//! Under a read or write lock of the root nothing can conflict (no inner lock in a read lock writes), and the inner
+//! `lock` blocks are held views like on other storage.
 //!
 //! [`StatementKind::ReleaseInner`]: crate::datastructures::ir::mir::StatementKind::ReleaseInner
 

@@ -10,9 +10,9 @@ struct World(Pair pair, u64 n)
 enum Stop(Now)
 
 u64 by_return(&mut sync World w, u64 k) {
-    lock *w as r {
-        lock r.pair as p {
-            lock p.items as v {
+    lock *w as frame r {
+        lock r.pair as frame p {
+            lock p.items as frame v {
                 lock v[0] as mut x {
                     x += 1
                     if k == 1 { return x }
@@ -30,10 +30,10 @@ u64 by_return(&mut sync World w, u64 k) {
 
 u64 in_loops(&mut sync World w) {
     mut seen := 0u64
-    lock *w as r {
-        lock r.pair as p {
+    lock *w as frame r {
+        lock r.pair as frame p {
             for round in 0..4u64 {
-                lock p.items as v {
+                lock p.items as frame v {
                     for i in 0..v.len {
                         lock v[i] as mut x {
                             if i == 0 { continue }
@@ -55,8 +55,8 @@ u64 in_loops(&mut sync World w) {
 u64 fails(u1 yes) !Stop { if yes { oof::Now } else { 1 } }
 
 u64 by_error(&mut sync World w, u1 yes) !Stop {
-    lock *w as r {
-        lock r.pair as p {
+    lock *w as frame r {
+        lock r.pair as frame p {
             lock p.a as mut a { a += fails(yes)! }
             lock p.b as mut b { b += 1 }
         }
@@ -65,7 +65,7 @@ u64 by_error(&mut sync World w, u1 yes) !Stop {
 }
 
 u0 change_all(&mut sync World w) {
-    lock *w as r {
+    lock *w as frame r {
         lock r.pair as mut p {
             p.a += 1000
             p.items = [9]

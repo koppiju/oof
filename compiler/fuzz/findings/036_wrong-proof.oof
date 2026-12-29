@@ -754,7 +754,7 @@ u8 main() {
     cs = (cs + st_run1()) % 1000
     cs = (cs + st_run2()) % 1000
     i32 t42 = (FZ_K) % 1000
-    lock fz_world as w43 {
+    lock fz_world as frame w43 {
         lock w43.cells as mut cs44 { cs44.push(FzCell(t42, [])) }
     }
     &S1 x48 = &*fz_slot?!

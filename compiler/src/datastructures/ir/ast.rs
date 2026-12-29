@@ -844,11 +844,14 @@ pub enum FStrPart {
     Hole { expr: Box<Expr>, spec: crate::utils::format_spec::FormatSpec },
 }
 
-/// One target of a `lock` block: `place as [mut] binding`.
+/// One target of a `lock` block: `place as [mut | frame] binding`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct LockTarget {
     pub place: Expr,
     pub mutable: bool,
+    /// the word `frame` of `as frame binding`: the block only keeps the structure of the place, for inner locks
+    /// (D-2026-12-17f)
+    pub frame: Option<Span>,
     pub binding: Ident,
 }
 

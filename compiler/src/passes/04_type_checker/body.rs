@@ -103,8 +103,6 @@ pub(super) struct BodyCx {
     pub held_locks: Vec<super::expr::inner_locks::HeldBlock>,
     /// the uses of `lock` bindings that name the places of inner locks (D142)
     pub navigations: FxHashSet<ExprId>,
-    /// the bindings of the inner read locks checked so far that lock further, with the binding of their root lock
-    pub inner_frames: Vec<(LocalId, LocalId)>,
     /// the innermost enclosing lambda
     pub lambda: Option<LambdaCx>,
     /// the sources of the expected types of the expressions at these spans (see `sources.rs`)

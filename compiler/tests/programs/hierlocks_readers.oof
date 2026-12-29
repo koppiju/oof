@@ -9,7 +9,7 @@ struct World([Stats] v, u64 epoch)
 
 u0 bump(&mut sync World w) {
     for _ in 0..3000 {
-        lock *w as r {
+        lock *w as frame r {
             lock r.v[1] as mut s { s.hits += 1 }
         }
     }

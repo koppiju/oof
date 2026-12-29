@@ -875,8 +875,8 @@ fn write_access_does_not_leave_a_frozen_value() {
         ("& []mut i32 s", "[]i32 part = s[0..1]"),
         ("& &mut Leaf l", "p := *l as #Leaf"),
         // an inner lock for writing in a block that only reads
-        ("&mut sync [Leaf] s", "lock s as v { lock v[0] as mut l { l.v = 1 } }"),
-        ("&mut sync [[Leaf]] s", "lock s as v { lock v[0] as w { lock w[0] as mut l { l.v = 1 } } }"),
+        ("&mut sync [Leaf] s", "lock s as frame v { lock v[0] as mut l { l.v = 1 } }"),
+        ("&mut sync [[Leaf]] s", "lock s as frame v { lock v[0] as frame w { lock w[0] as mut l { l.v = 1 } } }"),
         ("[]mut Cell s", "for c in s { c.l.v = 1 }"),
         ("&mut Cell c", "put(*c)"),
     ];
@@ -1892,7 +1892,7 @@ fn types_only_locked_as_sync_storage_are_not_checked() {
     let b = build(&format!("{global}u8 main() {{ mut i64 a = 0\n bump(&mut a)\n lock G as mut g {{ bump(&mut g) }}\n 0 }}"));
     assert_eq!(access_checks(&b, "bump"), 0);
     let world = "struct S(u64 hits)\nstruct W([S] ps)\nsync W w = W([S(0)])\nu64 get(&S s) { s.hits }\n";
-    let frame = build(&format!("{world}u8 main() {{ lock w as r {{ lock r.ps[0] as mut p {{ p.hits = get(&p) }} }}\n 0 }}"));
+    let frame = build(&format!("{world}u8 main() {{ lock w as frame r {{ lock r.ps[0] as mut p {{ p.hits = get(&p) }} }}\n 0 }}"));
     assert_eq!(access_checks(&frame, "get"), 0);
     let read = build(&format!("{world}u8 main() {{ mut u64 n = 0\n lock w as r {{ lock r.ps[0] as p {{ n = get(&p) }} }}\n 0 }}"));
     assert_eq!(access_checks(&read, "get"), 1);

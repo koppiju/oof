@@ -588,8 +588,8 @@ struct Player([char] name, Stats stats)
 struct World([Player] players)
 
 u0 score(&mut sync World w, usize i) {
-    lock w as r {                    // read lock: the list of players stays as it is
-        lock r.players[i].stats as mut s {   // write lock on one player's statistics
+    lock w as frame f {              // a frame: the list of players stays as it is
+        lock f.players[i].stats as mut s {   // write lock on one player's statistics
             s.hits += 1
         }
     }
@@ -622,7 +622,7 @@ fn score(w: &RwLock<World>, i: usize) {
 
 ```ebnf
 lock_block  = "lock" lock_target { "," lock_target } block ;
-lock_target = place "as" [ "mut" ] identifier ;
+lock_target = place "as" [ "mut" | "frame" ] identifier ;
 ```
 
 `lock x as v { .. }` takes a read lock on `x` for the time of the block, `lock x as mut v { .. }` a write lock. In the
@@ -799,9 +799,16 @@ its arrays, overwrite its owners, move values out. The compiler checks only link
 
 ## Locks inside a value {#hierarchical-locks}
 
-A large shared value with a single lock lets one thread write at a time. *Inner locks* allow more: a block that holds
-a read lock on the whole value can lock parts of it for writing. The outer lock keeps the structure of the value as it
-is — how long its arrays are, which object is where — while tasks change different parts at the same time.
+A large shared value with a single lock lets one thread write at a time. *Inner locks* allow more. A block
+locks the whole value as a *frame*, `lock w as frame f { .. }`, and then locks the parts it needs. The frame keeps only
+the structure of the value as it is — how long its arrays are, which object is where — while tasks change different
+parts at the same time.
+
+| Header | What stays unchanged in the block | At the same time, other tasks may hold |
+|---|---|---|
+| `lock x as v` | everything in `x` | read locks on `x` |
+| `lock x as frame f` | the structure of `x` | frames of `x` with locks on other parts |
+| `lock x as mut v` | nothing: the block may change everything | nothing |
 
 ```oof
 use std.io
@@ -812,26 +819,26 @@ struct Player([char] name, Stats stats)
 struct World([Player] players)
 
 u0 score(&mut sync World w, usize i) {
-    lock w as r {                                   // the outer lock
+    lock w as frame f {                             // the frame
         // an inner write lock on one player's statistics
-        lock r.players[i].stats as mut s {
+        lock f.players[i].stats as mut s {
             s.hits += 1
         }
     }
 }
 
 u0 join_game(&mut sync World w, [char] name) {
-    lock w as r {
+    lock w as frame f {
         // the array itself: no player is locked meanwhile
-        lock r.players as mut ps {
+        lock f.players as mut ps {
             ps.push(Player(name, Stats(0, 0)))
         }
     }
 }
 
 u0 score_everyone(&mut sync World w) {
-    lock w as r {
-        lock r.players as ps {                      // the array stays as it is ...
+    lock w as frame f {
+        lock f.players as frame ps {                // the array stays as it is ...
             for i in 0..ps.len {
                 // ... while the players are written one by one
                 lock ps[i].stats as mut s { s.hits += 1 }
@@ -850,7 +857,7 @@ u8 main() {
     f->join()
     g->join()
     score_everyone(&mut world)
-    lock world as r { lock r.players[1].stats as s { io::println(f"{s.hits}") } }
+    lock world as r { io::println(f"{r.players[1].stats.hits}") }
     0
 }
 ```
@@ -859,8 +866,8 @@ u8 main() {
 2
 ```
 
-Two inner locks conflict if one of the places contains the other. `r.players[0]` and `r.players[0].stats` conflict,
-`r.players[0]` and `r.players[1]` do not. `join_game` therefore waits until no player is locked, and every `score`
+Two inner locks conflict if one of the places contains the other. `f.players[0]` and `f.players[0].stats` conflict,
+`f.players[0]` and `f.players[1]` do not. `join_game` therefore waits until no player is locked, and every `score`
 waits while a player joins.
 
 The rules:
@@ -868,16 +875,21 @@ The rules:
 - **From the outside in.** An inner lock is taken on a place inside the one that the innermost surrounding block
   holds: a field, an element, the payload of an optional, the object behind an owner.
 - **Neighbours together.** Two parts next to each other are locked in one block:
-  `lock r.players[i] as mut a, r.players[j] as mut b { .. }`. They must not overlap; with `i == j` the block panics.
+  `lock f.players[i] as mut a, f.players[j] as mut b { .. }`. They must not overlap; with `i == j` the block panics.
   They must be reached through the same arrays, owners and optionals.
-- **Parts, not the whole.** In a block that holds `players` for reading, its parts can be locked for writing, but not
-  `players` as a whole: other threads read it at the same time. Lock it with `as mut` from the start instead.
-- **Read what you have locked.** If parts are written in a block with a read lock, other threads may write parts as
-  well. So the block's name can then only be used to name the parts to lock, and for the length of the array it holds.
-  Everything else is read in an inner lock: `lock r.epoch as e { .. }`.
+- **Writes need frames.** A read lock keeps everything in its place unchanged, so no part can be locked for writing in
+  it. All blocks around an inner write lock are frames, as in `score_everyone`.
+- **Parts, not the whole.** In a block that holds `players` as a frame, its parts can be locked, but not `players` as a
+  whole: other threads use it at the same time. Lock it with `as mut` from the start instead.
+- **Read what you have locked.** Other threads may write parts of a frame. So its name can only be used to name the parts
+  to lock, and for the length of the array it holds. Everything else is read in an inner lock:
+  `lock f.epoch as e { .. }`.
 - **Writing needs the right to write.** Under a `&sync T`, inner locks only read. Neither can they write behind an
   owner `*T`, which freezes its target.
-- **Under a write lock, inner locks are not needed:** the whole value belongs to the block.
+- **Under a write lock, inner locks are not needed:** the whole value belongs to the block. Neither are they under a
+  read lock, where the whole value can be read.
+
+`frame` is not a keyword: variables and fields may have this name.
 
 An index test in the block that holds the array also proves the index of the inner lock, because nobody can change the
 length meanwhile. No bounds check remains:
@@ -889,8 +901,8 @@ struct World([Player] players)
 sync World world = World(new [Player])
 
 u0 reward(usize i) {
-    lock world as w {
-        lock w.players as ps {
+    lock world as frame f {
+        lock f.players as frame ps {
             if i < ps.len {
                 lock ps[i].stats as mut s { s.score += 10 }
             }
@@ -910,16 +922,22 @@ struct World([Player] players, u64 epoch)
 
 u0 no_inner_lock(&mut sync World w) {
     lock w as r {
-        lock r.players as ps {
-            ps[0].stats.hits += 1                 // error: only locked for reading
+        r.players[0].stats.hits += 1              // error: only locked for reading
+    }
+}
+
+u0 no_frame(&mut sync World w) {
+    lock w as r {
+        lock r.players[0].stats as mut s {        // error: `r` is a read lock, not a frame
+            s.hits += 1
         }
     }
 }
 
 u0 one_after_the_other(&mut sync World w) {
-    lock w as r {
-        lock r.players[0] as mut a {
-            lock r.players[1] as mut b {          // error: not inside `r.players[0]`
+    lock w as frame f {
+        lock f.players[0] as mut a {
+            lock f.players[1] as mut b {          // error: not inside `f.players[0]`
                 a.stats.hits += b.stats.hits
             }
         }
@@ -927,18 +945,19 @@ u0 one_after_the_other(&mut sync World w) {
 }
 
 u0 reads_the_frame(&mut sync World w) {
-    lock w as r {
-        lock r.players[0].stats as mut s {
-            s.hits += r.epoch             // error: other threads may write `r.epoch`
+    lock w as frame f {
+        lock f.players[0].stats as mut s {
+            s.hits += f.epoch             // error: other threads may write `f.epoch`
         }
     }
 }
 ```
 
 ```text
-error: cannot write `ps[0].stats.hits` here: it is only locked for reading
-error: `r.players[1]` is not inside the place the innermost `lock` block holds
-error: `r` cannot be used here: other tasks may write parts of what it locks
+error: cannot write `r.players[0].stats.hits` here: it is only locked for reading
+error: cannot lock `r.players[0].stats` for writing inside a read lock
+error: `f.players[1]` is not inside the place the innermost `lock` block holds
+error: `f` cannot be used here: other tasks may write parts of what it locks
 ```
 
 **What it costs.** Inner locks are kept in a table beside the value, so the layout of the types does not change, and

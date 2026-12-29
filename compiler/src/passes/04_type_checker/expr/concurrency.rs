@@ -2,7 +2,7 @@
 
 use super::Expect;
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{self, Executor, ExprId, ExprKind, Intrinsic, LocalKind};
+use crate::datastructures::ir::hir::{self, Executor, ExprId, ExprKind, Intrinsic, LocalId, LocalKind};
 use crate::passes::resolver::Binding;
 use crate::utils::diag::Fix;
 use crate::utils::items::{STD_THREAD, thread_executor};
@@ -59,29 +59,20 @@ impl<'p> Checker<'p> {
                 (None, false) => HeldKind::View,
             };
             let text = self.source_text(t.place.span);
-            held.bindings.push(HeldBinding { local: l, kind, place: p, text, mutable: t.mutable, frame: None });
+            let frame = self.check_frame_target(t, kind).then_some(false);
+            held.bindings.push(HeldBinding { local: l, kind, place: p, text, mutable: t.mutable, frame, frame_word: t.frame });
             let inner = inner.map(|i| i.base);
-            out.push(hir::LockTarget { binding: l, mutable: t.mutable, place: p, sync, inner, frame: None });
+            out.push(hir::LockTarget { binding: l, mutable: t.mutable, place: p, sync, inner, frame });
         }
         self.b.held_locks.push(held);
         let body = self.check_block(body, ex);
         let held = self.b.held_locks.pop().expect("the held block");
         for (t, h) in out.iter_mut().zip(&held.bindings) {
             t.frame = h.frame;
-            match h.kind {
-                HeldKind::Inner { root, .. } if h.frame.is_some() && !t.mutable => {
-                    self.b.inner_frames.push((root, h.local))
-                }
-                HeldKind::SyncRead if h.frame == Some(true) => {
-                    let mut frames = vec![h.local];
-                    frames.extend(self.b.inner_frames.iter().filter(|(r, _)| *r == h.local).map(|(_, l)| *l));
-                    self.check_frame_uses(body, &frames);
-                }
-                _ => {}
-            }
         }
-        if self.b.held_locks.is_empty() {
-            self.b.inner_frames.clear();
+        let frames: Vec<LocalId> = held.bindings.iter().filter(|h| h.frame.is_some()).map(|h| h.local).collect();
+        if !frames.is_empty() {
+            self.check_frame_uses(body, &frames);
         }
         self.check_distinct_targets(targets, &out);
         self.b.pop_scope();
@@ -144,9 +135,10 @@ impl<'p> Checker<'p> {
         let sync = self.is_sync_place(p);
         let inner = if sync { None } else { self.inner_target(p) };
         if let Some(i) = &inner {
-            self.check_inner_target(i, p, t.place.span, t.mutable);
-            self.check_inner_part(i, p, t.place.span);
-            if t.mutable {
+            self.check_inner_target(i, p, t.place.span);
+            let part = self.check_inner_part(i, p, t.place.span);
+            if t.mutable && part {
+                self.check_writable_holders(i, t.place.span);
                 self.check_inner_write(i, p, t.place.span);
             }
         }

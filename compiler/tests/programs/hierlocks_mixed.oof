@@ -3,7 +3,7 @@
 struct World([u64] v)
 sync u64 g = 0
 u0 f(&mut sync World w) {
-    lock *w as r {
+    lock *w as frame r {
         lock r.v[0] as mut a, g as x { a += x }
     }
 }

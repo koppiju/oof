@@ -5,7 +5,7 @@ struct P(usize at, usize other)
 
 u8 main() {
     sync P p: p.at < 4 = P(0, 1)
-    f := thread::spawn { lock p as r { lock r.at as mut v { v = 100000000 } } }
+    f := thread::spawn { lock p as frame r { lock r.at as mut v { v = 100000000 } } }
     f->join()
     0
 }

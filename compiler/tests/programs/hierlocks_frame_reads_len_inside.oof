@@ -6,7 +6,7 @@ struct Stats(usize hits)
 struct World([Stats] players)
 
 u0 f(&mut sync World w) {
-    lock *w as r {
+    lock *w as frame r {
         n := r.players.len
         lock r.players[0] as mut s { s.hits += n }
     }

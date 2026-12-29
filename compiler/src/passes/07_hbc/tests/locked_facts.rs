@@ -27,9 +27,9 @@ fn residual(v: &[Verdict]) -> usize {
 /// inner blocks under one guard (the end of an inner block gives up only its own places).
 #[test]
 fn a_guard_inside_the_lock_block_proves_the_index() {
-    let guarded = "lock world as w {\n lock w.players as ps {\n  if i < ps.len {\n   lock ps[i].stats as mut s { s.score += 10 }\n  }\n }\n}";
-    let looped = "lock world as w {\n lock w.players as ps {\n  for j in 0..ps.len {\n   lock ps[j].stats as mut s { s.score += i as u64 }\n  }\n }\n}";
-    let twice = "lock world as w {\n lock w.players as ps {\n  if i < ps.len {\n   lock ps[i].stats as mut s { s.score += 10 }\n   \
+    let guarded = "lock world as frame w {\n lock w.players as frame ps {\n  if i < ps.len {\n   lock ps[i].stats as mut s { s.score += 10 }\n  }\n }\n}";
+    let looped = "lock world as frame w {\n lock w.players as frame ps {\n  for j in 0..ps.len {\n   lock ps[j].stats as mut s { s.score += i as u64 }\n  }\n }\n}";
+    let twice = "lock world as frame w {\n lock w.players as frame ps {\n  if i < ps.len {\n   lock ps[i].stats as mut s { s.score += 10 }\n   \
                  lock ps[i].stats as mut s { s.score += 1 }\n  }\n }\n}";
     for body in [guarded, looped, twice] {
         let v = reward(body);
@@ -42,14 +42,14 @@ fn a_guard_inside_the_lock_block_proves_the_index() {
 /// through an inner write lock in between.
 #[test]
 fn facts_do_not_cross_the_end_of_a_lock_block() {
-    let later_inner = "lock world as w {\n mut ok := false\n lock w.players as ps { ok = i < ps.len }\n if ok {\n  \
-                       lock w.players as ps { lock ps[i].stats as mut s { s.score += 10 } }\n }\n}";
+    let later_inner = "lock world as frame w {\n mut ok := false\n lock w.players as ps { ok = i < ps.len }\n if ok {\n  \
+                       lock w.players as frame ps { lock ps[i].stats as mut s { s.score += 10 } }\n }\n}";
     let later_root = "mut n := 0usize\nlock world as w { lock w.players as ps { n = ps.len } }\nif i < n {\n \
-                      lock world as w { lock w.players as ps { lock ps[i].stats as mut s { s.score += 10 } } }\n}";
-    let popped = "lock world as w {\n mut ok := false\n lock w.players as ps { ok = i < ps.len }\n \
+                      lock world as frame w { lock w.players as frame ps { lock ps[i].stats as mut s { s.score += 10 } } }\n}";
+    let popped = "lock world as frame w {\n mut ok := false\n lock w.players as ps { ok = i < ps.len }\n \
                   lock w.players as mut ps { discard ps.pop() }\n if ok {\n  \
-                  lock w.players as ps { lock ps[i].stats as mut s { s.score += 10 } }\n }\n}";
-    let unguarded = "lock world as w {\n lock w.players as ps {\n  lock ps[i].stats as mut s { s.score += 10 }\n }\n}";
+                  lock w.players as frame ps { lock ps[i].stats as mut s { s.score += 10 } }\n }\n}";
+    let unguarded = "lock world as frame w {\n lock w.players as frame ps {\n  lock ps[i].stats as mut s { s.score += 10 }\n }\n}";
     for body in [later_inner, later_root, popped, unguarded] {
         assert_eq!(residual(&reward(body)), 1, "{body}");
     }

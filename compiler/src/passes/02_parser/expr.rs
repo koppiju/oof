@@ -1373,15 +1373,22 @@ impl Parser {
         loop {
             let place = self.prefix()?;
             self.expect_kw(Keyword::As)?;
-            let mutable = self.eat_kw(Keyword::Mut);
+            let frame = self.eat_frame();
+            let mutable = frame.is_none() && self.eat_kw(Keyword::Mut);
             let binding = self.expect_ident()?;
-            targets.push(LockTarget { place, mutable, binding });
+            targets.push(LockTarget { place, mutable, frame, binding });
             if !self.eat(Punct::Comma) {
                 break;
             }
         }
         let body = self.block()?;
         Ok(ExprKind::Lock { targets, body })
+    }
+
+    /// The word `frame` of `lock place as frame binding`. It is no keyword: `lock place as frame { .. }` binds `frame`.
+    fn eat_frame(&mut self) -> Option<Span> {
+        let is_word = matches!(self.peek(), TokenKind::Ident(name) if name == "frame");
+        (is_word && matches!(self.peek_at(1), TokenKind::Ident(_))).then(|| self.bump())
     }
 }
 

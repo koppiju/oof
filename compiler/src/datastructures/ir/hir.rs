@@ -1059,8 +1059,8 @@ pub struct LockTarget {
     /// an *inner lock* (D142): the place lies inside a shared-mutable root and is reached through `base`, the
     /// binding of the innermost enclosing `lock` block, whose outermost block on the root locks it for reading
     pub inner: Option<LocalId>,
-    /// the block locks places inside this target's place further, through its binding (it is a *frame* of inner
-    /// locks): `Some(true)` if one of them (or one nested in them) locks for writing
+    /// the target is locked `as frame`: the block only keeps the structure of its place, whose parts are locked
+    /// further through the binding; `Some(true)` if an inner lock (or one nested in it) writes
     pub frame: Option<bool>,
 }
 

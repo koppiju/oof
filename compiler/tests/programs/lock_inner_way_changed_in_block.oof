@@ -9,7 +9,7 @@ sync World world = World([Cell(0), Cell(0)])
 u0 work(usize start) {
     for _ in 0..2000 {
         mut i := start
-        lock world as w {
+        lock world as frame w {
             lock w.cells[i] as mut c {
                 c.hits += 1
                 i = 1 - i

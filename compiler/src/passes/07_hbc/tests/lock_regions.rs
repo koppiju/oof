@@ -178,7 +178,7 @@ fn storage_that_owns_sync_objects_is_no_region() {
 #[test]
 fn storage_written_through_inner_locks_is_no_region() {
     let o = todos(
-        "u0 inner(&mut sync Todos db, [Todo] y) { lock *db as r { lock r.items as mut xs { xs = y } } }\n\
+        "u0 inner(&mut sync Todos db, [Todo] y) { lock *db as frame r { lock r.items as mut xs { xs = y } } }\n\
          u0 grow(&mut sync Todos db) { lock *db as mut d { d.items.push(Todo(2, new [u8])) } }\n\
          u8 main() { count_links()\n sync Todos g = Todos(new [Todo], 1)\n inner(&mut g, new [Todo])\n \
          fn u0 (&mut sync Todos) h = grow\n h(&mut g)\n 0 }",

@@ -9,8 +9,8 @@ struct World([u64] items, u64 n)
 
 u0 walk(&mut sync World w) {
     for _ in 0..3000 {
-        lock *w as r {
-            lock r.items as v {
+        lock *w as frame r {
+            lock r.items as frame v {
                 for i in 0..v.len { lock v[i] as mut x { x +%= 1 } }
             }
         }
@@ -19,7 +19,7 @@ u0 walk(&mut sync World w) {
 
 u0 resize(&mut sync World w) {
     for k in 0..3000u64 {
-        lock *w as r { lock r.items as mut v { if v.len < 64 { v.push(k) } else { v = [1, 2, 3] } } }
+        lock *w as frame r { lock r.items as mut v { if v.len < 64 { v.push(k) } else { v = [1, 2, 3] } } }
     }
 }
 

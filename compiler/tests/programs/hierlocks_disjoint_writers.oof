@@ -10,7 +10,7 @@ struct Player([char] name, Stats stats)
 struct World([Player] players)
 
 u0 score(&mut sync World w, usize i) {
-    lock *w as r {
+    lock *w as frame r {
         lock r.players[i].stats as mut s {
             s.hits += 1
         }

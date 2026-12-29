@@ -1,0 +1,18 @@
+//@ run
+// D-2026-12-17f: `frame` is only a word of the `lock` header, no keyword: variables, fields and bindings may have the
+// name. A read lock and an inner read lock in a frame read the same storage.
+use std.io
+
+struct Film(u32 frame, [u32] cuts)
+
+u8 main() {
+    sync Film film = Film(7, [1, 2])
+    lock film as frame { io::println(f"{frame.frame}") }
+    lock film as frame frame {
+        lock frame.frame as mut n { n +|= 1 }
+        lock frame.cuts as cuts { io::println(f"{cuts.len} {cuts[1]}") }
+    }
+    lock film as mut frame { frame.frame +|= 1 }
+    lock film as f { io::println(f"{f.frame}") }
+    0
+}
