@@ -125,12 +125,32 @@ pub(crate) fn note(rel: &TypeRel, sites: &Sites, body: &Body, module: ModuleId, 
     Some(Operation { rel, body, module, site, op }.note(sites))
 }
 
-/// How to remove the check of an integer operation inside the library function `function`: the program can change
-/// neither the operation nor its operands.
-pub(super) fn library_hint(function: &str) -> String {
+/// The prefixes of the library's integer functions that have no overflow check (`wrapping_add`, `wrapping_sum`), each
+/// with what the function does where the result does not fit.
+const UNCHECKED_FORMS: [(&str, &str); 3] = [
+    ("try", "`none` if the result does not fit"),
+    ("wrapping", "wraps around"),
+    ("saturating", "stops at the limit of the type"),
+];
+
+/// How to remove the check of an integer operation inside the library function `f`: the program can change neither the
+/// operation nor its operands, but call one of the [`UNCHECKED_FORMS`] of `f` that its module declares. An instance with
+/// type arguments of its own (`sum[u64]`, the sum of the results of a function) has no such form.
+pub(super) fn library_hint(program: &Program, f: DefId) -> String {
+    let def = program.def(f);
+    // the instance of a method of a generic `impl` is named with its type: `[]i32::sum`
+    let own_name = def.name.rsplit("::").next().unwrap_or(&def.name);
+    let declared = |name: &str| program.defs.iter().any(|(_, d)| d.module == def.module && d.is_pub && d.name == name);
+    let forms: Vec<String> = (UNCHECKED_FORMS.iter())
+        .map(|(prefix, effect)| (format!("{prefix}_{own_name}"), effect))
+        .filter(|(name, _)| declared(name))
+        .map(|(name, effect)| format!("`{name}` ({effect})"))
+        .collect();
+    let calls_a_form = if forms.is_empty() { String::new() } else { format!("calls {}, or ", or_list(&forms)) };
     format!(
-        "the check is part of `{function}`: it disappears if your code calculates the value itself instead of calling \
-         this function. Where the result always fits, the check never fails, and the call is fine as written."
+        "the check is part of `{}`: it disappears if your code {calls_a_form}calculates the value itself instead of \
+         calling this function. Where the result always fits, the check never fails, and the call is fine as written.",
+        item_path(program, f)
     )
 }
 
@@ -504,7 +524,8 @@ mod tests {
     /// A module of the library with a function that keeps an overflow check, one that calls it, one that is called
     /// by no program and one whose operation cannot panic.
     const PROBE: &str = "/// a\npub u32 twice(u32 x) { x * 2 }\n/// b\npub u32 relay(u32 x) { twice(x) }\n\
-                         /// c\npub u32 unused(u32 x) { x - 1 }\n/// d\npub u32 wrapped(u32 x) { x *% 2 }\n";
+                         /// c\npub u32 unused(u32 x) { x - 1 }\n/// d\npub u32 wrapped(u32 x) { x *% 2 }\n\
+                         /// e\npub u32 thrice(u32 x) { x * 3 }\n/// f\npub u32 wrapping_thrice(u32 x) { x *% 3 }\n";
 
     /// The report of the program `src`, which may use [`PROBE`] as `std.probe`.
     fn report(src: &str) -> Report {
@@ -559,6 +580,15 @@ mod tests {
         let entry = &r.items[0].entries[0];
         assert!(entry.hints.len() == 1 && entry.hints[0].contains("part of `probe::twice`"), "{:?}", entry.hints);
         assert!(entry.fixes.is_empty(), "{:?}", entry.fixes);
+    }
+
+    /// The advice names the forms of the function that have no check, if the library has some.
+    #[test]
+    fn the_advice_for_a_library_function_names_its_forms_without_a_check() {
+        let r = report("use std.probe::{thrice}\nu32 f(u32 a) { thrice(a) }\nu8 main() { f(1) as u8 }");
+        let hint = &r.items[0].entries[0].hints[0];
+        let ways = "if your code calls `wrapping_thrice` (wraps around), or calculates the value itself instead";
+        assert!(hint.contains(ways) && !hint.contains("try_thrice"), "{hint}");
     }
 
     /// The check is one entry with every call of the program that leads to it: directly, or through another function

@@ -391,7 +391,7 @@ fn at_calls(graph: &CallGraph, f: DefId, mut e: ReportEntry, calls: &[Call]) -> 
     // the quick fixes would edit the library, and so would the hints for an integer operation
     e.fixes.clear();
     if e.category == checked_operations::CATEGORY {
-        e.hints = vec![checked_operations::library_hint(&graph.item(f))];
+        e.hints = vec![graph.library_hint(f)];
     }
     e
 }

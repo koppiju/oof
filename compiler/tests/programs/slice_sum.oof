@@ -1,5 +1,6 @@
 //@ run
 //@ report: 3 checks (3 arithmetic)
+//@ report: disappears if your code calls `try_sum` (`none` if the result does not fit), `wrapping_sum` (wraps around) or `saturating_sum` (stops at the limit of the type), or calculates
 //@ report: Inside: `array::[]Item::sum[u32]`
 // The sums of numbers and of the results of a function (`std.array`): 0 for no element, and the overflow of an integer sum
 // is checked and reported once for each type, like `+` in the program. Sums of floating point numbers need no check.

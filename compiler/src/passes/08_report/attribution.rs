@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 
+use super::checked_operations;
 use crate::datastructures::instrumentation::{LinkOrigin, SourceSite};
 use crate::datastructures::ir::mir::Body;
 use crate::datastructures::span::Span;
@@ -70,6 +71,11 @@ impl<'p> CallGraph<'p> {
     /// The path of the item `f`.
     pub fn item(&self, f: DefId) -> String {
         item_path(self.program, f)
+    }
+
+    /// How to remove the check of an integer operation inside the library function `f`.
+    pub fn library_hint(&self, f: DefId) -> String {
+        checked_operations::library_hint(self.program, f)
     }
 
     /// Whether `f` belongs to the library (liboof: std, sal, cix).

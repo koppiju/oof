@@ -345,6 +345,47 @@ u8 main() {
 350
 ```
 
+Or call one of the following methods, which never panic.
+
+### `try_sum`, `wrapping_sum`, `saturating_sum` {#try_sum}
+
+```oof,item
+@pure pub ?T .try_sum()
+@pure pub T .wrapping_sum()
+@pure pub T .saturating_sum()
+```
+
+The sum of integers, for sums that may not fit into the type of the elements. The elements are added one after the other,
+starting with 0. When a sum does not fit,
+
+- `try_sum` returns `none`, even if a later element would bring the sum back into the range of the type,
+- `wrapping_sum` continues at the other end of the range, like [`wrapping_add`](num.md#int-wrapping_add),
+- `saturating_sum` stops at the largest or smallest value, like [`saturating_add`](num.md#int-saturating_add), and
+  continues from there with the next element. With positive and negative elements, the result therefore depends on their
+  order.
+
+```oof
+use std.io
+
+u8 main() {
+    bytes := [200u8, 100]
+    io::println(bytes.try_sum() == none)
+    io::println(bytes.wrapping_sum())
+    io::println(bytes.saturating_sum())
+    io::println([100i8, 100, -100].saturating_sum())
+    io::println([100i8, -100, 100].saturating_sum())
+    0
+}
+```
+
+```text
+true
+44
+255
+27
+100
+```
+
 ### `fold`, `reduce` {#fold}
 
 ```oof,item

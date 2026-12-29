@@ -1,0 +1,25 @@
+//@ run
+//@ report: 0 checks
+// The sums of integers that never panic (`std.array`): `none`, wrapped around or stopped at the limit where a sum does
+// not fit into the type, above and below its range; 0 for no element.
+use std.io
+
+u0 show([]i8 xs) {
+    io::println(f"{xs.try_sum()} {xs.wrapping_sum()} {xs.saturating_sum()}")
+}
+
+u8 main() {
+    show([])
+    show([1, -2, 3])
+    show([127])
+    show([100, 27])
+    show([100, 28])             // one above the range
+    show([-100, -28])
+    show([-100, -29])           // one below the range
+    show([100, 100, -100])      // the first two do not fit, all three would
+    show([100, -100, 100])
+    show([-128, -128, 127])
+    big := [u64::MAX, 1, 5]
+    io::println(f"{big[..0].try_sum()} {big[1..].try_sum()} {big.try_sum()} {big.wrapping_sum()} {big.saturating_sum()}")
+    0
+}
