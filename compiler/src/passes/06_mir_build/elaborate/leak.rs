@@ -40,9 +40,12 @@ pub(super) struct Flow<'c, 't, 'a> {
 
 impl Flow<'_, '_, '_> {
     /// The branch on which the value at move path `p` escapes consumption on its way to the drop site in block `site`.
-    pub fn unconsumed_branch(&self, p: usize, site: usize) -> Option<Branch> {
+    /// `intact`: the value counts as consumed once it is no longer intact (moving a field out of a linear struct
+    /// whose destructor the compiler provides consumes it), not only once no part of it is left.
+    pub fn unconsumed_branch(&self, p: usize, site: usize, intact: bool) -> Option<Branch> {
         let exits = self.exits();
-        let keeps = |b: usize| exits[b].as_ref().is_some_and(|s| self.cx.maybe_any(p, s));
+        let present = |s: &State| if intact { s.maybe_whole(p) } else { self.cx.maybe_any(p, s) };
+        let keeps = |b: usize| exits[b].as_ref().is_some_and(present);
         let preds = self.predecessors();
         // the blocks that reach the drop site through blocks keeping the value, nearest first
         let mut reaching = vec![false; exits.len()];

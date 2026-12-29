@@ -774,6 +774,39 @@ fn linear_errors_label_the_branch_that_misses_the_value() {
     assert_eq!(hints, [remove]);
 }
 
+/// Reading a field of a linear value (in a condition, or into a local first) tracks the field on its own but leaves
+/// the value intact: a branch that misses it is labelled like any other, also in a consuming loop and when the other
+/// branch consumes the value by moving a field out. Consuming it on every path is accepted.
+#[test]
+fn linear_values_whose_fields_are_read_must_be_consumed_on_every_path() {
+    let ty = "@linear struct L(i32 v, [u8] d)\n";
+    let missing = [
+        ("u0 f() {\n l := L(1, [])\n if l.v == 0 {\n  l->drop()\n }\n}", 4),
+        ("u0 f(L l) {\n v := l.v\n if v == 0 {\n  l->drop()\n }\n}", 4),
+        ("u0 f([L] ls) {\n for l in ls {\n  if l.v == 0 {\n   l->drop()\n  }\n }\n}", 4),
+        ("u0 f(L l) {\n if l.v == 0 {\n  d := l.d\n  discard d\n }\n}", 3),
+    ];
+    for (f, line) in missing {
+        let src = format!("{ty}{f}\nu8 main() {{ 0 }}\n");
+        let (labels, hints) = labels_and_hints(&src);
+        let branch = format!("{line}: `l` is not consumed if this condition is false");
+        assert!(labels.contains(&branch) && labels.iter().any(|l| l == "1: `L` is declared here"), "{src}: {labels:?}");
+        assert_eq!(hints[0], "add `else { l->drop() }` to consume `l` there too", "{src}");
+    }
+    let consumed = [
+        "u0 f() {\n l := L(1, [])\n if l.v == 0 {\n  l->drop()\n } else {\n  l->drop()\n }\n}",
+        "u0 f(L l) {\n v := l.v\n if v == 0 {\n  l->drop()\n  return\n }\n l->drop()\n}",
+        "u0 f([L] ls) {\n for l in ls {\n  if l.v == 0 {\n   l->drop()\n  } else {\n   l->drop()\n  }\n }\n}",
+        "u0 f(L l) {\n if l.v == 0 {\n  d := l.d\n  discard d\n } else {\n  l->drop()\n }\n}",
+        // moved out field by field on different paths: never intact at the end
+        "u0 f(L l, u1 c) {\n if c {\n  d := l.d\n  discard d\n } else {\n  v := l.v\n  d := l.d\n  discard d\n }\n}",
+    ];
+    for f in consumed {
+        let b = build(&format!("{ty}{f}\nu8 main() {{ 0 }}\n"));
+        assert!(b.errors().is_empty(), "{f}: {:?}", b.errors());
+    }
+}
+
 /// The error for an instance of a generic linear type names the generic declaration where a fix changes it, and the
 /// variable to consume.
 #[test]

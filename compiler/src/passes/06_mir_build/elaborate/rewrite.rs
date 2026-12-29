@@ -113,6 +113,7 @@ impl Rewriter<'_, '_, '_> {
             Role::Shell => Some(PartialMember::Shell),
             Role::Storage => Some(PartialMember::Storage),
             Role::ErrorDrop { .. } => unreachable!("an error-drop action is a call, not a member of a group"),
+            Role::Intact => unreachable!("the linearity check removes intact markers"),
             Role::Destructor(fields) => Some(PartialMember::Destructor(
                 fields
                     .iter()

@@ -1,0 +1,14 @@
+//@ compile-fail: value of linear type `Order` must be consumed: call `modules.orders::cancel` or `modules.orders::ship`
+// A consuming `for` loop over linear elements must consume every element it takes out, also those it only inspects:
+// the odd orders would be destroyed implicitly at the end of each iteration.
+use src.modules.orders
+
+u8 main() {
+    pending := [orders::place(1), orders::place(2), orders::place(3)]
+    for o in pending {
+        if o.id % 2 == 0 {
+            orders::ship(o)
+        }
+    }
+    0
+}

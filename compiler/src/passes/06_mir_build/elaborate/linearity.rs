@@ -13,7 +13,9 @@
 //! Drop elaboration knows every implicit destruction site — scope exits (also of temporaries, e.g. discarded call
 //! results and `_` targets of unpacking), overwrites, and the destruction of the objects owned by a destroyed value
 //! — as the actions of its drop plans. Each action whose value contains a linear value (inline, or in an object it
-//! owns) is reported, once per variable; so is the destructor action of a partially moved value of a linear type.
+//! owns) is reported, once per variable; so is the destructor action of a partially moved value of a linear type, and
+//! the [`Role::Intact`] marker of a struct whose fields are tracked on their own (one was read or moved out) but that
+//! may still be intact: reading a field does not consume a value, so it must be consumed on that path too.
 //!
 //! A struct or enum with a destructor is responsible for its fields (payloads): destroying it implicitly checks only
 //! the type itself. The fields that remain at the end of the body of an `@implicit` destructor are destroyed
@@ -163,7 +165,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                 // storage of a local destroys no value, a destructor action runs only the destructor of the value's
                 // own type
                 Role::Shell | Role::Storage | Role::ErrorDrop { .. } => None,
-                Role::Destructor(_) => rule(self.tcx, self.tcx.kind(ty), self.module).map(|_| ty),
+                Role::Destructor(_) | Role::Intact => rule(self.tcx, self.tcx.kind(ty), self.module).map(|_| ty),
             };
             let Some(linear) = linear else {
                 actions.push(action);
@@ -194,7 +196,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                 let branch = maybe
                     .then(|| flow.cx.exact(&body.locals, &action.place))
                     .flatten()
-                    .and_then(|p| flow.unconsumed_branch(p, block));
+                    .and_then(|p| flow.unconsumed_branch(p, block, matches!(action.role, Role::Intact)));
                 let exit = Exit { site: &plan.kind, maybe, branch, failing, origin };
                 let mut d = self.report(body, &action.place, Found { ty, linear }, exit);
                 if matches!(action.role, Role::Destructor(_)) {
@@ -207,6 +209,8 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             }
             actions.push(action);
         }
+        // the intact markers have been checked; the other actions destroy the value
+        actions.retain(|a| !matches!(a.role, Role::Intact));
         plan.actions = actions;
     }
 

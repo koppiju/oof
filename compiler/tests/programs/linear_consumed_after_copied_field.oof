@@ -1,0 +1,15 @@
+//@ compile-fail: value of linear type `Order` must be consumed: call `modules.orders::cancel` or `modules.orders::ship`
+// Copying a field of a linear value into a local leaves the value intact: it must still be consumed on every path.
+use src.modules.orders
+
+u0 handle(orders::Order o) {
+    id := o.id
+    if id == 0 {
+        orders::ship(o)
+    }
+}
+
+u8 main() {
+    handle(orders::place(1))
+    0
+}

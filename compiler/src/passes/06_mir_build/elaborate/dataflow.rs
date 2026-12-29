@@ -13,6 +13,14 @@
 //! through a link it stored elsewhere), so they stay maybe-some while initialized. (Refilling them only at such
 //! operations gains nearly nothing: one of them almost always follows before the scope exit.)
 //!
+//! A fifth bit per path, maybe-whole, records whether the path may be *intact*: on some path to the program point its
+//! own bit and those of all its descendants are set, nothing has been moved out of it since it was last assigned as a
+//! whole (or constructed field by field). Moving or destroying a path clears it for the path, its descendants and its
+//! ancestors; initializing a path sets it for the subtree and for every ancestor that may be initialized and all of
+//! whose tracked children may be whole (an over-approximation, the safe side for its only use: a linear value whose
+//! fields are tracked separately, e.g. because one is read in a condition, must be reported if it may still be intact
+//! at a drop site, see `plan`).
+//!
 //! Destroying an optional that is definitely `none` does nothing, so drop planning skips it; in particular an optional
 //! of a linear type whose payload has been taken out by a pattern is not destroyed implicitly (book:
 //! `ownership/lifecycle.md`, "Destructors"), unless a mutable link may reach it (see above).
@@ -68,6 +76,8 @@ pub(super) struct State {
     moved: BitSet,
     /// maybe-some: the optional at the path may hold a payload (meaningless for other types)
     some: BitSet,
+    /// maybe-whole: the path may be intact (see the module documentation)
+    whole: BitSet,
 }
 
 impl State {
@@ -76,7 +86,8 @@ impl State {
         let b = self.uninit.union(&o.uninit);
         let c = self.moved.union(&o.moved);
         let d = self.some.union(&o.some);
-        a || b || c || d
+        let e = self.whole.union(&o.whole);
+        a || b || c || d || e
     }
 
     /// Whether path `p` (itself, not its descendants) may be uninitialized.
@@ -97,6 +108,12 @@ impl State {
     /// Whether the optional at path `p` may hold a payload.
     pub fn maybe_some(&self, p: usize) -> bool {
         self.some.get(p)
+    }
+
+    /// Whether path `p` may be intact: on some path here, nothing of it has been moved out or destroyed since it was
+    /// last initialized as a whole.
+    pub fn maybe_whole(&self, p: usize) -> bool {
+        self.whole.get(p)
     }
 }
 
@@ -140,11 +157,13 @@ impl Analysis<'_, '_> {
 
     fn entry_state(&self) -> State {
         let n = self.n();
-        let mut s = State { init: BitSet::new(n), uninit: BitSet::new(n), moved: BitSet::new(n), some: BitSet::new(n) };
+        let bits = || BitSet::new(n);
+        let mut s = State { init: bits(), uninit: bits(), moved: bits(), some: bits(), whole: bits() };
         for (i, p) in self.paths.paths.iter().enumerate() {
             if self.is_arg(p.local) {
                 s.init.set(i, true);
                 s.some.set(i, true);
+                s.whole.set(i, true);
             } else {
                 s.uninit.set(i, true);
             }
@@ -246,12 +265,38 @@ impl Analysis<'_, '_> {
                 s.uninit.set(q, !init);
                 s.moved.set(q, moved);
                 s.some.set(q, init);
+                s.whole.set(q, init);
             }
-            if *e == Effect::Init {
-                self.complete(*p, s, &mut completed);
+            match e {
+                Effect::Init => {
+                    self.complete(*p, s, &mut completed);
+                    self.rejoin(*p, s);
+                }
+                // whatever was moved out or destroyed was part of every ancestor
+                Effect::Uninit { .. } => {
+                    let mut ancestor = self.paths.paths[*p].parent;
+                    while let Some(a) = ancestor {
+                        s.whole.set(a, false);
+                        ancestor = self.paths.paths[a].parent;
+                    }
+                }
             }
         }
         completed
+    }
+
+    /// Sets maybe-whole for every ancestor of the just initialized path `p` that may be intact again: it may be
+    /// initialized itself and each of its tracked children may be whole (see the module documentation).
+    fn rejoin(&self, p: usize, s: &mut State) {
+        let mut ancestor = self.paths.paths[p].parent;
+        while let Some(a) = ancestor {
+            let path = &self.paths.paths[a];
+            if !s.init.get(a) || !path.children.iter().all(|c| s.whole.get(*c)) {
+                return;
+            }
+            s.whole.set(a, true);
+            ancestor = path.parent;
+        }
     }
 
     /// Sets the own state of every ancestor of the just initialized path `p` that is now definitely fully

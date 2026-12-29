@@ -1,5 +1,5 @@
-// A linear type for `linear_private_drop_called.oof` and `linear_local_consumer_forgotten.oof`: its provided
-// destructor is private to this module, so outside of it an `Order` ends only in `cancel` or `ship`.
+// A linear type for the programs about linear values of another module (e.g. `linear_consumed_on_some_paths.oof`):
+// its provided destructor is private to this module, so outside of it an `Order` ends only in `cancel` or `ship`.
 use std.io
 
 @linear
