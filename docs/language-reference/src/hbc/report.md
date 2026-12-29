@@ -171,7 +171,7 @@ The entries carry the same advice as `--report=panics` and the errors of `@nopan
 [missing precondition](#missing-preconditions) where one proves the operation (`d != 0`, `b <= a`, the largest
 bound that keeps a sum in range), with its quick fix, else the general ways (a test before the operation, a wider
 type, the wrapping or saturating operator). Operations that cannot panic have no entry: `+%`, `-%`, `*%`, `+|`, `-|`,
-the methods `checked_add` and friends (which return `none` instead), and every operation whose operands the compiler
+the methods `try_add` and friends (which return `none` instead), and every operation whose operands the compiler
 bounds by constants, conversions, masks, tests or preconditions. The integer operations of the library (`std`) are not
 listed; those of [dependencies](../items/modules.md#dependencies) are, like their other checks.
 

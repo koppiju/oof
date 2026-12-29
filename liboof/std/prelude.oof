@@ -20,7 +20,7 @@ pub use std.fmt::{Fmt, Formatter}
 pub use std.io::{Read, Write}
 
 // The modules that declare the methods, associated functions and constants of the built-in types (`s.trim()`,
-// `x.checked_add(1)`, `u32::MAX`, `x.sqrt()`), so that a value offers its methods without a `use`: loaded into the
+// `x.try_add(1)`, `u32::MAX`, `x.sqrt()`), so that a value offers its methods without a `use`: loaded into the
 // programs that call one of them. Monomorphization keeps only the functions a program reaches.
 use std.bits
 use std.math

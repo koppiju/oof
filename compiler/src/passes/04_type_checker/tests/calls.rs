@@ -463,6 +463,20 @@ fn module_functions_that_are_members_of_a_type_name_the_type() {
     assert_eq!(error_with(&src, "fs::read_link").hints(), vec![hint]);
 }
 
+/// D-2026-12-17c: the `checked_*` methods of the integer types are `try_*` now; a call with the old name says so and
+/// renames it.
+#[test]
+fn renamed_integer_methods_name_their_new_name() {
+    let src = "u8 main() {\n x := 200u8\n y := x.checked_add(100) else 255\n y\n}\n";
+    let d = error_with(src, "no method `checked_add` on type `u8`");
+    assert!(d.notes[0].contains("`checked_add` is `try_add` now"), "{:?}", d.notes);
+    assert_eq!(d.hints(), vec!["rename the method to `try_add`"]);
+    assert!(d.fixed(src).contains("y := x.try_add(100) else 255"), "{}", d.fixed(src));
+    // only on integers: elsewhere it is an ordinary unknown method
+    let src = "struct P(u8 x)\nu8 main() {\n p := P(1)\n p.checked_add(1)\n 0\n}\n";
+    assert!(!error_with(src, "no method `checked_add`").hints().iter().any(|h| h.contains("try_add")));
+}
+
 /// Calls of the byte-level heap functions that the typed `sal.heap` replaced (D229) say what replaced them: `free` is
 /// renamed by a fix, a call of `alloc` or `realloc` written the old way explains the new signature.
 #[test]

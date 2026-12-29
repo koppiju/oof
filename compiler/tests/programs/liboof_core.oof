@@ -12,9 +12,9 @@ use std.slice
 use std.atomic::{Atomic}
 
 u0 numbers[T: num::int](T a, T b) {
-    io::println(f"{a.checked_add(b) else 0} {a.checked_sub(b) else 0} {a.checked_mul(b) else 0} {a.checked_neg() else 0}")
-    io::println(f"{a.checked_div(b) else 0} {a.checked_rem(b) else 0} {a.checked_shl(3) else 0} {a.checked_shr(70) else 0}")
-    io::println(f"{a.checked_abs() else 0} {a.checked_pow(3) else 0} {a.wrapping_pow(5)} {a.saturating_pow(5)}")
+    io::println(f"{a.try_add(b) else 0} {a.try_sub(b) else 0} {a.try_mul(b) else 0} {a.try_neg() else 0}")
+    io::println(f"{a.try_div(b) else 0} {a.try_rem(b) else 0} {a.try_shl(3) else 0} {a.try_shr(70) else 0}")
+    io::println(f"{a.try_abs() else 0} {a.try_pow(3) else 0} {a.wrapping_pow(5)} {a.saturating_pow(5)}")
     io::println(f"{a.wrapping_add(b)} {a.wrapping_sub(b)} {a.wrapping_mul(b)} {a.wrapping_neg()} {a.wrapping_shl(9)} {a.wrapping_shr(9)}")
     io::println(f"{a.saturating_add(b)} {a.saturating_sub(b)} {a.saturating_mul(b)}")
     o := a.overflowing_add(b)

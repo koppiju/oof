@@ -1,5 +1,5 @@
 // Numbers (`docs/stdlib-reference/src/num.md`): the numeric bounds, the limits of each type, arithmetic that
-// reports overflow instead of panicking (checked: `none`; wrapping; saturating; overflowing: the wrapped value and a
+// reports overflow instead of panicking (`try_*`: `none`; wrapping; saturating; overflowing: the wrapped value and a
 // flag), integer powers and roots, and conversion between numbers (integers and floats) and their decimal digits.
 //
 // Nothing in this module panics or needs a runtime check: overflow is part of every result.
@@ -29,7 +29,7 @@ use cix.math
 // -------------------------------------------------------------------------------------------------
 
 /// The constants, the parsing functions and the arithmetic of every integer type: `u32::MAX`, `u32::parse("42")`,
-/// `x.checked_add(1)`.
+/// `x.try_add(1)`.
 impl T: int {
     /// The smallest value of the type: `i8::MIN` is -128, `u32::MIN` is 0.
     pub T MIN = min_value[T]()
@@ -42,43 +42,43 @@ impl T: int {
 
     /// `this + b`, or `none` if the sum is out of range.
     @nowait @nopanic @noalloc
-    pub ?T .checked_add(T b) { checked_add(*this, b) }
+    pub ?T .try_add(T b) { try_add(*this, b) }
 
     /// `this - b`, or `none` if the difference is out of range.
     @nowait @nopanic @noalloc
-    pub ?T .checked_sub(T b) { checked_sub(*this, b) }
+    pub ?T .try_sub(T b) { try_sub(*this, b) }
 
     /// `this * b`, or `none` if the product is out of range.
     @nowait @nopanic @noalloc
-    pub ?T .checked_mul(T b) { checked_mul(*this, b) }
+    pub ?T .try_mul(T b) { try_mul(*this, b) }
 
     /// `-this`, or `none` if it is out of range (the minimum of a signed type, every nonzero unsigned value).
     @nowait @nopanic @noalloc
-    pub ?T .checked_neg() { checked_neg(*this) }
+    pub ?T .try_neg() { try_neg(*this) }
 
     /// `this / b` rounded toward zero, or `none` if `b` is zero or the quotient is out of range (`T::MIN / -1`).
     @nowait @nopanic @noalloc
-    pub ?T .checked_div(T b) { checked_div(*this, b) }
+    pub ?T .try_div(T b) { try_div(*this, b) }
 
-    /// The remainder of `this / b` (with the sign of `this`), or `none` where `checked_div` is `none`.
+    /// The remainder of `this / b` (with the sign of `this`), or `none` where `try_div` is `none`.
     @nowait @nopanic @noalloc
-    pub ?T .checked_rem(T b) { checked_rem(*this, b) }
+    pub ?T .try_rem(T b) { try_rem(*this, b) }
 
     /// `this << n`, or `none` if `n` is at least the width of `T`. Bits shifted out are lost.
     @nowait @nopanic @noalloc
-    pub ?T .checked_shl(u32 n) { checked_shl(*this, n) }
+    pub ?T .try_shl(u32 n) { try_shl(*this, n) }
 
     /// `this >> n`, or `none` if `n` is at least the width of `T`.
     @nowait @nopanic @noalloc
-    pub ?T .checked_shr(u32 n) { checked_shr(*this, n) }
+    pub ?T .try_shr(u32 n) { try_shr(*this, n) }
 
     /// The absolute value of `this`, or `none` for the minimum of a signed type.
     @nowait @nopanic @noalloc
-    pub ?T .checked_abs() { checked_abs(*this) }
+    pub ?T .try_abs() { try_abs(*this) }
 
     /// `this` to the power `exp`, or `none` if the result is out of range.
     @nowait @nopanic @noalloc
-    pub ?T .checked_pow(u32 exp) { checked_pow(*this, exp) }
+    pub ?T .try_pow(u32 exp) { try_pow(*this, exp) }
 
     /// `this + b` modulo 2^width.
     @nowait @nopanic @noalloc
@@ -194,55 +194,55 @@ impl char {
 }
 
 // -------------------------------------------------------------------------------------------------
-// checked: `none` on overflow
+// try: `none` on overflow
 // -------------------------------------------------------------------------------------------------
 
 /// `a + b`, or `none` if the sum is out of range.
 @nowait @nopanic @noalloc
-?T checked_add[T: int](T a, T b) { some_unless(arith::add_overflow(a, b)) }
+?T try_add[T: int](T a, T b) { some_unless(arith::add_overflow(a, b)) }
 /// `a - b`, or `none` if the difference is out of range.
 @nowait @nopanic @noalloc
-?T checked_sub[T: int](T a, T b) { some_unless(arith::sub_overflow(a, b)) }
+?T try_sub[T: int](T a, T b) { some_unless(arith::sub_overflow(a, b)) }
 /// `a * b`, or `none` if the product is out of range.
 @nowait @nopanic @noalloc
-?T checked_mul[T: int](T a, T b) { some_unless(arith::mul_overflow(a, b)) }
+?T try_mul[T: int](T a, T b) { some_unless(arith::mul_overflow(a, b)) }
 /// `-a`, or `none` if it is out of range (the minimum of a signed type, every nonzero unsigned value).
 @nowait @nopanic @noalloc
-?T checked_neg[T: int](T a) { some_unless(arith::sub_overflow(0, a)) }
+?T try_neg[T: int](T a) { some_unless(arith::sub_overflow(0, a)) }
 
 /// `a / b` rounded toward zero, or `none` if `b` is zero or the quotient is out of range (`T::MIN / -1`).
 @nowait @nopanic @noalloc
-?T checked_div[T: int](T a, T b) {
+?T try_div[T: int](T a, T b) {
     if divides(a, b) { unsafe arith::div_unchecked(a, b) } else { none }
 }
 
-/// The remainder of `a / b` (with the sign of `a`), or `none` where `checked_div` is `none`.
+/// The remainder of `a / b` (with the sign of `a`), or `none` where `try_div` is `none`.
 @nowait @nopanic @noalloc
-?T checked_rem[T: int](T a, T b) {
+?T try_rem[T: int](T a, T b) {
     if divides(a, b) { unsafe arith::rem_unchecked(a, b) } else { none }
 }
 
 /// `a << n`, or `none` if `n` is at least the width of `T`. Bits shifted out are lost.
 @nowait @nopanic @noalloc
-?T checked_shl[T: int](T a, u32 n) {
+?T try_shl[T: int](T a, u32 n) {
     if n < bits[T]() { arith::shl_wrap(a, n) } else { none }
 }
 
 /// `a >> n`, or `none` if `n` is at least the width of `T`.
 @nowait @nopanic @noalloc
-?T checked_shr[T: int](T a, u32 n) {
+?T try_shr[T: int](T a, u32 n) {
     if n < bits[T]() { arith::shr_wrap(a, n) } else { none }
 }
 
 /// The absolute value of `a`, or `none` for the minimum of a signed type.
 @nowait @nopanic @noalloc
-?T checked_abs[T: int](T a) {
+?T try_abs[T: int](T a) {
     if is_signed[T]() && a == min_value[T]() { none } else { math::abs(a) }
 }
 
 /// `base` to the power `exp`, or `none` if the result is out of range.
 @nowait @nopanic @noalloc
-?T checked_pow[T: int](T base, u32 exp) {
+?T try_pow[T: int](T base, u32 exp) {
     o := overflowing_pow(base, exp)
     some_unless(o)
 }

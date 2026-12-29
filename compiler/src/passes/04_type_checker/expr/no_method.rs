@@ -29,6 +29,10 @@ impl Checker<'_> {
         };
         let d = self.err(name.span, format!("no method `{}` on type `{ts}`", name.name)).with_label_opt(declared);
         let is_sequence = matches!(kind, TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_));
+        let d = match self.renamed_int_method(d, ty, name) {
+            Ok(d) => return self.emit(d),
+            Err(d) => d,
+        };
         let d = if name.name == "len" && is_sequence {
             d.hint("`len` is a field: write `x.len`")
         } else if let Some(ext) = self.is_text(ty).then(|| self.text_ext_with_method(&name.name)).flatten() {

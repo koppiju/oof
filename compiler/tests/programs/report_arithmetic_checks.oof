@@ -23,7 +23,7 @@ u32 hash([]u32 ids) {
     h
 }
 u8 quieter(u8 volume) { volume -| 10 }
-u32 bonus(u32 score, u32 b) { score.checked_add(b) else score }
+u32 bonus(u32 score, u32 b) { score.try_add(b) else score }
 u16 roll(u8 a, u8 b) { a as u16 + b as u16 }
 u32 share(u32 total, u32 parts: parts > 0) { total / parts }
 
