@@ -396,8 +396,10 @@ fn passed_links(
             let types = source_types(rel, body, &source);
             let (mut foreign_lexical, mut foreign_context) = (false, unviewed.get(i).copied().unwrap_or(true));
             for v in held.iter().map(|v| &views.views[v]) {
-                if held_on(&roots_at, v, &source, &types, mutable) {
-                    *(if v.is_lexical() { &mut foreign_lexical } else { &mut foreign_context }) = true;
+                // (a flag that is set already needs no further view)
+                let flag = if v.is_lexical() { &mut foreign_lexical } else { &mut foreign_context };
+                if !*flag && held_on(&roots_at, v, &source, &types, mutable) {
+                    *flag = true;
                 }
             }
             // the flags follow the callee's flagged parameters
