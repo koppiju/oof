@@ -332,33 +332,31 @@ impl CixOp {
     /// Whether the operation computes its result from its operand values alone: it reads and writes no memory, runs
     /// no code and does not stop the program (the arithmetic, bit, comparison and floating point operations, and
     /// `expect`). A call of it changes nothing a caller can observe but its destination.
+    ///
+    /// The analyses keep every fact about the caller's storage across a pure call, so the match lists every
+    /// operation: a new one must be classified here (and is impure unless shown otherwise).
     pub fn is_pure(self) -> bool {
-        !matches!(
-            self,
-            MemCopy
-                | MemMove
-                | MemSet
-                | AtomicLoad
-                | AtomicStore
-                | AtomicSwap
-                | AtomicCmpXchg
-                | AtomicFetchAdd
-                | AtomicFetchSub
-                | AtomicFetchAnd
-                | AtomicFetchOr
-                | AtomicFetchXor
-                | AtomicFetchMin
-                | AtomicFetchMax
-                | AtomicFence
-                | VolatileRead
-                | VolatileWrite
-                | BlackBox
-                | SpinLoop
-                | Prefetch
-                | Trap
-                | DebugTrap
-                | Unreachable
-        )
+        match self {
+            // type queries and target properties (constants)
+            Bits | MinValue | MaxValue | IsSigned | LittleEndian => true,
+            Popcount | LeadingZeros | TrailingZeros | ByteSwap | BitReverse | FunnelShl | FunnelShr => true,
+            AddOverflow | SubOverflow | MulOverflow | AddSat | SubSat | ShlSat => true,
+            AddWrap | SubWrap | MulWrap | ShlWrap | ShrWrap => true,
+            // (undefined for a zero divisor: a precondition of the unsafe call, not an effect)
+            DivUnchecked | RemUnchecked => true,
+            Abs | Min | Max | Minimum | Maximum | Pow | Powi | Sqrt | Sin | Cos | Tan => true,
+            Exp | Exp2 | Log | Log2 | Log10 => true,
+            Compare | Floor | Ceil | Trunc | Round | RoundEven => true,
+            Fma | MulAdd | CopySign | IsNan | IsInfinite | IsFinite => true,
+            Expect => true,
+            // memory accesses through raw pointers
+            MemCopy | MemMove | MemSet => false,
+            AtomicLoad | AtomicStore | AtomicSwap | AtomicCmpXchg | AtomicFetchAdd | AtomicFetchSub => false,
+            AtomicFetchAnd | AtomicFetchOr | AtomicFetchXor | AtomicFetchMin | AtomicFetchMax | AtomicFence => false,
+            VolatileRead | VolatileWrite | Prefetch => false,
+            // an operation the optimizer may not see into, a hint to the processor, and the ends of the program
+            BlackBox | SpinLoop | Trap | DebugTrap | Unreachable => false,
+        }
     }
 
     /// Whether monomorphization replaces the call by a constant (the type queries of `cix.num`).
