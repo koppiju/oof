@@ -29,6 +29,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - `Child.wait` and `try_wait` of `std.process` read and discard what the program writes to pipes that were not taken. Until
   now they closed these pipes first, and a program that still wrote to them was killed
   (`c.pipe_stdout(); c.spawn()!!->wait()` returned `Signaled(signal: 13)`).
+- A list literal can be passed as a slice of slices if all its elements have the same length: `f(["ls", "-l"])` for
+  `f([][]char words)` was an error, while `f(["ls", "-la"])` was not.
 - Deadlocks in safe code are fixed: a `lock` block that holds several places could wait for a part of one of them, while
   another task held that part and waited for one of the other places. The compiler did not compare such inner locks with what
   the thread holds. Now only the last place of a block can be locked further: fields count in the order of their

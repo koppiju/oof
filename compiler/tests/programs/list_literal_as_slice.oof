@@ -1,0 +1,25 @@
+//@ run
+// A list literal where a slice is expected: its elements convert to the element type of the slice, also if they have the
+// same type already, such as texts of one length.
+use std.io
+
+u0 show([][]char words) { io::println(f"{words.len} {words.join("|")}") }
+
+usize known([]?u8 xs) {
+    mut usize n = 0
+    for x in xs { if x != none { n += 1 } }
+    n
+}
+
+u8 main() {
+    show(["ls", "-l"])              // both have the type `&[char; 2]`
+    show(["ls", "-la"])
+    show(["date"])
+    [][]char pairs = ["ab", "cd"]
+    show(pairs)
+    text := "grown".copy()
+    show([text[..], "x"])
+    io::println(known([1, 2]))
+    io::println(known([1, none]))
+    0
+}

@@ -634,11 +634,13 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::List(ids), ty, span, origin)
     }
 
-    /// The elements of the list literal `xs` (at `span`) and their common type, taken from the expected array type
-    /// if there is one; `never` for an empty list without one.
+    /// The elements of the list literal `xs` (at `span`) and their common type, taken from the expected array or slice
+    /// type if there is one; `never` for an empty list without one.
     fn check_list_elements(&mut self, xs: &[ast::Expr], ex: Expect, span: Span) -> (Vec<ExprId>, TyId) {
         let elem_expect = match ex.ty().map(|t| self.kind_of(t)) {
             Some(TyKind::Array { elem, .. } | TyKind::Buffer(elem)) => Some(elem),
+            // (an empty list has no storage that a slice could link to: `empty_list.rs`)
+            Some(TyKind::Slice { elem, .. }) if !xs.is_empty() => Some(elem),
             _ => None,
         };
         let mut ids: Vec<ExprId> = Vec::new();
