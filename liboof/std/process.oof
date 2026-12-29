@@ -1,12 +1,11 @@
-// The running process: its command-line arguments, environment variables, current directory, id and end; and other
-// programs: build a `Command`, start it as a `Child` and wait for it. Built on `sal.env` and `sal.process`.
+// Other programs: run one and wait for it (`run`), also to get what it prints (`capture`), or describe it with a
+// `Command` and start it as a `Child`; and the running process: its command-line arguments, environment variables, current
+// directory, id and end. Built on `sal.env` and `sal.process`.
+//
+//     status := process::run(["ls", "-l"])!       // runs `ls -l` and waits for it
+//     date := process::capture(["date"])!.text()  // what the program printed
 //
 //     name := process::arg(1) else "world".copy()
-//
-//     mut cmd := process::Command("ls")
-//     cmd.arg("-l")
-//     status := cmd.status()!          // runs `ls -l` and waits for it
-//     out := process::Command("date").output()!   // captures standard output
 
 use sal.env
 use sal.fs
@@ -20,6 +19,26 @@ pub use sal.process::{ ExitStatus, ProcessErr }
 pub use sal.fs::{ FsErr }
 // `EnvErr`: why the current directory cannot be determined.
 pub use sal.env::{ EnvErr }
+
+/// Starts the program `argv[0]` with the other elements as arguments, waits for it to end and returns how it ended. It
+/// uses the standard input, output and error of this program. Like `Command` without a pipe; errors: those of
+/// `Command::status`.
+///
+///     status := process::run(["ls", "-la"])!
+pub ExitStatus run([][]char argv: argv.len > 0) !ProcessErr { command(argv).status()! }
+
+/// Like `run`, but collects what the program writes to standard output and standard error instead of showing it. Errors:
+/// those of `Command::output`.
+///
+///     files := process::capture(["ls", "-la"])!.text()
+pub Output capture([][]char argv: argv.len > 0) !ProcessErr { command(argv).output()! }
+
+/// The command that starts `argv[0]` with the other elements as arguments.
+Command command([][]char argv: argv.len > 0) {
+    mut cmd := Command(argv[0])
+    for a in argv[1..] { cmd.arg(a) }
+    cmd
+}
 
 /// Copies of all command-line arguments, starting with the program name. The caller owns the array. A program that
 /// never uses the arguments gets no code for them.
@@ -192,10 +211,16 @@ u0 drain[S: Sink](fs::File f, &mut S out) {
     while read_some(&mut g, out) {}
 }
 
-/// What `Command::output` collected: how the program ended and the bytes it wrote to standard output and standard
+/// What `capture` and `Command::output` collected: how the program ended and the bytes it wrote to standard output and standard
 /// error. Formats with the bytes as numbers: `Output(status: Exited(0), stdout: [111, 107], stderr: [])`.
 @impl(Fmt)
 pub struct Output(pub ExitStatus status, pub [u8] stdout, pub [u8] stderr)
+
+impl Output {
+    /// A copy of the standard output as text (not checked to be UTF-8), with the line break at its end that most programs
+    /// print: `out.text().trim()` is without it.
+    pub [char] .text() { this.stdout.map(b => *b as char) }
+}
 
 /// A started program and the parent's ends of its pipes. Linear: it must be consumed with `c->wait()`, so that no
 /// process is left behind unnoticed.

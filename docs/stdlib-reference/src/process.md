@@ -1,20 +1,21 @@
 # std.process
 
-The running program: its command-line arguments, its environment variables and its current directory. And other programs:
-starting them, waiting for them and reading what they print.
+Starting other programs, waiting for them and reading what they print. And the running program: its command-line
+arguments, its environment variables and its current directory.
 
 ```oof
 use std.io
-use std.process::{ Command }
+use std.process
 
 u8 main() {
-    mut cmd := Command("echo")
-    cmd.arg("hello")
-    status := cmd.status() catch e {
+    status := process::run(["echo", "hello"]) catch e {
         io::eprintln(f"cannot start echo: {e}")
         return 1
     }
     io::println(status.success())
+
+    out := process::capture(["echo", "captured"])!!
+    io::println(f"it printed '{out.text().trim()}'")
     0
 }
 ```
@@ -22,15 +23,60 @@ u8 main() {
 ```text
 hello
 true
+it printed 'captured'
 ```
 
-To start a program, describe it with a `Command`, then choose how to run it:
+The first element of the list is the program, the others are its arguments.
 
-- `status` waits for the program to end. Its output appears where that of your program does.
-- `output` waits as well and returns what the program printed.
-- `spawn` returns at once, so that your program can do something else or talk to the other one meanwhile.
+- `run` waits for the program to end. Its output appears where that of your program does.
+- `capture` waits as well and returns what the program printed.
+- A [`Command`](#Command) describes the program step by step. It can connect single streams, and it can start the program
+  without waiting for it, so that your program does something else or talks to the other one meanwhile.
 
 A program that runs and fails is not an error for `std.process`: its [`ExitStatus`](#ExitStatus) says how it ended.
+
+## Running a program
+
+### `run` {#run}
+
+```oof,item
+pub ExitStatus run([][]char argv: argv.len > 0) !ProcessErr
+```
+
+Starts the program `argv[0]` with the other elements as arguments, waits for it to end and returns how it ended. The
+system searches the program in the directories of the environment variable `PATH`, unless its name contains a `/`. The
+program receives the arguments exactly as given: there is no shell in between, so nothing needs quotes, and `*` or
+`$HOME` are not replaced. Fails with a [`ProcessErr`](#ProcessErr) if the program cannot be started.
+
+The list must not be empty. For a list written in the call, the compiler proves that. A growable list of slices can be
+passed too:
+
+```oof
+use std.io
+use std.process
+
+u8 main() {
+    mut argv := new [[]char]
+    argv.push("echo")
+    for word in ["one", "two"] { argv.push(word) }
+    io::println(process::run(argv)!!)
+    0
+}
+```
+
+```text
+one two
+Exited(code: 0)
+```
+
+### `capture` {#capture}
+
+```oof,item
+pub Output capture([][]char argv: argv.len > 0) !ProcessErr
+```
+
+Like `run`, but what the program writes to standard output and standard error is not shown but returned as an
+[`Output`](#Output).
 
 ## Command-line arguments
 
@@ -221,7 +267,17 @@ Exited(code: 3)
 pub struct Output(pub ExitStatus status, pub [u8] stdout, pub [u8] stderr)
 ```
 
-What `output` returns. Printed with `{o}`, it shows the bytes as numbers.
+What `capture` and `output` return: how the program ended, and the bytes it wrote. Printed with `{o}`, it shows the bytes
+as numbers.
+
+### `Output::text` {#output-text}
+
+```oof,item
+pub [char] .text()
+```
+
+A copy of the standard output as text. The text is not checked to be valid UTF-8. Most programs end their output with a
+line break; `out.text().trim()` removes it.
 
 ### `spawn` {#command-spawn}
 

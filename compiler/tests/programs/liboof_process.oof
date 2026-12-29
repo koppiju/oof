@@ -43,6 +43,19 @@ u8 main() {
     one.pipe_stdin()
     one.pipe_stdout()
     io::println(f"input closed: {one.status()!!}")
+    // the short forms: a list written in the call, and one that is built
+    io::println(f"run: {process::run(["sh", "-c", "exit 7"])!!}")
+    mut argv := new [[]char]
+    for word in ["echo", "one  argument", "*"] { argv.push(word) }
+    listed := process::capture(argv)!!
+    io::print(f"capture: {listed.status} {listed.text()}")
+    bytes := process::capture(["printf", "a\\377b"])!!
+    io::println(f"not UTF-8: {bytes.stdout} {bytes.text().len}")
+    unknown := process::run(["no-such-program-for-oof"]) catch e {
+        io::println(f"run: {e}")
+        ExitStatus::Exited(127)
+    }
+    discard unknown
     missing := Command("no-such-program-for-oof").status() catch e {
         io::println(f"missing: {e}")
         ExitStatus::Exited(127)

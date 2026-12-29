@@ -26,6 +26,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - `xs.try_sum()`, `xs.wrapping_sum()` and `xs.saturating_sum()` add integers without a check: where a sum does not fit into
   the type, they return `none`, wrap around or stop at the limit of the type. The report names them where it lists the check
   of `xs.sum()`.
+- `process::run(["ls", "-la"])` runs a program and waits for it; `process::capture(["ls", "-la"])` returns what it printed, as
+  text with `.text()`.
 - `Child.wait` and `try_wait` of `std.process` read and discard what the program writes to pipes that were not taken. Until
   now they closed these pipes first, and a program that still wrote to them was killed
   (`c.pipe_stdout(); c.spawn()!!->wait()` returned `Signaled(signal: 13)`).
