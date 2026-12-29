@@ -71,6 +71,7 @@
 
 mod swaps;
 
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::dataflow::{forward, same_on_all_edges};
@@ -122,11 +123,15 @@ pub(crate) fn compute(
         }
         let holders = (0..body.locals.len() as u32).map(Local).filter(|h| flow.holder(*h));
         for h in holders.chain(containers.keys().copied()) {
-            let destroyed = exposed.get(&h).cloned().unwrap_or_default();
             let link_ty = containers.get(&h).copied().unwrap_or(body.local(h).ty);
+            // a target outside the frame is safe if no root it may lie in is destroyed while `h` holds it (the
+            // same for all such targets: computed once)
+            let outside_safe = OnceCell::new();
             let ok = targets.get(&h).into_iter().flatten().all(|t| match t {
                 Tgt::Local(x) => links[d].header_free.contains(x),
-                _ => !link_target_roots(rel, Some(link_ty)).intersects(&destroyed),
+                _ => *outside_safe.get_or_init(|| {
+                    exposed.get(&h).is_none_or(|destroyed| !link_target_roots(rel, Some(link_ty)).intersects(destroyed))
+                }),
             });
             let param = body.args().any(|a| a == h);
             if ok && !(param && address_taken.contains(d)) {
