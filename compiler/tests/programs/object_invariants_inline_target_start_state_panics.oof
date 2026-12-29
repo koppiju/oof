@@ -1,0 +1,48 @@
+//@ panic: runtime check O0001 in evil failed
+//@ report: 3 checks (2 lifetime, 1 ownership)
+// NEGATIVE: `t.cur` links to the `List` stored inline in the `Outer` that `t.o` owns, while `t.spare` is `none`
+// (from `main`). A start state of `evil` with `t.cur` some must stay possible although the only owner field of
+// type `List` is `none`: `evil` then stores `n` in its own `next`, and that move keeps its ownership check.
+use std.io
+struct Node(i64 value, ?*mut Node next)
+struct Chain(?*mut Node head, ?&mut Node tail)
+struct List(?*mut Node head, i64 len)
+struct Outer(List inner, ?*mut Node x)
+struct Top(?*mut Outer o, ?*mut List spare, ?&mut List cur)
+
+impl Chain {
+    u0 mut.push_back(*mut Node node) {
+        link := &mut *node
+        if some(t) = this.tail { t.next = node } else { this.head = node }
+        this.tail = link
+    }
+}
+
+u0 fill(&mut Top t, i64 n) {
+    ob := new Outer(List(none, n), none)
+    t.o = some(ob)
+    ?&mut Outer ol = t.o
+    if some(q) = ol { t.cur = some(&mut q.inner) }
+}
+
+u0 evil(&mut Top t, &mut Chain q, *mut Node n) {
+    mut ?&mut Node d = q.tail
+    if some(c) = t.cur {
+        if c.len > 0 { d = &mut *n }
+    }
+    if some(dd) = d { dd.next = n } else { q.head = n }
+}
+
+u8 main() {
+    mut t := Top(none, none, none)
+    fill(&mut t, 5)
+    mut q := Chain(none, none)
+    q.push_back(new Node(1, none))
+    q.push_back(new Node(2, none))
+    evil(&mut t, &mut q, new Node(3, none))
+    mut i64 s = 0
+    mut ?&Node cur = q.head
+    while some(k) = cur { s = s * 10 + k.value; cur = k.next }
+    io::println(f"{s}")
+    0
+}

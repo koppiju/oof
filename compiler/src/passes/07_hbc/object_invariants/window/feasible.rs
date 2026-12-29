@@ -103,9 +103,11 @@ impl Window<'_> {
         true
     }
 
-    /// Whether the object `w.below`, which `w.above` owned at the start, can have had an owner then. An owner field
-    /// that a field of the owned object mirrors (`m.next == some(p)` ⇒ `p.prev == some(m)`) did not hold an object
-    /// whose mirroring field was `none`. If that leaves one field of `w.above` itself, that field held the object.
+    /// Whether the object `w.below`, which `w.above` owned at the start, can have had an owner then. It was held by
+    /// an owner field of `w.above` or of an object below it, or stored inline in a field of one (`owned_structs`
+    /// counts both ways). An owner field that a field of the owned object mirrors (`m.next == some(p)` ⇒
+    /// `p.prev == some(m)`) did not hold an object whose mirroring field was `none`. If that leaves one owner field
+    /// of `w.above` itself, that field held the object.
     pub(super) fn has_parent(&self, st: &State, w: &Within) -> bool {
         let (rel, inv) = (self.rel, self.inv);
         let (above, below) = (st.objs[w.above].ty, st.objs[w.below].ty);
@@ -119,12 +121,12 @@ impl Window<'_> {
             })
         };
         let holds_below = |g: &FieldRef| field_ty(rel, g.strukt, g.field).and_then(|t| pointee(rel, t)) == Some(below);
+        let stores_below = |g: &FieldRef| inline_struct(rel, g.strukt, g.field) == Some(below);
         let owners = below_above.iter().copied().chain([above]).collect::<BTreeSet<TyId>>();
-        let left: Vec<FieldRef> = owners
-            .into_iter()
-            .flat_map(|t| owner_fields(rel, t))
-            .filter(|g| holds_below(g) && !excluded(g))
-            .collect();
+        let holding = |t: TyId| owner_fields(rel, t).into_iter().filter(|g| holds_below(g) && !excluded(g));
+        let storing = |t: TyId| inline_fields(rel, t).into_iter().filter(stores_below);
+        let left: Vec<FieldRef> = owners.into_iter().flat_map(|t| holding(t).chain(storing(t))).collect();
+        // (a field that stores the object inline is no `none` and names no pointer: it may have held it)
         match left[..] {
             [] => false,
             [g] if g.strukt == above && !below_above.contains(&above) => match st.objs[w.above].init.get(&g.field) {
@@ -168,7 +170,7 @@ impl Window<'_> {
         self.inv.types.relevant(self.rel, ty, below)
     }
 
-    /// The struct types of the objects an object of struct type `s` owns ([`owned_structs`]).
+    /// The struct types of the objects an object of struct type `s` owns (`owned_structs`).
     pub(super) fn owned(&self, s: TyId) -> std::rc::Rc<std::collections::BTreeSet<TyId>> {
         self.inv.types.owned(self.rel, s)
     }

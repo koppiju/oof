@@ -1,0 +1,47 @@
+//@ panic: runtime check L0001 in cut failed
+//@ report: 2 checks (2 lifetime)
+// NEGATIVE: `Top` owns `List`s through the owner field `spare` and, stored inline, through the `Outer` its field
+// `o` owns. `cur` links to the list inside `t.o`; with `spare == none` the start state is still feasible (the
+// list need not be held by `spare`), so dropping `t.o` keeps the check on the read of `t.cur`.
+use std.io
+struct Node(i64 value, ?*mut Node next)
+struct List(?*mut Node head, i64 len)
+struct Outer(List inner, ?*mut Node x)
+struct Top(?*mut Outer o, ?*mut List spare, ?&mut List cur)
+
+u0 fill(&mut Top t, i64 n) {
+    ob := new Outer(List(none, n), none)
+    t.o = some(ob)
+    ?&mut Outer ol = t.o
+    if some(q) = ol { t.cur = some(&mut q.inner) }
+}
+
+i64 cur_len(&Top t) {
+    if some(c) = t.cur { return c.len }
+    0 - 1
+}
+
+i64 cut(&mut Top t) {
+    mut i64 v = 0
+    if t.spare == none {
+        {
+            ?*mut Outer _gone = t.o
+        }
+    }
+    if some(c) = t.cur { v = c.len }
+    t.cur = none
+    v
+}
+
+i64 work(i64 n) {
+    mut t := Top(none, none, none)
+    for i in 0..n { fill(&mut t, i + 5) }
+    mut i64 s = cur_len(&t)
+    s += cut(&mut t)
+    s
+}
+
+u8 main() {
+    io::println(f"{work(1)} {work(2)}")
+    0
+}
