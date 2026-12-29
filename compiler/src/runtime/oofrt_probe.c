@@ -96,6 +96,8 @@ static void oofrt_probe_args(const oofrt_probe_job *job, size_t i, uint64_t *arg
 /* how a child ended */
 typedef enum { OOFRT_PROBE_DONE, OOFRT_PROBE_TIMEOUT, OOFRT_PROBE_FAILED } oofrt_probe_end;
 
+static uint64_t oofrt_probe_now_ms(void);
+
 /* Writes the records of a child that ran the inputs from `first` on: `passes` of them returned, then it ended as `end` says,
  * having written `text`/`len` to standard error. Returns the index of the next input to run, `job->count` when the inputs or
  * the budget are used up. */
@@ -107,7 +109,14 @@ static size_t oofrt_probe_records(const oofrt_probe_job *job, size_t first, size
     size_t failed = first + passes;
     if (end == OOFRT_PROBE_DONE) {
         /* every input ran or the budget is used up; a fresh child ran its one input */
-        return job->fresh && passes > 0 ? failed : job->count;
+        if (!job->fresh || (passes == 0 && oofrt_probe_now_ms() >= job->deadline_ms)) {
+            return job->count;
+        }
+        if (passes > 0) {
+            return failed;
+        }
+        /* the case ended the program without an error before it returned */
+        end = OOFRT_PROBE_FAILED;
     }
     if (failed >= job->count) {
         return job->count;

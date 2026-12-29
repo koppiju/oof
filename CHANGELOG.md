@@ -31,8 +31,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   z3 if they are missing, and then `oofc`, `poof` and the VS Code extension. Paths may be written with `/` or `\`, and
   `Path` knows drives (`C:/data`) and network shares; programs get paths back with `/`. Not available on Windows: Unix
   sockets, owners and groups of files, and changing permissions other than read-only.
-- `oofc test` reports an error if the program that runs the tests ends too early. Before, tests without a result
-  counted as passed.
+- A test that ends the program with `process::exit(0)`, or of which no case ran within the time budget, fails. Before, it
+  counted as passed. `oofc test` also reports an error if the program that runs the tests ends too early.
 - `xs.try_sum()`, `xs.wrapping_sum()` and `xs.saturating_sum()` add integers without a check: where a sum does not fit into
   the type, they return `none`, wrap around or stop at the limit of the type. The report names them where it lists the check
   of `xs.sum()`.

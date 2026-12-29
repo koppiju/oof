@@ -21,7 +21,7 @@ impl Cx<'_> {
         let mut cases = String::new();
         for (i, t) in self.typed.tests.clone().into_iter().enumerate() {
             let run = match self.inputs_of(t) {
-                0 => format!("{}();", self.fn_name(t)),
+                0 => format!("oofrt_test_started(); {}(); oofrt_test_returned();", self.fn_name(t)),
                 n => format!(
                     "{{ uint64_t args[{n}]; if (oofrt_test_args(args, {n})) {{ oof_test_case({i}, args); }} \
                      else {{ status = 2; }} }}"
@@ -52,7 +52,8 @@ impl Cx<'_> {
         let functions = format!(
             "{}int oofrt_test_args(uint64_t *out, int count);\n\n\
              static void oof_test_case(uint32_t test, const uint64_t *args) {{\n    \
-             switch (test) {{{cases}\n        default: break;\n    }}\n}}\n\n",
+             oofrt_test_started();\n    \
+             switch (test) {{{cases}\n        default: break;\n    }}\n    oofrt_test_returned();\n}}\n\n",
             self.runner_prelude(hooks)
         );
         let start = format!(

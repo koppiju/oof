@@ -2122,6 +2122,24 @@ const void *oofrt_test_any(void) {
     return &oofrt_test_slots[oofrt_test_slots_taken++];
 }
 
+static bool oofrt_test_runs;
+
+/* runs when the program exits */
+static void oofrt_test_exit(void) {
+    if (oofrt_test_runs) {
+        fflush(stdout);
+        fputs("the test ended the program (`process::exit`) before it returned\n", stderr);
+        _Exit(1);
+    }
+}
+
+void oofrt_test_started(void) {
+    oofrt_test_runs = true;
+    atexit(oofrt_test_exit);
+}
+
+void oofrt_test_returned(void) { oofrt_test_runs = false; }
+
 /* --------------------------------------------------------------------------------------------- */
 /* formatting                                                                                    */
 /* --------------------------------------------------------------------------------------------- */

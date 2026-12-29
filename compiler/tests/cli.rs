@@ -889,6 +889,37 @@ fn parameterized_tests_run_their_cases() {
     assert!(!text.contains("ensure k < 10"), "{text}");
 }
 
+/// A test passes only if it returns: one that ends the program with the exit code 0 fails, with and without inputs, and
+/// so does a test of which no case ran.
+#[test]
+fn a_test_that_ends_the_program_fails() {
+    let dir = common::target_tmp().join("cli-test-exits");
+    std::fs::create_dir_all(&dir).unwrap();
+    let src = dir.join("exits.oof");
+    let exits = "use std.process\n@test u0 plain() { process::exit(0) }\n\
+                 @test u0 cases(u8 n) { if n == 3 { process::exit(0) } }\n@test u0 fine(u1 b) { discard b }\n";
+    std::fs::write(&src, exits).unwrap();
+    let run = |args: &[&str]| {
+        let out = common::command(env!("CARGO_BIN_EXE_oofc")).arg("test").arg(&src).args(args).output().unwrap();
+        (out.status.code(), String::from_utf8_lossy(&out.stdout).into_owned())
+    };
+    let (code, text) = run(&[]);
+    assert_eq!(code, Some(1), "{text}");
+    for part in [
+        "test plain ... FAILED\n",
+        "test cases ... FAILED\n",
+        "test fine ... ok (2 cases, every input)\n",
+        "counterexample: n = 3\n",
+        "the test ended the program (`process::exit`) before it returned\n",
+        "test result: FAILED. 1 passed; 2 failed\n",
+    ] {
+        assert!(text.contains(part), "{part:?} in\n{text}");
+    }
+    let (code, text) = run(&["fine", "--budget=0ms"]);
+    assert_eq!(code, Some(1), "{text}");
+    assert!(text.contains("no case ran within the time budget"), "{text}");
+}
+
 /// `--case` reruns exactly one case of one test, which the counterexample names; the cases and their shrinking
 /// are the same on every run.
 #[test]

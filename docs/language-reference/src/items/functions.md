@@ -349,7 +349,7 @@ started
 
 ## Test functions
 
-A function marked `@test` is a test. It passes if it returns and fails if it panics:
+A function marked `@test` is a test. It passes if it returns, and fails if it panics or ends the program:
 
 ```oof,test
 u32 square(u32 x) => x * x

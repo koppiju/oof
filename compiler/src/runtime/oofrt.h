@@ -1215,6 +1215,10 @@ void oofrt_c_text_write(void *text, const char *bytes, size_t len);
 void *oofrt_test_slot(uint32_t k);
 const void *oofrt_test_any(void);
 
+/* a test (or a case of one) starts, and it returned: a program that exits in between has not passed the test */
+void oofrt_test_started(void);
+void oofrt_test_returned(void);
+
 /* the nearest double or float to a validated decimal number (`f64::parse`, `f32::parse` of `std.num`) */
 double oofrt_parse_f64(const char *text, size_t len);
 float oofrt_parse_f32(const char *text, size_t len);

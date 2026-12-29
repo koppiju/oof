@@ -229,6 +229,9 @@ fn run_cases(exe: &Path, index: usize, space: &Space, budget: Duration, rerun: &
             break;
         }
     }
+    if outcomes.is_empty() {
+        return TestResult::failed(format!("no case ran within the time budget of {budget:?} (`--budget`)\n"));
+    }
     let total = inputs.values.len();
     let failing = (0..outcomes.len()).filter(|i| outcomes[*i] != Outcome::Pass).min_by_key(|i| &inputs.values[*i]);
     let Some(w) = failing else {
