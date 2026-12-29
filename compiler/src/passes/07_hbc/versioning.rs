@@ -47,6 +47,7 @@
 //! loop.
 
 use super::dataflow::{forward, loop_heads, same_on_all_edges};
+use super::local_map::LocalSet;
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
@@ -56,7 +57,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::{predecessors, successors_mut};
-use crate::utils::fx_hash::{FxHashMap, FxHashSet};
+use crate::utils::fx_hash::FxHashMap;
 
 /// Loops with more statements are not copied.
 const MAX_LOOP_STATEMENTS: usize = 200;
@@ -65,9 +66,14 @@ const MAX_LOOP_STATEMENTS: usize = 200;
 /// documentation).
 pub(crate) fn version_loops(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) {
     for body in bodies.values_mut() {
+        let heads = loop_heads(body);
+        if !heads.contains(&true) {
+            // no loop to version (and no facts needed)
+            continue;
+        }
         let facts = BodyFacts::new(rel, body);
         // the loops are disjoint (innermost), and versioning one only adds blocks and redirects its entry edges
-        for range_loop in RangeLoop::all(body, &facts) {
+        for range_loop in RangeLoop::all(body, &facts, &heads) {
             if let Some(plan) = Plan::new(body, &facts, &range_loop) {
                 plan.apply(rel, body, &range_loop);
             }
@@ -88,7 +94,7 @@ struct BodyFacts {
     sized: Vec<bool>,
     usize: TyId,
     /// the locals definitely assigned at the start of every block (`None` for unreachable blocks)
-    assigned_at: Vec<Option<FxHashSet<Local>>>,
+    assigned_at: Vec<Option<LocalSet>>,
 }
 
 impl BodyFacts {
@@ -124,13 +130,9 @@ impl BodyFacts {
 
 /// For every reachable block, the locals that hold a value on every path to its start: parameters and locals
 /// assigned as a whole (or by a call) since their storage last started.
-pub(crate) fn definitely_assigned(body: &Body) -> Vec<Option<FxHashSet<Local>>> {
-    let join = |acc: &mut FxHashSet<Local>, new: &FxHashSet<Local>| {
-        let before = acc.len();
-        acc.retain(|l| new.contains(l));
-        acc.len() != before
-    };
-    let transfer = |b: usize, assigned: &FxHashSet<Local>| {
+pub(crate) fn definitely_assigned(body: &Body) -> Vec<Option<LocalSet>> {
+    let join = |acc: &mut LocalSet, new: &LocalSet| acc.intersect_with(new);
+    let transfer = |b: usize, assigned: &LocalSet| {
         let (mut assigned, bb) = (assigned.clone(), &body.blocks[b]);
         for st in &bb.statements {
             match &st.kind {
@@ -191,11 +193,10 @@ struct RangeLoop {
 
 impl RangeLoop {
     /// The innermost range loops of a body.
-    fn all(body: &Body, facts: &BodyFacts) -> Vec<RangeLoop> {
-        let heads = loop_heads(body);
+    fn all(body: &Body, facts: &BodyFacts, heads: &[bool]) -> Vec<RangeLoop> {
         let predecessors = predecessors(body);
         let headers = (1..body.blocks.len()).filter(|b| heads[*b]);
-        headers.filter_map(|header| RangeLoop::at(body, facts, &heads, &predecessors, header)).collect()
+        headers.filter_map(|header| RangeLoop::at(body, facts, heads, &predecessors, header)).collect()
     }
 
     /// The range loop with the given header, if it is one.
