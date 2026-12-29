@@ -1,0 +1,56 @@
+//@ panic: runtime check L0002 in work failed
+// NEGATIVE: like `object_invariants_owner_in_inline_struct_panics`: the second node is unlinked through the inline
+// headers and destroyed while `l0.link` may still link to it.
+use std.io
+struct Hdr(?*mut Node child, ?&mut Node link)
+struct Node(i64 value, Hdr h, ?*mut Node extra)
+
+u0 push_front(&mut Hdr top, i64 v) {
+    ?*mut Node old = top.child
+    ?&mut Node last = top.link
+    node := new Node(v, Hdr(old, last), none)
+    &mut Node me = &mut *node
+    top.child = some(node)
+    if top.link == none { top.link = some(me) }
+}
+
+i64 last_of(&Hdr top) {
+    if some(t) = top.link { return t.value }
+    0 - 1
+}
+
+i64 walk(&Hdr top) {
+    mut i64 s = 0
+    mut ?&Node cur = top.child
+    while some(n) = cur {
+        s = s * 10 + n.value
+        if some(t) = n.h.link { s += t.value }
+        cur = n.h.child
+    }
+    s
+}
+
+@allow(unused_mut)
+i64 work(i64 cnt) {
+    mut l0 := Hdr(none, none)
+    for i in 0..cnt { push_front(&mut l0, i + 2) }
+    ?&mut Node f3 = l0.child
+    if some(a) = f3 {
+        ?*mut Node s4 = a.h.child
+        if some(b) = s4 {
+            a.h.child = b.h.child
+            a.h.link = b.h.link
+        }
+    }
+    mut i64 s = cnt
+    s += last_of(&l0)
+    s
+}
+
+u8 main() {
+    io::println(f"{work(3)} {work(1)} {work(0)} {work(2)} {work(5)}")
+    mut z := Hdr(none, none)
+    push_front(&mut z, 1)
+    io::println(f"{last_of(&z)} {walk(&z)}")
+    0
+}

@@ -1007,16 +1007,18 @@ impl TypeMemo {
         *self.target.borrow_mut().entry((ty, i)).or_insert_with(|| field_ty(rel, ty, i).and_then(|t| pointee(rel, t)))
     }
 
-    /// The owner fields of the struct type `ty` through which it may own an object of struct type `below`.
+    /// The fields of the struct type `ty` through which it may own an object of struct type `below`: owner fields,
+    /// and fields that store a struct inline that is or may own one (its value is no pointer).
     fn relevant(&self, rel: &TypeRel, ty: TyId, below: TyId) -> std::rc::Rc<Vec<u32>> {
         if let Some(known) = self.relevant.borrow().get(&(ty, below)) {
             return known.clone();
         }
-        let leads = |f: &FieldRef| {
-            let child = field_ty(rel, ty, f.field).and_then(|t| pointee(rel, t));
-            child.is_some_and(|c| c == below || self.owned(rel, c).contains(&below))
-        };
-        let fields = std::rc::Rc::new(owner_fields(rel, ty).into_iter().filter(leads).map(|f| f.field).collect::<Vec<u32>>());
+        let leads = |child: Option<TyId>| child.is_some_and(|c| c == below || self.owned(rel, c).contains(&below));
+        let target = |f: &FieldRef| field_ty(rel, ty, f.field).and_then(|t| pointee(rel, t));
+        let owners = owner_fields(rel, ty).into_iter().filter(|f| leads(target(f)));
+        // (a struct stored inline may own one through its own owner fields)
+        let inline = inline_fields(rel, ty).into_iter().filter(|f| leads(inline_struct(rel, ty, f.field)));
+        let fields = std::rc::Rc::new(owners.chain(inline).map(|f| f.field).collect::<Vec<u32>>());
         self.relevant.borrow_mut().insert((ty, below), fields.clone());
         fields
     }
@@ -1210,9 +1212,11 @@ impl Candidates {
         for c in &set {
             let mut fields = c.fields();
             if let Candidate::Owned(f) = c {
-                // the owner fields below the holder: a write to one of them moves what the holder owns
+                // the owner fields below the holder, and the fields that store a struct inline: a write to one of
+                // them moves what the holder owns
                 let structs = owned_structs(rel, f.strukt).into_iter().chain([f.strukt]);
-                let below: Vec<FieldRef> = structs.flat_map(|s| owner_fields(rel, s)).collect();
+                let fields_of = |s: TyId| [owner_fields(rel, s), inline_fields(rel, s)].concat();
+                let below: Vec<FieldRef> = structs.flat_map(fields_of).collect();
                 paths.extend(below.iter().copied());
                 fields.extend(below);
             }
@@ -1889,16 +1893,38 @@ fn owner_fields(rel: &TypeRel, s: TyId) -> Vec<FieldRef> {
     (0..field_count(rel, s)).filter(owns).map(|field| FieldRef { strukt: s, field }).collect()
 }
 
-/// The struct types of the objects an object of struct type `s` owns through owner fields, transitively (`s` itself
-/// only if it is among them).
+/// The struct stored inline in field `i` of the struct type `ty`, if the field holds one (not an optional one, nor
+/// one in an array or a payload). The window check names it as an object of its own, which its container owns.
+fn inline_struct(rel: &TypeRel, ty: TyId, i: u32) -> Option<TyId> {
+    field_ty(rel, ty, i).filter(|t| matches!(rel.kind(*t), TyKind::Struct { .. }))
+}
+
+/// The fields of the struct `s` that store a struct inline ([`inline_struct`]).
+fn inline_fields(rel: &TypeRel, s: TyId) -> Vec<FieldRef> {
+    let fields = (0..field_count(rel, s)).filter(|i| inline_struct(rel, s, *i).is_some());
+    fields.map(|field| FieldRef { strukt: s, field }).collect()
+}
+
+/// The struct types of the objects an object of struct type `s` owns, transitively (`s` itself only if it is among
+/// them): the targets of its owner fields and the structs stored inline in its fields, and so on below them. An
+/// inline struct counts as an object of its own (the window check names it so), with owner fields of its own: a
+/// `Hdr(?*mut Node child, ..)` stored inline in `Node` makes a `Node` own a `Hdr` and, through it, a `Node`.
 fn owned_structs(rel: &TypeRel, s: TyId) -> BTreeSet<TyId> {
+    structs_below(rel, s, true)
+}
+
+/// The struct types below objects of struct type `s`, transitively: the targets of owner fields, and with `inline`
+/// the structs stored inline as well (and what those own).
+fn structs_below(rel: &TypeRel, s: TyId, inline: bool) -> BTreeSet<TyId> {
     let mut out = BTreeSet::new();
     let mut work = vec![s];
     while let Some(t) = work.pop() {
-        for f in owner_fields(rel, t) {
-            if let Some(child) = field_ty(rel, t, f.field).and_then(|ty| pointee(rel, ty))
-                && out.insert(child)
-            {
+        let target = |f: FieldRef| field_ty(rel, t, f.field).and_then(|ty| pointee(rel, ty));
+        let owned = owner_fields(rel, t).into_iter().filter_map(target);
+        let fields = if inline { inline_fields(rel, t) } else { Vec::new() };
+        let stored = fields.into_iter().filter_map(|f| inline_struct(rel, t, f.field));
+        for child in owned.chain(stored).collect::<Vec<TyId>>() {
+            if out.insert(child) {
                 work.push(child);
             }
         }
@@ -1906,20 +1932,35 @@ fn owned_structs(rel: &TypeRel, s: TyId) -> BTreeSet<TyId> {
     out
 }
 
-/// Whether ownership below objects of struct type `s` is a tree of owner fields that can contain a `target`: `s`
-/// is not below itself, and `s` and the structs below it own nothing in any other way (no growable arrays of
-/// owners, no owners in elements or payloads), so only writes to owner fields change what an `s` owns. (Growable
+/// Whether ownership below objects of struct type `s` is a tree of owner fields that can contain a `target`: the
+/// owner fields below `s` lead to `target`, `s` is not below itself (also not through a struct stored inline below
+/// it), and `s` and the structs below it own nothing in any other way (no growable arrays of owners, no owners in
+/// elements, payloads or optional structs), so only writes to owner fields change what an `s` owns. (Growable
 /// arrays of links or scalars, such as an index of links, own no objects.)
+///
+/// The last condition is checked field by field too: an owner field of the same type (`Node.extra` next to an
+/// owner in an enum payload) must not hide a way of owning that is no owner field. A struct stored inline is a
+/// member of the tree and judged on its own.
 fn owns_by_fields(rel: &TypeRel, s: TyId, target: TyId) -> bool {
     let below = owned_structs(rel, s);
+    // what `t` owns is what its owner fields own, and every other field is a struct stored inline or owns nothing
     let plain = |t: TyId| {
-        let by_field: BTreeSet<TyId> =
-            owner_fields(rel, t).iter().filter_map(|f| field_ty(rel, t, f.field).and_then(|ty| pointee(rel, ty))).collect();
+        let owners = owner_fields(rel, t);
+        let child = |f: &FieldRef| field_ty(rel, t, f.field).and_then(|ty| pointee(rel, ty));
+        let by_field: BTreeSet<TyId> = owners.iter().filter_map(child).collect();
         let owned = rel.owned_children(t);
         let objects: BTreeSet<TyId> = owned.set.into_iter().filter(|c| !owns_no_objects(rel, *c)).collect();
-        !owned.all && objects == by_field
+        let inline: Vec<FieldRef> = inline_fields(rel, t);
+        let other = |i: &u32| !owners.iter().chain(&inline).any(|f| f.field == *i);
+        let owns_nothing = |i: u32| {
+            field_ty(rel, t, i).is_some_and(|ft| {
+                let owned = rel.owned_children(ft);
+                !owned.all && owned.set.iter().all(|c| owns_no_objects(rel, *c))
+            })
+        };
+        !owned.all && objects == by_field && (0..field_count(rel, t)).filter(other).all(owns_nothing)
     };
-    below.contains(&target) && !below.contains(&s) && plain(s) && below.iter().all(|t| plain(*t))
+    structs_below(rel, s, false).contains(&target) && !below.contains(&s) && below.iter().chain([&s]).all(|t| plain(*t))
 }
 
 /// Whether `t` is a growable array whose elements own nothing but growable arrays of the same kind: an array of

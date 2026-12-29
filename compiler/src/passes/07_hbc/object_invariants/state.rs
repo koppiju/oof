@@ -1514,8 +1514,9 @@ impl State {
         false
     }
 
-    /// Makes the facts of [`State::within`] as precise as the known fields allow. `relevant(ty, below)`: the owner
-    /// fields of the struct type `ty` through which it may own an object of struct type `below`.
+    /// Makes the facts of [`State::within`] as precise as the known fields allow. `relevant(ty, below)`: the fields
+    /// of the struct type `ty` through which it may own an object of struct type `below` (owner fields, and fields
+    /// that store a struct inline).
     ///
     /// - *Up*: the object whose (unwritten) owner field holds `below` lies on the way, so it is within `above` too.
     /// - *Down*: if `above` can own `below` through one field only and that field (unwritten) holds another object,
