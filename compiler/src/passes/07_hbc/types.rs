@@ -16,7 +16,7 @@ use crate::passes::mir_build::{PTy, TyCx};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
 /// A set of types, possibly "all types" (for generic code and raw pointers).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
 pub(crate) struct TySet {
     pub all: bool,
     pub set: BTreeSet<TyId>,
