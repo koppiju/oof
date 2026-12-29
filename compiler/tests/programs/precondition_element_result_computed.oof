@@ -1,0 +1,17 @@
+//@ compile-fail: the precondition `(later(slots[..], 0)) < 7` of `day_name` is not known to hold here
+// `later` computes with the element it reads: its result is no element of the slice, and the range of the array's
+// elements says nothing about it.
+use std.io
+
+[]char day_name(u32 d: d < 7) {
+    names := ["Mo", "Tu", "We", "Th", "Fr", "Sa", "Su"]
+    names[d as usize]
+}
+
+u32 later([]u32 slots, usize i) { slots[i] + 1 }
+
+u8 main() {
+    slots := [3u32, 5, 6]
+    io::println(day_name(later(slots[..], 0)))
+    0
+}

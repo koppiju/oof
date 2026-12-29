@@ -1,0 +1,17 @@
+//@ compile-fail: the precondition `(get(a[..], b[..], 1)) < 7` of `chk` is not known to hold here
+// `get` passes `&mut s` to `redirect`, which makes `s` the other slice: what `get` returns is no element of the
+// argument for `s`, and the range of `a` does not bound it.
+use std.io
+u32 chk(u32 d: d < 7) { d }
+u0 redirect(&mut []u32 a, []u32 b) { *a = b }
+u32 get(mut []u32 s, []u32 other, usize i) {
+    redirect(&mut s, other)
+    s[i]
+}
+u8 main() {
+    a := [1u32, 2, 3]
+    mut b := [100u32, 200, 300]
+    b[0] = 50
+    io::println(f"{chk(get(a[..], b[..], 1))}")
+    0
+}

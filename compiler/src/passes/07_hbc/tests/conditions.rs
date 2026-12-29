@@ -619,3 +619,28 @@ fn elements_of_arrays_that_may_change_are_unknown() {
     // an element that is not a constant
     rejected(&format!("{DAY}u32 f(u32 x) {{ a := [1u32, x]\n day(a[0]) }}\nu8 main() {{ 0 }}"), unproven);
 }
+
+/// A function that returns an element of a slice (or array link) parameter it never reassigns, directly or through
+/// locals that hold only such elements, returns an element of the sequence its caller passes: a constant array (or
+/// a view of one) bounds the result (`elements::element_results`).
+#[test]
+fn results_that_are_elements_of_a_parameter_are_in_the_range_of_the_argument() {
+    let main = |callee: &str, call: &str| {
+        format!("{DAY}{callee}\nu8 main() {{\n slots := [3u32, 5, 6]\n for i in 0..2 {{ discard day({call}) }}\n 0\n}}")
+    };
+    proven(&main("u32 slot([]u32 s, usize i) { s[i] }", "slot(slots[..], i)"));
+    proven(&main("u32 slot([]u32 s, usize i) { x := s[i]\n y := x\n y }", "slot(&slots, i)"));
+    proven(&main("u32 slot(&[u32; 3] s, usize i) { s[i] }", "slot(&slots, i)"));
+    proven(&main("u32 slot(usize i, []u32 s) { if i > 0 { s[i] } else { s[0] } }", "slot(i, slots[1..])"));
+    let unproven = "is not known to hold";
+    // computed from an element, or an element on one path only
+    rejected(&main("u32 slot([]u32 s, usize i) { s[i] + 1 }", "slot(slots[..], i)"), unproven);
+    rejected(&main("u32 slot([]u32 s, usize i) { if i > 0 { s[i] } else { 9 } }", "slot(slots[..], i)"), unproven);
+    // an element of another sequence (a copy of the parameter that is reassigned)
+    rejected(&main("u32 slot([]u32 s, usize i) { mut t := s\n t = [9u32, 9][..]\n t[i] }", "slot(slots[..], i)"), unproven);
+    // the parameter is made another slice through a `mut` link to it
+    let redirected = "u32 slot(mut []u32 s, usize i) { o := [9u32, 9, 9]\n q := &mut s\n *q = o[..]\n s[i] }";
+    rejected(&main(redirected, "slot(slots[..], i)"), unproven);
+    // the argument is not a constant array
+    rejected(&format!("{DAY}u32 slot([]u32 s, usize i) {{ s[i] }}\nu32 f([]u32 v) {{ day(slot(v, 0)) }}\nu8 main() {{ 0 }}"), unproven);
+}

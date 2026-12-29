@@ -46,6 +46,12 @@ impl<'s> Lookups<'s> {
         self.get(Key::Returns(f))
     }
 
+    /// The position of the view parameter whose element `f` returns, if it returns one (not recorded: the same in
+    /// every round).
+    pub(super) fn element_result(&self, f: DefId) -> Option<usize> {
+        self.summaries.element_results.get(&f).copied()
+    }
+
     /// The range invariant of an integer field, if more is known than its type.
     pub(super) fn field(&self, field: Field) -> Option<Interval> {
         self.get(Key::Field(field))
@@ -86,6 +92,7 @@ mod tests {
         Summaries {
             returns: returns.iter().map(|(f, v)| (DefId(*f), point(*v))).collect(),
             fields: fields.iter().map(|((s, i), v)| ((DefId(*s), *i), point(*v))).collect(),
+            ..Summaries::default()
         }
     }
 

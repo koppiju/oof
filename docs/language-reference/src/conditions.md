@@ -105,7 +105,10 @@ point of a function:
   function returning an integer, the range of the values it returns on all paths (`u32 two() { 2 }` returns 2,
   `n % 7` is below 7), with the ranges of the functions it calls, so `day_name(two())` needs no test. The range
   is the same for every call: a result that depends on an argument (`u32 id(u32 x) { x }`) is any value of its type,
-  and so is the result of a recursion the compiler cannot bound;
+  and so is the result of a recursion the compiler cannot bound. One dependence on an argument is known: a function
+  that returns an element of a slice parameter (`u32 slot([]u32 slots, usize i) { slots[i] }`, also through
+  variables that only hold such elements) returns, for a constant array passed to it (see below), a value in the
+  range of that array's elements;
 - the elements of a constant array (since 0.0.9, in the preview): an array variable that is only ever assigned
   literals of constants, with no element assigned and no `mut` link or `[]mut` slice taken of it, holds values in
   the range of those constants; so does every shared slice or link of it (`slots := [3u32, 5, 6]`: `slots[0]` is 3,
