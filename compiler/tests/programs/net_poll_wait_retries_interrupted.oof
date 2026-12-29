@@ -1,4 +1,5 @@
 //@ run
+//@ system: unix
 // `PollSet::wait` continues a wait that a signal interrupts with the rest of its timeout, measured on the monotonic
 // clock: a timer signal arrives after 20 ms of a 150 ms wait on a socket nothing writes to, and the wait still
 // returns 0 entries after the whole timeout instead of failing with `Interrupted`. The handler of the signal is a

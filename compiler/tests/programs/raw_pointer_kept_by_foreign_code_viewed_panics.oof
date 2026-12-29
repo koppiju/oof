@@ -1,5 +1,6 @@
 //@ panic: A0001 in clear failed: access conflicts with a held view
 //@ metadata: table
+//@ system: unix
 // Foreign code keeps the address of `g`, which holds an `EA`, and another call returns it as a `#mut EB`: `g` must keep
 // the metadata in which the view of the arm is recorded.
 use std.io

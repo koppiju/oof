@@ -1,4 +1,5 @@
 //@ panic: L0001 in fill failed
+//@ system: unix
 // A `@noescape` function may leave the pointer behind a link of the program that leads to memory of C.
 use std.io
 struct Keep(?&u8 l)

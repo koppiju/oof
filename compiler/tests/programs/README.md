@@ -18,6 +18,8 @@ Each `.oof` file is compiled and run by `tests/programs.rs`. Directives in comme
 | `//@ no-atomic-locks` | compile with `--no-atomic-locks` (contended `lock` blocks that are one access to a one-word global keep their lock instead of becoming atomic accesses) |
 | `//@ hbc: optimized` | compile with optimized instrumentation only, without the differential run below; used for programs whose fully instrumented build would be too slow at the size they need (e.g. destroying structures millions of nodes deep) |
 | `//@ metadata: table` | skip the program in the run with the metadata in headers (`--metadata=header`); used for programs that make a link from the address of an object without having converted a link to it to a raw pointer, which headers cannot count |
+| `//@ system: unix` | skip the program on Windows; used for programs that themselves use what only Unix systems have, such as `/dev/fd` or `ualarm` |
+| `//@ system: windows` | run the program only on Windows; used for what differs there, such as paths with a drive |
 
 Every program is built with `--runtime-asserts`: the count updates that skip the lookup in the table (typed count
 updates, `hbc::start_roots`) check that they update the first byte of a live start root.

@@ -1,0 +1,17 @@
+//@ run
+//@ system: windows
+// `std.process` on Windows: exit codes, captured output, arguments with spaces, and a program that does not exist.
+use std.io
+use std.process
+
+u8 main() {
+    io::println(f"run: {process::run(["cmd", "/c", "exit 7"])!!}")
+    out := process::capture(["cmd", "/c", "echo captured"])!!
+    io::println(f"capture: {out.status}, [{out.text().trim()}]")
+    discard process::run(["no-such-program-for-oof"]) catch e {
+        io::println(f"missing: {e}")
+        process::ExitStatus::Exited(127)
+    }
+
+    0
+}

@@ -51,6 +51,9 @@ struct Directives {
     /// compile with `--no-object-invariants` (`//@ no-object-invariants`): the program tests a check that the
     /// inferred object invariants would prove
     no_object_invariants: bool,
+    /// run only on the systems with this `cfg!(windows)` (`//@ system: unix` or `windows`): the program itself uses what
+    /// only those have, or shows what differs there
+    windows: Option<bool>,
     /// substrings of the expected warnings: each warning must contain one of them, and each must be found
     warnings: Vec<String>,
     /// the standard input of the program (`//@ stdin: TEXT`, with the escapes `\n`, `\r` and `\\`); empty by default
@@ -79,6 +82,11 @@ fn directives(src: &str) -> Directives {
             "stdin" => d.stdin.push_str(&unescape(&val)),
             "no-atomic-locks" => d.no_atomic_locks = true,
             "no-object-invariants" => d.no_object_invariants = true,
+            "system" => match val.as_str() {
+                "unix" => d.windows = Some(false),
+                "windows" => d.windows = Some(true),
+                other => panic!("unknown `system` directive value `{other}`"),
+            },
             "hbc" => match val.as_str() {
                 "full" => d.hbc_full = true,
                 "optimized" => d.hbc_optimized = true,
@@ -170,7 +178,7 @@ fn run_program(path: &Path, lowering: Lowering) -> Result<(), String> {
     let Lowering { repr, metadata, mirrors } = lowering;
     let src = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let d = directives(&src);
-    if d.table_only && metadata == Metadata::Header {
+    if d.windows.is_some_and(|w| w != cfg!(windows)) || (d.table_only && metadata == Metadata::Header) {
         return Ok(());
     }
     let name = path.file_stem().unwrap().to_string_lossy().into_owned();

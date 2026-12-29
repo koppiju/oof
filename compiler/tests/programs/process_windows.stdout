@@ -1,0 +1,3 @@
+run: Exited(code: 7)
+capture: Exited(code: 0), [captured]
+missing: NotFound

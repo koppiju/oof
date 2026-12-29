@@ -1,4 +1,5 @@
 //@ run
+//@ system: unix
 // Sockets, directory handles and lookups are affine: they are closed (released) where they are destroyed, ignoring
 // a failure to close. Sockets and directories that go out of scope, are overwritten, are held by a struct or a
 // growable array, or are left behind by an error exit are all closed: after many of them the process holds

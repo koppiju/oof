@@ -1,4 +1,5 @@
 //@ panic: L0001 in eat failed
+//@ system: unix
 // `pthread_setspecific` keeps the pointer, so it is not `@noescape`. `pthread_getspecific` keeps nothing itself, but
 // returns the pointer as one to another type: the link made of it points into `g`.
 use std.io

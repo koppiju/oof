@@ -1,4 +1,5 @@
 //@ panic: L0001 in fill failed
+//@ system: unix
 // A `@noescape` function may leave the pointer in memory of C, where the program finds it by a second call: the link made
 // of it counts against the text.
 use std.io

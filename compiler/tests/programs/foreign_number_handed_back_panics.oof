@@ -1,4 +1,5 @@
 //@ panic: L0001 in fill failed
+//@ system: unix
 // The address that a C function without `@noescape` leaves in a number becomes a pointer when another C function
 // returns what is there.
 use std.io

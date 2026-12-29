@@ -65,8 +65,9 @@ fn expected(src: &str) -> Expected {
             "hbc" if val == "optimized" => e.optimized_only = true,
             "no-atomic-locks" => e.options.no_atomic_locks = true,
             "no-object-invariants" => e.options.no_object_invariants = true,
-            // the program does not compile: nothing runs
+            // the program does not compile, or it is about another system: nothing runs
             "compile-fail" => return Expected::default(),
+            "system" if val != std::env::consts::FAMILY => return Expected::default(),
             _ => {}
         }
     }
