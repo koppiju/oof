@@ -39,6 +39,7 @@ error-traces = false
 [fmt]
 line-length = 120
 indent = 4
+brace-style = "same-line"  # or "next-line": the `{` of a function, an `if` or a loop on a line of its own
 select = [
     "trailing-comma",     # a comma after the last item of a list with one item per line
     "block-spacing",      # a blank line around functions, types and blocks of several lines

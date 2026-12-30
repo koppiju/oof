@@ -44,7 +44,8 @@ It keeps the lines as you have written them wherever possible: comments and blan
 - **Indentation** follows the brackets. A line that continues an expression is indented by one more level.
 - **Spaces** stand around operators and after commas, but not inside parentheses: `f(a + b, -x)`.
 - **Statements** each get a line of their own.
-- **Braces** of a block with several lines stand on lines of their own.
+- **Braces**: the content of a block with several lines starts below the `{`, and the `}` stands on a line of its own. Where the `{`
+  itself stands is a [setting](#brace-style).
 - **Blank lines**: at most one in a row, and none at the start or end of a block.
 - **Long lines** are broken: a list gets one item per line, and an expression in parentheses is broken before an operator. A line
   that cannot be broken, for example because of a long text, stays long.
@@ -71,6 +72,39 @@ The length above which lines are broken, from 20 to 1000. The default is 120.
 ### `indent` {#indent}
 
 The number of spaces for each level, from 1 to 16. The default is 4.
+
+### `brace-style` {#brace-style}
+
+Where the `{` of a body with several lines stands. With `"same-line"`, the default, it stands at the end of the line above the
+body:
+
+```oof
+u32 smaller(u32 a, u32 b) {
+    if a < b {
+        return a
+    }
+
+    b
+}
+```
+
+With `"next-line"`, it stands on a line of its own, and so does an `else`:
+
+```oof
+u32 smaller(u32 a, u32 b)
+{
+    if a < b
+    {
+        return a
+    }
+
+    b
+}
+```
+
+The setting applies to functions, `impl` blocks, traits, `if`, `else`, loops, `lock` and `match`. A block on one line stays as it is.
+The blocks of lambdas, `catch`, `unsafe` and `thread::spawn` keep their `{` on the same line, because it would start a new
+statement on the next one. The same holds for an `if` or a `match` inside parentheses.
 
 ### `select` {#select}
 

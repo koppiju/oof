@@ -2,7 +2,8 @@
 //! types, impls), at most `count` between single-line items (`use` statements, declarations). An item starts with
 //! its comments and attributes.
 
-use super::super::doc::{Doc, is_closer};
+use super::super::doc::Doc;
+use super::super::layout::continues_statement;
 use super::super::roles::Role;
 use super::{OptionKind, OptionValue, Options, Phase, Rule, RuleOption};
 
@@ -41,14 +42,14 @@ fn apply(doc: &mut Doc, options: &Options) -> bool {
 }
 
 /// The tokens starting top-level items, and the end of the file: the first token of every top-level line except
-/// lines continuing an item (after an attribute of the item, or starting with a closing bracket).
+/// lines continuing an item (after an attribute of the item, or with the end or the `{` of its body, for example).
 fn item_starts(doc: &Doc) -> Vec<usize> {
     let mut starts = Vec::new();
     let mut after_attribute = false;
     for i in (0..doc.eof()).filter(|i| doc.parent(*i).is_none()) {
         let tok = &doc.toks[i];
         let starts_line = i == 0 || tok.starts_line();
-        if starts_line && !after_attribute && !tok.punct().is_some_and(is_closer) {
+        if starts_line && !after_attribute && !continues_statement(doc, i) {
             starts.push(i);
         }
         match tok.role {

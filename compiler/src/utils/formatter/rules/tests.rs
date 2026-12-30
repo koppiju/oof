@@ -79,7 +79,7 @@ fn block_spacing_after_multi_line_blocks() {
 /// Single-line blocks, the end of a block, `else` branches, match arms and lists stay together.
 #[test]
 fn block_spacing_leaves_everything_else() {
-    let src = "u8 f(E e) {\n    if a { b() }\n    c()\n    if a {\n        b()\n    }\n    else {\n        c()\n    }\n\n    match e {\n        E::A => {\n            b()\n        },\n        E::B => c(),\n    }\n}\n";
+    let src = "u8 f(E e) {\n    if a { b() }\n    c()\n    if a {\n        b()\n    } else {\n        c()\n    }\n\n    match e {\n        E::A => {\n            b()\n        },\n        E::B => c(),\n    }\n}\n";
     assert_eq!(fmt_rule(src, "block-spacing", &[]), src);
 }
 
@@ -257,6 +257,7 @@ fn short_functions_as_blocks() {
 fn short_functions_with_arrows() {
     for (src, expected) in [
         ("S f() { S(32, g(), -1) } // f\n", "S f() => S(32, g(), -1) // f\n"),
+        ("u32 f()\n{\n    1\n}\n", "u32 f() => 1\n"),
         ("u32 f() {\n    1\n}\n*u32 g() { new 2 }\n", "u32 f() => 1\n*u32 g() => new 2\n"),
         ("impl P { u32 .x() { this.x } }\n", "impl P { u32 .x() => this.x }\n"),
         ("u32 f() { some_function(12) } // a comment\n", "// a comment\nu32 f() => some_function(12)\n"),

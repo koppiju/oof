@@ -1,9 +1,11 @@
 //! The core layout passes on the line structure of a [`Doc`] that do not depend on line widths: one statement per
 //! line ([`split_statements`]), braces of multi-line blocks on their own lines ([`expand_blocks`]) and no blank
-//! lines at the start or end of a bracket ([`trim_blank_lines`]). Over-long lines are broken by [`super::breaking`].
+//! lines at the start or end of a bracket ([`trim_blank_lines`]). [`place_braces`] applies the brace style. Over-long
+//! lines are broken by [`super::breaking`].
 
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 
+use super::BraceStyle;
 use super::doc::{Doc, is_closer, is_opener};
 use super::print::continues_line;
 use super::roles::Role;
@@ -11,6 +13,8 @@ use super::roles::Role;
 /// Applies the core layout passes.
 pub fn normalize(doc: &mut Doc) {
     split_statements(doc);
+    // the rules see every `{` in the same place, whatever style the source has
+    place_braces(doc, BraceStyle::SameLine);
     expand_blocks(doc);
     trim_blank_lines(doc);
 }
@@ -101,9 +105,37 @@ fn is_bare_item(doc: &Doc, i: usize) -> bool {
     doc.toks[i].role == Some(Role::Item) && previous != Some(Role::Attribute) && !has_docs
 }
 
-/// Whether the token at `i`, which follows a block, belongs to what stands before it: a closing bracket, `else`,
-/// `catch` or an operator that continues an expression.
+/// Puts the `{` of every body, and an `else` after a `}`, where `style` wants them. Bodies on one line keep their `{`
+/// on the line of the head, and so do bodies inside parentheses and square brackets.
+pub fn place_braces(doc: &mut Doc, style: BraceStyle) {
+    for open in 1..doc.eof() {
+        if !doc.toks[open].role.is_some_and(Role::is_body) {
+            continue;
+        }
+        let close = doc.partner(open).expect("a closed body");
+        let several_lines = doc.toks[close].starts_line();
+        let own_line = style == BraceStyle::NextLine && several_lines && doc.breaks_significant(open);
+        place(doc, open, own_line);
+        if doc.toks[close + 1].kind == TokenKind::Keyword(Keyword::Else) {
+            place(doc, close + 1, own_line);
+        }
+    }
+}
+
+/// Puts the token at `i` on a line of its own, without a blank line above it, or else on the line of the previous token
+/// if the comments between them allow that.
+fn place(doc: &mut Doc, i: usize, own_line: bool) {
+    if own_line || doc.toks[i].starts_line() && !doc.join_line(i) {
+        doc.toks[i].newlines = 1;
+    }
+}
+
+/// Whether the token at `i`, which follows a statement or a head, belongs to what stands before it: a closing bracket,
+/// the `{` of a body, `else`, `catch` or an operator that continues an expression.
 pub fn continues_statement(doc: &Doc, i: usize) -> bool {
+    if doc.toks[i].role.is_some_and(Role::is_body) {
+        return true;
+    }
     match &doc.toks[i].kind {
         TokenKind::Punct(p) => is_closer(*p) || continues_line(*p),
         TokenKind::Keyword(k) => matches!(k, Keyword::Else | Keyword::Catch),

@@ -27,6 +27,17 @@ pub enum Role {
     EndWithoutValue,
     /// the `{` of a body of an `if`, a loop or a `lock` that is a statement
     StatementBody,
+    /// the `{` of another body below a head: of an `impl`, a trait or an `extern`, of a `match`, and of an `if`, a
+    /// loop or a `lock` whose value may be used
+    OtherBody,
+}
+
+impl Role {
+    /// Whether the token is the `{` of a body below a head. The brace of such a body may start a line; that of any
+    /// other block would start a statement there.
+    pub fn is_body(self) -> bool {
+        matches!(self, Role::FnBody { .. } | Role::StatementBody | Role::OtherBody)
+    }
 }
 
 /// Whether the value of an expression, or of the last expression of a block, may be used.
@@ -96,10 +107,22 @@ impl<'t> Outline<'t> {
             }
             ItemKind::Fn(f) => self.function(f),
             ItemKind::Static(s) => self.expr(&s.value, Use::Value),
-            ItemKind::Trait(t) => self.items(&t.items),
-            ItemKind::Impl(i) => self.items(&i.items),
-            ItemKind::Extern(e) => self.items(&e.items),
+            ItemKind::Trait(TraitItem { items, .. })
+            | ItemKind::Impl(ImplItem { items, .. })
+            | ItemKind::Extern(ExternItem { items, .. }) => {
+                self.item_list(start);
+                self.items(items);
+            }
             _ => {}
+        }
+    }
+
+    /// Marks the `{` of the items in the trait, `impl` or `extern` that starts at `start`: the first one, since no
+    /// head of such an item has braces.
+    fn item_list(&mut self, start: usize) {
+        let open = (start..self.tokens.len()).find(|i| self.tokens[*i].kind == TokenKind::Punct(Punct::LBrace));
+        if let Some(open) = open {
+            self.roles[open] = Some(Role::OtherBody);
         }
     }
 
@@ -145,9 +168,8 @@ impl<'t> Outline<'t> {
 
     /// The body `block` of an `if`, a loop or a `lock` used as `statement`, whose value has the use `value`.
     fn body(&mut self, block: &Block, statement: Use, value: Use) {
-        if statement == Use::Statement {
-            self.mark(self.token_from(block.span.lo), Punct::LBrace, Role::StatementBody);
-        }
+        let role = if statement == Use::Statement { Role::StatementBody } else { Role::OtherBody };
+        self.mark(self.token_from(block.span.lo), Punct::LBrace, role);
         self.block(block, value);
     }
 
@@ -181,6 +203,7 @@ impl<'t> Outline<'t> {
             ExprKind::Unsafe(inner) => self.expr(inner, use_),
             ExprKind::Match { scrutinee, arms } => {
                 self.expr(scrutinee, Use::Value);
+                self.mark(self.token_from(scrutinee.span.hi), Punct::LBrace, Role::OtherBody);
                 for arm in arms {
                     arm.guard.iter().for_each(|g| self.expr(g, Use::Value));
                     match &arm.body.kind {

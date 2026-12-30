@@ -1,10 +1,10 @@
-//! The formatter settings of a `poof.toml`: the `[fmt]` table (D-2026-12-11a) with the layout keys `line-length`
-//! and `indent`, the optional rules chosen by `select` / `ignore`, and their options in `[fmt.rules.<name>]`.
+//! The formatter settings of a `poof.toml`: the `[fmt]` table (D-2026-12-11a) with the layout keys `line-length`,
+//! `indent` and `brace-style`, the optional rules chosen by `select` / `ignore`, and their options in `[fmt.rules.<name>]`.
 
 use std::ops::Range;
 
 use oof::utils::diag::Diag;
-use oof::utils::formatter::Config;
+use oof::utils::formatter::{BraceStyle, Config};
 use oof::utils::formatter::rules::{OptionKind, OptionValue, RULES, Rule, RuleConfig, rule};
 use oof::utils::suggest::closest;
 use toml::Spanned;
@@ -14,13 +14,17 @@ use crate::diag::{error, one_of};
 use crate::settings::{Key, Value};
 
 /// The keys of the `[fmt]` table.
-const KEYS: [Key; 5] = [
+const KEYS: [Key; 6] = [
     Key { name: "line-length", about: "the length lines are broken at, in characters" },
     Key { name: "indent", about: "the spaces per indentation level" },
+    Key { name: "brace-style", about: "where the `{` of a body of several lines stands" },
     Key { name: "select", about: "the optional rules that apply instead of the default ones (`\"all\"`: every rule)" },
     Key { name: "ignore", about: "optional rules that do not apply" },
     Key { name: "rules", about: "the options of the rules, in tables `[fmt.rules.<name>]`" },
 ];
+
+/// The values of `brace-style`.
+const BRACE_STYLES: [(&str, BraceStyle); 2] = [("same-line", BraceStyle::SameLine), ("next-line", BraceStyle::NextLine)];
 
 /// What `select` stands for, besides rule names: every rule.
 const ALL: &str = "all";
@@ -41,6 +45,7 @@ pub fn parse(table: &DeTable<'_>) -> Result<Config, Vec<Diag>> {
 struct FmtTable {
     line_length: Option<usize>,
     indent: Option<usize>,
+    brace_style: BraceStyle,
     /// the rules named by `select` (`None`: the default rules)
     select: Option<Vec<&'static str>>,
     ignore: Vec<&'static str>,
@@ -61,6 +66,7 @@ impl FmtTable {
         let set = match k.name {
             "line-length" => v.integer(20, 1000).map(|n| self.line_length = Some(n as usize)),
             "indent" => v.integer(1, 16).map(|n| self.indent = Some(n as usize)),
+            "brace-style" => v.choice(&BRACE_STYLES).map(|style| self.brace_style = style),
             "select" => rule_names(&v, true).map(|names| self.select = Some(names)),
             "ignore" => rule_names(&v, false).map(|names| self.ignore = names),
             "rules" => {
@@ -117,6 +123,7 @@ impl FmtTable {
         Config {
             line_length: self.line_length.unwrap_or(default.line_length),
             indent: self.indent.unwrap_or(default.indent),
+            brace_style: self.brace_style,
             rules,
         }
     }
@@ -207,6 +214,14 @@ mod tests {
             "short-functions",
         ];
         assert_eq!(names(&c), defaults);
+    }
+
+    #[test]
+    fn brace_styles() {
+        assert_eq!(parse_fmt("brace-style = \"same-line\"\n").unwrap(), Config::default());
+        assert_eq!(parse_fmt("brace-style = \"next-line\"\n").unwrap().brace_style, BraceStyle::NextLine);
+        let errs = parse_fmt("brace-style = \"nextline\"\n").unwrap_err();
+        assert_eq!(errs, [("invalid value `\"nextline\"` for `brace-style`".to_string(), Some("did you mean `\"next-line\"`?".to_string()))]);
     }
 
     #[test]

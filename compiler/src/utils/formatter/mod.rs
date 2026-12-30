@@ -1,10 +1,10 @@
 //! The source formatter of oof (`poof fmt`, D-2026-12-11a): [`format`] lays out a module from its tokens and the
 //! comments between them. The core layout always applies: indentation by brackets, spacing around operators and
-//! after commas, one statement per line, braces of multi-line blocks on their own lines, at most one blank line in
-//! a row, and over-long lines broken inside parentheses and square brackets. The line structure of the source is
-//! kept otherwise, so comments and intentional blank lines survive. Optional [`rules`] (selected by name in the
-//! configuration) add trailing commas, put attributes and the bodies of statements on lines of their own, sort `use`
-//! statements, and so on.
+//! after commas, one statement per line, braces of multi-line blocks on their own lines ([`BraceStyle`] says where the
+//! `{` stands), at most one blank line in a row, and over-long lines broken inside parentheses and square brackets. The
+//! line structure of the source is kept otherwise, so comments and intentional blank lines survive. Optional [`rules`]
+//! (selected by name in the configuration) add trailing commas, put attributes and the bodies of statements on lines of
+//! their own, sort `use` statements, and so on.
 //!
 //! Formatting never changes the meaning, and the tokens only as a rule says: [`check::verify`] lexes and parses the
 //! result and compares it with the input before it is handed out.
@@ -36,13 +36,25 @@ pub struct Config {
     pub line_length: usize,
     /// the spaces per indentation level
     pub indent: usize,
+    /// where the `{` of a body of several lines stands
+    pub brace_style: BraceStyle,
     /// the optional rules that apply, with their options
     pub rules: Vec<RuleConfig>,
 }
 
+/// Where the `{` of a function, an `impl`, an `if`, a loop, a `match`, ... with a body of several lines stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum BraceStyle {
+    /// at the end of the line of the head; an `else` follows the `}` before it
+    #[default]
+    SameLine,
+    /// on a line of its own; an `else` starts a line as well
+    NextLine,
+}
+
 impl Default for Config {
     fn default() -> Config {
-        Config { line_length: 120, indent: 4, rules: rules::default_rules() }
+        Config { line_length: 120, indent: 4, brace_style: BraceStyle::default(), rules: rules::default_rules() }
     }
 }
 
@@ -89,7 +101,10 @@ pub fn break_declaration(src: &str, config: &Config) -> String {
 /// The text of `doc` after its over-long lines are broken and the rules about the layout applied.
 fn laid_out(doc: &mut Doc, config: &Config) -> String {
     loop {
+        layout::place_braces(doc, config.brace_style);
         breaking::break_long_lines(doc, config);
+        // breaking a long line can open the body of a block that stood on it
+        layout::place_braces(doc, config.brace_style);
         if !rules::apply(doc, config, Phase::Layout) {
             return print::print(doc, config).text;
         }

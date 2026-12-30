@@ -25,6 +25,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   statements on lines of their own; values such as `x := if a { b } else { c }` stay. `short-functions` writes a function
   with a body on one line in braces as a block of several lines, or with `style = "arrow"` as `u32 f() => e` if it has a
   value. `block-spacing` also puts an empty line above and below functions, types and other items of several lines.
+- `poof fmt` can put the `{` of functions, `impl` blocks, `if`, loops and `match` on a line of its own: set
+  `brace-style = "next-line"` in `[fmt]` of `poof.toml`. The default, `"same-line"`, keeps it at the end of the line above
+  and now also moves a `{` or an `else` there that was written on a line of its own.
 - `poof fmt` keeps the spaces in types such as `sync *T`; it wrote `sync * T`.
 - The `poof.toml` of a new project (`poof new`, `poof init`) contains the most important settings with their default values
   and a short explanation, so that they can be changed in place.

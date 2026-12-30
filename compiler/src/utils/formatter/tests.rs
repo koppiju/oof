@@ -128,7 +128,7 @@ fn multi_line_block_comments_are_kept_verbatim() {
 
 #[test]
 fn breaks_long_argument_and_parameter_lists() {
-    let config = Config { line_length: 30, indent: 4, rules: vec![] };
+    let config = Config { line_length: 30, indent: 4, rules: vec![], ..Config::default() };
     let src = "u8 function(u32 first, u32 second) {\n    call(first, second, first + second)\n}\n";
     let expected = "u8 function(\n    u32 first,\n    u32 second\n) {\n    call(\n        first,\n        second,\n        first + second\n    )\n}\n";
     assert_eq!(fmt_with(src, &config), expected);
@@ -136,7 +136,7 @@ fn breaks_long_argument_and_parameter_lists() {
 
 #[test]
 fn breaks_long_conditions_at_operators() {
-    let config = Config { line_length: 30, indent: 2, rules: vec![] };
+    let config = Config { line_length: 30, indent: 2, rules: vec![], ..Config::default() };
     let src = "u8 f() {\n  if (alpha && beta || gamma && delta) { 0 } else { 1 }\n}\n";
     let expected = "u8 f() {\n  if (\n    alpha && beta\n    || gamma && delta\n  ) { 0 } else { 1 }\n}\n";
     assert_eq!(fmt_with(src, &config), expected);
@@ -185,17 +185,20 @@ fn oof_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 }
 
 /// The configurations that the sources of the repository are formatted with: the default rules, every rule (with
-/// `=>` for short functions), none, and the default ones with `=>` in a narrow layout.
-fn configurations() -> [Config; 4] {
+/// `=>` for short functions), none, the default rules with each `{` on a line of its own, and these with `=>` in a narrow
+/// layout.
+fn configurations() -> [Config; 5] {
     let mut every_rule: Vec<RuleConfig> = rules::RULES.iter().map(RuleConfig::new).collect();
     let short_functions = every_rule.iter_mut().find(|r| r.name == "short-functions").unwrap();
     short_functions.options = vec![("style", rules::OptionValue::Choice("arrow"))];
+    let next_line = Config { brace_style: BraceStyle::NextLine, ..Config::default() };
     let unsorted = every_rule.iter().filter(|r| r.name != "sort-uses").cloned().collect();
-    let narrow = Config { line_length: 50, indent: 2, rules: unsorted };
+    let narrow = Config { line_length: 50, indent: 2, rules: unsorted, ..next_line.clone() };
     [
         Config::default(),
         Config { rules: every_rule, ..Config::default() },
         Config { rules: vec![], ..Config::default() },
+        next_line,
         narrow,
     ]
 }
@@ -287,4 +290,33 @@ fn keeps_arrow_bodies() {
                x := if i > 2 => 1 else => 2\n    0\n}\n";
     assert_eq!(fmt(src), src);
     assert_eq!(fmt("u32 f(u32 x)=>x+1\n"), "u32 f(u32 x) => x + 1\n");
+}
+
+/// The two brace styles turn into each other; blocks on one line, lambdas and free blocks stay as they are.
+#[test]
+fn brace_styles() {
+    let same = "impl T for A {\n    u32 .t() {\n        this.x\n    }\n}\n\nu32 f(u32 n) ensure f > 0 { // why\n    if n > 2 {\n        g()\n    } else if n > 1 { h() } else {\n        k()\n    }\n    {\n        free()\n    }\n    p := (v) => {\n        v\n    }\n    match n {\n        1 => 2,\n        _ => if n > 3 { 1 } else { 2 },\n    }\n}\n\nu0 e() { }\n";
+    let next = "impl T for A\n{\n    u32 .t()\n    {\n        this.x\n    }\n}\n\nu32 f(u32 n) ensure f > 0\n{ // why\n    if n > 2\n    {\n        g()\n    }\n    else if n > 1 { h() } else\n    {\n        k()\n    }\n    {\n        free()\n    }\n    p := (v) => {\n        v\n    }\n    match n\n    {\n        1 => 2,\n        _ => if n > 3 { 1 } else { 2 },\n    }\n}\n\nu0 e() { }\n";
+    let style = |brace_style| Config { brace_style, rules: vec![], ..Config::default() };
+    for src in [same, next] {
+        assert_eq!(fmt_with(src, &style(BraceStyle::SameLine)), same);
+        assert_eq!(fmt_with(src, &style(BraceStyle::NextLine)), next);
+    }
+}
+
+/// A comment between the head and the `{` keeps the line break; blank lines there go.
+#[test]
+fn brace_styles_with_comments() {
+    let src = "u32 f() // why\n\n{\n    1\n}\n";
+    assert_eq!(fmt(src), "u32 f() // why\n{\n    1\n}\n");
+}
+
+/// A `{` or an `else` at the start of a line outside of all brackets is not an item for `blank-lines`.
+#[test]
+fn brace_styles_with_blank_lines() {
+    let src = "u32 f() => if a {\n    1\n} else {\n    2\n}\nu32 g() { 1 }\n";
+    let expected = "u32 f() => if a\n{\n    1\n}\nelse\n{\n    2\n}\n\nu32 g() { 1 }\n";
+    let rules = vec![RuleConfig::new(rules::rule("blank-lines").unwrap())];
+    let config = Config { brace_style: BraceStyle::NextLine, rules, ..Config::default() };
+    assert_eq!(fmt_with(src, &config), expected);
 }
