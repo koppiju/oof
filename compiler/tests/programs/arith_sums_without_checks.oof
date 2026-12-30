@@ -1,0 +1,44 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// Loops that add small numbers need no overflow check: the number of rounds times the largest value fits the type.
+use std.io
+
+/// The sum of numbers below 2^32, for at most 1000 of them.
+i64 wide([]u32 xs) {
+    if xs.len > 1000 { return -1 }
+    mut i64 total = 0
+    for x in xs { total += x as i64 }
+    total
+}
+
+/// The number of pairs of a grid, counted one by one.
+u16 pairs() {
+    mut u16 n = 0
+    for _ in 0..200 { for _ in 0..300 { n += 1 } }
+    n
+}
+
+/// The sum of the sums of the rows.
+i32 of_rows() {
+    rows := [[1, 2, 3], [4, 5, 6]]
+    mut all := 0
+    for _ in 0..rows.len {
+        mut t := 0
+        for i in 0..3 { t += i * 10 }
+        all += t
+    }
+    all
+}
+
+u8 main() {
+    ls := [1, 2, 3, 4, 5, 6]
+    io::println(ls.sum())
+    io::println([-7, 7, -1].sum())
+    // exactly the limits of the types
+    io::println([85u8, 85, 85].sum())
+    io::println([-64i8, -64].sum())
+    io::println(wide([u32::MAX, u32::MAX, 2]))
+    io::println(pairs())
+    io::println(of_rows())
+    0
+}

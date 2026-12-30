@@ -1,0 +1,45 @@
+//@ run
+//@ report: 6 bounds
+// What the compiler knows about a view parameter holds for every call: a literal, a constant, the result of a call, one
+// of two values, the receiver of a method, in a generic function and behind `&[char; N]`. One call that passes too much
+// keeps the check of all calls; `known` gets arrays and short literals only and needs none.
+use std.io
+use std.process
+
+[]char NAME = "zzzzzzzz"
+
+trait Size { usize .size() }
+impl Size for []char { usize .size() { s := *this; s.len } }
+
+usize of_constant([]char s) { s.len }
+usize of_result([]char s) { s.len }
+usize of_either([]char s) { s.len }
+usize generic[T](T x, []char s) { s.len }
+usize distance(&[char; 3] s) {
+    mut n := 0usize
+    for c in *s { n += (c as u8 - 97) as usize }
+    n
+}
+usize known([]char s) { s.len }
+
+[]char pick(u32 k) { match k { 0 => "a", _ => "zzzzzzzz" } }
+
+u8 main() {
+    a := ['a', 'a', 'a']
+    tab := [10u32, 20, 30, 40]
+    n := process::args().len
+    io::println(tab[of_constant(a)] + tab[of_result(a)] + tab[of_either(a)])
+    io::println(tab[a[..].size()] + tab[generic(1, a)] + tab[distance(&a)])
+    io::println(tab[known(a)] + tab[known("")] + tab[known("ab")])
+    either := if n == 3 { "zzzzzzzz" } else { a[..] }
+    match n {
+        100 => io::println(of_constant(NAME)),
+        101 => io::println(of_result(pick(3))),
+        102 => io::println(of_either(either)),
+        103 => io::println("zzzzzzzz".size()),
+        104 => io::println(generic(1, "zzzzzzzz")),
+        105 => io::println(distance("zzz")),
+        _ => {}
+    }
+    0
+}

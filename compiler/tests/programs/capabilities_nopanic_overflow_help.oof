@@ -9,5 +9,6 @@ u32 total([]u32 xs) {
 }
 
 u8 main() {
-    total(&[1, 2, 3]) as u8
+    xs := [1, 2, 3] as [u32]
+    total(xs[..]) as u8
 }

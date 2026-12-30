@@ -119,9 +119,9 @@ fn the_search_tells_fails_cannot_fail_and_open() {
         let out = check_fn("check-fn-search", "search.oof", &[&[function, "--no-tests", BUDGET], more].concat());
         (out.status.code(), stdout(&out))
     };
-    let (code, text) = run("triangle", &[]);
+    let (code, text) = run("halvings", &[]);
     assert_eq!(code, Some(0), "{text}");
-    assert!(text.contains("search: 100 runs of `triangle`, every input its preconditions admit;"), "{text}");
+    assert!(text.contains("search: 100 runs of `halvings`, every input its preconditions admit;"), "{text}");
     let proven = "    search: cannot fail: all 100 inputs the preconditions admit ran without failing here\n";
     assert!(text.contains(&format!("{proven}    suggestion: state why it cannot fail")), "{text}");
     let (code, text) = run("distance", &[]);

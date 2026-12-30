@@ -17,16 +17,21 @@ use crate::datastructures::ir::mir::Body;
 use crate::datastructures::types::def::DefId;
 use crate::utils::fx_hash::FxHashMap;
 
+/// Whether `d` is the `main` function of the program.
+pub(crate) fn is_main(rel: &TypeRel, d: DefId) -> bool {
+    let program = rel.tcx.program;
+    program.def(d).name == "main" && program.def(d).module == program.root
+}
+
 /// The functions and initializers that start running without a call by name in the program. `None` if it has no `main`
 /// (a library that is checked without its users: every function may be called).
 pub(crate) fn entry_points(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Option<BTreeSet<DefId>> {
     let (program, typed) = (rel.tcx.program, rel.tcx.typed);
-    let is_main = |d: &DefId| program.def(*d).name == "main" && program.def(*d).module == program.root;
-    if !bodies.keys().any(is_main) {
+    if !bodies.keys().any(|d| is_main(rel, *d)) {
         return None;
     }
     let mut out: BTreeSet<DefId> = rel.called_indirectly(bodies).into_iter().collect();
-    out.extend(bodies.keys().filter(|d| is_main(d) || program.def(**d).is_pub));
+    out.extend(bodies.keys().filter(|d| is_main(rel, **d) || program.def(**d).is_pub));
     out.extend(typed.tests.iter().chain(typed.contexts.keys()).chain(typed.statics.keys()));
     out.extend(typed.fns.iter().filter(|(_, sig)| sig.entry_hook).map(|(f, _)| *f));
     let globals = typed.statics.values().flat_map(|(ty, _)| rel.destructors(*ty));

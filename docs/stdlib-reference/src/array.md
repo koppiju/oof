@@ -357,8 +357,9 @@ The sum of the elements, or of the results of `key` for all elements; 0 for an e
 [numbers](num.md).
 
 The sum has the same type as what is added. If an integer sum does not fit, the program panics, as with `+`, and the
-[instrumentation report](../../language-reference/book/hbc/report.html) lists the check. To exclude that in practice, add
-in a wider type:
+[instrumentation report](../../language-reference/book/hbc/report.html) lists the check. There is no check if the compiler
+[knows that every sum in the program fits](../../language-reference/book/hbc/report.html#arithmetic-checks), as for
+`[1, 2, 3].sum()`. To exclude an overflow in practice, add in a wider type:
 
 ```oof
 use std.io

@@ -2,15 +2,15 @@
 // fail although the build keeps them, and functions that do not run.
 use std.io
 
-// the overflow check of `s += i` stays, but no input makes it fail
-pub u32 triangle(u32 n: n < 100) {
-    mut s := 0 as u32
-    mut i := 0 as u32
-    while i < n {
-        s += i
-        i += 1
+// the overflow check of `count += 1` stays (halving `rest` counts no rounds), but no input makes it fail
+pub u8 halvings(u32 n: n < 100) {
+    mut count := 0 as u8
+    mut rest := n
+    while rest > 0 {
+        rest = rest / 2
+        count += 1
     }
-    s
+    count
 }
 
 // `b - a + 1` overflows for `a = 0, b = 4294967295`

@@ -1,0 +1,16 @@
+//@ panic: overflow
+// The sum of the characters of an array fits in a `u8`, that of the literal does not: `total` keeps its check.
+use std.io
+
+u8 total([]char s) {
+    mut u8 t = 0
+    for c in s { t += c as u8 }
+    t
+}
+
+u8 main() {
+    a := [' ', ' ']
+    io::println(total(a[..]))
+    io::println(total("zzzzzzzz"))
+    0
+}

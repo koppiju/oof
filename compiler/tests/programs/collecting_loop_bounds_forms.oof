@@ -1,9 +1,8 @@
 //@ run
-//@ report: 4 checks (4 arithmetic)
+//@ report: 0 checks
 // The bounds a collecting loop into an array may have: products and quotients of globals, the length of an array,
 // the elements of an array, a converted enum variant, `sizeof`, an associated constant, characters. The compiler sees
-// that each loop fills its array, so no write is checked.
-// The four checks are those of the index that counts the values.
+// that each loop fills its array, so no write is checked, and that the index that counts the values stays small.
 use std.io
 
 usize SIZE = 8

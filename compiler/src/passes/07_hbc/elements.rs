@@ -10,9 +10,10 @@
 //!   assigns the whole local a literal array of constants (`[3, 5, 6]`, `[0; 8]`): no element is assigned, no call
 //!   result is stored in it; the range is the hull of the constants of all these literals, and for each constant
 //!   index the hull of the constants at that index (`slots[0]` is 3);
-//! - or it is a *view* of such arrays: a shared slice (`[]u32`) or shared link to an array (`&[u32; 3]`) local, not a
-//!   parameter, every assignment to which takes it of a whole array local with an element range (`slots[1..]`,
-//!   `&slots`) or copies another view; its range is the hull of those of the arrays.
+//! - or it is a *view* of such arrays: a shared slice (`[]u32`), a shared link to an array (`&[u32; 3]`) or to a shared
+//!   slice (`&[]u32`, the receiver of the methods of slices), every assignment to which takes it of a whole local with
+//!   an element range (`slots[1..]`, `&slots`) or copies another view; its range is the hull of those of the arrays. A
+//!   parameter is a view if the range of its elements is known from all calls of the function ([`super::ranges`]).
 //!
 //! *Soundness.* Every value an element of such an array holds was written by one of the assignments of the body to
 //! the local, since nothing else can change its storage: the only writes that do not name the local are writes
@@ -64,22 +65,26 @@ struct Range {
 enum Kind {
     /// an array of integers or characters
     Array,
-    /// a shared slice of, or shared link to an array of, integers or characters
+    /// a shared slice of, or a shared link to an array or a shared slice of, integers or characters
     View,
 }
 
 impl Elements {
-    /// The element ranges of the locals of `body`.
-    pub(crate) fn of(rel: &TypeRel, body: &Body) -> Elements {
+    /// The element ranges of the locals of `body`; `param`: those of its parameters that are views.
+    pub(crate) fn of(rel: &TypeRel, body: &Body, param: &dyn Fn(Local) -> Option<Bounds>) -> Elements {
         let kinds: Vec<Option<Kind>> = body.locals.iter().map(|d| kind(rel, d.ty)).collect();
         if kinds.iter().all(Option::is_none) {
             return Elements::default();
         }
         let writable = rel.writable_through_links(body);
+        let given = |i: usize| match kinds[i] {
+            Some(Kind::View) if (1..=body.arg_count).contains(&i) => param(Local(i as u32)),
+            _ => None,
+        };
         let mut candidate: Vec<bool> = (0..body.locals.len())
             .map(|i| {
-                let l = Local(i as u32);
-                kinds[i].is_some() && i > body.arg_count && !body.locals[i].sync && !writable.contains(&l)
+                let known = i > body.arg_count || given(i).is_some();
+                kinds[i].is_some() && known && !body.locals[i].sync && !writable.contains(&Local(i as u32))
             })
             .collect();
         let mut arrays: FxHashMap<Local, Range> = FxHashMap::default();
@@ -130,12 +135,15 @@ impl Elements {
             .into_iter()
             .filter(|(l, _)| candidate[l.0 as usize] && assigned[l.0 as usize])
             .collect();
+        // (a parameter that the body assigns has no range: it would be the hull of both)
+        let unassigned = body.args().filter(|l| candidate[l.0 as usize] && !assigned[l.0 as usize]);
+        ranges.extend(unassigned.filter_map(|l| Some((l, Range { all: Some(given(l.0 as usize)?), at: Vec::new() }))));
         // views: the hull of their sources, as long as some source has no range yet (a view of a view)
         let mut changed = true;
         while changed {
             changed = false;
             for (view, from) in &sources {
-                if ranges.contains_key(view) || !candidate[view.0 as usize] {
+                if view.0 as usize <= body.arg_count || ranges.contains_key(view) || !candidate[view.0 as usize] {
                     continue;
                 }
                 let alls: Option<Vec<Option<Bounds>>> = from.iter().map(|s| ranges.get(s).map(|r| r.all)).collect();
@@ -202,7 +210,7 @@ fn kind(rel: &TypeRel, ty: TyId) -> Option<Kind> {
         TyKind::Array { elem, .. } if scalar(rel, *elem) => Some(Kind::Array),
         TyKind::Slice { mutable: false, elem } if scalar(rel, *elem) => Some(Kind::View),
         TyKind::Link { mutable: false, target, .. } => match rel.kind(*target) {
-            TyKind::Array { elem, .. } if scalar(rel, *elem) => Some(Kind::View),
+            TyKind::Array { elem, .. } | TyKind::Slice { mutable: false, elem } if scalar(rel, *elem) => Some(Kind::View),
             _ => None,
         },
         _ => None,
@@ -247,14 +255,16 @@ pub(super) fn int_literal(c: &Const) -> Option<i128> {
     }
 }
 
-/// The local a view is taken of by `rv`: a shared link or slice of a whole local, or a copy of another view.
+/// The local a view is taken of by `rv`: a shared link or slice of a whole local, a copy of another view, or the slice
+/// that a view leads to (`s := *this`).
 fn viewed(rv: &Rvalue) -> Option<Local> {
     let place = match rv {
         Rvalue::Link { mutable: false, place } | Rvalue::SliceOf { mutable: false, place, .. } => place,
         Rvalue::Use(Operand::Copy(place) | Operand::Move(place)) => place,
         _ => return None,
     };
-    place.whole_local().filter(|_| place.global.is_none())
+    let whole = matches!(place.projection.as_slice(), [] | [Projection::Deref]);
+    (whole && place.global.is_none()).then_some(place.local)
 }
 
 /// The *element results* of a program: for functions returning an integer or character, the parameter (by its

@@ -52,6 +52,7 @@
 //! | [`frozen`] | `F` in code that no destructor runs |
 //! | [`fusion`] | link-count updates (`l`) that are undone before any check can observe them (count fusion) |
 //! | [`elements`] | element ranges of arrays assigned only literals, and of the slices of them (for `ranges`, `conditions`) |
+//! | [`view_lengths`] | the most elements the slices of arrays can have (for `ranges`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
 //! | [`versioning`] | overflow and bounds checks of index arithmetic in range loops (guarded unchecked loop copies) |
 //! | [`headers`] | the header fields the remaining operations use, per heap root type (not in the table) |
@@ -137,6 +138,7 @@ pub(crate) mod types;
 pub(crate) mod uncounted;
 pub(crate) mod unreachables;
 pub(crate) mod versioning;
+pub(crate) mod view_lengths;
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 

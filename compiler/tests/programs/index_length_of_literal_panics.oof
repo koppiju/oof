@@ -1,0 +1,13 @@
+//@ panic: index 25 out of range for length 3
+// `size` is called with an array of 2 characters and with a longer literal: the index keeps its check.
+use std.io
+
+usize size([]char s) { s.len }
+
+u8 main() {
+    a := [' ', ' ']
+    tab := [10u32, 20, 30]
+    io::println(tab[size(a[..])])
+    io::println(tab[size("zzzzzzzzzzzzzzzzzzzzzzzzz")])
+    0
+}

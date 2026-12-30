@@ -177,7 +177,7 @@ fn writable(rel: &TypeRel, ty: TyId) -> bool {
 }
 
 /// The functions whose call sites are not all known: called through pointers or run as destructors.
-fn unknown_callers(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> HashSet<DefId> {
+pub(crate) fn unknown_callers(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> HashSet<DefId> {
     let mut unknown: HashSet<DefId> = rel.called_indirectly(bodies);
     for body in bodies.values() {
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {

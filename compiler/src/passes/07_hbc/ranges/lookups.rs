@@ -8,16 +8,19 @@
 
 use std::cell::RefCell;
 
-use super::Summaries;
+use super::{Summaries, ViewParam};
 use super::fields::Field;
 use super::interval::Interval;
+use crate::datastructures::ir::mir::Local;
 use crate::datastructures::types::def::DefId;
 
-/// A summary entry: the range a function returns, or the range invariant of a field.
+/// A summary entry: the range a function returns, the range invariant of a field, or what all calls of a function pass
+/// for a parameter that is a view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Key {
     Returns(DefId),
     Field(Field),
+    View(ViewParam),
 }
 
 impl Summaries {
@@ -26,6 +29,7 @@ impl Summaries {
         match key {
             Key::Returns(f) => self.returns.get(&f).copied(),
             Key::Field(field) => self.fields.get(&field).copied(),
+            Key::View(param) => self.views.get(&param).copied(),
         }
     }
 }
@@ -52,9 +56,19 @@ impl<'s> Lookups<'s> {
         self.summaries.element_results.get(&f).copied()
     }
 
+    /// The parameters of `f` that are views, if all calls of `f` are known (not recorded: the same in every round).
+    pub(super) fn view_params(&self, f: DefId) -> &[Local] {
+        self.summaries.closed.get(&f).map_or(&[], Vec::as_slice)
+    }
+
     /// The range invariant of an integer field, if more is known than its type.
     pub(super) fn field(&self, field: Field) -> Option<Interval> {
         self.get(Key::Field(field))
+    }
+
+    /// The range of the lengths or of the elements of the views that all calls pass for a parameter, if it is known.
+    pub(super) fn view(&self, param: ViewParam) -> Option<Interval> {
+        self.get(Key::View(param))
     }
 
     fn get(&self, key: Key) -> Option<Interval> {

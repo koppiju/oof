@@ -303,7 +303,7 @@ fn unproven_overflow_checks_are_reported() {
     let main = uri(&workspace("overflow_note").join("main.oof"));
     let mut client = Client::start();
     let text = "u32 sum([]u32 a) {\n    mut u32 s = 0\n    for x in a { s = s + x }\n    s\n}\n\
-                u8 main() {\n    _x := sum(&[1, 2])\n    0\n}\n";
+                u8 main() {\n    xs := [1, 2] as [u32]\n    _x := sum(xs[..])\n    0\n}\n";
     client.open(&main, text);
     let message = only_note(&mut client, &main, text, "s + x");
     let headline = "runtime check V0001 in `sum`: `s + x` may overflow, and the compiler cannot prove that the result fits in \

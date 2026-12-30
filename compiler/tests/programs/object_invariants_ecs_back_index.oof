@@ -1,5 +1,5 @@
 //@ run
-//@ report: 8 checks (7 arithmetic, 1 bounds), 0 bookkeeping operations
+//@ report: 7 checks (6 arithmetic, 1 bounds), 0 bookkeeping operations
 // A small entity-component system: entities own their components, two systems keep caches of links to them, and
 // every component stores its position in its cache, so that a dead entity's components are swap-removed in O(1).
 // The health component links to the physics component of its own entity. Nothing is annotated: that every element

@@ -7,7 +7,8 @@
 //! signed integer whose interval excludes the smallest value, as `0 - x`).
 //!
 //! Intervals come from constants (immutable constant globals included), copies, casts (`u8 as i64` is in
-//! `0..=255`), interval arithmetic (saturating `+|` and `-|` clamp to the type), remainders and divisions by positive divisors, masks, right shifts, the lengths
+//! `0..=255`), interval arithmetic (saturating `+|` and `-|` clamp to the type), remainders and divisions by positive
+//! divisors, masks, right shifts, the lengths
 //! of arrays (constant) and of other sequences (at most `isize::MAX` for elements that occupy memory:
 //! [`super::length_bound`]), the elements of constant arrays and of the slices of them ([`super::elements`]), the
 //! ranges of the values functions return and of the values of fields ([`Summaries`]),
@@ -21,6 +22,13 @@
 //! returns: `index_of` returns indices below a length), and it is read only through the payload projection
 //! (`c := t.index_of(&':') else ..` makes `c + 1` safe). The whole optional is never an operand of comparisons or
 //! arithmetic; a write into it (to its payload) ends its interval.
+//!
+//! *Slices.* The interval of a stable local with a slice is that of its length ([`slice_lengths`]); a slice of an array is
+//! no longer than the array ([`super::view_lengths`]). What all calls of a function pass for a slice holds for the
+//! parameter ([`views`]).
+//!
+//! *Sums.* A local that a loop only adds to is bounded by the number of the additions ([`accumulators`]).
+//!
 //! Everything else has the range of its type. Three kinds of facts connect branches with intervals ([`State`]):
 //!
 //! - *comparisons*: a boolean holds `a rel b` ([`Cmp`]). On the edges of a branch on it both operands are refined
@@ -51,6 +59,7 @@
 //! only to the bounds of the integer types. The refinement by the loop condition recovers the bound inside the
 //! loop. Implied intervals do not live across loop heads.
 
+mod accumulators;
 mod failures;
 mod fields;
 mod interval;
@@ -58,12 +67,15 @@ mod lookups;
 mod orders;
 mod reach;
 mod refined;
+mod slice_lengths;
 mod steps;
 mod unstored;
+mod views;
 
 use std::collections::{BTreeSet, HashMap};
 use std::rc::Rc;
 
+use self::accumulators::Caps;
 use self::fields::{Field, Unanalysed, declared_int, int_field};
 use self::interval::Interval;
 use self::lookups::{Lookups, Reads};
@@ -72,12 +84,13 @@ use self::refined::{Intervals, Refined};
 pub(crate) use self::reach::{CallSite, Reach, reach};
 pub(crate) use self::steps::{Direction, Steps};
 use self::unstored::Unstored;
+use self::views::{ClosedFunctions, PassedViews, ViewParam, ViewPart};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
 use super::elements::{self, ElementResults, Elements};
 use super::known_results::{KnownResult, known_result};
-use super::length_bound::{MAX_LEN, bounded_length};
 use super::local_map::LocalMap;
 use super::types::TypeRel;
+use super::view_lengths::ViewLengths;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::mir::{
     AggregateKind, Body, Callee, Const, Local, Operand, Place, Projection, RETURN_PLACE, RtOp, Rvalue, StatementKind,
@@ -111,6 +124,11 @@ struct Summaries {
     /// *field range invariants*: for integer fields of structs, an interval containing every value a
     /// load of the field yields. A field without an entry may hold any value of its type
     fields: HashMap<Field, Interval>,
+    /// for the parameters that are slices, and whose arguments are known at every call ([`views`]): the interval of the
+    /// lengths of the slices passed, and that of their elements
+    views: HashMap<ViewParam, Interval>,
+    /// the parameters `views` is about (the same in every round)
+    closed: Rc<ClosedFunctions>,
     /// the functions returning an element of one of their view parameters ([`ElementResults`]): a call passing a
     /// constant array (or a view of one) for it returns a value in the range of its elements. The same in every
     /// round (a property of the bodies alone)
@@ -124,6 +142,8 @@ struct BodySummary {
     returned: Option<Interval>,
     /// for every integer field the body stores to: the hull of the stored values
     stores: HashMap<Field, Interval>,
+    /// what the calls of the body pass for the parameters that are views
+    passed: PassedViews,
 }
 
 /// The results of the analysis of one body, with the summary entries it read ([`lookups`]).
@@ -137,8 +157,9 @@ struct BodyResults {
 
 impl BodyResults {
     fn of(rel: &TypeRel, body: &Body, summaries: &Summaries) -> BodyResults {
-        let ranges = Ranges::new(rel, body, summaries);
-        let (summary, sites) = ranges.results();
+        let mut ranges = Ranges::new(rel, body, summaries);
+        let states = ranges.solved();
+        let (summary, sites) = ranges.results(states);
         BodyResults { reads: ranges.summaries.reads(), summary, sites }
     }
 }
@@ -259,7 +280,7 @@ impl OverflowProver {
     /// Whether the analysis proves that the operation of the statement `statement` of the block `block` of `body`
     /// cannot overflow (or, for a shift, that its amount is in range).
     pub(crate) fn proves(&self, rel: &TypeRel, body: &Body, block: usize, statement: usize) -> bool {
-        Ranges::new(rel, body, &self.summaries).results().1.contains(&(block, statement))
+        BodyResults::of(rel, body, &self.summaries).sites.contains(&(block, statement))
     }
 }
 
@@ -281,10 +302,13 @@ impl OverflowProver {
 fn summaries_with_results(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> (Summaries, HashMap<DefId, BodyResults>) {
     let (unanalysed, unstored) = (Unanalysed::of_program(rel, bodies), Unstored::of_program(rel, bodies));
     let element_results = Rc::new(elements::element_results(rel, bodies));
-    let mut summaries = Summaries { element_results: element_results.clone(), ..Summaries::default() };
+    let closed = Rc::new(views::closed_functions(rel, bodies));
+    let unknown =
+        || Summaries { element_results: element_results.clone(), closed: closed.clone(), ..Summaries::default() };
+    let mut summaries = unknown();
     let mut results: HashMap<DefId, BodyResults> = HashMap::new();
     for _ in 0..SUMMARY_ROUNDS {
-        let mut next = Summaries { element_results: element_results.clone(), ..Summaries::default() };
+        let mut next = unknown();
         for (def, body) in bodies {
             cancel::checkpoint();
             if results.get(def).is_none_or(|r| !r.reads.agree_with(&summaries)) {
@@ -296,6 +320,7 @@ fn summaries_with_results(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> (Su
                 record_store(&mut next.fields, *field, *range);
             }
         }
+        next.views = views::joined(results.values().map(|r| &r.summary.passed));
         for (_, range) in next.fields.iter_mut().filter(|(field, _)| unstored.is_zeroed(field.0)) {
             *range = range.hull(Interval::point(0));
         }
@@ -529,11 +554,17 @@ struct Ranges<'r> {
     /// the payload type of every stable optional integer local (`?usize`): its interval holds the payload if the
     /// local holds one (see the module documentation)
     payloads: Vec<Option<IntTy>>,
+    /// the stable locals that hold a slice: their interval is that of its length ([`slice_lengths`])
+    slices: Vec<bool>,
     /// the locals that change only by assignments to the whole local: the tracked locals and the booleans that may
     /// hold comparison facts
     stable: Vec<bool>,
     /// the element ranges of the body's constant arrays and of the views of them ([`Elements`])
     elements: Elements,
+    /// the most elements the slices in the locals of the body can have ([`ViewLengths`])
+    view_lengths: ViewLengths,
+    /// the bounds of the accumulators found so far ([`accumulators`])
+    caps: Caps,
     /// widening targets, see the module documentation
     landmarks: BTreeSet<i128>,
     /// the widening targets that remain after [`WIDENING_STEPS`]: the bounds of the integer types and their
@@ -554,13 +585,32 @@ impl<'r> Ranges<'r> {
             _ => None,
         };
         let payloads = (0..body.locals.len()).map(payload_of).collect();
+        let is_slice = |i: usize| matches!(rel.kind(body.locals[i].ty), TyKind::Slice { .. });
+        let slices = (0..body.locals.len()).map(|i| stable[i] && is_slice(i)).collect();
         let type_landmarks: BTreeSet<i128> = INT_TYPES.iter().flat_map(|int| around(Interval::of(*int))).collect();
         let summaries = Lookups::new(summaries);
+        let passed = |l: Local, part: ViewPart| summaries.view((body.owner, l, part));
+        let elements = Elements::of(rel, body, &|l| passed(l, ViewPart::Elements).map(|r| (r.lo, r.hi)));
+        let view_lengths = ViewLengths::of(rel, body, &|l| u64::try_from(passed(l, ViewPart::Length)?.hi).ok());
         let mut landmarks = body_landmarks(rel, body, &summaries);
         landmarks.extend(&type_landmarks);
         let loop_heads = loop_heads(body);
-        let elements = Elements::of(rel, body);
-        Ranges { rel, body, summaries, tracked, payloads, stable, elements, landmarks, type_landmarks, loop_heads }
+        let caps = Caps::default();
+        Ranges {
+            rel,
+            body,
+            summaries,
+            tracked,
+            payloads,
+            slices,
+            stable,
+            elements,
+            view_lengths,
+            caps,
+            landmarks,
+            type_landmarks,
+            loop_heads,
+        }
     }
 
     // ---- values ----
@@ -570,9 +620,10 @@ impl<'r> Ranges<'r> {
     }
 
     /// The type of a tracked local (the locals with intervals and the operands of comparison facts are tracked), or
-    /// the payload type of an optional local with an interval.
+    /// the payload type of an optional local with an interval, or that of the length of a slice ([`slice_lengths`]).
     fn int(&self, l: Local) -> IntTy {
-        self.tracked[l.0 as usize].or(self.payloads[l.0 as usize]).expect("a local with an interval")
+        let length = self.slices[l.0 as usize].then_some(IntTy::Usize);
+        self.tracked[l.0 as usize].or(self.payloads[l.0 as usize]).or(length).expect("a local with an interval")
     }
 
     /// The optional local with a payload interval whose payload the place is (`(o as some)`), with the payload type.
@@ -690,13 +741,7 @@ impl<'r> Ranges<'r> {
                 int.is_signed().then_some(Interval { lo: -range.hi, hi: -range.lo })
             }
             Rvalue::Binary(op, a, b) | Rvalue::UncheckedBinary(op, a, b) => Some(self.arith(s, *op, a, b)?.1),
-            Rvalue::Len(p) => {
-                let ty = self.rel.place_ty(&self.body.locals, p)?;
-                match self.rel.kind(ty) {
-                    TyKind::Array { len, .. } => Some(Interval::point(len.value().into())),
-                    _ => bounded_length(self.rel, ty).then_some(Interval { lo: 0, hi: MAX_LEN as i128 }),
-                }
-            }
+            Rvalue::Len(p) => self.length(s, p),
             _ => None,
         }
     }
@@ -817,7 +862,8 @@ impl<'r> Ranges<'r> {
                     return Self::assign(s, d, int, range);
                 }
                 // computed from the values before the assignment (`i = i + 1`)
-                let range = self.rvalue(s, rv);
+                let of_slice = self.slices[d.0 as usize];
+                let range = if of_slice { self.length_of_slice(s, rv) } else { self.rvalue(s, rv) };
                 let cmp = match rv {
                     Rvalue::Binary(op, a, b) => self.comparison(s, d, *op, a, b).filter(|c| !c.mentions(d)),
                     _ => None,
@@ -826,7 +872,15 @@ impl<'r> Ranges<'r> {
                 let offset = self.offset_order(s, d, rv);
                 match self.tracked[d.0 as usize] {
                     Some(int) => Self::assign(s, d, int, range),
+                    None if of_slice => Self::assign(s, d, IntTy::Usize, range),
                     None => Self::forget(s, d),
+                }
+                // the length of a slice, and a copy of the slice, are copies of the length
+                if let Rvalue::Len(p) | Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) = rv
+                    && let Some(slice) = self.slice_local(p).filter(|slice| *slice != d)
+                    && (of_slice || self.tracked[d.0 as usize].is_some())
+                {
+                    s.copy_orders(d, slice);
                 }
                 if let Some(cmp) = cmp {
                     s.cmps.insert(d, cmp);
@@ -960,7 +1014,7 @@ impl<'r> Ranges<'r> {
             }
             Rel::Ne => self.exclude(ranges, a, y) && self.exclude(ranges, b, x),
         };
-        feasible.then_some(cmp)
+        (feasible && self.narrow_lengths(s, ranges, a) && self.narrow_lengths(s, ranges, b)).then_some(cmp)
     }
 
     /// Restricts `v` to the values different from the single value of `other` (if it is one and a bound of `v`).
@@ -1041,9 +1095,11 @@ impl<'r> Ranges<'r> {
         next.copied().unwrap_or(limit)
     }
 
-    /// The hulls of the intervals of `acc` with those of `new`, widened if `widen`: the locals whose interval changes,
-    /// with their type and the new interval (to be stored with [`Self::narrow`]).
-    fn joined_ranges(&self, acc: &State, new: &State, widen: bool) -> Vec<(Local, IntTy, Interval)> {
+    /// The hulls of the intervals of `acc` with those of `new`: the locals whose interval changes,
+    /// with their type and the new interval (to be stored with [`Self::narrow`]). `head`: the block, if it is a loop head,
+    /// where growing bounds are widened, at most to those of an accumulator ([`accumulators`]).
+    fn joined_ranges(&self, acc: &State, new: &State, head: Option<usize>) -> Vec<(Local, IntTy, Interval)> {
+        let widen = head.is_some();
         let exhausted = acc.growths >= WIDENING_STEPS;
         // both maps list their locals in increasing order: one walk over `new` finds the interval of each local
         let mut in_new = new.ranges.iter().peekable();
@@ -1068,6 +1124,12 @@ impl<'r> Ranges<'r> {
                 }
                 if widen && joined.hi > old.hi {
                     joined.hi = self.widened(joined.hi, all.hi, exhausted);
+                }
+                if let Some(cap) = head.and_then(|b| self.caps.at(b, l)) {
+                    joined = joined.meet(cap).map_or(*old, |capped| capped.hull(*old));
+                    if joined == *old {
+                        return None;
+                    }
                 }
                 Some((l, int, joined))
             })
@@ -1127,7 +1189,7 @@ impl<'r> Ranges<'r> {
     /// live across loop heads (they are not widened).
     fn join(&self, b: usize, acc: &mut State, new: &State) -> bool {
         let head = self.loop_heads[b];
-        let joined = self.joined_ranges(acc, new, head);
+        let joined = self.joined_ranges(acc, new, head.then_some(b));
         let implied = if head { FxHashMap::default() } else { self.joined_implied(acc, new, &joined) };
         let mut changed = !joined.is_empty();
         for (l, int, range) in joined {
@@ -1173,15 +1235,15 @@ impl<'r> Ranges<'r> {
 
     /// What the body contributes to the summaries — the values it returns (if it returns an integer in a tracked
     /// return place) and the values it stores to fields, in its reachable blocks — and the positions (block,
-    /// statement) of the operations that cannot overflow.
-    fn results(&self) -> (BodySummary, Vec<(usize, usize)>) {
-        let mut summary = BodySummary::default();
+    /// statement) of the operations that cannot overflow. `states`: the in-states of the blocks.
+    fn results(&self, states: Vec<Option<State>>) -> (BodySummary, Vec<(usize, usize)>) {
+        let mut summary = BodySummary { passed: self.passed_views(), ..BodySummary::default() };
         let mut sites = Vec::new();
         let returns = self.tracked[RETURN_PLACE.0 as usize].or(self.payloads[RETURN_PLACE.0 as usize]);
-        for (b, s) in self.solve().into_iter().enumerate() {
+        for (b, s) in states.into_iter().enumerate() {
             let (Some(mut s), bb) = (s, &self.body.blocks[b]) else { continue };
             for (i, st) in bb.statements.iter().enumerate() {
-                if self.cannot_overflow(&s, &st.kind) {
+                if self.cannot_overflow(&s, &st.kind) || self.caps.steps.contains(&(b, i)) {
                     sites.push((b, i));
                 }
                 self.stores(&s, &st.kind, &mut summary.stores);

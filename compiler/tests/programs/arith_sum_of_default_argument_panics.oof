@@ -1,0 +1,16 @@
+//@ panic: overflow
+// A default argument is an argument like any other: the sum of its characters does not fit in a `u8`.
+use std.io
+
+u8 total([]u8 numbers, []char s = "zzz") {
+    mut u8 t = 0
+    for x in s { t += x as u8 }
+    t
+}
+
+u8 main() {
+    a := [1u8]
+    io::println(total(a, [' ']))
+    io::println(total(a))
+    0
+}

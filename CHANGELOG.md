@@ -96,6 +96,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   another slice to the variable `xs`. Before, they went on with the new slice.
 - In the postcondition of a method of a slice type, `this.len` is the length at the start of the call. The length of a slice
   stays known where only shared links to it exist, also after a call through a function pointer.
+- Sums of small numbers have no overflow check any more: where a loop only adds to a variable, the compiler multiplies the
+  number of rounds by the largest value that is added. This covers `[1, 2, 3].sum()`, nested loops, and sums in a wider type
+  after a test of the length such as `if xs.len > 1000 { return 0 }`.
 - Conditions can call `len` and `is_empty` of `Map`, `Set`, `Deque` and `Heap`: `f(&Map[u32, u32] m: m.len() > 0)`.
 - For a value that must be consumed, the error suggests functions that cannot fail first: `c->wait()` before
   `c->try_wait()` for a `Child`.

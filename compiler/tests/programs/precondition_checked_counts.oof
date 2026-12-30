@@ -1,5 +1,5 @@
 //@ run
-//@ report: 6 checks (3 arithmetic, 3 precondition)
+//@ report: 3 checks (3 precondition)
 //@ report: 10 of 13 runtime operations eliminated statically
 //@ report: calling `pick`, whose precondition is `0 < xs.len && 0 != i`
 //@ report: calling through a function pointer whose type requires `parts > 0`

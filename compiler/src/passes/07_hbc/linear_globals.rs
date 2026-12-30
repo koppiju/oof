@@ -32,6 +32,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use super::dataflow::{Edges, forward, on_all_edges};
 use super::emptiness::zero_test;
+use super::entry_points::is_main;
 use super::foreign_calls::{ForeignCall, Run, runs};
 use super::global_writes::{GlobalWrites, Globals, mutable_links, written_global};
 use super::summaries::destroyed_places;
@@ -168,8 +169,7 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
     }
     let writes = GlobalWrites::compute(rel, bodies);
     let mut diags = refilled_by_destructors(rel, program, bodies, &globals, &writes);
-    let is_main = |d: &DefId| program.def(*d).name == "main" && program.def(*d).module == program.root;
-    let main = bodies.keys().copied().find(is_main);
+    let main = bodies.keys().copied().find(|d| is_main(rel, *d));
     let tls: BTreeSet<DefId> = globals.iter().copied().filter(|g| typed.tls_statics.contains(g)).collect();
     let mut points: Vec<(DefId, BTreeSet<DefId>)> = main.into_iter().map(|m| (m, globals.clone())).collect();
     let mut contexts: Vec<DefId> = typed.contexts.keys().copied().filter(|c| bodies.contains_key(c)).collect();

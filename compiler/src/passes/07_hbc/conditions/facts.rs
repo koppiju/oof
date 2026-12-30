@@ -397,7 +397,7 @@ impl<'r> Facts<'r> {
             joint_writes: joint_writes(body),
             fields: FieldConds::of(rel),
             results: None,
-            elements: Elements::of(rel, body),
+            elements: Elements::of(rel, body, &|_| None),
             relational: false,
         }
     }

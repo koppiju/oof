@@ -156,6 +156,21 @@ How to remove it: add the precondition `rounds != 0` to the parameter `rounds` o
 
 - Operations that cannot panic have no entry: `+%`, `+|`, methods like `try_add`, and every operation whose values the
   compiler knows to be small enough, for example from a test before it or a [precondition](../conditions.md).
+- A sum has no entry if the number of the elements times the largest one fits the type. The length and the elements of an
+  array literal are known, also in the functions that it is passed to, if all their calls pass such arrays:
+  `[1, 2, 3].sum()`. For other arrays, test the length and add in a wider type:
+
+  ```oof,static
+  u64 total([]u32 xs) {
+      if xs.len > 1_000_000 { return 0 }
+      mut u64 sum = 0
+      for x in xs { sum += x as u64 }      // at most 1_000_000 times the largest `u32`
+      sum
+  }
+  ```
+
+  The variable may be changed only by additions and subtractions, and the loop needs a counter that every round moves in
+  the same direction, as `for` loops have.
 - An operation inside the library is listed at the call in your program that leads to it, like the
   [other checks](#checks-inside-the-library) there: `(0..=n).len()` counts one more than `n`, which may not fit.
 - If a function has several, only the first is explained. `--report=all` explains all of them.

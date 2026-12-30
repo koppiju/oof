@@ -1,9 +1,10 @@
 //@ run
-//@ report: 3 checks (3 arithmetic)
+//@ report: 2 checks (2 arithmetic)
 //@ report: disappears if your code calls `try_sum` (`none` if the result does not fit), `wrapping_sum` (wraps around) or `saturating_sum` (stops at the limit of the type), or calculates
 //@ report: Inside: `array::[]Item::sum[u32]`
 // The sums of numbers and of the results of a function (`std.array`): 0 for no element, and the overflow of an integer sum
-// is checked and reported once for each type, like `+` in the program. Sums of floating point numbers need no check.
+// is checked and reported once for each type, like `+` in the program: here for the array `grown`, whose elements the
+// compiler does not know, and for the prices. Sums of floating point numbers need no check.
 use std.io
 
 struct Item([char] name, u32 price)
@@ -11,6 +12,8 @@ struct Item([char] name, u32 price)
 u8 main() {
     xs := [3u32, 4, 5]
     io::println(f"{xs.sum()} {xs[..0].sum()} {xs[1..2].sum()} {[0.5, 0.25].sum()}")
+    grown := [7u32, 8] as [u32]
+    io::println(grown.sum())
     items := [Item("tea", 3), Item("bread", 4)]
     io::println(items.sum(i => i.price))
     io::println(items.sum(i => i.name.len))
