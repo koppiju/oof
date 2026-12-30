@@ -76,7 +76,7 @@ impl Checker<'_> {
             false => format!("{text}?"),
         };
         self.b.locals[local.0 as usize].name = shown;
-        (Cond::Pattern { pat: p, expr: s }, local)
+        (Cond::Pattern { pat: p, expr: self.linked_scrutinee(s, &[p]) }, local)
     }
 
     /// The optional chain `inner` (`a?.b.c()`, D222): `none` if the operand of one of its `?.` / `?->` is `none`

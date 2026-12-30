@@ -1,0 +1,20 @@
+//@ panic: access conflicts with a held view
+// Like `match_element_written_through_link_panics`, with an element of an array of arrays that an object owns.
+use std.io
+
+enum Token(Number(usize n), Identifier([char] name))
+struct Lines([[Token]] lines)
+struct Source(*mut Lines text)
+
+u0 change(&mut Source source, &mut Token element) {
+    while Token::Identifier(name) = source.text.lines[0][0] {
+        *element = Token::Number(7)
+        io::println(f"{name.len}")
+    }
+}
+
+u8 main() {
+    mut source := Source(new Lines([[Token::Identifier("abc".clone())]]))
+    change(&mut source, &mut source.text.lines[0][0])
+    0
+}

@@ -1,0 +1,24 @@
+//@ panic: access conflicts with a held view
+// Like `match_element_written_through_link_panics`: the write is made by the guard of an arm of a `match`.
+use std.io
+
+enum Token(Number(usize n), Identifier([char] name))
+struct Stream([Token] tokens, usize pointer)
+
+u1 change(&mut Token element) {
+    *element = Token::Number(7)
+    true
+}
+
+u0 show(&mut Stream stream, &mut Token element) {
+    match stream.tokens[0] {
+        Token::Identifier(name) if change(element) => { io::println(f"{name.len}") }
+        _ => {}
+    }
+}
+
+u8 main() {
+    mut stream := Stream([Token::Identifier("abc".clone())], 0)
+    show(&mut stream, &mut stream.tokens[0])
+    0
+}

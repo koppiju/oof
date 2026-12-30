@@ -1,0 +1,18 @@
+//@ panic: access conflicts with a held view
+// Like `match_element_written_through_link_panics`, with an element of a slice.
+use std.io
+
+enum Token(Number(usize n), Identifier([char] name))
+
+u0 change([]mut Token tokens, &mut Token element) {
+    if Token::Identifier(name) = tokens[0] {
+        *element = Token::Number(7)
+        io::println(f"{name.len}")
+    }
+}
+
+u8 main() {
+    mut tokens := [Token::Identifier("abc".clone())]
+    change(tokens[..], &mut tokens[0])
+    0
+}
