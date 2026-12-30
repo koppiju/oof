@@ -2,12 +2,13 @@
 //! that no code of their module names outside their own declaration (a recursive call or a field of the struct's own
 //! type does not count, nor does the header of an `impl` block for the type).
 //!
-//! A name in broken code counts as a use.
+//! A name in broken code counts as a use, and so does one that a template of a generator looks up in the module.
 //!
 //! Not reported: `main`, `@test`, `@entry_hook` and generator (`@implements`) functions, the library functions the
 //! compiler calls (`LangItems::functions`), functions of `impl` blocks, traits and `extern` blocks, and names starting
 //! with `_`.
 
+use super::templates::TemplateNames;
 use super::{Lint, Lints};
 use crate::datastructures::ir::ast::{self, ItemKind};
 use crate::datastructures::span::Span;
@@ -19,7 +20,7 @@ use crate::utils::diag::{Diag, Edit, Fix};
 const USED_BY_THE_COMPILER: [&str; 5] = ["test", "entry_hook", "intrinsic", "export", "implements"];
 
 impl Lints<'_> {
-    pub(super) fn unused_items(&mut self, module: ModuleId) {
+    pub(super) fn unused_items(&mut self, module: ModuleId, in_templates: &TemplateNames) {
         let m = self.program.module(module);
         // the self types and traits of `impl` blocks name the type without using it
         let impl_headers: Vec<Span> = m
@@ -40,7 +41,8 @@ impl Lints<'_> {
             if is_main || called_by_compiler || name.starts_with('_') || self.allowed(def, Lint::UnusedItem) {
                 continue;
             }
-            let maybe_used = self.damage.covers(module, item.span)
+            let maybe_used = in_templates.contains(name.as_str())
+                || self.damage.covers(module, item.span)
                 || self.damage.names(self.program, module, name, item.span);
             if !maybe_used && !self.is_used(def, item.span, &impl_headers) {
                 self.diags.push(self.unused_item(module, item, def, what));
@@ -67,6 +69,7 @@ impl Lints<'_> {
             .note(format!("a private {what} can only be used in its module, and no code of the module uses `{name}`"))
             .hint("declare it `pub` if other modules should use it, or start its name with `_` to keep it unused on purpose")
             .fix(Fix { title: format!("remove the {what} `{name}`"), edits: vec![removal] })
+            .notes(self.template_note(module, name))
             .note(Lint::UnusedItem.allow_note())
     }
 }

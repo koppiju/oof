@@ -69,16 +69,19 @@ not require `mut` on the variable itself.
 
 ### `unused_import`
 
-A name imported with `use` is not used in the file. Remove the name or the whole line. `pub use` is never reported, because
-it makes the name available to other modules. Since imports belong to the file, only `@!allow(unused_import)` silences this
-warning.
+A name imported with `use` is not used in the file. Remove the name or the whole line. `pub use` is never reported,
+because it makes the name available to other modules. In the module of a
+[generator](../../language-reference/book/items/annotations.html#generators), a name that only occurs in a template
+`code { .. }` is used, too: the generated code looks it up there. Since imports belong to the file, only
+`@!allow(unused_import)` silences this warning.
 
 ### `unused_item`
 
 A function, struct, enum or global variable without `pub` is not used in its module. A function that is called only by
 itself counts as unused. Remove the item, declare it `pub` if other modules should use it, or start its name with `_`.
 
-Functions in `impl` blocks and traits are not reported.
+Functions in `impl` blocks and traits are not reported. Nor is an item of a generator's module that a template
+`code { .. }` names.
 
 ### `unreachable_code`
 

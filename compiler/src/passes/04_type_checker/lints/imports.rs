@@ -3,10 +3,11 @@
 //! module. An import of a module that declares methods of built-in types (`std.str`, D198) is used by a call of one
 //! of them. In a module with broken code, a name in that code counts as a use, and an import that code may use
 //! without naming it (a glob, a trait, a module with methods of built-in types) is not
-//! reported. `pub use` (a re-export) is never reported: other modules may use it.
+//! reported. In the module of a generator, the names in its templates count as uses (`templates`). `pub use` (a re-export) is never reported: other modules may use it.
 
 use std::collections::HashSet;
 
+use super::templates::TemplateNames;
 use super::{Lint, Lints};
 use crate::datastructures::ir::ast::{self, ItemKind, UseTree};
 use crate::datastructures::span::Span;
@@ -24,7 +25,7 @@ struct UseDecl<'a> {
 }
 
 impl Lints<'_> {
-    pub(super) fn unused_imports(&mut self, module: ModuleId) {
+    pub(super) fn unused_imports(&mut self, module: ModuleId, in_templates: &TemplateNames) {
         if self.module_allows(module, Lint::UnusedImport) {
             return;
         }
@@ -42,37 +43,42 @@ impl Lints<'_> {
         let use_spans: Vec<Span> =
             m.ast.items.iter().filter(|i| matches!(i.kind, ItemKind::Use(_))).map(|i| i.span).collect();
         for decl in &uses {
-            self.check_use(module, decl, &use_spans);
+            self.check_use(module, decl, &use_spans, in_templates);
         }
     }
 
     /// The module a `use` item imports from (`None` if it did not load).
-    fn imported_module(&self, module: ModuleId, u: &ast::UseItem) -> Option<ModuleId> {
+    pub(super) fn imported_module(&self, module: ModuleId, u: &ast::UseItem) -> Option<ModuleId> {
         let names: Vec<&str> = u.module.iter().map(|s| s.name.as_str()).collect();
         let src_dir = self.program.source_root();
         let (name, _) = module_target(self.program.module(module), &src_dir, &self.program.dependencies, u.relative, &names)?;
         self.program.module_named(&name)
     }
 
-    fn check_use(&mut self, module: ModuleId, decl: &UseDecl, use_spans: &[Span]) {
+    fn check_use(&mut self, module: ModuleId, decl: &UseDecl, use_spans: &[Span], in_templates: &TemplateNames) {
+        let named = |symbols: &HashSet<SymbolId>| {
+            symbols.iter().any(|s| in_templates.contains(self.symbols.symbol(*s).name.as_str()))
+        };
         let module_name = self.program.module(decl.target).display_name().to_string();
         match &decl.u.tree {
             UseTree::Module { alias } => {
                 let name = alias.as_ref().or(decl.u.module.last()).map(|i| i.name.as_str()).unwrap_or_default();
                 let symbols: HashSet<SymbolId> = self.symbols.of(Entity::Module(decl.target)).into_iter().collect();
                 let methods = self.builtin_methods(decl.target);
-                if !self.maybe_used(module, decl, name, !methods.is_empty())
+                if !in_templates.contains(name)
+                    && !named(&methods)
+                    && !self.maybe_used(module, decl, name, !methods.is_empty())
                     && !self.names_used(module, &symbols, Some(name), use_spans)
                     && !self.names_used(module, &methods, None, use_spans)
                 {
                     let msg = format!("the module `{module_name}` is imported as `{name}` but `{name}` is never used");
-                    self.diags.push(self.unused_use(module, decl.item, msg));
+                    self.diags.push(self.unused_use(module, decl.item, msg).notes(self.template_note(module, name)));
                 }
             }
             UseTree::Glob => {
                 let names = self.program.module(decl.target).names.keys();
                 let symbols: HashSet<SymbolId> = names.flat_map(|n| self.entry_symbols(decl.target, n)).collect();
-                if !self.damage.is_in(module) && !self.names_used(module, &symbols, None, use_spans) {
+                if !self.damage.is_in(module) && !named(&symbols) && !self.names_used(module, &symbols, None, use_spans) {
                     let msg = format!("nothing that `use {module_name}::*` imports is used");
                     self.diags.push(self.unused_use(module, decl.item, msg));
                 }
@@ -84,6 +90,8 @@ impl Lints<'_> {
                         let symbols = self.entry_symbols(decl.target, &entries[i].name.name);
                         let methods = self.trait_methods(decl.target, &entries[i].name.name);
                         !symbols.is_empty()
+                            && !in_templates.contains(bound.name.as_str())
+                            && !named(&methods)
                             && !self.maybe_used(module, decl, &bound.name, !methods.is_empty())
                             && !self.names_used(module, &symbols, Some(&bound.name), use_spans)
                             && !self.names_used(module, &methods, None, use_spans)
@@ -95,7 +103,9 @@ impl Lints<'_> {
                         [one] => format!("the import {one} is never used"),
                         _ => format!("none of the imports {} is used", names.join(", ")),
                     };
-                    self.diags.push(self.unused_use(module, decl.item, msg));
+                    let names = entries.iter().map(|e| &e.alias.as_ref().unwrap_or(&e.name).name);
+                    let note = names.filter_map(|n| self.template_note(module, n)).next();
+                    self.diags.push(self.unused_use(module, decl.item, msg).notes(note));
                 } else {
                     for i in unused {
                         self.diags.push(self.unused_entry(module, decl, entries, i));
@@ -179,6 +189,7 @@ impl Lints<'_> {
             .local_label(decl.item.span, "in this `use` item")
             .note(format!("no code of this module names `{name}`"))
             .fix(Fix::replace(format!("remove `{name}` from the `use` item"), removed, ""))
+            .notes(self.template_note(module, &entry.alias.as_ref().unwrap_or(&entry.name).name))
             .note(Lint::UnusedImport.allow_note())
     }
 }

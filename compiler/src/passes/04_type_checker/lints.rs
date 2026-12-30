@@ -23,6 +23,7 @@ mod duplicate_keys;
 mod imports;
 mod items;
 mod locals;
+mod templates;
 mod unreachable;
 
 use std::collections::HashMap;
@@ -137,8 +138,9 @@ pub fn lint_modules(
         }
     }
     for m in program.modules.iter().filter(|m| select(m)) {
-        cx.unused_items(m.id);
-        cx.unused_imports(m.id);
+        let in_templates = cx.names_in_templates(m.id);
+        cx.unused_items(m.id, &in_templates);
+        cx.unused_imports(m.id, &in_templates);
     }
     cx.diags
 }

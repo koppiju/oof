@@ -40,6 +40,7 @@ impl<'p> Checker<'p> {
         let program = self.program;
         let source = &program.module(self.module).source;
         let hole_spans: Vec<Span> = holes.iter().map(|h| h.span).collect();
+        let parts = ast::template_parts(content, holes).map(|part| source.as_bytes()[part.lo..part.hi].to_vec());
         if let Err(errors) = template_syntax(source, content, &hole_spans)
             && let Some(first) = errors.into_iter().next()
         {
@@ -52,8 +53,7 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
         let expr = |kind| ast::Expr { id: origin, kind, span };
-        let parts = text_parts(source, content, &hole_spans);
-        let parts = parts.into_iter().map(|p| expr(ast::ExprKind::Lit(ast::Lit::Str(p.into_bytes())))).collect();
+        let parts = parts.map(|text| expr(ast::ExprKind::Lit(ast::Lit::Str(text)))).collect();
         let holes = holes.iter().map(|h| h.expr.clone()).collect();
         let args = [ast::ExprKind::List(parts), ast::ExprKind::List(holes)].map(|kind| ast::Arg { name: None, value: expr(kind) });
         self.call_fns("splice", &[splice], &[], &args, ex, span, origin)
@@ -68,16 +68,4 @@ impl<'p> Checker<'p> {
             _ => None,
         }
     }
-}
-
-/// The text of a template's content between its holes: one part more than holes (`impl Fmt for `, ` { .. }`).
-fn text_parts(source: &str, content: Span, holes: &[Span]) -> Vec<String> {
-    let mut parts = Vec::new();
-    let mut at = content.lo;
-    for h in holes {
-        parts.push(source[at..h.lo].to_string());
-        at = h.hi;
-    }
-    parts.push(source[at..content.hi].to_string());
-    parts
 }

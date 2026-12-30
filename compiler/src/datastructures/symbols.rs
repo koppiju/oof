@@ -116,6 +116,9 @@ pub struct SymbolTable {
     references: Vec<Reference>,
     /// the uses of what the compiler provides, which has no symbol
     builtin_uses: Vec<(ModuleId, Span, &'static Builtin)>,
+    /// the code between the holes of the templates `code { .. }` (D239), whose names resolve only where a generator
+    /// expands it
+    template_code: Vec<(ModuleId, Span)>,
     /// the locations of the references
     referenced: FxHashSet<(ModuleId, Span)>,
     /// the positions in `references` of the uses of each symbol, in order (built on the first request after the
@@ -186,6 +189,16 @@ impl SymbolTable {
     /// Records a use of `builtin`, which has no declaration, at `span` of `module`.
     pub fn add_builtin_use(&mut self, module: ModuleId, span: Span, builtin: &'static Builtin) {
         self.builtin_uses.push((module, span, builtin));
+    }
+
+    /// Records the code `span` of a template in `module`, a part without holes.
+    pub fn add_template_code(&mut self, module: ModuleId, span: Span) {
+        self.template_code.push((module, span));
+    }
+
+    /// The code of the templates in `module`, without the holes.
+    pub fn template_code(&self, module: ModuleId) -> impl Iterator<Item = Span> {
+        self.template_code.iter().filter(move |(m, _)| *m == module).map(|(_, span)| *span)
     }
 
     /// The function, method or field of the compiler named at the byte offset `offset` of `module`, with the span of

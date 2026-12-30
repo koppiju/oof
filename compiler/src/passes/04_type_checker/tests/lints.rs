@@ -172,6 +172,37 @@ fn unused_private_items() {
     clean("@allow(unused_item)\nu32 helper() { 1 }\nu8 main() { 0 }");
 }
 
+/// The names in a template are looked up in the module of the generator (D239): imports and private items that only a
+/// template names are used.
+#[test]
+fn names_in_templates_are_used_in_the_module_of_a_generator() {
+    let module = |attrs: &str, uses: &str, template: &str| {
+        format!(
+            "use std.meta::{{Code, Struct}}\n{uses}\ntrait Show {{ u32 show(); }}\n{attrs}\
+             Code derive(&Struct s) {{ code {{ impl Show for $(s.ty.copy()) {{ u32 show() {{ {template} }} }} }} }}\n\
+             u8 main() {{ 0 }}"
+        )
+    };
+    let generator = "@implements(Show) ";
+    let uses = "use std.time::{now, Instant}\nuse std.io\nu32 helper() { 1 }";
+    clean(&module(generator, uses, "discard now(); Instant x = now(); io::println(f\"{helper()}\"); 1"));
+    // the module that a hole names, and what no template names, is unused
+    assert_eq!(
+        messages(&module(generator, &format!("use std.meta\n{uses}"), "$(meta::int(1))")),
+        [
+            "warning: the function `helper` is never used",
+            "warning: none of the imports `now`, `Instant` is used",
+            "warning: the module `std.io` is imported as `io` but `io` is never used",
+        ]
+    );
+    // a trait and a module with methods, used without their names
+    clean(&module(generator, "use std.str", "\"a b\".split(' ').len as u32"));
+    // without a generator the template only helps one of another module, which looks the names up
+    let d = lint(&module("pub ", "use std.time::{now, Instant}", "discard now(); Instant::now(); 1"));
+    assert_eq!(d.len(), 1, "{d:#?}");
+    assert!(d[0].notes.iter().any(|n| n.starts_with("a template of this module names `now`")), "{:?}", d[0].notes);
+}
+
 #[test]
 fn unused_imports() {
     let src = "use std.io\nu8 main() { 0 }\n";

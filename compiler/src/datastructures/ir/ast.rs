@@ -845,6 +845,14 @@ pub struct TemplateHole {
     pub expr: Expr,
 }
 
+/// The code of the template with the content `content` between its holes: one part more than holes
+/// (`impl Fmt for `, ` { .. }`).
+pub fn template_parts(content: Span, holes: &[TemplateHole]) -> impl Iterator<Item = Span> {
+    let starts = std::iter::once(content.lo).chain(holes.iter().map(|h| h.span.hi));
+    let ends = holes.iter().map(|h| h.span.lo).chain(std::iter::once(content.hi));
+    starts.zip(ends).map(|(lo, hi)| Span::new(lo, hi))
+}
+
 /// A part of an f-string: text, or a hole with the expression and its format specification.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FStrPart {

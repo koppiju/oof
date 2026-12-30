@@ -171,6 +171,12 @@ impl Diag {
         self
     }
 
+    /// Adds `notes`, e.g. one that only applies in some cases.
+    pub fn notes(mut self, notes: impl IntoIterator<Item = String>) -> Diag {
+        self.notes.extend(notes);
+        self
+    }
+
     /// Adds a note proposing a fix: `hint: ..`, rendered as help.
     pub fn hint(self, hint: impl AsRef<str>) -> Diag {
         self.note(format!("hint: {}", hint.as_ref()))
