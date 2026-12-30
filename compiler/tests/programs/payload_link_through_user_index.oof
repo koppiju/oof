@@ -1,0 +1,16 @@
+//@ compile-fail: overwriting `o` may change the variant of an enum while `k` links into its payload
+// Must be rejected: a user Index links into an array in the payload of an optional, which is set to none while the link is kept.
+use std.io
+struct P(*mut i64 o)
+struct Two([P; 2] a)
+impl Index[usize, P] for Two { &P .index(usize i) { &this.a[i] } }
+struct Q(i64 z, Two t)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+u8 main() {
+    mut ?Q o = some(Q(1, Two([P(new 7), P(new 8)])))
+    k := &o?!.t[1]
+    o = none
+    _y := new 4919i64
+    show1(k)
+    0
+}

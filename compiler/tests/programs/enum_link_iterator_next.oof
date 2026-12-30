@@ -1,0 +1,20 @@
+//@ compile-fail: calling `It::next` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// Must be rejected: a for loop calls next(&mut it), which writes through a link in it.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+struct It(&mut ?P l, i64 n)
+impl Iterator[i64] for It { ?i64 mut.next() { *this.l = none
+   if this.n == 0 { return none }
+   this.n -= 1
+   some(this.n) } }
+u8 main() {
+    mut ?P h = some(P(new 7))
+    mut ?&P k = none
+    mut it := It(&mut h, 2)
+    if some(p) = &h { k = some(&p) }
+    for _ in it { }
+    show(k)
+    0
+}

@@ -1,0 +1,19 @@
+//@ compile-fail: overwriting `*x` may change the variant of an enum while `k` links into its payload
+// Must be rejected.
+// the payload stores a link back to its own optional; read through the binding it is Local(p), so the write through
+// it counts as a write through the pinning link (Site::Behind).
+use std.io
+use std.thread
+struct P3(*mut i64 o, ?&mut ?P3 back)
+u0 show3(?&P3 k) { if some(p) = k { io::println(f"{*p.o}") } }
+u8 main() {
+    mut ?P3 a = some(P3(new 7, none))
+    a?!.back = some(&mut a)
+    mut ?&P3 k = none
+    mut ?&mut ?P3 w = none
+    if some(p) = &mut a { k = some(&p)
+        w = p.back }
+    if some(x) = w { *x = none }
+    show3(k)
+    0
+}

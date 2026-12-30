@@ -1,0 +1,13 @@
+//@ run
+// Accepted: the implicit links into the payload of an optional end before it is set to `none`, and the derived `Fmt`/`Eq` cannot write it.
+use std.io
+@impl(Fmt, Eq) struct Pt(i64 x, i64 y)
+struct Q(i64 z, [i64; 3] ints, [char] name, Pt pt)
+impl Pt { i64 .len() { this.x + this.y } }
+
+u8 main() {
+    mut ?Q o = some(Q(1, [1, 2, 3], "abc", Pt(1, 2)))
+    if o?!.name == "abc" { io::println(f"{o?!.name} {o?!.pt} {o?!.z}") }
+    o = none
+    0
+}

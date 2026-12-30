@@ -1,0 +1,12 @@
+//@ run
+// A value bound by a pattern of the payload of an enum inside an owner: every enclosing owner and payload knows that the part is gone.
+use std.io
+struct Inner([u32] xs)
+enum E0(W(Inner inner), N)
+
+u8 main() {
+    *mut E0 v = new E0::W(Inner([1, 2, 3]))
+    if E0::W(x) = v { io::println(f"{x.xs.len}") }
+    io::println("end")
+    0
+}

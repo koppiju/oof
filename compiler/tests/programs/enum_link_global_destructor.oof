@@ -1,4 +1,4 @@
-//@ compile-fail: destroying `_d` (whose destructor may write storage it is not given) may change the variant of an enum while `k` links into its payload
+//@ compile-fail: destroying `_d` (whose destructor may write the enum) may change the variant of an enum while `k` links into its payload
 // A destructor run at the end of a scope is a call too: it sets the global to `none`.
 use std.io
 struct P(*mut i64 o)

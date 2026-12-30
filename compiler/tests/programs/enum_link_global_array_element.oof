@@ -1,4 +1,4 @@
-//@ compile-fail: calling `kill` (which may write storage it is not given) may change the variant of an enum while `k` links into its payload
+//@ compile-fail: calling `kill` (which may write the enum) may change the variant of an enum while `k` links into its payload
 // The enum is an element of a global growable array that a callee overwrites.
 use std.io
 struct P(*mut i64 o)

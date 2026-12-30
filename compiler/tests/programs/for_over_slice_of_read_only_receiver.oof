@@ -1,0 +1,33 @@
+// The methods read the slices of a value they may not change: the expressions have the type `[]i64`, the values in the
+// arrays are `[]mut i64`. The loops run over the elements in place: copying them, linking to them, and in an optional.
+use std.io
+
+struct Parts([[]mut i64] slices, [?[]mut i64] optional)
+
+impl Parts {
+    i64 .sum(usize i) {
+        mut n := 0i64
+        for x in this.slices[i] { n += x }
+        n
+    }
+
+    i64 .sum_linked(usize i) {
+        mut n := 0i64
+        for &x in this.slices[i] { n += *x }
+        n
+    }
+
+    i64 .sum_optional(usize i) {
+        mut n := 0i64
+        for x in this.optional[i]?! { n += x }
+        n
+    }
+}
+
+u8 main() {
+    mut a := [1i64, 2, 3]
+    mut b := [10i64, 20]
+    p := Parts(new [a[..], a[1..]], new [some(b[..])])
+    io::println(f"{p.sum(0)} {p.sum_linked(1)} {p.sum_optional(0)}")
+    0
+}

@@ -1,0 +1,17 @@
+//@ run
+// A consuming loop over an array in the payload of an optional takes the payload first; setting `o` to `none` in the body is harmless.
+use std.io
+struct P(*mut i64 o)
+struct Q(i64 z, [P; 2] arr, P p, [i64; 2] ints)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+Q mkq() { Q(1, [P(new 7), P(new 8)], P(new 9), [1, 2]) }
+
+u8 main() {
+    mut ?Q o = some(mkq())
+    for x in o?!.arr {
+        o = none
+        _y := new 4919i64
+        show1(&x)
+    }
+    0
+}

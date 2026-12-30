@@ -1,0 +1,17 @@
+//@ compile-fail: overwriting `last` may change the variant of an enum while `n` links into its payload
+// Must be rejected: another variable of the enum's type, linked earlier, is overwritten while the link lives: the compiler cannot tell the two apart.
+use std.io
+enum Tok(Num(i64 n), Ident([char] name), Plus, End)
+?&[char] ident(&Tok t) { if Tok::Ident(name) = t { return some(&name) }
+    none }
+u0 show(&Tok t) { if Tok::Num(n) = t { io::println(f"{n}") } }
+u8 main() {
+    a := Tok::Ident("abc")
+    mut last := Tok::End
+    show(&last)
+    if some(n) = ident(&a) {
+        last = Tok::Plus
+        io::println(*n)
+    }
+    0
+}

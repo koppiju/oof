@@ -99,20 +99,68 @@ impl LinkFlow<'_> {
         out
     }
 
-    /// The targets of the links stored in the storage a link with target `t` points into.
-    fn stored_at(&self, s: &Pts, t: Tgt) -> BTreeSet<Tgt> {
+    /// Adds the targets of the links stored at or below what the pin source `x` links into (in pin mode, a link into
+    /// a pin source points into the payload of an in-place binding or where a call's result points, not into the
+    /// source's own storage): for a binding that holds its link, what is stored in the matched storage (the
+    /// binding's targets), and any link at all (`Other`); otherwise (a call's result, a binding no longer held, a
+    /// binding reached again through itself) it is not known what is stored there, and it may be any pinning link.
+    fn stored_below_source(&self, s: &Pts, x: Local, seen: &mut BTreeSet<Local>, acc: &mut Stored) {
+        let matched = match self.held_binding(s, x) {
+            Some(targets) if seen.insert(x) => targets,
+            Some(_) | None => {
+                acc.any_pinning = true;
+                return;
+            }
+        };
+        acc.links.insert(Tgt::Other);
+        for t in matched {
+            match t {
+                Tgt::Local(y) if self.pin_sources().contains(y) => self.stored_below_source(s, *y, seen, acc),
+                _ => self.stored_into(s, *t, acc),
+            }
+        }
+    }
+
+    /// The targets of the in-place binding `x` if it still holds its link: what it links to is known.
+    fn held_binding<'s>(&self, s: &'s Pts, x: Local) -> Option<&'s BTreeSet<Tgt>> {
+        s.get(&x).filter(|targets| self.body.in_place.contains(&x) && !targets.is_empty())
+    }
+
+    /// Any pinning link of the state `s`, or any other link: what may be stored where a pin source whose storage is
+    /// not known links. A link into the payload a pin source denotes is a link held in the state (as a target of a
+    /// holder, or the pin source itself while it lives): a pin source that the state lists nowhere has no link into
+    /// its payload left, so nothing stored can link there (this keeps the result small where many temporaries
+    /// that linked into payloads have died).
+    fn any_pinning_link(&self, s: &Pts) -> BTreeSet<Tgt> {
+        let sources = self.pin_sources();
+        let mut out: BTreeSet<Tgt> = s.keys().filter(|h| sources.contains(h)).map(Tgt::Local).collect();
+        for targets in s.values() {
+            out.extend(targets.iter().filter(|t| matches!(t, Tgt::Local(l) if sources.contains(l))));
+        }
+        out.insert(Tgt::Other);
+        out
+    }
+
+    /// Adds the targets of the links stored in the storage a link with target `t` points into to `acc`.
+    fn stored_into(&self, s: &Pts, t: Tgt, acc: &mut Stored) {
         match t {
-            Tgt::Local(x) => self.held(s, x),
+            Tgt::Local(x) if self.pin_in_place && self.pin_sources().contains(&x) => {
+                self.stored_below_source(s, x, &mut BTreeSet::new(), acc)
+            }
+            Tgt::Local(x) => acc.links.extend(self.held(s, x)),
             // the object may have moved into the region of another local since the link was created
-            Tgt::Owned(_) if self.may_store_links(t) => self.held_in_heap(s),
-            Tgt::Owned(_) => BTreeSet::new(),
-            Tgt::Param(_) | Tgt::ParamOwned(_) | Tgt::Carried(_) if !self.may_store_links(t) => BTreeSet::new(),
+            Tgt::Owned(_) if self.may_store_links(t) => acc.links.extend(self.held_in_heap(s)),
+            Tgt::Owned(_) => {}
+            Tgt::Param(_) | Tgt::ParamOwned(_) | Tgt::Carried(_) if !self.may_store_links(t) => {}
             // what the callers stored there, and what this function lodged behind its parameters (anything else
             // it stored there escaped)
             Tgt::Param(i) | Tgt::ParamOwned(i) | Tgt::Carried(i) => {
-                [Tgt::Carried(i)].into_iter().chain(Self::lodged(s)).collect()
+                acc.links.insert(Tgt::Carried(i));
+                acc.links.extend(Self::lodged(s));
             }
-            Tgt::Other | Tgt::Exposed | Tgt::TakenFrom(_) | Tgt::TakenBehind(_) => [Tgt::Other].into(),
+            Tgt::Other | Tgt::Exposed | Tgt::TakenFrom(_) | Tgt::TakenBehind(_) => {
+                acc.links.insert(Tgt::Other);
+            }
         }
     }
 
@@ -146,11 +194,24 @@ impl LinkFlow<'_> {
         }
     }
 
+    /// The targets `acc` collected, with any pinning link if it met storage below a pin source that is not known.
+    fn finish(&self, s: &Pts, acc: Stored) -> BTreeSet<Tgt> {
+        let mut links = acc.links;
+        if acc.any_pinning {
+            links.extend(self.any_pinning_link(s));
+        }
+        links
+    }
+
     /// The targets of the links stored in the storage at `pos`.
     pub(super) fn contents(&self, s: &Pts, pos: &Pos) -> BTreeSet<Tgt> {
         match pos {
             Pos::In { local, .. } => self.held(s, *local),
-            Pos::At(targets) => targets.iter().flat_map(|t| self.stored_at(s, *t)).collect(),
+            Pos::At(targets) => {
+                let mut acc = Stored::default();
+                targets.iter().for_each(|t| self.stored_into(s, *t, &mut acc));
+                self.finish(s, acc)
+            }
         }
     }
 
@@ -215,7 +276,8 @@ impl LinkFlow<'_> {
         if self.rel.place_ty(&self.body.locals, p).is_some_and(|ty| !self.rel.carries_links(ty)) {
             return None;
         }
-        if self.pinned(p) || (self.pin_in_place && p.global.is_none() && self.body.in_place.contains(&p.local)) {
+        // the binding itself (copied or moved); a value read out of the payload holds the links stored there
+        if self.pin_in_place && p.global.is_none() && p.projection.is_empty() && self.body.in_place.contains(&p.local) {
             return Some([Tgt::Local(p.local)].into());
         }
         // the binding itself (copied or moved), not the values read from the locked storage: these hold only links
@@ -232,9 +294,17 @@ impl LinkFlow<'_> {
     pub(super) fn reachable(&self, s: &Pts, targets: &BTreeSet<Tgt>) -> BTreeSet<Tgt> {
         let mut out = BTreeSet::new();
         let mut todo: Vec<Tgt> = targets.iter().copied().collect();
+        // below every pin source whose storage is not known lie the same links, any pinning link: listed once (with
+        // many such sources, listing them below each would make this quadratic in their number)
+        let mut any_pinning_listed = false;
         while let Some(t) = todo.pop() {
             if out.insert(t) {
-                todo.extend(self.stored_at(s, t));
+                let mut acc = Stored::default();
+                self.stored_into(s, t, &mut acc);
+                todo.extend(acc.links);
+                if acc.any_pinning && !std::mem::replace(&mut any_pinning_listed, true) {
+                    todo.extend(self.any_pinning_link(s));
+                }
             }
         }
         out
@@ -247,4 +317,12 @@ fn owned_by(pos: Pos) -> Pos {
         Pos::In { local, .. } => Pos::In { local, heap: true },
         Pos::At(targets) => Pos::At(targets.into_iter().map(Tgt::owned).collect()),
     }
+}
+
+/// The targets of stored links found so far (see [`LinkFlow::stored_into`]): `any_pinning` stands for any pinning
+/// link of the state, added once at the end ([`LinkFlow::finish`]) however many pin sources of unknown storage were met.
+#[derive(Default)]
+struct Stored {
+    links: BTreeSet<Tgt>,
+    any_pinning: bool,
 }

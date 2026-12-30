@@ -1,0 +1,13 @@
+//@ run
+// a field moved out of a value of an ext type.
+use std.io
+struct Inner([u32] xs)
+struct S(Inner f, u32 n)
+ext S as X
+u8 main() {
+    X v = S(Inner([1, 2, 3]), 1) as X
+    x := v.f
+    io::println(f"{x.xs.len}")
+    io::println("end")
+    0
+}

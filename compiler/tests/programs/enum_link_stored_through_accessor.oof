@@ -1,0 +1,21 @@
+//@ compile-fail: a link into the payload of an enum, returned by this call, is kept where its variant cannot be guarded: it is stored into `q.slot`
+// Must be rejected: a pinning result stored through an accessor's result into the payload of another optional.
+use std.io
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+struct QS(*mut i64 o, ?&P slot)
+?&mut QS getqm(&mut ?QS h) { if some(p) = &mut *h { return some(&mut p) }
+    none }
+u0 put(&mut QS q, ?&P k) { q.slot = k }
+
+u8 main() {
+    mut ?P h = some(P(new 7))
+    mut ?QS b = some(QS(new 1, none))
+    if some(q) = getqm(&mut b) { q.slot = get(&h) }
+    h = none
+    y := new 4919i64
+    if some(z) = &b { show(z.slot) }
+    0
+}

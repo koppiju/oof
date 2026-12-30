@@ -1,0 +1,15 @@
+//@ run
+// Accepted: the link a user Index returns into the payload is used up before the optional is set to none.
+use std.io
+struct P(*mut i64 o)
+struct Two([P; 2] a)
+impl Index[usize, P] for Two { &P .index(usize i) { &this.a[i] } }
+struct Q(i64 z, Two t)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+u8 main() {
+    mut ?Q o = some(Q(1, Two([P(new 7), P(new 8)])))
+    k := &o?!.t[1]
+    show1(k)
+    o = none
+    0
+}

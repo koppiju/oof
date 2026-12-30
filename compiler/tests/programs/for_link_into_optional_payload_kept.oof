@@ -1,0 +1,19 @@
+//@ compile-fail: overwriting `o` may change the variant of an enum while `k` links into its payload
+// Must be rejected: a link to an element is kept beyond the loop.
+use std.io
+struct P(*mut i64 o)
+struct Q(i64 z, [P; 2] arr, P p)
+enum E(A(Q q), B(i64 x, i64 y, i64 z, i64 w))
+u0 show1(&P p) { io::println(f"{*p.o}") }
+i64 sum(&[]P s) { *s[0].o }
+i64 sum2([]P s) { *s[0].o }
+
+u8 main() {
+    mut ?Q o = some(Q(1, [P(new 7), P(new 8)], P(new 9)))
+    mut ?&P k = none
+    for x in &o?!.arr { k = some(x) }
+    o = none
+    b := new 4919i64
+    show1(k?!)
+    0
+}

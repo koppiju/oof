@@ -1,4 +1,4 @@
-//@ compile-fail: moving out of `*G` may change the variant of an enum while `k` links into its payload
+//@ compile-fail: overwriting `*G` may change the variant of an enum while `k` links into its payload
 // The parameter may point into a global (here it does): writing the global writes behind the parameter.
 use std.io
 struct P(*mut i64 o)

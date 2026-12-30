@@ -1,0 +1,20 @@
+//@ run
+// The same, with the other variable linked after the write.
+use std.io
+struct Entry([char] name, i64 v)
+?&mut Entry find(&mut [?Entry] es, i64 v) {
+    for e in &mut *es { if some(x) = e { if x.v == v { return some(&mut x) } } }
+    none
+}
+u8 main() {
+    mut [?Entry] tab = [some(Entry("a", 1)), none]
+    mut ?Entry spare = none
+    mut n := 0
+    if some(e) = find(&mut tab, 1) {
+        e.v = 5
+        spare = some(Entry("s", 2))
+        n += 1
+    }
+    if some(s) = &spare { io::println(s.name) }
+    0
+}

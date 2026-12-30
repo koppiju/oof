@@ -1,0 +1,16 @@
+//@ compile-fail: calling `f` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// Must be rejected: a callee given &mut S writes through the link stored in S; only the target of the argument counts.
+use std.io
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+struct S(&mut ?P l)
+u0 f(&mut S s) { *s.l = none }
+u8 main() {
+    mut ?P h = some(P(new 7))
+    mut s := S(&mut h)
+    mut ?&P k = none
+    if some(p) = &h { k = some(&p) }
+    f(&mut s)
+    show(k)
+    0
+}

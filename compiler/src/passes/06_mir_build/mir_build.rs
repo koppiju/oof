@@ -91,7 +91,7 @@ use crate::datastructures::ir::mir;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{FnSig, ParamSig, Typed};
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Program;
 use crate::utils::cancel;
 use crate::utils::diag::Diag;
@@ -139,7 +139,38 @@ pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
         typed.types.link(true, ty);
     }
     view_links::add_types(typed);
+    intern_sequence_links(typed);
     diags
+}
+
+/// Interns the types of the links that `for` loops iterating in place hold to their sequences
+/// (`lower::loops`, `Builder::held_sequence`): the link to the sequence's place, or to the target of a sequence that is
+/// a link or an owner. An expression reached through a read-only link has the type `[]T` where its place holds a
+/// `[]mut T`; the loop links to the place.
+fn intern_sequence_links(typed: &mut Typed) {
+    let mut links: Vec<(bool, TyId)> = Vec::new();
+    for body in typed.bodies.values() {
+        for e in &body.exprs {
+            let hir::ExprKind::For { iter: hir::ForIter::Elements { seq, access }, .. } = &e.kind else { continue };
+            let mutable = match access {
+                hir::ElemAccess::Link { mutable } => *mutable,
+                hir::ElemAccess::Copy => false,
+            };
+            let ty = body.exprs[seq.0 as usize].ty;
+            links.push((mutable, ty));
+            match *typed.types.kind(ty) {
+                TyKind::Link { target, .. } | TyKind::Owner { target, .. } => links.push((mutable, target)),
+                TyKind::Slice { mutable: false, elem } => {
+                    let writable = typed.types.find(&TyKind::Slice { mutable: true, elem });
+                    links.extend(writable.map(|slice| (mutable, slice)));
+                }
+                _ => {}
+            }
+        }
+    }
+    for (mutable, ty) in links {
+        typed.types.link(mutable, ty);
+    }
 }
 
 /// Adds the signature of the function `name` lifted out of the function `def` (named `<def>::<name>`) and returns

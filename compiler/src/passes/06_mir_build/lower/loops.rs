@@ -97,10 +97,11 @@ impl Builder<'_, '_> {
                 if matches!(self.place_kind(&base), Some(TyKind::Link { .. } | TyKind::Owner { .. })) {
                     base = base.project(Projection::Deref);
                 }
-                let mode = match access {
-                    ElemAccess::Link { mutable } => ElemMode::Link { mutable: *mutable },
-                    ElemAccess::Copy => ElemMode::Copy,
+                let (mode, mutable) = match access {
+                    ElemAccess::Link { mutable } => (ElemMode::Link { mutable: *mutable }, *mutable),
+                    ElemAccess::Copy => (ElemMode::Copy, false),
                 };
+                let base = self.held_sequence(base, mutable);
                 self.elements_loop(base, binding, mode, body, blocks);
             }
             ForIter::Consume { seq } => {
@@ -321,6 +322,41 @@ impl Builder<'_, '_> {
             self.scopes.last_mut().expect("the loop's scope").consumed.pop();
             self.finish_consumed(&ConsumedSeq { base, idx, len }, done, brk, blocks.exit);
         }
+    }
+
+    /// The place a loop iterating in place reads its elements from, in every round: `base` itself if it stays the
+    /// same storage whatever the body does, otherwise the target of a link to `base` created before the loop and held
+    /// until its end. The loop checks only once that `base` exists (the payload of an optional is `some`, an index
+    /// is in bounds); the held link lets the analyses see that the body must not change that (a variant change of
+    /// the enum whose payload holds the sequence, a growable array shrinking under an element holding it).
+    fn held_sequence(&mut self, base: Place, mutable: bool) -> Place {
+        if self.stays_in_place(&base) {
+            return base;
+        }
+        let ty = self.tcx.place_ty_id(&self.body.locals, &base).expect("the type of an iterated sequence");
+        let link_ty = self.tcx.typed.types.find(&TyKind::Link { mutable, target: ty });
+        let held = self.temp(link_ty.expect("the link to a sequence is interned by `mir_build::lift`"));
+        self.assign(Place::local(held), Rvalue::Link { mutable, place: base });
+        Place::local(held).project(Projection::Deref)
+    }
+
+    /// Whether every projection of `base` names the same storage in every round of a loop, whatever the body
+    /// writes: fields, elements of arrays and the targets of pointers are read again where they are; an element of a
+    /// growable array or slice may be gone, and the payload of an enum or optional may have changed its variant.
+    fn stays_in_place(&self, base: &Place) -> bool {
+        let mut prefix = Place { projection: Vec::new(), ..base.clone() };
+        for p in &base.projection {
+            let stays = match p {
+                Projection::Field(_) | Projection::ConstIndex(_) | Projection::Deref => true,
+                Projection::Index(_) => matches!(self.place_kind(&prefix), Some(TyKind::Array { .. })),
+                Projection::Payload | Projection::Downcast(_) | Projection::ErrorValue => false,
+            };
+            if !stays {
+                return false;
+            }
+            prefix = prefix.project(p.clone());
+        }
+        true
     }
 
     /// A temporary holding the length of the sequence at `base`.

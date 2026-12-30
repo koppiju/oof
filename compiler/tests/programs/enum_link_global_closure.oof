@@ -1,4 +1,4 @@
-//@ compile-fail: calling a function value (which may write storage it is not given) may change the variant of an enum while `k` links into its payload
+//@ compile-fail: calling a function value (which may write anything) may change the variant of an enum while `k` links into its payload
 // A closure value may write any global: calling it breaks the duty.
 use std.io
 struct P(*mut i64 o)

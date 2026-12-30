@@ -166,8 +166,9 @@ the type of the target. In each type, the methods of its own `impl` blocks come 
 [traits](../items/traits.md) it implements. If several traits have a method of that name, name the trait:
 `Shape::area(&e)`.
 
-The link lasts until the method returns. Like every link, it cannot point into an
-[optional](../types/optionals.md#restrictions); write `e?.m()` to call a method on the content.
+The link lasts until the method returns. Like every link into the payload of an
+[optional](../types/optionals.md#restrictions), it requires that the optional keeps its value until then: `o?!.m()` is
+rejected if `m` may set `o` to `none`.
 
 ## Move calls
 

@@ -1,0 +1,14 @@
+//@ run
+// A value moved out (`x := ..`) of a value of an ext type inside the payload of an optional: every enclosing owner and payload knows that the part is gone.
+use std.io
+struct Inner([u32] xs)
+struct S0(Inner f)
+ext S0 as X0
+
+u8 main() {
+    ?X0 v = some((S0(Inner([1, 2, 3])) as X0))
+    x := v?!.f
+    io::println(f"{x.xs.len}")
+    io::println("end")
+    0
+}

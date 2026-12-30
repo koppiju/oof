@@ -1,4 +1,4 @@
-//@ compile-fail: calling `kill` (which may write storage it is not given) may change the variant of an enum while `k2` links into its payload
+//@ compile-fail: calling `kill` (which may write the enum) may change the variant of an enum while `k2` links into its payload
 // A link into the payload of a `@tls` global kept in a heap object: a callee that sets the global to `none` breaks the duty.
 use std.io
 // Aside, independent of the rule (also fails with --no-unread-variables and --hbc=full): a link into the payload of an

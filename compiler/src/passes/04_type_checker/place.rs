@@ -437,8 +437,9 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// Whether a link to place `e` would point into the inline payload of an optional (D33, book:
-    /// `hbc/address-stability.md`): the place is the payload `o!!`, or a field or array element inside it. (Payloads
+    /// Whether the place `e` lies in the inline payload of an optional, where a `lock` cannot be taken (links into it
+    /// are judged after lowering, `passes::hbc::in_place`): the place is the payload `o!!`, or a field or array
+    /// element inside it. (Payloads
     /// of enums are reached only by patterns, which never bind links to them.) Elements of growable arrays and
     /// slices lie in other storage, and fields reached through owners and links are behind a `Deref`.
     pub(super) fn points_into_inline_payload(&self, e: ExprId) -> bool {

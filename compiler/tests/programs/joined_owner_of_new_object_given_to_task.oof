@@ -1,0 +1,24 @@
+//@ run
+// The result of a joined task is an owner of a new object. Its type carries links (`f2`), but only to `S1`, which
+// no payload of the program holds inline: the result links into no payload, so giving it to another task is fine.
+// (The match on `&Msg` puts the program under the frozen-variant duty.)
+use std.io
+use std.thread
+struct S0(i32 v, *mut S1 f1, ?&S1 f2)
+struct S1(i32 v)
+struct Text([char] text)
+enum Msg(Note(Text t), Code(i32 c))
+i32 size(&Msg m) {
+    match *m {
+        Note(t) => t.text.len as i32,
+        Code(c) => c,
+    }
+}
+u8 main() {
+    first := thread::spawn { new S0(3, new S1(30), none) }
+    *mut S0 x = Future::join(first)
+    second := thread::spawn { x.v + x.f1.v }
+    n := Future::join(second)
+    io::println(f"{n} {size(&Msg::Code(4))}")
+    0
+}

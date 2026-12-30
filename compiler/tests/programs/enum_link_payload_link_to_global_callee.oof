@@ -1,0 +1,24 @@
+//@ compile-fail: calling `killH` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// Must be rejected.
+// a link stored in the payload and read through the in-place binding is labelled Local(binding) in pin mode,
+// wherever it points. A binding taken through it gets the region {Local(q), Local(a)}, although the enum lies in a
+// global: the callee writing the global is exempt (Site::Callee: in_frame, no arguments).
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+struct Q(*mut i64 o, ?&?P lnk)
+struct QM(*mut i64 o, &mut ?P lnk)
+@tls mut ?P H = some(P(new 7))
+u0 killH() { H = none }
+u0 kill(&mut ?P a) { *a = none }
+u8 main() {
+    mut ?Q a = some(Q(new 1, some(&H)))
+    mut ?&P k = none
+    if some(q) = &a { if some(e) = q.lnk { if some(p) = e { k = some(&p) } } }
+    killH()
+    show(k)
+    0
+}

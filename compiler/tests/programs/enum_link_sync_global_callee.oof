@@ -1,4 +1,4 @@
-//@ compile-fail: a link into the storage locked as `h` outlives its `lock` block
+//@ compile-fail: calling `kill` (which may write the enum) may change the variant of an enum while `k` links into its payload
 // A `sync` global is written only under its lock, whose block a payload link cannot outlive.
 use std.io
 struct P(*mut i64 o)

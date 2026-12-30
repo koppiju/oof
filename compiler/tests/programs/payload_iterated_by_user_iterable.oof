@@ -1,0 +1,26 @@
+//@ compile-fail: overwriting `o` may change the variant of an enum while a temporary links into its payload
+// Must be rejected: a loop over a user Iterable in the payload of an optional sets the optional to none.
+use std.io
+struct P(*mut i64 o)
+struct Two([P; 2] a)
+struct TwoIter(&Two two, usize i)
+impl Iterator[&P] for TwoIter {
+    ?&P mut.next() {
+        i := this.i
+        if i >= 2 { return none }
+        this.i = i + 1
+        &this.two.a[i]
+    }
+}
+impl Iterable[&P] for Two { TwoIter .iter() { TwoIter(this, 0) } }
+struct Q(i64 z, Two t)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+u8 main() {
+    mut ?Q o = some(Q(1, Two([P(new 7), P(new 8)])))
+    for x in &o?!.t {
+        show1(x)
+        o = none
+        _y := new 4919i64
+    }
+    0
+}

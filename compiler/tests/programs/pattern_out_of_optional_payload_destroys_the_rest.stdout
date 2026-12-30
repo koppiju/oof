@@ -1,0 +1,4 @@
+drop b
+bound a
+drop a
+after the arm, none: true

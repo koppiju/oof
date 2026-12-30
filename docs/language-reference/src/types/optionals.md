@@ -142,8 +142,9 @@ links to the previous one, if there is one. They need no more storage than the p
 
 ## Restrictions
 
-A [link](indirection.md#links) cannot point to the value inside an optional, because assigning `none` would remove the
-value under the link:
+A [link](indirection.md#links) may point to the value inside an optional only while the optional keeps it:
+assigning `none` would remove the value under the link. So while such a link is still used, the optional cannot be
+written:
 
 ```oof,error
 # use std.io
@@ -151,14 +152,16 @@ struct Point(i32 x, i32 y)
 
 # u8 main() {
 mut ?Point p = Point(1, 2)
-whole := &p                 // a link to the optional
-inner := &p?!               // error: the point is stored inside the optional
+inner := &p?!               // a link to the point stored inside the optional
+p = none                    // error: `inner` links into the payload of `p` and is used below
 ?*mut Point q = new Point(3, 4)
 target := &*q?!             // the point lies in a heap object of its own
-#     io::println(f"{*whole == none} {inner.x} {target.x}")
+#     io::println(f"{inner.x} {target.x}")
 #     0
 # }
 ```
 
-To work on the value in place, match the optional through a link: in `if some(v) = &mut p { .. }`, `v` is the value
-itself, and nothing else can change `p` during the block. See [Bindings](../expr/match.md#bindings).
+The rule is the same for every link into the payload, also those the compiler makes for a method call or a format
+string; see [Address stability](../hbc/address-stability.md). To work on the value in place over a longer stretch,
+match the optional through a link: in `if some(v) = &mut p { .. }`, `v` is the value itself, and nothing else can
+change `p` during the block. See [Bindings](../expr/match.md#bindings).

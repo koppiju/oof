@@ -1,0 +1,14 @@
+//@ run
+// A method receiver links into the inline payload of an optional; nothing changes the variant while the call runs.
+use std.io
+struct P(*mut i64 o)
+impl P {
+    i64 .value() { *this.o }
+}
+struct Q(i64 z, P p)
+
+u8 main() {
+    ?Q o = some(Q(1, P(new 7)))
+    io::println(f"{o?!.p.value()}")
+    0
+}

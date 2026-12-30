@@ -1,0 +1,23 @@
+//@ compile-fail: overwriting `G` may change the variant of an enum while `k` links into its payload
+// Frozen variant: k links into the payload of an enum reached through a global; the write sets it to `none`.
+use std.io
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+struct N(?P h)
+struct In(?P x)
+u0 kill(&mut ?P x) { *x = none }
+struct D(&mut ?P l)
+impl D { @implicit pub u0 drop(Self self) { *self.l = none } }
+struct It(&mut ?P l, i64 n)
+impl Iterator[i64] for It { ?i64 mut.next() { *this.l = none
+   if this.n == 0 { return none }
+   this.n -= 1
+   some(this.n) } }
+@tls mut ?P G = some(P(new 7))
+u8 main() {
+    mut ?&P k = none
+    if some(p) = &G { k = some(&p) }
+    G = none
+    show(k)
+    0
+}

@@ -117,6 +117,7 @@ use crate::datastructures::types::sigs::FieldSig;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
 use crate::passes::hbc::foreign_calls::is_null;
 use crate::passes::hbc::futures::{Futures, Step};
+use crate::passes::hbc::in_place;
 use crate::passes::hbc::local_map::{ChunkSummaries, LocalMap, SeenChunks};
 use crate::passes::hbc::summaries::{Kept, LodgeAt, Mix, Returned, Summaries, destroyed_values, ended_locals};
 use crate::passes::hbc::types::{Crossing, TypeRel};
@@ -575,10 +576,16 @@ pub(crate) struct CallSite {
     pub holders: Vec<(Local, Root)>,
 }
 
-/// Per function: for each parameter, the enum (and optional) types whose variant a link in the result may depend
-/// on, inside the storage the parameter points into: the link points into an inline payload of such a value, so
-/// the value must keep its variant while the link lives (`passes::hbc::in_place`).
-pub(crate) type PinnedResults = std::collections::HashMap<DefId, Vec<BTreeSet<TyId>>>;
+/// Which call results may link into the inline payload of an enum (`passes::hbc::in_place`): such a link is valid
+/// only while the value keeps its variant.
+pub(crate) struct PinnedResults {
+    /// per function: for each parameter, the enum (and optional) types whose variant a link in the result may depend
+    /// on, inside the storage the parameter points into
+    pub by_fn: std::collections::HashMap<DefId, Vec<BTreeSet<TyId>>>,
+    /// the enum, optional and result types of every value the program may hold: what the result of a call may link
+    /// into where the call does not say what it gives access to (a task's result, a value of a hidden type)
+    pub universe: BTreeSet<TyId>,
+}
 
 /// A point of a body that [`LinkFlow::before_each`] visits.
 #[derive(Clone, Copy)]
@@ -629,6 +636,9 @@ pub(crate) struct LinkFlow<'r> {
     addressed: std::cell::OnceCell<BTreeSet<Local>>,
     /// the predecessors of every block, computed when first needed
     predecessors: std::cell::OnceCell<Vec<Vec<usize>>>,
+    /// in [`Self::pin_in_place`] mode: the pin sources the links of which are tracked as links into themselves
+    /// ([`Self::pin_sources`]), computed when first needed
+    pin_sources: std::cell::OnceCell<BTreeSet<Local>>,
     /// what the holders and carriers of every chunk of the states seen link into ([`ChunkLinks`]): the states of
     /// the points of a body share most chunks, and the queries that scanned the whole state at every point read
     /// these summaries instead
@@ -743,6 +753,7 @@ impl<'r> LinkFlow<'r> {
             lock_values,
             addressed: std::cell::OnceCell::new(),
             predecessors: std::cell::OnceCell::new(),
+            pin_sources: std::cell::OnceCell::new(),
             chunk_links: RefCell::default(),
         }
     }
@@ -804,7 +815,43 @@ impl<'r> LinkFlow<'r> {
 
     /// Whether the result of a call of `f` may link into an inline payload of an argument ([`PinnedResults`]).
     pub fn pins_result(&self, f: DefId) -> bool {
-        self.pinned_results.and_then(|p| p.get(&f)).is_some_and(|v| v.iter().any(|e| !e.is_empty()))
+        self.pinned_results.and_then(|p| p.by_fn.get(&f)).is_some_and(|v| v.iter().any(|e| !e.is_empty()))
+    }
+
+    /// Whether the result of the call may link into an inline payload of what the call is given (in
+    /// [`Self::pin_in_place`] mode): by the summary of a function with a body, by the types for a callee that is not
+    /// known and for a task's result ([`crate::passes::hbc::in_place::unknown_result_pins`]); see
+    /// [`in_place::result_pin`]
+    /// such a link.
+    pub fn call_pins_result(&self, callee: &Callee, args: &[Operand], destination: &Place) -> bool {
+        let Some(pinned) = self.pinned_results else { return false };
+        let unknown = || in_place::unknown_result_pins(self.rel, self.body, callee, args, destination, pinned);
+        match in_place::result_pin(callee, pinned) {
+            in_place::ResultPin::Summary(f) => self.pins_result(f),
+            in_place::ResultPin::Unknown => unknown(),
+            in_place::ResultPin::Never => false,
+        }
+    }
+
+    /// The locals whose links are tracked as links into themselves in [`Self::pin_in_place`] mode: the in-place
+    /// bindings, the variables a link into a payload is created in ([`in_place::payload_link`]) and the destinations
+    /// of the calls whose results may pin ([`Self::call_pins_result`]).
+    pub(super) fn pin_sources(&self) -> &BTreeSet<Local> {
+        self.pin_sources.get_or_init(|| {
+            let mut out: BTreeSet<Local> = self.body.in_place.iter().copied().collect();
+            for bb in &self.body.blocks {
+                let linked =
+                    bb.statements.iter().filter_map(|st| in_place::payload_link(self.rel, self.body, &st.kind));
+                out.extend(linked.filter_map(|(dest, _)| dest.whole_local()));
+                if let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind
+                    && let Some(d) = destination.whole_local()
+                    && self.call_pins_result(callee, args, destination)
+                {
+                    out.insert(d);
+                }
+            }
+            out
+        })
     }
 
     /// Whether `p` lies in the part an in-place binding denotes (in [`Self::pin_in_place`] mode): it is reached
@@ -1215,6 +1262,7 @@ impl<'r> LinkFlow<'r> {
                 self.mark(s, local, &into.marks);
             }
             Pos::At(at) => {
+                let at = self.storage_behind_pins(s, at);
                 // a store into an object that may lie in a region or outside goes to both (the carriers read it back
                 // through their own places, [`Self::held`])
                 let outside = self.outside(s, &at);
@@ -1304,6 +1352,50 @@ impl<'r> LinkFlow<'r> {
         if !marks.is_private() && self.heap_carrier(x) {
             s.entry_or_default(x).extend(marks.iter());
         }
+    }
+
+    /// The storage the targets `at` denote, with links into pin sources (in [`Self::pin_in_place`] mode) replaced by
+    /// what they point into: a link into an in-place binding that still holds its link points into the matched
+    /// storage (the binding's own targets), and a link into heap storage the payload owns into the heap storage the
+    /// matched storage owns; for any other pin source (a call's result or a link into a payload, whose real targets
+    /// are not tracked in this mode, or a binding no longer held) the storage is not known (`Other`), so what is
+    /// stored there escapes. A link stored through a pinning link must be found where it really lies, or the pins it
+    /// carries would be forgotten when the pinning link ends.
+    fn storage_behind_pins(&self, s: &Pts, at: BTreeSet<Tgt>) -> BTreeSet<Tgt> {
+        if !self.pin_in_place {
+            return at;
+        }
+        let (mut out, mut seen) = (BTreeSet::new(), BTreeSet::new());
+        let mut todo: Vec<(Tgt, bool)> = at.into_iter().map(|t| (t, false)).collect();
+        // `(t, owned)`: the storage `t` names, or (`owned`) heap storage owned by it
+        while let Some((t, owned)) = todo.pop() {
+            let source = match t {
+                Tgt::Local(x) | Tgt::Owned(x) if self.pin_sources().contains(&x) => {
+                    Some((x, owned || t != Tgt::Local(x)))
+                }
+                Tgt::Local(_)
+                | Tgt::Owned(_)
+                | Tgt::Param(_)
+                | Tgt::ParamOwned(_)
+                | Tgt::Carried(_)
+                | Tgt::Other
+                | Tgt::Exposed
+                | Tgt::TakenFrom(_)
+                | Tgt::TakenBehind(_) => None,
+            };
+            let Some((x, owned)) = source else {
+                out.insert(if owned { t.owned() } else { t });
+                continue;
+            };
+            match s.get(&x).filter(|ts| self.body.in_place.contains(&x) && !ts.is_empty()) {
+                Some(matched) if seen.insert((x, owned)) => todo.extend(matched.iter().map(|m| (*m, owned))),
+                Some(_) => {}
+                None => {
+                    out.insert(Tgt::Other);
+                }
+            }
+        }
+        out
     }
 
     /// Whether a value that owns heap storage may have left the regions of the function's locals (it was stored
@@ -1738,7 +1830,15 @@ impl<'r> LinkFlow<'r> {
             StatementKind::Assign(dest, rv) => {
                 // a contained address gives no access to its target
                 let contained = dest.whole_local().is_some_and(|l| self.contained.contains(&l));
-                let tg = self.rvalue_targets(s, rv);
+                let mut tg = self.rvalue_targets(s, rv);
+                // a link into a payload is a source of links of its own (pin mode), like a pinning call's result;
+                // an in-place binding keeps its targets (where the matched value lies)
+                if self.pin_in_place
+                    && let Some((d, _)) = in_place::payload_link(self.rel, self.body, st)
+                    && let Some(d) = d.whole_local().filter(|d| !self.body.in_place.contains(d))
+                {
+                    tg = [Tgt::Local(d)].into();
+                }
                 let marks = match self.links_in_heap_of(dest) {
                     true => rv.operands().into_iter().map(|o| self.value_marks(s, o)).collect(),
                     false => Marks::private(),
@@ -2088,8 +2188,8 @@ impl<'r> LinkFlow<'r> {
             marks = Marks::private();
         }
         // a result that may link into an inline payload is a source of links of its own (pin mode)
-        if let (Callee::Fn(f), Some(d)) = (callee, destination.whole_local())
-            && self.pins_result(*f)
+        if let Some(d) = destination.whole_local()
+            && self.call_pins_result(callee, args, destination)
         {
             result.retain(|t| *t == Tgt::Other);
             result.insert(Tgt::Local(d));

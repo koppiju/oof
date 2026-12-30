@@ -1,0 +1,28 @@
+//@ compile-fail: a link into the payload of an enum, returned by this call, is kept where its variant cannot be guarded: it is stored into `q.w.slot`
+// Must be rejected: the same through the payload of an enum (not an optional).
+use std.io
+use std.collections::{ Deque, Map }
+struct P(*mut i64 o)
+struct W(?&P slot, i64 z)
+struct QO(*mut W w, i64 z)
+struct QV([W] v, i64 z)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+u0 show1(&P p) { io::println(f"{*p.o}") }
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+?&mut QO getqo(&mut ?QO h) { if some(p) = &mut *h { return some(&mut p) }
+    none }
+u0 put(&mut W w, ?&P k) { w.slot = k }
+
+enum E(A(QO q), B(i64 x))
+?&mut QO geta(&mut E e) { if A(q) = &mut *e { return some(&mut q) }
+    none }
+u8 main() {
+    mut ?P h = some(P(new 7))
+    mut e := E::A(QO(new W(none, 1), 1))
+    if some(q) = geta(&mut e) { q.w.slot = get(&h) }
+    h = none
+    _y := new 4919i64
+    if A(z) = &e { show(z.w.slot) }
+    0
+}

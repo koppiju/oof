@@ -1,4 +1,4 @@
-//@ compile-fail: calling `via` with a value that carries a mutable link may change the variant of an enum while `v` links into its payload
+//@ compile-fail: calling `via` (which may write the enum) may change the variant of an enum while `v` links into its payload
 // A callee given a value that carries a `&mut` link into the frozen enum may write through it.
 use std.io
 struct E(i64 a, i64 b)

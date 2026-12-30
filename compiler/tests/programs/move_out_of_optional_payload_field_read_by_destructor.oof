@@ -1,0 +1,14 @@
+//@ compile-fail: cannot move the field `a` out of a `Pair`: the destructor of `Pair` reads it
+// Must be rejected: the destructor of the payload type reads the moved field, as for a variable of that type.
+use std.io
+struct Part([char] name)
+struct Pair(Part a, Part b)
+impl Pair {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.a.name}") }
+}
+u8 main() {
+    ?Pair o = some(Pair(Part("a"), Part("b")))
+    x := o?!.a
+    io::println(f"{x.name}")
+    0
+}

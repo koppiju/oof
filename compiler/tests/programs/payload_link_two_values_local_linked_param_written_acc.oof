@@ -1,0 +1,18 @@
+//@ compile-fail: overwriting `*p` may change the variant of an enum while `k` links into its payload
+// Rejected although safe (writes are judged by their types, see expr/match.md): the link points into a local; the payload behind a parameter is set to `none` (the compiler does not know they are apart); the link comes from an accessor.
+use std.io
+struct P(i64 x)
+?&P first(&?P o) { if some(p) = o { return some(&p) }
+    none }
+u0 show(&P p) { io::println(f"{p.x}") }
+u0 f(&mut ?P p) {
+    ?P l = some(P(2))
+    k := first(&l)?!
+    *p = none
+    show(k)
+}
+u8 main() {
+    mut ?P o = some(P(1))
+    f(&mut o)
+    0
+}

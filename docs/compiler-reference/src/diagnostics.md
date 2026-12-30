@@ -138,8 +138,8 @@ The variable is destroyed when the function returns, so the link would lead nowh
 ### `may change the variant of an enum while … links into its payload`
 
 After a `match` on an enum, a link leads to the contents of the current variant. While it exists, nothing may replace the enum by
-another variant, because the contents would be gone. Messages that begin with *taking the value out of*, *destroying* or
-*calling* report the same problem. So do the messages that a `lock` block ends while such a link exists, and that the link
+another variant, because the contents would be gone. Messages that begin with *taking the value out of*, *destroying*,
+*calling* or *starting a task* report the same problem. So do the messages that a `lock` block ends while such a link exists, and that the link
 is stored in a place that the compiler cannot watch.
 
 Finish using the link before the change, or copy what you need. See

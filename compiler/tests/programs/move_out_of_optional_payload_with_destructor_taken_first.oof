@@ -1,0 +1,15 @@
+//@ run
+// Taking the whole payload first, then moving the part out of it, works like the move out of the payload itself.
+use std.io
+struct Part([char] name)
+struct Pair(Part a, Part b)
+impl Pair {
+    @implicit pub u0 drop(Self self) { io::println("drop pair") }
+}
+u8 main() {
+    ?Pair o = some(Pair(Part("a"), Part("b")))
+    q := o?!
+    x := q.a
+    io::println(f"{x.name}")
+    0
+}

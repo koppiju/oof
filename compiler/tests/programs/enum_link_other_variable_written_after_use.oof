@@ -1,0 +1,17 @@
+//@ run
+// The fix the message for a linked variable of the enum's type suggests: the write after the link's last use.
+use std.io
+enum Tok(Num(i64 n), Ident([char] name), Plus, End)
+?&[char] ident(&Tok t) { if Tok::Ident(name) = t { return some(&name) }
+    none }
+u0 show(&Tok t) { if Tok::Num(n) = t { io::println(f"{n}") } }
+u8 main() {
+    a := Tok::Ident("abc")
+    mut last := Tok::End
+    show(&last)
+    if some(n) = ident(&a) {
+        io::println(*n)
+        last = Tok::Plus
+    }
+    0
+}

@@ -1,0 +1,19 @@
+//@ compile-fail: calling `kill` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// Must be rejected: owner stored in a struct passed by &mut.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+struct N(?P h)
+struct Box(?*mut N n)
+u0 kill(&mut Box b) { if some(n) = &mut b.n { n.h = none } }
+u8 main() {
+    mut n := new N(some(P(new 7)))
+    mut b := Box(none)
+    mut ?&P k = none
+    if some(p) = &n.h { k = some(&p) }
+    b.n = some(n)
+    kill(&mut b)
+    show(k)
+    0
+}

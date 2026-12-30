@@ -1,0 +1,16 @@
+//@ compile-fail: overwriting `p.slot` may change the variant of an enum while `kept` links into its payload
+// Must be rejected: inside a lock block, the locked value is changed while a link into its payload is kept.
+use std.io
+struct Inventory(usize n, [u32] v)
+enum Slot(Full(?Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+sync Player shared = Player(Slot::Full(some(Inventory(5, [1]))), 0)
+u8 main() {
+    lock shared as mut p {
+        mut &mut usize kept
+        match &mut p.slot { Slot::Full(some(inventory)) => { kept = &mut inventory.n } _ => return 1 }
+        p.slot = Slot::Empty
+        *kept = 77
+    }
+    0
+}

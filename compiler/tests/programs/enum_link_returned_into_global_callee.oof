@@ -1,4 +1,4 @@
-//@ compile-fail: calling `kill` (which may write storage it is not given) may change the variant of an enum while `k` links into its payload
+//@ compile-fail: calling `kill` (which may write the enum) may change the variant of an enum while `k` links into its payload
 // A link returned into the payload of a global: the caller holds the duty, and a callee writing the global breaks it.
 use std.io
 struct P(*mut i64 o)

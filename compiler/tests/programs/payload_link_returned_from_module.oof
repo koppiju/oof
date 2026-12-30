@@ -1,0 +1,11 @@
+//@ compile-fail: overwriting `o` may change the variant of an enum while `k` links into its payload
+// Must be rejected: a function of another module returns a link into the payload of an optional, which is set to none while the link is kept.
+use src.modules.payload_links::{P, Q, show1, first_p, mkq}
+u8 main() {
+    mut ?Q o = some(mkq())
+    k := first_p(&o)
+    o = none
+    _y := new 4919i64
+    show1(k)
+    0
+}

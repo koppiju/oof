@@ -456,6 +456,16 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   again after the guard. The test is a reported runtime check, left out where the guard cannot change the value. A guard
   that assigns to the matched value or moves it is a compile error. While the guard links to a part of the value, it may
   write the other fields beside the value, but not the value itself.
+- Crashes and uses after free in safe code are fixed: a link into the payload of an enum (`p` in `if some(p) =
+  number(&mut a[0])`) could still be used after the enum had got another variant under another name. This happened
+  with two parameters that lead to the same value (`f(&mut v, &mut v)`), after its owner or array had moved (also by
+  `pop`), through links stored in an argument, and when a function changed an element of an array it was given by value. While such a link is in
+  use, no enum of its type may be changed now, unless it lies in a variable that no link was taken of before. This
+  also refuses correct programs that change another enum of the type, such as a loop over one field that fills another
+  one (`for x in s.v?! { s.w = some(new [x]) }`, both of type `?[usize]`): change it after the last use of the link,
+  or copy the value out first. In return, links into the payload of an optional (`&o?!.x`) are allowed as long as the
+  optional does not change, and a `for` loop over an array in a payload or in an element of a growable array finds the
+  array once, before its first round.
 - Out-of-bounds accesses in safe code are fixed: a link to an element of an array (`l := &mut v[0]`) still leads to that
   element after the array has moved (`w := v`, into a struct or another array, or through a function), but the compiler
   only watched links taken of `w` itself. After a test like `i < w[k].len` a change through `l` could go unnoticed, and

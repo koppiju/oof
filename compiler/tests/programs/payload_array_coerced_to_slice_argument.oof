@@ -1,0 +1,20 @@
+//@ compile-fail: overwriting `o` may change the variant of an enum while `k` links into its payload
+// Must be rejected: an array in the payload of an optional coerced to a slice argument whose result is kept.
+use std.io
+struct P(*mut i64 o)
+struct Q(i64 z, [P; 2] arr, P p, [P] vec, *mut P own)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+u0 show1(&P p) { io::println(f"{*p.o}") }
+i64 sum(&[]P s) { *s[0].o }
+i64 sum2([]P s) { *s[0].o }
+&P first([]P s) { &s[0] }
+Q mkq() { Q(1, [P(new 7), P(new 8)], P(new 9), [P(new 10)], new P(new 11)) }
+
+u8 main() {
+    mut ?Q o = some(mkq())
+    k := first(o?!.arr)
+    o = none
+    _y := new 4919i64
+    show1(k)
+    0
+}

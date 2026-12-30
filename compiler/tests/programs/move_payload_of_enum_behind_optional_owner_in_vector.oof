@@ -1,0 +1,14 @@
+//@ run
+// a pattern takes an optional owner that is an element of a growable array and consumes the enum behind it.
+use std.io
+struct Inner([u32] xs)
+enum Wrap(W(Inner inner), N)
+struct D([?*mut Wrap] vec)
+struct T(D d, u32 n)
+u8 main() {
+    t := T(D([some(new Wrap::W(Inner([1, 2, 3])))]), 1)
+    if some(Wrap::W(inner)) = t.d.vec[0] { io::println(f"{inner.xs.len}") }
+    io::println(f"{t.d.vec[0] == none}")
+    io::println("end")
+    0
+}

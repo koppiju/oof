@@ -1,0 +1,12 @@
+//@ run
+// A value moved out (`x := ..`) of an optional owner inside an owner: every enclosing owner and payload knows that the part is gone.
+use std.io
+struct Inner([u32] xs)
+
+u8 main() {
+    *mut ?*mut Inner v = new some(new Inner([1, 2, 3]))
+    x := (*(*v)?!)
+    io::println(f"{x.xs.len}")
+    io::println("end")
+    0
+}

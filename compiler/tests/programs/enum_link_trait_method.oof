@@ -1,0 +1,19 @@
+//@ compile-fail: calling `run[S]` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// Must be rejected: the same through a generic trait call.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+trait Kill { u0 mut.kill() }
+struct S(&mut ?P l)
+impl Kill for S { u0 mut.kill() { *this.l = none } }
+u0 run[T: Kill](&mut T t) { t.kill() }
+u8 main() {
+    mut ?P h = some(P(new 7))
+    mut s := S(&mut h)
+    mut ?&P k = none
+    if some(p) = &h { k = some(&p) }
+    run(&mut s)
+    show(k)
+    0
+}

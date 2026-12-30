@@ -1,0 +1,22 @@
+//@ compile-fail: overwriting `*whole` may change the variant of an enum while `kept` links into its payload
+// Must be rejected: a link to an owner field in a payload is kept; a later arm sets the payload to none and the link is used.
+use std.io
+
+struct Big(usize a, usize b, [u32] v)
+struct Inventory(*mut Big big, usize n)
+enum Slot(Full(?Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory(new Big(7, 8, [1, 2, 3]), 5)), 0)
+    mut &mut *mut Big kept
+    match &mut player.slot { Slot::Full(some(inventory)) => { kept = &mut inventory.big } _ => return 1 }
+    if Slot::Full(whole) = &mut player.slot {
+        whole = none
+        fresh := new Big(0x4141414141414141, 0x4242424242424242, [9, 9, 9])
+        io::println(f"BAD {kept.a} {kept.b} {fresh.a}")
+        kept.a = 1
+        io::println(f"BAD {kept.v.len} {fresh.a}")
+    }
+    0
+}

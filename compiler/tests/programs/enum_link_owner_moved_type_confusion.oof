@@ -1,0 +1,16 @@
+//@ compile-fail: overwriting `m.v` may change the variant of an enum while `k` links into its payload
+// Must be rejected: the owner of the enum moves to another local, which is written: region Owned(n) vs. write Owned(m).
+use std.io
+struct P(*mut i64 o)
+enum V(A(P), B(usize))
+struct N(V v)
+u8 main() {
+    mut n := new N(V::A(P(new 7)))
+    mut ?&P k = none
+    if V::A(p) = &n.v { k = some(&p) }
+    mut m := n
+    m.v = V::B(0x414141414140)
+    if some(p) = k {
+        io::println(f"{*p.o}") }
+    0
+}

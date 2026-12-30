@@ -1,0 +1,28 @@
+//@ compile-fail: a link into the payload of an enum, returned by this call, is kept where its variant cannot be guarded: it is returned, but the enum it depends on is not reached through a parameter
+// Must be rejected.
+// the future is joined in a callee, not where it was started.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+struct N(?P h, i64 x)
+struct W(&mut ?P l)
+u0 kill(&mut ?P a) { *a = none }
+u0 killw(W w) { *w.l = none }
+u0 killslow(&mut ?P a) { mut s := 0i64
+    for i in 0..2000000 { s += i % 3 }
+    *a = none }
+u0 killwslow(W w) { mut s := 0i64
+    for i in 0..2000000 { s += i % 3 }
+    *w.l = none }
+?&P wait(Future[?&P] f) { f->join() }
+u8 main() {
+    mut ?P h = some(P(new 7))
+    f := thread::spawn get(&h)
+    k := wait(f)
+    h = none
+    show(k)
+    0
+}

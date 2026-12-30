@@ -261,6 +261,10 @@ A value behind a link can also be matched without `&` or `&mut`: `if some(x) = a
 the arm decides. If it only reads `x`, the match works like one with `&`; if it writes `x`, passes `&mut x`, or calls a
 `mut.` method on it, like one with `&mut`.
 
+Moving the value out counts as a write, since it leaves the value moved out (an optional `none`): inside
+`if some(q) = &o`, `eat(o)`, `if some(v) = o`, `o else d`, `o?!`, `x := o?!.name` and a closure that moves `o` are
+judged like `o = none`.
+
 If the part is an owner, the variable is an ordinary link to the object it owns: matching a `&?*Node` with `some(n)`
 gives a `&Node`.
 
@@ -379,20 +383,25 @@ What the compiler watches then depends on where the link points:
   `*Node b`) points into storage the payload *owns*. Changing the variant destroys that storage like any other
   owned storage, so the usual [lifetime rules](../hbc/lifetime.md) apply: a link variable used after such a write is
   a compile error, a stored link a lifetime check `L`.
-- A link into the *inline* payload (`&mut members`, `&mut e` for `some(e) = &mut slot`) depends on the variant
-  itself: a value of another variant stored at the same place would be read through it. While such a link may
-  still be used, the matched value keeps its variant (the *frozen-variant duty*): overwriting the value or a value
-  containing it, moving out of it, `swap`, or calling a function that is given `&mut` access to it (also to an
-  array holding it, or through a value that carries a `&mut` link to it) is a compile error that labels the write,
-  the link's creation and its variable. So is a call of a function that may write the value without being given
-  it: a value in or below a global, behind a parameter (which may point into a global), or in a variable a link to
-  which was stored elsewhere, is changed by a function that writes such a global or writes through links it finds
-  there; calls through function values and the destructors a destruction runs count as such calls. A link into a
-  payload nested in another payload depends on both variants. Writes through the link itself are allowed (they
-  change the payload, not the variant), and so are reads and writes elsewhere. A function that returns such a link
-  passes the duty on to its callers. The link may be kept in variables (and objects owned by them) of the function
-  that holds the duty, not stored elsewhere, and it must not outlive a `lock` block on a shared-mutable value it
-  points into. No runtime check is involved.
+- A link into the *inline* payload (`&mut members`, `&mut e` for `some(e) = &mut slot`, `&o?!.x`) depends on the
+  variant itself: a value of another variant stored at the same place would be read through it. The compiler judges
+  the writes made while such a link may still be used by their *types*: a write that may change the variant of a value
+  of the enum's type (writing it, moving out of it, destroying it, or a value that holds it inline) is an error, also
+  when a function called meanwhile makes it. Only two writes are known to change another value:
+  - a write of a local variable that no link was ever taken of (`a` is linked, `b = none` is fine if `&b` never
+    appears);
+  - the start of a task that is given no value that may hold the enum.
+
+  Every other write of the type is rejected, even where it changes another value: another field of the same
+  variable or another element of the same array (`k := &s.a?!` and then `s.b = none`), a value reached through a
+  parameter (`*p = none` while `k` links into a local), a variable that was linked earlier (`show(&b?!)` before),
+  and a call given a link to such a value (`reset(&mut b)`). Use the link up before the write, or write afterwards.
+  Writing the payload through the link is fine, since that does not change the variant.
+
+A function that returns such a link passes the rule on to its callers. The link may be kept only in variables of
+the function that holds it, and not beyond a `lock` block on a shared-mutable value it points into. No runtime
+check is involved. Here `o` is set to `none` while `p` still links into
+its payload:
 
 ```oof,error
 use std.io
@@ -408,13 +417,37 @@ u8 main() {
     mut ?Point o = some(Point(1, 2))
     p := first(&mut o)?!
     p.x = 5             // through the link: fine
-    o = none            // error: `p` links into the content of `o` and is used below
+    o = none            // error: `p` links into the payload of `o` and is used below
     io::println(f"{p.x}")
     0
 }
 ```
 
-A link variable ends at its last use, so the same assignment after the last use of `p` is fine.
+A link variable ends at its last use, so the program is accepted once `p` is used up before the assignment:
+
+```oof
+use std.io
+
+struct Point(i32 x, i32 y)
+
+?&mut Point first(&mut ?Point o) {
+    if some(p) = &mut *o { return some(&mut p) }
+    none
+}
+
+u8 main() {
+    mut ?Point o = some(Point(1, 2))
+    p := first(&mut o)?!
+    p.x = 5
+    io::println(f"{p.x}")
+    o = none            // `p` is no longer used
+    0
+}
+```
+
+```text
+5
+```
 
 Matching errors is described in [Error handling](../errors.md#matching-errors), and matching `Ok` and `Err` in
 [Results](../types/results.md).

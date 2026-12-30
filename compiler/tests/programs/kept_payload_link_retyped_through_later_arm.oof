@@ -1,0 +1,25 @@
+//@ compile-fail: overwriting `*whole` may change the variant of an enum while `kept` links into its payload
+// Must be rejected: a link into a variant is kept; a later arm replaces the variant through its binding, then the link is written.
+use std.io
+
+struct Big(usize a, usize b)
+struct Inner(usize n, [u32] v)
+enum Kind(A(Inner inner), B(*mut Big big))
+enum Slot(Full(?Kind kind), Empty)
+struct Player(Slot slot, u32 gold)
+
+u0 change(&mut Player player) {
+    mut &mut usize kept
+    match &mut player.slot { Slot::Full(some(Kind::A(inner))) => { kept = &mut inner.n } _ => return }
+    if Slot::Full(whole) = &mut player.slot {
+        whole = Kind::B(new Big(7, 8))
+        *kept = 0x4141414141414141
+        if some(Kind::B(big)) = &whole { io::println(f"BAD {big.a}") }
+    }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Kind::A(Inner(5, new [u32]))), 0)
+    change(&mut player)
+    0
+}

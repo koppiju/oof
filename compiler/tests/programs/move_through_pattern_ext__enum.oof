@@ -1,0 +1,14 @@
+//@ run
+// A value bound by a pattern of the payload of an enum inside a value of an ext type: every enclosing owner and payload knows that the part is gone.
+use std.io
+struct Inner([u32] xs)
+enum E0(W(Inner inner), N)
+struct S1(E0 f)
+ext S1 as X1
+
+u8 main() {
+    X1 v = (S1(E0::W(Inner([1, 2, 3]))) as X1)
+    if E0::W(x) = v.f { io::println(f"{x.xs.len}") }
+    io::println("end")
+    0
+}

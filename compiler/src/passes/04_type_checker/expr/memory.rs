@@ -185,9 +185,6 @@ impl<'p> Checker<'p> {
         if mutable {
             self.require_mutable_place(v, span, "cannot create a mutable link to this place");
         }
-        if self.points_into_inline_payload(v) {
-            self.report_link_into_payload(span);
-        }
         if let Some(link) = self.index_call_link(v, mutable) {
             return link;
         }
@@ -195,14 +192,8 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Link { mutable, place: v }, ty, span, origin)
     }
 
-    /// D33 (book: `hbc/address-stability.md`): links into the inline payload of an optional are not allowed.
-    fn report_link_into_payload(&mut self, span: Span) {
-        let hint = "store the payload behind an owner (`?*T`) and link to the owner's target";
-        self.report_inline_payload(span, "a link cannot point into", hint);
-    }
-
-    /// Reports a link into the inline payload of an optional at `span` (see [`Self::report_link_into_payload`]):
-    /// the message is `what` followed by "the inline payload of an optional".
+    /// Reports an operation at `span` that would need the inline payload of an optional to stay where it is (a
+    /// lock taken on it): the message is `what` followed by "the inline payload of an optional".
     pub(super) fn report_inline_payload(&mut self, span: Span, what: &str, hint: &str) {
         self.error_because(
             span,
@@ -212,7 +203,9 @@ impl<'p> Checker<'p> {
         );
     }
 
-    /// A link to the place `place` (as the receiver of a method), with the span of `place`.
+    /// A link to the place `place` made implicitly (the receiver of a method, an operand of an operator or a
+    /// format string, the iterable of a `for` loop), with the span of `place`. (A link into the payload of an enum is
+    /// judged after lowering, with every other link: `passes::hbc::in_place`.)
     pub(super) fn link_to(&mut self, place: ExprId, place_ty: TyId, mutable: bool) -> ExprId {
         let ty = self.types.link(mutable, place_ty);
         self.add_derived_expr(ExprKind::Link { mutable, place }, ty, place)
@@ -262,9 +255,6 @@ impl<'p> Checker<'p> {
             TyKind::Array { elem, .. } | TyKind::Buffer(elem) => {
                 if mutable && !self.can_link_mut(b) {
                     self.require_mutable_place(b, span, "cannot create a mutable slice of this place");
-                }
-                if matches!(self.kind_of(bt), TyKind::Array { .. }) && self.points_into_inline_payload(b) {
-                    self.report_link_into_payload(span);
                 }
                 elem
             }

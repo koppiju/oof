@@ -1,0 +1,18 @@
+//@ compile-fail: calling `P::fmt` (which may write the enum) may change the variant of an enum while a temporary links into its payload
+// Must be rejected: a user `Fmt` writes the global optional whose payload is being formatted.
+use std.io
+struct P(*mut i64 o)
+struct Q(i64 z, P p)
+@tls mut ?Q G = none
+impl Fmt for P {
+    u0 .fmt(&mut Formatter out) {
+        G = none
+        _y := new 4919i64
+        out.write(f"{*this.o}")
+    }
+}
+u8 main() {
+    G = some(Q(1, P(new 7)))
+    io::println(f"{G?!.p}")
+    0
+}

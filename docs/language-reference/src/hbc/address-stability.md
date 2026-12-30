@@ -43,7 +43,12 @@ object stays where it is when the element moves.
 ## Payloads of optionals and enums
 
 The payload of an optional `?T` lies inside the optional. When the optional becomes `none`, or gets another value, the
-payload is gone. The same holds for the payload of an enum. So a link to such a payload is not allowed at all:
+payload is gone. The same holds for the payload of an enum. So a link into such a payload is allowed only as long as
+the value keeps its variant: while the link may still be used, no write of a value of the optional's type (or of a
+type holding it inline) may happen that could reach the linked value, not even in a function called meanwhile. The
+compiler judges this by types; a write is known to miss the linked value only if it writes a local variable that no
+link was ever taken of, or if it starts a task that is given nothing holding such a value (see
+[Matching a link](../expr/match.md#matching-a-link) for the details).
 
 ```oof,error
 # use std.io
@@ -51,16 +56,23 @@ struct Point(i32 x, i32 y)
 
 # u8 main() {
 mut ?Point p = some(Point(1, 2))
-r := &p?!               // error: links to the payload inside an optional
+r := &p?!
+p = none                // error: `r` links into the payload of `p` and is used below
 #     io::println(f"{r.x}")
 #     0
 # }
 ```
 
-There are two ways out. Link to the optional itself (`&p`, of type `&?Point`), or put the payload on the heap: the
-target of a `?*Point` is an object of its own, and a link to it is fine.
+A link ends at its last use, so the program is accepted once `r` is used before the assignment. If the link must
+outlive such a write, there are two ways out: link to the optional itself (`&p`, of type `&?Point`) and look into it
+when needed, or put the payload on the heap: the target of a `?*Point` is an object of its own, and a link to it is
+judged like any link into an owned object.
 
-The rule covers everything inside the payload: its fields, the elements of a fixed-size array in it, and the link that
-a method call creates for its receiver. The elements of a growable array in the payload lie in the array's buffer and
-may be linked. Patterns follow the same rule: for a payload that owns a heap object, a pattern on a link gives a link
-to that object.
+The rule covers every link into the payload, however it is made: `&p?!.x`, the elements a `for` loop links to or
+copies in place (`for x in &p?!.items`, `for x in p?!.items`), an array in the payload passed where a slice is
+expected, and the links the compiler makes on its own, for the receiver of a method call, an operand of an operator or
+a value in a format string. `io::println(f"{p?!}")` is fine: the derived `Fmt` cannot write `p`. A user `Fmt` that
+writes `p` (through a global, say) is rejected at the call. The elements of a growable array in the payload lie in the
+array's buffer; a link to them is judged like any link into owned storage. Moving a value of a move type out of a part of
+the payload (`x := p?!.name`) takes the whole payload first and leaves `p` as `none` (see
+[Transfers](../ownership/copy-move.md)).

@@ -1,0 +1,23 @@
+//@ compile-fail: overwriting `h` may change the variant of an enum while `x` links into its payload
+// Must be rejected.
+// a pinning link stored in the payload of another optional and read back through an in-place binding is Local(q2),
+// no longer Local(source): once k and b are gone, no holder of the pin on h is left.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+struct QS(*mut i64 o, ?&P slot)
+u8 main() {
+    mut ?P h = some(P(new 7))
+    mut ?&P x = none
+    {
+        k := get(&h)
+        mut ?QS b = some(QS(new 1, k))
+        if some(q2) = &b { x = q2.slot }
+    }
+    h = none
+    show(x)
+    0
+}

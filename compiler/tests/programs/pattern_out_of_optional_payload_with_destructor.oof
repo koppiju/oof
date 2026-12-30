@@ -1,0 +1,22 @@
+//@ run
+// A pattern takes apart a payload whose type has a destructor that reads no moved field: the destructor runs on the rest, as for a variable of the type.
+use std.io
+@linear
+struct Lease(i32 id)
+struct Box2(Lease l, i32 n)
+impl Box2 {
+    @implicit pub u0 drop(Self self) {
+        l, _ := self
+        Lease::drop(l)
+    }
+}
+enum Slot(Held(Box2 b), Free)
+struct Outer(Slot s, i32 n)
+impl Outer {
+    @implicit pub u0 drop(Self self) { io::println("drop outer") }
+}
+u8 main() {
+    ?Outer o = some(Outer(Slot::Held(Box2(Lease(1), 2)), 3))
+    if Slot::Held(b) = o?!.s { io::println(f"{b.n}") }
+    0
+}

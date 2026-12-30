@@ -1,0 +1,16 @@
+//@ run
+// The form the hint for a `for` loop over the payload of an optional suggests: match the optional and loop
+// over the payload through the binding.
+use std.io
+struct P(*mut i64 o)
+struct Q(i64 z, [P; 2] arr)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+
+u8 main() {
+    mut ?Q o = some(Q(1, [P(new 7), P(new 8)]))
+    if some(q) = &o {
+        for x in &q.arr { show1(x) }
+    }
+    o = none
+    0
+}

@@ -1,0 +1,19 @@
+//@ run
+// Accepted: links into a Map and a Deque in the payload of an optional are used up before it is set to none.
+use std.io
+use std.collections::{ Deque, Map }
+struct P(*mut i64 o)
+struct Q(i64 z, Map[i64, P] m, Deque[P] d)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+u8 main() {
+    mut Map[i64, P] m = []
+    _ := m.insert(1, P(new 7))
+    mut Deque[P] d = []
+    d.push_back(P(new 8))
+    mut ?Q o = some(Q(1, m, d))
+    k := o?!.m.get(&1)?!
+    show1(k)
+    show1(&o?!.d[0])
+    o = none
+    0
+}

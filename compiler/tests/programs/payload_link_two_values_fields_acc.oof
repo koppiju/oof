@@ -1,0 +1,15 @@
+//@ compile-fail: overwriting `s.b` may change the variant of an enum while `k` links into its payload
+// Rejected although safe (writes are judged by their types, see expr/match.md): two fields of one variable: the link points into one, the other is set to `none`; the link comes from an accessor.
+use std.io
+struct P(i64 x)
+?&P first(&?P o) { if some(p) = o { return some(&p) }
+    none }
+u0 show(&P p) { io::println(f"{p.x}") }
+struct S(?P a, ?P b)
+u8 main() {
+    mut s := S(some(P(1)), some(P(2)))
+    k := first(&s.a)?!
+    s.b = none
+    show(k)
+    0
+}
