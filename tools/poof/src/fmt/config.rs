@@ -139,6 +139,7 @@ fn rule_option(
     let value = match o.kind {
         OptionKind::Bool => OptionValue::Bool(v.boolean()?),
         OptionKind::Int { min, max } => OptionValue::Int(v.integer(min, max)?),
+        OptionKind::Choice(names) => OptionValue::Choice(v.choice(&names.iter().map(|n| (*n, *n)).collect::<Vec<_>>())?),
     };
     Ok((o.name, value))
 }
@@ -203,6 +204,7 @@ mod tests {
             "attribute-lines",
             "struct-fields",
             "block-lines",
+            "short-functions",
         ];
         assert_eq!(names(&c), defaults);
     }
@@ -215,6 +217,8 @@ mod tests {
         let c = parse_fmt("select = [\"sort-uses\"]\n[rules.sort-uses]\ngroups = true\n").unwrap();
         assert_eq!(names(&c), ["sort-uses"]);
         assert_eq!(c.rules[0].options, [("groups", OptionValue::Bool(true))]);
+        let c = parse_fmt("select = [\"short-functions\"]\n[rules.short-functions]\nstyle = \"arrow\"\n").unwrap();
+        assert_eq!(c.rules[0].options, [("style", OptionValue::Choice("arrow"))]);
     }
 
     #[test]
@@ -224,7 +228,7 @@ mod tests {
             ("unknown key `line-lenght` in `[fmt]`", Some("did you mean `line-length`?")),
             ("invalid value `0` for `indent`", Some("write an integer from 1 to 16")),
             ("unknown rule `sort-use` in `select`", Some("did you mean `sort-uses`?")),
-            ("unknown rule `all` in `ignore`", Some("the rules are `trailing-comma`, `sort-uses`, `blank-lines`, `block-spacing`, `f-string-spacing`, `attribute-lines`, `struct-fields` or `block-lines`")),
+            ("unknown rule `all` in `ignore`", Some("the rules are `trailing-comma`, `sort-uses`, `blank-lines`, `block-spacing`, `f-string-spacing`, `attribute-lines`, `struct-fields`, `block-lines` or `short-functions`")),
         ];
         let expected: Vec<_> = expected.iter().map(|(m, h)| (m.to_string(), h.map(str::to_string))).collect();
         assert_eq!(errs, expected);
@@ -235,5 +239,7 @@ mod tests {
         assert_eq!(errs[2].0, "unknown option `x` in `[fmt.rules.trailing-comma]`");
         let errs = parse_fmt("[rules.blank-lines]\ncount = 9\n").unwrap_err();
         assert_eq!(errs[0].0, "invalid value `9` for `count`");
+        let errs = parse_fmt("[rules.short-functions]\nstyle = \"arow\"\n").unwrap_err();
+        assert_eq!(errs, [("invalid value `\"arow\"` for `style`".to_string(), Some("did you mean `\"arrow\"`?".to_string()))]);
     }
 }

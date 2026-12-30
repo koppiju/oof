@@ -2,6 +2,8 @@
 //! the body of a function or of a control-flow statement, and so on ([`Role`]). The roles come from the syntax tree
 //! ([`Outline`]); each stays with its token when rules insert, remove or reorder tokens.
 
+use std::ops::RangeInclusive;
+
 use crate::datastructures::ir::ast::*;
 use crate::passes::lexer::{Punct, Token, TokenKind};
 
@@ -16,6 +18,13 @@ pub enum Role {
     Use,
     /// the `(` of a struct with more than one field
     Fields,
+    /// the `{` of the body of a function; `is_expr` if the body is one expression with a value, for which `=> e` can
+    /// stand
+    FnBody { is_expr: bool },
+    /// the `=>` of a function without a value, which has to have its body in braces (D-2026-12-25w)
+    ArrowWithoutValue,
+    /// the last token of the body after an [`ArrowWithoutValue`](Role::ArrowWithoutValue)
+    EndWithoutValue,
     /// the `{` of a body of an `if`, a loop or a `lock` that is a statement
     StatementBody,
 }
@@ -33,12 +42,14 @@ pub struct Outline<'t> {
     pub tokens: &'t [Token],
     /// for each token, its role
     pub roles: Vec<Option<Role>>,
+    /// the function bodies written `=> e`: the tokens from the `=>` to the end of the expression, or to a `;` after it
+    pub arrow_bodies: Vec<RangeInclusive<usize>>,
 }
 
 impl<'t> Outline<'t> {
     /// The outline of `module`, parsed from `tokens` without errors.
     pub fn new(module: &Module, tokens: &'t [Token]) -> Outline<'t> {
-        let mut outline = Outline { tokens, roles: vec![None; tokens.len()] };
+        let mut outline = Outline { tokens, roles: vec![None; tokens.len()], arrow_bodies: Vec::new() };
         outline.items(&module.items);
         outline
     }
@@ -94,7 +105,23 @@ impl<'t> Outline<'t> {
 
     fn function(&mut self, f: &FnItem) {
         let Some(body) = &f.body else { return };
+        let start = self.token_from(body.span.lo);
         let returns_value = !matches!(&f.sig.ret.kind, TypeKind::Path { path, .. } if path.segments[0].name == "u0");
+        if f.constant {
+            // `T NAME = e` in an impl
+        } else if body.arrow {
+            let after = self.token_from(body.span.hi);
+            let end = if self.tokens[after].kind == TokenKind::Punct(Punct::Semi) { after } else { after - 1 };
+            self.arrow_bodies.push(start..=end);
+            if !returns_value {
+                self.mark(start, Punct::FatArrow, Role::ArrowWithoutValue);
+                self.roles[end] = Some(Role::EndWithoutValue);
+            }
+        } else {
+            let is_value = |e: &Expr| returns_value && !is_statement(e);
+            let is_expr = body.stmts.is_empty() && body.tail.as_deref().is_some_and(is_value);
+            self.mark(start, Punct::LBrace, Role::FnBody { is_expr });
+        }
         let has_value = returns_value && !body.tail.as_deref().is_some_and(is_without_value);
         self.block(body, if has_value { Use::Value } else { Use::Statement });
     }

@@ -20,6 +20,7 @@ fn every_rule_has_a_unique_name_and_valid_defaults() {
             let fits = match (o.kind, o.default) {
                 (OptionKind::Bool, OptionValue::Bool(_)) => true,
                 (OptionKind::Int { min, max }, OptionValue::Int(v)) => (min..=max).contains(&v),
+                (OptionKind::Choice(names), OptionValue::Choice(name)) => names.contains(&name),
                 _ => false,
             };
             assert!(fits, "the default of `{}` of `{}`", o.name, r.name);
@@ -187,6 +188,96 @@ fn struct_fields_on_lines_of_their_own() {
     assert_eq!(fmt_rule(src, "struct-fields", &[]), expected);
 }
 
+const ARROW: &[(&str, OptionValue)] = &[("style", OptionValue::Choice("arrow"))];
+
+/// `src` with the rule `short-functions` in the style `arrow`; formatting again changes nothing.
+#[track_caller]
+fn with_arrows(src: &str) -> String {
+    let out = fmt_rule(src, "short-functions", ARROW);
+    assert_eq!(fmt_rule(&out, "short-functions", ARROW), out);
+    out
+}
+
+/// By default, bodies get lines of their own; empty ones, lambdas and functions written with `=>` stay.
+#[test]
+fn short_functions_as_blocks() {
+    let src = "S f() { S(32, g(), -1) } // f\nu0 g() { }\nu32 h() => 1\nu0 i() { a(); b() }\nimpl P { u32 .x() ensure x > 0 { this.x } }\nu32 k() {\n    f := (u32 v) => { v }\n    f(1)\n}\n";
+    let expected = "// f\nS f() {\n    S(32, g(), -1)\n}\nu0 g() { }\nu32 h() => 1\nu0 i() {\n    a();\n    b()\n}\nimpl P {\n    u32 .x() ensure x > 0 {\n        this.x\n    }\n}\nu32 k() {\n    f := (u32 v) => { v }\n    f(1)\n}\n";
+    assert_eq!(fmt_rule(src, "short-functions", &[]), expected);
+    assert_eq!(fmt_rule(expected, "short-functions", &[]), expected);
+}
+
+#[test]
+fn short_functions_with_arrows() {
+    for (src, expected) in [
+        ("S f() { S(32, g(), -1) } // f\n", "S f() => S(32, g(), -1) // f\n"),
+        ("u32 f() {\n    1\n}\n*u32 g() { new 2 }\n", "u32 f() => 1\n*u32 g() => new 2\n"),
+        ("impl P { u32 .x() { this.x } }\n", "impl P { u32 .x() => this.x }\n"),
+        ("u32 f() { some_function(12) } // a comment\n", "// a comment\nu32 f() => some_function(12)\n"),
+        // too long with `=>`: the function gets a line of its own
+        ("impl Shape for Point { u32 .x() { this.x } }\n", "impl Shape for Point {\n    u32 .x() => this.x\n}\n"),
+        ("trait T {\n    // d\n    u32 .x() { 1 }\n    u0 .y()\n}\n", "trait T {\n    // d\n    u32 .x() => 1\n    u0 .y()\n}\n"),
+        ("u32 f() !E { if c { g()! } else { 2 } }\n", "u32 f() !E => if c { g()! } else { 2 }\n"),
+        ("u32 f(u32 x) ensure f > x { x + 1 }\n", "u32 f(u32 x) ensure f > x => x + 1\n"),
+        ("u32 f(u32 n) decreases n { n }\n", "u32 f(u32 n) decreases n => n\n"),
+        ("@pure\nu32 f() { g(x) }\n", "@pure\nu32 f() => g(x)\n"),
+        ("never f() { rt::exit(1) }\n", "never f() => rt::exit(1)\n"),
+        ("i32 f(i32 x) { unsafe abs(x) }\n", "i32 f(i32 x) => unsafe abs(x)\n"),
+        ("fn u32 (u32) f() { x => x }\n", "fn u32 (u32) f() => x => x\n"),
+        // the next item starts a line, or it would belong to the expression
+        ("u32 f() { 1 }\n&u32 g(&u32 x) { x }\n", "u32 f() => 1\n&u32 g(&u32 x) => x\n"),
+        ("u32 f() { a }\n[u32] g() { b }\n(u32, u32) h() { c }\n", "u32 f() => a\n[u32] g() => b\n(u32, u32) h() => c\n"),
+    ] {
+        assert_eq!(with_arrows(src), expected);
+    }
+}
+
+/// With `arrow`, bodies that are statements or several, that have comments or that do not fit stay blocks.
+#[test]
+fn short_functions_that_stay_blocks() {
+    for (head, body) in [
+        ("u32 f()", "return 1"),
+        ("u32 f()", "g(); 1"),
+        ("u32 f()", "{ 1 }"),
+        ("u32 f()", "unsafe { g() }"),
+        ("u32 f() !E", "oof::E"),
+        ("u0 f()", "g(x)"),
+        ("u0 f() !E", "g(x)!"),
+        ("u0 f()", "x = 1"),
+        ("u0 f()", "discard g()"),
+        ("u0 f()", "if a { b() }"),
+        ("u0 f()", "for x in xs { g(x) }"),
+        ("u0 f()", "match a { 1 => b(), _ => c() }"),
+        ("u32 f()", "1 /* one */"),
+        ("u32 function(u32 number)", "number + 1234"),
+    ] {
+        let lines = body.replace("; ", ";\n    ");
+        let expected = format!("{head} {{\n    {lines}\n}}\n");
+        assert_eq!(with_arrows(&format!("{head} {{ {body} }}\n")), expected);
+    }
+    assert_eq!(with_arrows("u32 f(\n    u32 x\n) { x }\n"), "u32 f(\n    u32 x\n) {\n    x\n}\n");
+    assert_eq!(with_arrows("u0 f() { }\nu32 g() {\n    // why\n    1\n}\n"), "u0 f() { }\nu32 g() {\n    // why\n    1\n}\n");
+}
+
+/// A function without a value cannot have an arrow (D-2026-12-25w): `arrow` gives it braces, `block` leaves it alone.
+#[test]
+fn short_functions_without_a_value() {
+    for (src, expected) in [
+        ("u0 f() => g(x) // f\nu32 h() => 1\n", "// f\nu0 f() {\n    g(x)\n}\nu32 h() => 1\n"),
+        ("u0 f() => g();\nu0 h() => k()\n", "u0 f() {\n    g();\n}\nu0 h() {\n    k()\n}\n"),
+        ("u0 f()\n    => g(x)\n", "u0 f() {\n    g(x)\n}\n"),
+        ("u0 f() !E => g()!\n", "u0 f() !E {\n    g()!\n}\n"),
+        (
+            "impl P { u0 mut.add(u32 n) => this.x += n }\n",
+            "impl P {\n    u0 mut.add(u32 n) {\n        this.x += n\n    }\n}\n",
+        ),
+        ("trait T {\n    // d\n    u0 .x() => y()\n}\n", "trait T {\n    // d\n    u0 .x() {\n        y()\n    }\n}\n"),
+    ] {
+        assert_eq!(with_arrows(src), expected);
+    }
+    assert_eq!(fmt_rule("u0 f() => g(x)\n", "short-functions", &[]), "u0 f() => g(x)\n");
+}
+
 /// Statements get lines of their own.
 #[test]
 fn block_lines_of_statements() {
@@ -206,12 +297,15 @@ fn block_lines_keep_comments_with_the_statement() {
     assert_eq!(fmt_rule(src, "block-lines", &[]), expected);
 }
 
-/// What follows a statement on its line starts a line.
+/// What follows a statement or a function on its line starts a line.
 #[test]
 fn block_lines_end_the_statement() {
     let src = "u0 f() {\n    if a { b() } c()\n}\n";
     let expected = "u0 f() {\n    if a {\n        b()\n    }\n    c()\n}\n";
     assert_eq!(fmt_rule(src, "block-lines", &[]), expected);
+    let src = "impl P { u32 .f() { 1 } u32 .g() => 2 }\n";
+    let expected = "impl P {\n    u32 .f() {\n        1\n    }\n    u32 .g() => 2\n}\n";
+    assert_eq!(fmt_rule(src, "short-functions", &[]), expected);
 }
 
 /// The last statement of a block is a statement too if nobody uses the value of the block.

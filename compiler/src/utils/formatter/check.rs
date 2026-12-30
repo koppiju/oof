@@ -1,17 +1,20 @@
 //! The self-check of the formatter ([`verify`]): the formatted text must lex into the tokens the formatter meant to
 //! print, must hold the tokens of the input up to the rewrites rules may make (trailing commas before a closing
-//! bracket, the order of top-level `use` statements, spaces in the holes of f-strings) and
-//! all of its comments, and must parse. A failure is a bug of the formatter; the file is then left alone.
+//! bracket, the order of top-level `use` statements, spaces in the holes of f-strings, function bodies `{ e }` written
+//! `=> e`) and all of its comments, and must parse. A failure is a bug of the formatter; the file is then left alone.
+
+use std::collections::HashSet;
 
 use crate::passes::lexer::{FPart, Keyword, Punct, Token, TokenKind, lex};
 use crate::passes::parser::parse_module;
 
 use super::doc::{Doc, is_closer, is_opener};
+use super::roles::Outline;
 use super::trivia::scan_gap;
 
-/// Checks the formatted `output` of the module `src` (lexed into `input`), printed from `doc`; the error says what
+/// Checks the formatted `output` of the module `src` with the outline `input`, printed from `doc`; the error says what
 /// differs.
-pub fn verify(src: &str, input: &[Token], output: &str, doc: &Doc) -> Result<(), String> {
+pub fn verify(src: &str, input: &Outline, output: &str, doc: &Doc) -> Result<(), String> {
     let (tokens, errors) = lex(output);
     if let Some(e) = errors.first() {
         return Err(format!("the formatted text does not lex: {}", e.msg));
@@ -21,14 +24,15 @@ pub fn verify(src: &str, input: &[Token], output: &str, doc: &Doc) -> Result<(),
     if let Some(i) = first_difference(&printed, &meant) {
         return Err(format!("token {i} is printed as {:?} instead of {:?}", printed.get(i), meant.get(i)));
     }
-    if let Some(e) = parse_module(output).1.first() {
+    let (module, errors) = parse_module(output);
+    if let Some(e) = errors.first() {
         return Err(format!("the formatted text does not parse: {}", e.msg));
     }
-    let (before, after) = (canonical(src, input), canonical(output, &tokens));
+    let (before, after) = (canonical(src, input), canonical(output, &Outline::new(&module, &tokens)));
     if let Some(i) = first_difference(&before, &after) {
         return Err(format!("token {i} changed from {:?} to {:?}", before.get(i), after.get(i)));
     }
-    let (before, after) = (comments(src, input), comments(output, &tokens));
+    let (before, after) = (comments(src, input.tokens), comments(output, &tokens));
     match first_difference(&before, &after) {
         Some(i) => Err(format!("the comment {:?} or {:?} was lost or added", before.get(i), after.get(i))),
         None => Ok(()),
@@ -60,15 +64,19 @@ fn texts<'s>(src: &'s str, tokens: &[Token]) -> Vec<&'s str> {
     tokens.iter().map(|t| &src[t.loc.lo..t.loc.hi]).collect()
 }
 
-/// The tokens of `src` up to the rewrites of the rules: without commas right before `)` or `]`, with the holes of
-/// f-strings as their tokens, and with the top-level `use` statements (each one string) sorted after the other tokens.
-fn canonical(src: &str, tokens: &[Token]) -> Vec<String> {
+/// The tokens of `src` with the outline `outline` up to the rewrites of the rules: without commas right before `)` or
+/// `]`, with function bodies `=> e` as `{ e }`, with the holes of f-strings as their tokens, and with the top-level
+/// `use` statements (each one string) sorted after the other tokens.
+fn canonical(src: &str, outline: &Outline) -> Vec<String> {
+    let tokens = outline.tokens;
+    let body_starts: HashSet<usize> = outline.arrow_bodies.iter().map(|body| *body.start()).collect();
+    let body_ends: HashSet<usize> = outline.arrow_bodies.iter().map(|body| *body.end()).collect();
     let mut rest = Vec::new();
     let mut uses: Vec<String> = Vec::new();
     let mut depth = 0usize;
     let mut in_use = false;
     for (i, t) in tokens.iter().enumerate() {
-        let text = token_key(src, t);
+        let text = if body_starts.contains(&i) { "{".to_string() } else { token_key(src, t) };
         let next = tokens.get(i + 1).map(|n| &n.kind);
         if matches!(t.kind, TokenKind::Punct(Punct::Comma))
             && matches!(next, Some(TokenKind::Punct(Punct::RParen | Punct::RBracket)))
@@ -92,6 +100,9 @@ fn canonical(src: &str, tokens: &[Token]) -> Vec<String> {
                 statement.push(' ');
             }
             _ => rest.push(text),
+        }
+        if body_ends.contains(&i) {
+            rest.push("}".to_string());
         }
     }
     uses.sort();

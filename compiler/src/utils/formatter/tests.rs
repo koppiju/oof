@@ -184,10 +184,12 @@ fn oof_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     files
 }
 
-/// The configurations that the sources of the repository are formatted with: the default rules, every rule, none, and
-/// all but `sort-uses` in a narrow layout.
+/// The configurations that the sources of the repository are formatted with: the default rules, every rule (with
+/// `=>` for short functions), none, and the default ones with `=>` in a narrow layout.
 fn configurations() -> [Config; 4] {
-    let every_rule: Vec<RuleConfig> = rules::RULES.iter().map(RuleConfig::new).collect();
+    let mut every_rule: Vec<RuleConfig> = rules::RULES.iter().map(RuleConfig::new).collect();
+    let short_functions = every_rule.iter_mut().find(|r| r.name == "short-functions").unwrap();
+    short_functions.options = vec![("style", rules::OptionValue::Choice("arrow"))];
     let unsorted = every_rule.iter().filter(|r| r.name != "sort-uses").cloned().collect();
     let narrow = Config { line_length: 50, indent: 2, rules: unsorted };
     [
@@ -198,9 +200,9 @@ fn configurations() -> [Config; 4] {
     ]
 }
 
-/// The parsed module `src` as text, without the positions, which formatting changes.
+/// The parsed module `src` as text, without what formatting changes: positions, and whether a body is written with `=>`.
 fn program(src: &str) -> String {
-    let text = format!("{:?}", parse_module(src).0);
+    let text = format!("{:?}", parse_module(src).0).replace("arrow: true", "arrow: false");
     let mut parts = text.split("Span { ");
     let first = parts.next().unwrap_or_default().to_string();
     parts.fold(first, |program, part| program + part.split_once('}').expect("the end of a position").1)

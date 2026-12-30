@@ -7,6 +7,7 @@ mod blank_lines;
 mod block_lines;
 mod block_spacing;
 mod f_string_spacing;
+mod short_functions;
 mod sort_uses;
 mod struct_fields;
 mod trailing_comma;
@@ -29,6 +30,8 @@ pub enum Phase {
 pub enum OptionValue {
     Bool(bool),
     Int(i64),
+    /// one of the names of [`OptionKind::Choice`]
+    Choice(&'static str),
 }
 
 /// The values a rule option takes.
@@ -37,6 +40,8 @@ pub enum OptionKind {
     Bool,
     /// an integer from `min` to `max`
     Int { min: i64, max: i64 },
+    /// one of these names
+    Choice(&'static [&'static str]),
 }
 
 /// An option of a rule.
@@ -64,7 +69,7 @@ pub struct Rule {
 }
 
 /// Every rule, in the order they apply within a phase.
-pub static RULES: [Rule; 8] = [
+pub static RULES: [Rule; 9] = [
     trailing_comma::RULE,
     sort_uses::RULE,
     blank_lines::RULE,
@@ -73,6 +78,7 @@ pub static RULES: [Rule; 8] = [
     attribute_lines::RULE,
     struct_fields::RULE,
     block_lines::RULE,
+    short_functions::RULE,
 ];
 
 /// The rule named `name`.
@@ -122,7 +128,7 @@ impl Options<'_> {
     pub fn int(&self, name: &str) -> i64 {
         match self.value(name) {
             OptionValue::Int(i) => i,
-            OptionValue::Bool(_) => panic!("`{name}` is a boolean option"),
+            _ => panic!("`{name}` is no integer option"),
         }
     }
 
@@ -130,7 +136,15 @@ impl Options<'_> {
     pub fn bool(&self, name: &str) -> bool {
         match self.value(name) {
             OptionValue::Bool(b) => b,
-            OptionValue::Int(_) => panic!("`{name}` is an integer option"),
+            _ => panic!("`{name}` is no boolean option"),
+        }
+    }
+
+    /// The name chosen by the option `name`.
+    pub fn choice(&self, name: &str) -> &'static str {
+        match self.value(name) {
+            OptionValue::Choice(chosen) => chosen,
+            _ => panic!("`{name}` is no option with names"),
         }
     }
 }

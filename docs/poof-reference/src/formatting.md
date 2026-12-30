@@ -173,3 +173,22 @@ if n == 0 {
 An `if` or a `for` whose value is used stays on one line if you have written it so: `x := if a > b { a } else { b }`, or as the last
 expression of a function with a result. The blocks of `catch`, `unsafe`, lambdas and the arms of a `match` stay as they are as well.
 A `//` comment after a statement that was on one line moves to the line above it. This rule applies by default.
+
+### `short-functions` {#short-functions}
+
+Changes functions whose body stands on one line in braces, such as `u32 double(u32 n) { n * 2 }`. This rule applies by default.
+`style` in `[fmt.rules.short-functions]` chooses the result:
+
+- `"block"`, the default, puts the body on lines of its own. A function that you have written with `=>` stays as it is.
+- `"arrow"` writes `u32 double(u32 n) => n * 2`, also for a block of several lines that has only this expression. The function
+  gets a block of several lines if the line would be too long, if the body has a comment, or if it is a statement such as
+  `return n`, `count = n` or `if ready { start() }`. A function without a value (`u0`) always gets a block, also if it was written
+  with `=>`.
+
+```toml
+[fmt.rules.short-functions]
+style = "arrow"
+```
+
+An empty body `{ }` stays on the line of the function. A `//` comment after a function that was on one line moves to the line above
+it, unless the function has attributes or a doc comment.

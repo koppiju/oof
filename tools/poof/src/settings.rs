@@ -286,7 +286,7 @@ impl Value<'_, '_> {
     }
 
     /// The value associated with the string naming it in `names`.
-    fn choice<T: Copy>(&self, names: &[(&str, T)]) -> Result<T, Diag> {
+    pub(crate) fn choice<T: Copy>(&self, names: &[(&str, T)]) -> Result<T, Diag> {
         let expected = one_of(names.iter().map(|(n, _)| *n)).replace('`', "\"");
         let Some(s) = self.value.get_ref().as_str() else {
             return Err(self.mismatch(&self.found(), &expected));

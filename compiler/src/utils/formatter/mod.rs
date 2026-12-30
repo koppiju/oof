@@ -70,7 +70,7 @@ pub fn format(src: &str, config: &Config) -> Result<String, FormatError> {
     layout::normalize(&mut doc);
     rules::apply(&mut doc, config, Phase::Source);
     let text = laid_out(&mut doc, config);
-    check::verify(src, &tokens, &text, &doc).map_err(FormatError::Internal)?;
+    check::verify(src, &outline, &text, &doc).map_err(FormatError::Internal)?;
     Ok(text)
 }
 
