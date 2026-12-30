@@ -73,6 +73,7 @@ The same conversions of links and owners apply inside an optional: `?*mut T` to 
 | `T` | `Result[T, E]` | `Ok(..)`, see [Results](results.md) |
 | an enum, an enum set | a larger [enum set](../items/enums.md#enum-sets) or [union enum](../items/enums.md#union-enums) | |
 | an `@implicit` [`ext`](../items/ext.md) type | the type it is made of, and back | |
+| a tuple with names, `(T x, U y)` | the tuple without names, `(T, U)`, and back | see [Names](tuples.md#names) |
 | `P` | a type with an [`@implicit` constructor](#implicit-constructors) for `P` | calls the constructor |
 
 If a link or slice is made of a value that is stored nowhere, such as the result of a call, the value is kept in a
@@ -205,6 +206,7 @@ different lengths meet in `[]char`: `if c { "yes" } else { "no" }`.
 | `&T`, `&mut T` | `#T`, `#mut T` | the address |
 | `&[T; N]` | `#T` | the address of the first element: `"text" as #char` |
 | raw pointer | raw pointer of any type, `usize` | the same address |
+| tuple | a tuple with the same element types and other names | [names the elements](tuples.md#names) by their position |
 | [`ext`](../items/ext.md) type | the type it is made of, and back | allowed where the `ext` type permits it |
 
 ```oof

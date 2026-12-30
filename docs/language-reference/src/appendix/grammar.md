@@ -200,7 +200,7 @@ postfix         = primary_expr { postfix_op } ;
 postfix_op      = call_args
                 | bracket_args                                  // index or type arguments
                 | bracket_args "::" identifier                  // `Vector[u8]::empty`
-                | "." int_literal                               // element of a tuple
+                | "." int_literal                               // element of a tuple (or by name: `.x`)
                 | ( "." | "?." ) identifier [ bracket_args ] [ call_args ]
                 | ( "->" | "?->" ) identifier [ bracket_args ] call_args
                 | "." "spawn" spawn_body                        // task of an executor
@@ -216,6 +216,7 @@ primary_expr    = literal
                 | "this"
                 | "(" expression ")"
                 | "(" expression "," expression { "," expression } [ "," ] ")"                // tuple
+                | "(" named_elem "," named_elem { "," named_elem } [ "," ] ")"                // tuple with names
                 | list_literal
                 | "typeof" "(" expression ")" | "sizeof" "(" type ")"
                 | lambda
@@ -225,6 +226,7 @@ primary_expr    = literal
                 | "unreachable" [ "(" string_literal ")" ]
                 | block_like
                 | jump_expr ;
+named_elem      = identifier ":" expression ;
 list_literal    = "[" [ expression { "," expression } [ "," ] ] "]"
                 | "[" expression ";" expression "]" ;
 lambda          = "(" [ lambda_param { "," lambda_param } [ "," ] ] ")" "=>" expression
@@ -308,6 +310,7 @@ unary_type      = path [ type_args [ "::" path ] ]                       // `Tre
                 | "sync" unary_type                                      // shared storage: `&sync T`
                 | fn_type
                 | "(" type "," type { "," type } [ "," ] ")"             // tuple
+                | "(" type identifier "," type identifier { "," type identifier } [ "," ] ")"    // tuple with names
                 | "(" type ")" ;
 fn_type         = { "@" capability } [ "unsafe" ] "fn" [ type ]
                   "(" [ fn_type_param { "," fn_type_param } [ "," ] ] ")" [ error_clause ] ;

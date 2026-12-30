@@ -46,6 +46,7 @@ type           = path [ type_args [ "::" path ] ]   // a named type, with type a
                | "&" [ "mut" ] type                  // link
                | "#" [ "mut" | "own" ] type          // raw pointer
                | "(" type "," type { "," type } [ "," ] ")"                    // tuple
+               | "(" type identifier "," type identifier { "," type identifier } [ "," ] ")"    // tuple with names
                | [ "unsafe" ] "fn" [ type ] "(" [ type { "," type } [ "," ] ] ")" [ error_clause ]
                | "sync" type ;                       // shared storage, after `*`, `&` or `mut` only
 type_args      = "[" type { "," type } [ "," ] "]" ;

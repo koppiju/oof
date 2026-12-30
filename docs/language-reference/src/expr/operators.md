@@ -442,7 +442,7 @@ call lives until the chain ends, so a link into it cannot leave the chain.
 |---|---|---|
 | `f(..)`, `e.m(..)`, `e->f(..)` | calls | [Calls and methods](calls.md) |
 | `e[i]`, `e[lo..hi]` | an element, a slice | [Arrays and slices](../types/arrays.md#indexing) |
-| `e.f` | a field; `e.0` is an element of a tuple | [Structs](../items/structs.md) |
+| `e.f` | a field; `e.0` or `e.name` is an element of a tuple | [Structs](../items/structs.md), [Tuples](../types/tuples.md) |
 | `e?.f` | goes on if there is a value, and no error | [Optional chaining](#optional-chaining) |
 | `e?!` | the content of an optional; panics if it is `none` | below |
 | `f()!` | gives an error to the caller | [Error handling](../errors.md) |

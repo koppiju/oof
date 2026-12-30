@@ -252,9 +252,11 @@ u8
    2. `&mut T` to `&T`, an owner to a link, an array to a slice,
    3. a number to a larger type; an integer literal to another integer type,
    4. an integer literal to a floating point type,
-   5. a value or `none` to an optional,
-   6. a conversion that allocates memory, such as text to a new `[char]`,
-   7. a call of an [`@implicit` constructor](../types/conversions.md#implicit-constructors).
+   5. a tuple with [names](../types/tuples.md#names) to one without, or the other way round; two of these are compared by
+      their elements,
+   6. a value or `none` to an optional,
+   7. a conversion that allocates memory, such as text to a new `[char]`,
+   8. a call of an [`@implicit` constructor](../types/conversions.md#implicit-constructors).
 3. A function is called if it is better than every other one: at least one argument needs a better conversion, and
    none a worse one. If there is no such function, the call is an error.
 
