@@ -1,0 +1,25 @@
+//@ compile-fail: a link into the payload of an enum, returned by this call, is kept where its variant cannot be guarded: it is returned, but the enum it depends on is not reached through a parameter
+// Must be rejected: the same, where the function gets the link from a second function value.
+use std.io
+struct Big([char] name, i64 v)
+@tls mut ?Big slot = some(Big("abcdefghijklmnopqrstuvwxyz", 3))
+&Big inner(&?Big o, &Big x) { match o { some(v) => &v, none => &*x } }
+&Big second(&?Big o, &Big x) {
+    _ := o
+    &*x
+}
+&Big pick(&Big x) {
+    mut [fn &Big (&?Big, &Big)] gs = []
+    for i in 0..4 { gs.push(if i % 2 == 0 { inner } else { second }) }
+    (gs[0])(&slot, x)
+}
+&Big other(&Big x) { &*x }
+u8 main() {
+    mut [fn &Big (&Big)] fs = []
+    for i in 0..4 { fs.push(if i % 2 == 0 { pick } else { other }) }
+    y := Big("yy", 1)
+    r := (fs[0])(&y)
+    slot = none
+    io::println(r.name)
+    0
+}

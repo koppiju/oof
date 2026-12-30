@@ -1,0 +1,13 @@
+//@ run
+// A lambda called by its name is known: this one writes nothing.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+u8 main() {
+    mut j := J::Num(3)
+    next := (usize x) => x + 1
+    p := num(&mut j)?!
+    *p = next(4)
+    io::println(f"{*p}")
+    0
+}

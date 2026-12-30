@@ -1,4 +1,4 @@
-//@ compile-fail: calling `collections::Map[i64, ?&P]::insert` (which may write the enum) may change the variant of an enum while a temporary links into its payload
+//@ compile-fail: overwriting `h` may change the variant of an enum while `m` links into its payload
 // Must be rejected: a pinning link stored into a map.
 use std.io
 use std.thread

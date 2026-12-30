@@ -1,0 +1,28 @@
+//@ compile-fail: overwriting `b[..]` may change the variant of an enum while `p` links into its payload
+// The receiver links to the array that the method is given.
+enum Value(Number(usize), Text([]char))
+
+?&mut usize number(&mut Value v) {
+    match v {
+        Value::Number(mut n) => some(&mut n),
+        _ => none,
+    }
+}
+
+struct Holder(&mut [Value] rows)
+impl Holder {
+    u0 mut.f(&mut [Value] b) {
+        if some(p) = number(&mut this.rows[0]) {
+            b[0] = Value::Text("text")
+            *p = 99999
+        }
+    }
+}
+
+u8 main() {
+    mut v := new [Value]
+    v.push(Value::Number(3))
+    mut h := Holder(&mut v)
+    h.f(&mut v)
+    0
+}

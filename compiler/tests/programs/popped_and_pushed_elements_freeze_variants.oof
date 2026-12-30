@@ -1,0 +1,24 @@
+//@ compile-fail: may change the variant of an enum while `p` links into its payload
+// The row that `p` links into moves to another array.
+enum Value(Number(usize), Text([]char))
+
+?&mut usize number(&mut Value v) {
+    match v {
+        Value::Number(mut n) => some(&mut n),
+        _ => none,
+    }
+}
+
+u8 main() {
+    mut row := new [Value]
+    row.push(Value::Number(3))
+    mut v := new [[Value]]
+    v.push(row)
+    if some(p) = number(&mut v[0][0]) {
+        mut u := new [[Value]]
+        while some(x) = v.pop() { u.push(x) }
+        u[0][0] = Value::Text("text")
+        *p = 99999
+    }
+    0
+}

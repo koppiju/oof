@@ -1,0 +1,23 @@
+//@ compile-fail: may change the variant of an enum while `p` links into its payload
+// `pop` moves the owner of the value that `p` links into.
+enum Value(Number(usize), Text([]char))
+
+?&mut usize number(&mut Value v) {
+    match v {
+        Value::Number(mut n) => some(&mut n),
+        _ => none,
+    }
+}
+
+u8 main() {
+    mut v := new [*mut Value]
+    v.push(new Value::Number(3))
+    if some(p) = number(&mut *v[0]) {
+        if some(x) = v.pop() {
+            q := x
+            *q = Value::Text("text")
+            *p = 99999
+        }
+    }
+    0
+}

@@ -1,0 +1,23 @@
+//@ compile-fail: a link into the payload bound in place by `v` is kept where its variant cannot be guarded: it is returned, but the enum it depends on is not reached through a parameter
+// Must be rejected: a call through a function value is judged by the types of its arguments, and a raw pointer to bytes
+// does not show the optional that the function casts it to.
+use std.io
+struct Big([char] name, i64 v)
+&Big pick(#u8 p, &Big x) {
+    o := unsafe { &*(p as #?Big) }
+    if some(v) = o { &v } else { &*x }
+}
+&Big other(#u8 p, &Big x) {
+    _ := p
+    &*x
+}
+u8 main() {
+    mut [fn &Big (#u8, &Big)] fs = []
+    for i in 0..4 { fs.push(if i % 2 == 0 { pick } else { other }) }
+    mut ?Big slot = some(Big("abcdefghijklmnopqrstuvwxyz", 3))
+    y := Big("yy", 1)
+    r := (fs[0])(&slot as #?Big as #u8, &y)
+    slot = none
+    io::println(r.name)
+    0
+}

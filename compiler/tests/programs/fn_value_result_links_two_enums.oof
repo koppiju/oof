@@ -1,0 +1,18 @@
+//@ run
+// A function whose result may link into the payloads of two optionals, one behind each parameter, is used as a value: a
+// call of it depends on the variants of both, whichever parameter shows the type.
+use std.io
+struct A(usize k, *usize o)
+struct B(usize k, *usize o)
+&usize either(&?A a, &?B b, &usize d) {
+    if some(x) = a { return &x.k }
+    if some(y) = b { return &y.k }
+    d
+}
+&usize outer(&?A a, &?B b, &usize d) { either(a, b, d) }
+u8 main() {
+    d := 3usize
+    f := outer
+    io::println(f"{*f(&none, &some(B(5, new 1)), &d)}")
+    0
+}

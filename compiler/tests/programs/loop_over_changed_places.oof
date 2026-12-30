@@ -1,0 +1,60 @@
+// What the body of a loop may change of the array it runs over: the array in a variable, in a field, of an object that is
+// replaced (also if a destructor changes other storage on the way), and the elements of an array inside an element.
+use std.io
+
+struct Mark(i64 id)
+struct Box([i64; 3] numbers, Mark mark)
+struct Part([i64; 3] numbers, i64 id)
+
+@tls mut [i64] seen = new [i64]
+
+impl Mark {
+    @implicit pub u0 drop(Self self) { seen.push(self.id) }
+}
+
+u0 replace_box() {
+    mut box := new Box([5, 6, 7], Mark(0))
+    mut round := 0i64
+    for n in box.numbers {
+        round += 10
+        box = new Box([15 + round, 16 + round, 17 + round], Mark(round))
+        io::println(f"object {n}")
+    }
+}
+
+u0 change_length() {
+    mut a := new [1i64, 2, 3]
+    for n in a {
+        if a.len < 5 { a.push(n * 10) }
+        io::println(f"copied {n}")
+    }
+    for &n in a {
+        x := *n
+        discard a.pop()
+        io::println(f"linked {x}")
+    }
+    io::println(f"left {a.len}")
+}
+
+u0 change_elements() {
+    mut parts := new [Part([1, 2, 3], 1), Part([4, 5, 6], 2)]
+    for n in parts[1].numbers {
+        parts[1].numbers[2] = 60
+        parts[0].id += n
+        io::println(f"part {n}")
+    }
+    mut ?Part part = some(Part([1, 2, 3], 1))
+    for &mut n in (part?!).numbers {
+        *n += 1
+        (part?!).id += 1
+    }
+    io::println(f"{parts[0].id} {(part?!).numbers[2]} {(part?!).id}")
+}
+
+u8 main() {
+    replace_box()
+    change_length()
+    change_elements()
+    for id in seen { io::println(f"destroyed {id}") }
+    0
+}

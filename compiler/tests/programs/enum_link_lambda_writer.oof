@@ -1,4 +1,4 @@
-//@ compile-fail: calling a function value (which may write anything) may change the variant of an enum while `k` links into its payload
+//@ compile-fail: calling `main::lambda#1` (which may write the enum) may change the variant of an enum while `k` links into its payload
 // Must be rejected: a lambda given the optional the link points into.
 use std.io
 use std.thread

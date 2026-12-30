@@ -1,0 +1,23 @@
+//@ compile-fail: overwriting `b[..]` may change the variant of an enum while `p` links into its payload
+// The lambda is given the array that it captures.
+enum Value(Number(usize), Text([]char))
+
+?&mut usize number(&mut Value v) {
+    match v {
+        Value::Number(mut n) => some(&mut n),
+        _ => none,
+    }
+}
+
+u8 main() {
+    mut v := new [Value]
+    v.push(Value::Number(3))
+    change := (&mut [Value] b) => {
+        if some(p) = number(&mut v[0]) {
+            b[0] = Value::Text("text")
+            *p = 99999
+        }
+    }
+    change(&mut v)
+    0
+}

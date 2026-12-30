@@ -1,0 +1,16 @@
+//@ compile-fail: may change the variant of an enum while
+// A function empties an optional in the array it was given by value.
+use std.io
+struct P(usize a, *mut usize b)
+struct S([?P] a)
+S change(mut S s) {
+    s.a[0] = none
+    s
+}
+u8 main() {
+    mut s := S([some(P(1, new 5))])
+    p := &s.a[0]?!
+    t := change(s)
+    io::println(f"{*p.b} {t.a.len}")
+    0
+}

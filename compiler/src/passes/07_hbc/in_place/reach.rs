@@ -7,14 +7,16 @@ use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place};
 use crate::passes::hbc::lifetime::PinnedResults;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::FnSig;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::hbc::targets::address_taken;
 use crate::passes::hbc::types::TypeRel;
 use crate::utils::fx_hash::FxHashMap;
 
 /// The types of the values a value of type `t` gives access to: its own, those stored in it, in the heap storage it
 /// owns and behind the links, slices and raw pointers in it (transitively). `None` if a type on the way
-/// hides what it gives access to: a type parameter, a function value (whose captures its type does not name) or an
-/// external type.
+/// hides what it gives access to: a type parameter or an external type. A function value gives access to nothing: it
+/// is a plain pointer, since a closure never becomes a value (`passes::mir_build::closures`).
 pub(super) fn reachable(rel: &TypeRel, t: TyId) -> Option<BTreeSet<TyId>> {
     let (seen, hidden) = walk(rel, t);
     (!hidden).then_some(seen)
@@ -40,7 +42,8 @@ fn walk(rel: &TypeRel, t: TyId) -> (BTreeSet<TyId>, bool) {
             | TyKind::ConstValue(_)
             | TyKind::ConstExpr { .. }
             | TyKind::IntVar(_)
-            | TyKind::FloatVar(_) => {}
+            | TyKind::FloatVar(_)
+            | TyKind::Fn(_) => {}
             TyKind::Struct { .. }
             | TyKind::Enum { .. }
             | TyKind::Array { .. }
@@ -54,7 +57,7 @@ fn walk(rel: &TypeRel, t: TyId) -> (BTreeSet<TyId>, bool) {
             | TyKind::Link { target, .. }
             | TyKind::Slice { elem: target, .. }
             | TyKind::Raw { target, .. } => work.push(*target),
-            TyKind::Fn(_) | TyKind::Param { .. } | TyKind::Ext { .. } | TyKind::Error => hidden = true,
+            TyKind::Param { .. } | TyKind::Ext { .. } | TyKind::Error => hidden = true,
         }
     }
     (seen, hidden)
@@ -104,17 +107,14 @@ pub(super) fn enum_universe(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> B
     types.into_iter().filter(|t| has_payload(rel, *t)).collect()
 }
 
-/// The types of the values a call gives its callee access to: through its arguments and, for a function value,
-/// through what the value captures (`None`: not known).
-fn given(rel: &TypeRel, body: &Body, callee: &Callee, args: &[Operand]) -> Option<BTreeSet<TyId>> {
-    let callee_operand = match callee {
-        Callee::Indirect(f) => Some(f),
-        // (what the task was given is not known where it is joined)
-        Callee::Intrinsic { kind: Intrinsic::Join, .. } => return None,
-        Callee::Fn(_) | Callee::Intrinsic { .. } | Callee::Spawn(_) => None,
-    };
+/// The types of the values a call gives its callee access to through its arguments (`None`: not known).
+///
+/// These are all a result may link into: a function cannot return a link into the payload of an enum that is not
+/// reached through a parameter, such as a global (the check of its own body rejects it), and a function value captures
+/// nothing ([`arguments_show_results`]).
+fn given(rel: &TypeRel, body: &Body, args: &[Operand]) -> Option<BTreeSet<TyId>> {
     let mut out = BTreeSet::new();
-    for p in args.iter().chain(callee_operand).filter_map(Operand::place) {
+    for p in args.iter().filter_map(Operand::place) {
         let ty = rel.place_ty(&body.locals, p)?;
         out.extend(reachable(rel, ty)?);
     }
@@ -178,6 +178,38 @@ fn result_targets(rel: &TypeRel, body: &Body, destination: &Place) -> Option<BTr
     rel.carried_link_targets(rel.place_ty(&body.locals, destination)?)
 }
 
+/// Whether the arguments of a call through a function value tell what its result may link into, as [`given`] takes for
+/// granted. So every function whose address is taken must have the parameters of its type and no others (a function
+/// value captures nothing), and the types of its parameters must show the enums its summary names.
+///
+/// Only the enums of all parameters together are compared, because `given` joins the types of all arguments, and the call
+/// freezes all of them behind each argument. A summary may name an enum behind another parameter than the one whose type
+/// shows it: a result that links behind `a` or `b` depends on the enums of both.
+pub(super) fn arguments_show_results(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, pinned: &PinnedResults) -> bool {
+    address_taken(bodies).iter().all(|f| {
+        let (Some(body), Some(sig)) = (bodies.get(f), rel.tcx.typed.fns.get(f)) else { return true };
+        let named = || pinned.by_fn[f].iter().flatten();
+        body.arg_count == sig.params.len() && shown_by(rel, sig).is_none_or(|types| named().all(|e| types.contains(e)))
+    })
+}
+
+/// The types of the values that the parameters of a function with the signature `sig` give access to (`None`: a type
+/// hides some).
+fn shown_by(rel: &TypeRel, sig: &FnSig) -> Option<BTreeSet<TyId>> {
+    let shown: Option<Vec<BTreeSet<TyId>>> = sig.params.iter().map(|p| reachable(rel, p.ty)).collect();
+    Some(shown?.into_iter().flatten().collect())
+}
+
+/// Whether the callee may have been given access to more than the arguments of the call show: a task where it is joined,
+/// and a function value if function values are not judged by the arguments ([`PinnedResults::arguments_show_results`]).
+pub(super) fn given_more_than_arguments(callee: &Callee, pinned: &PinnedResults) -> bool {
+    match callee {
+        Callee::Intrinsic { kind, .. } => *kind == Intrinsic::Join,
+        Callee::Indirect(_) => !pinned.arguments_show_results,
+        Callee::Fn(_) | Callee::Spawn(_) => false,
+    }
+}
+
 /// Whether the result of a call whose callee is not known (a function value, a function without a body, the task
 /// a future is joined with) may link into the inline payload of an enum the call gives access to: if
 /// [`unknown_result_enums`] finds one.
@@ -189,28 +221,26 @@ pub(crate) fn unknown_result_pins(
     destination: &Place,
     pinned: &PinnedResults,
 ) -> bool {
-    !unknown_result_enums(rel, body, callee, args, destination, &pinned.universe).is_empty()
+    !unknown_result_enums(rel, body, callee, args, destination, pinned).is_empty()
 }
 
 /// The enum types whose variants the result of a call whose callee is not known may depend on: those reachable from
-/// what it is given (the arguments, and the captures of a function value; all of `universe` if that is not known, as
-/// for a task's result) whose payloads may hold a target of the result inline. A result whose type carries no link
-/// to such a type (an owner of a new object with links to other types only, say) depends on none.
+/// what it is given (all of the universe of `pinned` if that is not known, as for a task's result) whose payloads may
+/// hold a target of the result inline. A result whose type carries no link to such a type (an owner of a new object
+/// with links to other types only, say) depends on none.
 pub(super) fn unknown_result_enums(
     rel: &TypeRel,
     body: &Body,
     callee: &Callee,
     args: &[Operand],
     destination: &Place,
-    universe: &BTreeSet<TyId>,
+    pinned: &PinnedResults,
 ) -> BTreeSet<TyId> {
     let targets = result_targets(rel, body, destination);
     if targets.as_ref().is_some_and(BTreeSet::is_empty) {
         return BTreeSet::new();
     }
-    let holds = |e: &TyId| payload_holds(rel, *e, &targets);
-    match given(rel, body, callee, args) {
-        Some(enums) => enums.into_iter().filter(holds).collect(),
-        None => universe.iter().copied().filter(holds).collect(),
-    }
+    let told = if given_more_than_arguments(callee, pinned) { None } else { given(rel, body, args) };
+    let reached = told.unwrap_or_else(|| pinned.universe.clone());
+    reached.into_iter().filter(|e| payload_holds(rel, *e, &targets)).collect()
 }

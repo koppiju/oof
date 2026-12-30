@@ -1,0 +1,19 @@
+//@ run
+// A destructor that writes no enum may run after the returned link was computed.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+struct D(&mut usize n)
+impl D { @implicit pub u0 drop(Self self) { *self.n = 4
+    io::println("end") } }
+?&mut usize num(&mut J j, &mut usize k) {
+    _d := D(k)
+    match j { J::Num(mut n) => some(&mut n), _ => none }
+}
+u8 main() {
+    mut j := J::Num(3)
+    mut k := 0usize
+    p := num(&mut j, &mut k)?!
+    *p = 7
+    if J::Num(n) = &j { io::println(f"{n} {k}") }
+    0
+}

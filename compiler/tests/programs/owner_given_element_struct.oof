@@ -1,0 +1,19 @@
+//@ compile-fail: may change the variant of an enum while
+// A callee replaces a struct that holds the linked enum.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+struct E(usize k, J j)
+struct S([E] a)
+S change(mut S s) {
+    s.a[0] = E(1, J::Obj("text"))
+    s
+}
+u8 main() {
+    mut s := S([E(0, J::Num(3))])
+    p := num(&mut s.a[0].j)?!
+    t := change(s)
+    *p = 99999
+    if J::Obj(x) = &t.a[0].j { io::println(f"{x[0]}") }
+    0
+}

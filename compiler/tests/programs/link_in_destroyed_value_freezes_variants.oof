@@ -1,0 +1,25 @@
+//@ compile-fail: may change the variant of an enum while `p` links into its payload
+// The destructor of `Rows` changes the enum that `p` links into through the link stored in the destroyed value.
+enum Value(Number(usize), Text([]char))
+
+?&mut usize number(&mut Value v) {
+    match v {
+        Value::Number(mut n) => some(&mut n),
+        _ => none,
+    }
+}
+
+struct Rows(&mut [Value] rows)
+impl Rows {
+    @implicit pub u0 drop(Self self) { self.rows[0] = Value::Text("text") }
+}
+
+u8 main() {
+    mut row := new [Value]
+    row.push(Value::Number(3))
+    if some(p) = number(&mut row[0]) {
+        discard Rows(&mut row)
+        *p = 99999
+    }
+    0
+}

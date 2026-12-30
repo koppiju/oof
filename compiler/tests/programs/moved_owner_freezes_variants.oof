@@ -1,0 +1,26 @@
+//@ compile-fail: overwriting `*q` may change the variant of an enum while `p` links into its payload
+// The variant frozen in `*o` is that of `*q` after the owner has moved.
+use std.io
+use std.process
+
+usize argc() { process::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+enum Value(Number(usize), Text([]char))
+
+?&mut usize number(&mut Value v) {
+    match v {
+        Value::Number(mut n) => some(&mut n),
+        _ => none,
+    }
+}
+
+u8 main() {
+    *mut Value o = new Value::Number(op(3))
+    if some(p) = number(&mut *o) {
+        q := o
+        *q = Value::Text("text")
+        *p = op(9)
+    }
+    0
+}

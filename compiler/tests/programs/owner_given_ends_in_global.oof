@@ -1,0 +1,19 @@
+//@ compile-fail: may change the variant of an enum while
+// A function writes an element of the array it was given and stores the owner in a global.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+struct S([J] a)
+@tls mut S G = S([])
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+u0 change(mut S s) {
+    s.a[0] = J::Obj("text")
+    G = s
+}
+u8 main() {
+    mut s := S([J::Num(3)])
+    p := num(&mut s.a[0])?!
+    change(s)
+    *p = 99999
+    if J::Obj(x) = &G.a[0] { io::println(f"{x[0]}") }
+    0
+}

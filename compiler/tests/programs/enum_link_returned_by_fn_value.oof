@@ -1,0 +1,19 @@
+//@ compile-fail: overwriting `slot` may change the variant of an enum while `k` links into its payload
+// Must be rejected: the link a function value returns points into the optional it was given.
+use std.io
+struct P(*mut i64 o)
+&*mut i64 owner(&?P slot, &*mut i64 other) { if some(p) = slot { &p.o } else { &*other } }
+&*mut i64 second(&?P slot, &*mut i64 other) {
+    _ := slot
+    &*other
+}
+u8 main() {
+    mut [fn &*mut i64 (&?P, &*mut i64)] fs = []
+    for i in 0..4 { fs.push(if i % 2 == 0 { owner } else { second }) }
+    other := new 1i64
+    mut ?P slot = some(P(new 7))
+    k := (fs[0])(&slot, &other)
+    slot = none
+    io::println(**k)
+    0
+}

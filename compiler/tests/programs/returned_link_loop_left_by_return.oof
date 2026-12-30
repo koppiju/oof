@@ -1,0 +1,20 @@
+//@ compile-fail: may change the variant of an enum while
+// The value of a loop that `return` leaves is destroyed after the returned link was computed.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+struct D(&mut J j)
+impl D { @implicit pub u0 drop(Self self) { *self.j = J::Obj("text") } }
+?&mut usize num(&mut J j) {
+    for i in 0..3 {
+        _d := D(&mut *j)
+        if i == 0 { return match j { J::Num(mut n) => some(&mut n), _ => none } }
+    }
+    none
+}
+u8 main() {
+    mut j := J::Num(3)
+    p := num(&mut j)?!
+    *p = 99999
+    if J::Obj(t) = &j { io::println(f"{t[0]}") }
+    0
+}

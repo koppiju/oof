@@ -1,4 +1,4 @@
-//@ compile-fail: calling a function value (which may write anything) may change the variant of an enum while `k` links into its payload
+//@ compile-fail: calling `kill` (which may write the enum) may change the variant of an enum while `k` links into its payload
 // Must be rejected: a function value that writes the global the link points into.
 use std.io
 use std.thread

@@ -1,0 +1,12 @@
+//@ run
+// A function value captures nothing, so its result links only into what the call is given: an array of numbers here. An
+// optional number elsewhere in the program (the results of `min` and `max`) does not matter.
+use std.io
+u8 main() {
+    mut ?i32 last = none
+    xs := [4i32, -2, 9]
+    links := xs.map(x => x)
+    last = xs.min()
+    if some(first) = links.get(0) { io::println(f"{**first} {last else 0} {xs.max() else 0}") }
+    0
+}

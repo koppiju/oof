@@ -1,0 +1,19 @@
+//@ compile-fail: may change the variant of an enum while
+// A callee swaps the element of the array it was given.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+struct S([J] a)
+S change(mut S s) {
+    mut J j = J::Obj("text")
+    swap(&mut s.a[0], &mut j)
+    s
+}
+u8 main() {
+    mut s := S([J::Num(3)])
+    p := num(&mut s.a[0])?!
+    t := change(s)
+    *p = 99999
+    if J::Obj(x) = &t.a[0] { io::println(f"{x[0]}") }
+    0
+}

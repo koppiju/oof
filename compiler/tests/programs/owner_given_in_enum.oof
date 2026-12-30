@@ -1,0 +1,24 @@
+//@ compile-fail: may change the variant of an enum while
+// The owner is given in the payload of another enum.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+struct S([J] a)
+enum C(Full(S s), Empty)
+S change(C c) {
+    match c {
+        C::Full(mut s) => {
+            s.a[0] = J::Obj("text")
+            s
+        }
+        C::Empty => S([]),
+    }
+}
+u8 main() {
+    mut s := S([J::Num(3)])
+    p := num(&mut s.a[0])?!
+    t := change(C::Full(s))
+    *p = 99999
+    if J::Obj(x) = &t.a[0] { io::println(f"{x[0]}") }
+    0
+}

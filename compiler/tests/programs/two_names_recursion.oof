@@ -1,0 +1,28 @@
+//@ compile-fail: overwriting `b[..]` may change the variant of an enum while `p` links into its payload
+// The recursive call passes both links on.
+enum Value(Number(usize), Text([]char))
+
+?&mut usize number(&mut Value v) {
+    match v {
+        Value::Number(mut n) => some(&mut n),
+        _ => none,
+    }
+}
+
+u0 f(&mut [Value] a, &mut [Value] b, usize n) {
+    if n > 0 {
+        f(b, a, n - 1)
+        return
+    }
+    if some(p) = number(&mut a[0]) {
+        b[0] = Value::Text("text")
+        *p = 99999
+    }
+}
+
+u8 main() {
+    mut v := new [Value]
+    v.push(Value::Number(3))
+    f(&mut v, &mut v, 2)
+    0
+}

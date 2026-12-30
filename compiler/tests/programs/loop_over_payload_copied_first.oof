@@ -1,0 +1,16 @@
+// The loop runs over a copy of the array, so the body may change every optional.
+use std.io
+
+struct Box([i64; 3] numbers, i64 id)
+struct Slot(?Box box)
+
+u8 main() {
+    mut slots := new [Slot(some(Box([5, 6, 7], 1))), Slot(some(Box([15, 16, 17], 2)))]
+    numbers := (slots[0].box?!).numbers
+    for n in numbers {
+        slots[1].box = none
+        io::println(f"{n}")
+    }
+    io::println(f"{slots[1].box == none}")
+    0
+}

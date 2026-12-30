@@ -585,6 +585,9 @@ pub(crate) struct PinnedResults {
     /// the enum, optional and result types of every value the program may hold: what the result of a call may link
     /// into where the call does not say what it gives access to (a task's result, a value of a hidden type)
     pub universe: BTreeSet<TyId>,
+    /// whether the arguments of a call through a function value tell what its result may link into; if not, it may be
+    /// any enum of `universe`, wherever it lies
+    pub arguments_show_results: bool,
 }
 
 /// A point of a body that [`LinkFlow::before_each`] visits.
@@ -1242,6 +1245,7 @@ impl<'r> LinkFlow<'r> {
                     self.escape(s, &tg, Escape::Returned, ev);
                 }
                 Self::send(s, &tg);
+                self.hold_returned_pins(s, &tg);
                 // an owning value in the return place belongs to no carrier any more; for the callers it arrives
                 // in the call's destination, which their own analysis follows
                 if into.owning {
@@ -1435,6 +1439,21 @@ impl<'r> LinkFlow<'r> {
     fn send(s: &mut Pts, tg: &BTreeSet<Tgt>) {
         if tg.iter().any(|t| t.param().is_some()) {
             s.entry_or_default(RETURN_PLACE).extend(tg.iter().filter(|t| t.param().is_some()));
+        }
+    }
+
+    /// Remembers under the return place (in [`Self::pin_in_place`] mode) which pin sources the links in the result
+    /// come from. The function goes on after the result is computed: it destroys its locals and parameters, whose
+    /// destructors may still write what a returned link points into.
+    fn hold_returned_pins(&self, s: &mut Pts, tg: &BTreeSet<Tgt>) {
+        if !self.pin_in_place {
+            return;
+        }
+        let sources = self.pin_sources();
+        let pinning: BTreeSet<Tgt> =
+            tg.iter().copied().filter(|t| matches!(t, Tgt::Local(l) if sources.contains(l))).collect();
+        if !pinning.is_empty() {
+            s.entry_or_default(RETURN_PLACE).extend(pinning);
         }
     }
 

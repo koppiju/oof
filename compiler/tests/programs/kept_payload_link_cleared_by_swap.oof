@@ -1,4 +1,4 @@
-//@ compile-fail: overwriting `other` may change the variant of an enum while `kept` links into its payload
+//@ compile-fail: calling `swap` with `&mut *whole` may change the variant of an enum while `kept` links into its payload
 // Must be rejected: a later arm swaps the payload out while a link into it is kept.
 use std.io
 struct Inventory(usize n, [u32] v)

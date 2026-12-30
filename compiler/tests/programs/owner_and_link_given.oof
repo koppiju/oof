@@ -1,0 +1,17 @@
+//@ compile-fail: may change the variant of an enum while
+// A function gets the owner of an enum and a link into the payload.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+struct S([J] a)
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+u0 change(mut S s, &mut usize p) {
+    s.a[0] = J::Obj("text")
+    *p = 99999
+    if J::Obj(x) = &s.a[0] { io::println(f"{x[0]}") }
+}
+u8 main() {
+    mut s := S([J::Num(3)])
+    p := num(&mut s.a[0])?!
+    change(s, p)
+    0
+}

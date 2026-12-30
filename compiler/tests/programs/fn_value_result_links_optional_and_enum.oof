@@ -1,0 +1,21 @@
+//@ run
+// The same with mutable links to an optional and to an enum with other payloads.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+u0 show(&J v) { match v { J::Num(n) => io::println(f"num {n}"), J::Obj(t) => io::println(f"text {t.len} {t[0]}") } }
+struct A(usize k, *usize o)
+?&mut usize either(&mut ?A a, &mut J b, u1 c) {
+    if c { if some(x) = a { return some(&mut x.k) } } else { return num(b) }
+    none
+}
+?&mut usize outer(&mut ?A a, &mut J b, u1 c) { either(a, b, c) }
+u8 main() {
+    mut ?A a = some(A(1, new 2))
+    mut b := J::Num(3)
+    f := outer
+    if some(p) = f(&mut a, &mut b, true) { *p = 7 }
+    if some(x) = &a { io::println(f"{x.k}") }
+    show(&b)
+    0
+}

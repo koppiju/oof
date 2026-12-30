@@ -1,0 +1,15 @@
+//@ run
+// A map of numbers holds no enum, so it may change while a link into a payload is used.
+use std.io
+use std.collections::Map
+enum J(Num(usize n), Obj([]char t))
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+u8 main() {
+    mut j := J::Num(3)
+    mut m := Map[usize, usize]()
+    p := num(&mut j)?!
+    _old := m.insert(*p, 1)
+    *p = 7
+    io::println(f"{*p}")
+    0
+}

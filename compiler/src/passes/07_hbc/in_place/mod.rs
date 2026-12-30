@@ -41,11 +41,15 @@
 //!   calls; a callee that is not known (a function value, a function without a body) may write every type, and so
 //!   may a task, whose writes a wait for it makes visible.
 //!
-//! Only two cases are proven apart (`Written::conflicts`): a write of the frame storage of a local no link was ever
-//! taken of, and the start of a task given access to no value that may hold a frozen enum (a task reaches the
+//! Only two cases are proven apart (`Written::conflicts`): a write of the frame storage of a local no link was
+//! taken of yet, and the start of a task given access to no value that may hold a frozen enum (a task reaches the
 //! starter's storage only through what it is given). Where the links are tracked to does not prove a write apart:
 //! a write through the pinning link itself is judged by its types like any other (writing the payload's fields
 //! does not write the enum's type, so it is allowed).
+//!
+//! **The result.** A returned link is held until the function has ended, not only until the result is computed: the
+//! destructions of the locals and parameters come after that, and their destructors may write the enum. The return
+//! place is a holder like any other (`LinkFlow::hold_returned_pins`).
 //!
 //! **Loops.** A link that survives the back edge of a loop is live at the arm's entry as well: the view of the new
 //! round guards only the enum the binding is taken of in that round, so a binding whose links may be held where it
@@ -71,7 +75,7 @@
 //! Checked in every mode; not in the instrumentation table.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 mod guards;
 mod reach;
@@ -80,21 +84,21 @@ mod written;
 pub(crate) use reach::{ResultPin, result_pin, unknown_result_pins};
 
 use crate::datastructures::ir::mir::{
-    Body, Callee, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+    Body, Local, Operand, Place, Projection, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
-use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyId;
-use crate::passes::hbc::lifetime::{Escape, Event, LinkFlow, PinnedResults, Point, Pts, Tgt};
+use crate::passes::hbc::lifetime::{Escape, Event, LinkFlow, Location, PinnedResults, Point, Pts, Tgt};
 use crate::passes::hbc::summaries::{self, Summaries};
 use crate::passes::hbc::types::TypeRel;
+use crate::passes::hbc::writes::writes_seen_outside;
 use crate::passes::mir_build::SingleAssignments;
 use crate::passes::resolver::Program;
-use crate::utils::diag::Diag;
+use crate::utils::diag::{Diag, Label};
 use crate::utils::fx_hash::FxHashMap;
-use crate::utils::items::def_module;
-use written::{linked_locals, written_by_call, written_by_statement};
+use crate::utils::items::{def_module, item_path};
+use written::{Linked, Written, written_by_call, written_by_statement};
 
 /// The errors of links into in-place bindings kept where their variant cannot be guarded, and of writes that
 /// break the frozen-variant duty, in all `bodies`.
@@ -111,18 +115,29 @@ pub(crate) fn check(
     }
     let sums = sums.get();
     let universe = reach::enum_universe(rel, bodies);
-    let pinned = pinned_results(rel, bodies, sums, universe);
+    let pinned = judged_results(rel, bodies, sums, universe);
+    errors(rel, program, bodies, sums, &pinned)
+}
+
+/// The errors [`check`] reports, with the summary `pinned` of what the results of calls may link into.
+fn errors(
+    rel: &TypeRel,
+    program: &Program,
+    bodies: &FxHashMap<DefId, Body>,
+    sums: &Summaries,
+    pinned: &PinnedResults,
+) -> Vec<Diag> {
     let mut defs: Vec<&DefId> = bodies.keys().collect();
     defs.sort();
     let mut out = Vec::new();
     for d in defs {
         let body = &bodies[d];
-        if !Pins::may_have(rel, body, &pinned) {
+        if !Pins::may_have(rel, body, pinned) {
             continue;
         }
         out.extend(stored_payload_links(rel, def_module(program, *d), body));
-        let flow = LinkFlow::new(rel, body, sums).pinning_in_place(&pinned);
-        let pins = Pins::of(&flow, &pinned);
+        let flow = LinkFlow::new(rel, body, sums).pinning_in_place(pinned);
+        let pins = Pins::of(&flow, pinned);
         if pins.by_source.is_empty() {
             continue;
         }
@@ -146,28 +161,66 @@ pub(crate) fn check(
                 None => escape_error(module, body, pin, s, &why),
             }
         }));
-        let linked = linked_locals(body);
+        let linked = Linked::of(body);
         let mut writes: Vec<Conflict> = Vec::new();
-        flow.before_each(&mut |s, point| writes.extend(pins.conflicts(program, &flow, &linked, s, point)));
+        flow.before_each_at(&mut |s, at, point| writes.extend(pins.conflicts(program, &flow, &linked, s, (at, point))));
         writes.sort_by_key(|c| (c.span.lo, c.source, c.moves));
         writes.dedup_by_key(|c| (c.span, c.source));
-        out.extend(writes.into_iter().map(|c| duty_error(module, body, &pins.by_source[&c.source], &c)));
+        out.extend(writes.into_iter().map(|c| {
+            let pin = &pins.by_source[&c.source];
+            let inside = c.inside.and_then(|f| write_inside(rel, program, bodies, f, pin));
+            duty_error(module, body, pin, &c).with_label_opt(inside)
+        }));
     }
     out
 }
 
-/// The [`PinnedResults`] summary of all bodies (least fixpoint: a result pins if the function returns a link of a
-/// pin source whose frozen region lies behind its parameters).
-fn pinned_results(
+/// The [`PinnedResults`] summary of all bodies, with calls through function values judged by their arguments if the summaries
+/// confirm that these tell enough ([`reach::arguments_show_results`]). If they do not, which is a mistake in this
+/// analysis, a release build of the compiler takes the results of all function values as unknown.
+///
+/// # Panics
+///
+/// On such a mistake, in builds with debug assertions.
+fn judged_results(
     rel: &TypeRel,
     bodies: &FxHashMap<DefId, Body>,
     sums: &Summaries,
     universe: BTreeSet<TyId>,
 ) -> PinnedResults {
+    let pinned = pinned_results(rel, bodies, sums, universe, true);
+    if reach::arguments_show_results(rel, bodies, &pinned) {
+        return pinned;
+    }
+    debug_assert!(false, "the arguments of a call through a function value do not show what its result links into");
+    pinned_results(rel, bodies, sums, pinned.universe, false)
+}
+
+/// The errors [`check`] reports if function values are not judged by the arguments of their calls.
+#[cfg(test)]
+pub(super) fn errors_with_doubtful_function_values(
+    rel: &TypeRel,
+    program: &Program,
+    bodies: &FxHashMap<DefId, Body>,
+    sums: &Summaries,
+) -> Vec<Diag> {
+    let pinned = pinned_results(rel, bodies, sums, reach::enum_universe(rel, bodies), false);
+    errors(rel, program, bodies, sums, &pinned)
+}
+
+/// The [`PinnedResults`] summary of all bodies (least fixpoint: a result pins if the function returns a link of a
+/// pin source whose frozen region lies behind its parameters), given [`PinnedResults::arguments_show_results`].
+fn pinned_results(
+    rel: &TypeRel,
+    bodies: &FxHashMap<DefId, Body>,
+    sums: &Summaries,
+    universe: BTreeSet<TyId>,
+    arguments_show_results: bool,
+) -> PinnedResults {
     let mut defs: Vec<&DefId> = bodies.keys().collect();
     defs.sort();
     let by_fn = bodies.iter().map(|(d, b)| (*d, vec![BTreeSet::new(); b.arg_count])).collect();
-    let mut pinned = PinnedResults { by_fn, universe };
+    let mut pinned = PinnedResults { by_fn, universe, arguments_show_results };
     loop {
         let mut changed = false;
         for d in &defs {
@@ -245,13 +298,20 @@ struct Conflict {
     /// a move out (named after an assignment at the same place, see `Written::moves`)
     moves: bool,
     span: Span,
+    /// the function whose call the write is part of
+    inside: Option<DefId>,
     /// the operation, as the message says it ("overwriting `doc`")
     what: String,
+    /// the type of the enum that the write may change, for messages
+    of: String,
     /// the holders of the source's links at the write
     holders: Vec<Local>,
     /// for a write of a variable a link was taken of: the variable and where the link is taken (why the variable
     /// may hold the frozen enum)
     linked: Option<(Local, Span)>,
+    /// for a write behind one parameter while the frozen enum lies behind another one: the locals of the parameter
+    /// that leads to the enum and of the one that is written through
+    parameters: Option<(Local, Local)>,
 }
 
 /// The pin sources of one body.
@@ -323,20 +383,15 @@ impl<'b> Pins<'b> {
                             freeze(a, enums);
                         }
                     }
-                    // a callee that is not known, or a task's result: by the types of what it is given, its captures
-                    // included; for a task, the enums may lie in whatever it was given at its start, wherever that is
+                    // a callee that is not known, or a task's result: by the types of what it is given; for a task, the
+                    // enums may lie in whatever it was given at its start, wherever that is (so too for a function
+                    // value whose arguments do not tell)
                     ResultPin::Unknown => {
-                        let universe = &pinned.universe;
-                        let enums = reach::unknown_result_enums(flow.rel, body, callee, args, destination, universe);
-                        let (captures, task) = match callee {
-                            Callee::Indirect(f) => (Some(f), false),
-                            Callee::Intrinsic { kind: Intrinsic::Join, .. } => (None, true),
-                            Callee::Fn(_) | Callee::Intrinsic { .. } | Callee::Spawn(_) => (None, false),
-                        };
-                        for a in args.iter().chain(captures) {
+                        let enums = reach::unknown_result_enums(flow.rel, body, callee, args, destination, pinned);
+                        for a in args {
                             freeze(a, &enums);
                         }
-                        if task {
+                        if reach::given_more_than_arguments(callee, pinned) {
                             pin.region.insert(Tgt::Other);
                             pin.enums.extend(enums);
                         }
@@ -403,11 +458,23 @@ impl<'b> Pins<'b> {
         Some(out)
     }
 
+    /// The first two different parameters with a name such that the enum frozen by `source` lies behind the one, and
+    /// a write behind the other one (`written`).
+    fn two_parameters(&self, flow: &LinkFlow, source: Local, written: BTreeSet<u32>) -> Option<(Local, Local)> {
+        let named = |i: u32| {
+            let l = flow.body.args().nth(i as usize)?;
+            flow.body.local(l).name.as_ref().is_some_and(|n| !n.starts_with('<')).then_some(l)
+        };
+        let frozen: BTreeSet<u32> = self.by_source[&source].region.iter().filter_map(|t| t.param()).collect();
+        let pairs = frozen.iter().flat_map(|i| written.iter().map(move |j| (*i, *j)));
+        pairs.filter(|(i, j)| i != j).find_map(|(i, j)| Some((named(i)?, named(j)?)))
+    }
+
     /// The pin sources that freeze variants at a point with the state `s`, with the holders of their links.
     fn live(&self, s: &Pts) -> Vec<(Local, Vec<Local>)> {
         // one pass over the state: each holder is filed under the pin sources among its targets
         let mut holders: BTreeMap<Local, Vec<Local>> = BTreeMap::new();
-        for (h, ts) in s.iter().filter(|(h, _)| *h != RETURN_PLACE) {
+        for (h, ts) in s.iter() {
             for t in ts {
                 let Tgt::Local(src) = t else { continue };
                 // a binding's own link to the matched value is its view, not a holder
@@ -429,9 +496,9 @@ impl<'b> Pins<'b> {
         &self,
         program: &Program,
         flow: &LinkFlow<'b>,
-        linked: &BTreeMap<Local, Span>,
+        linked: &Linked,
         s: &Pts,
-        point: Point,
+        (at, point): (Location, Point),
     ) -> Vec<Conflict> {
         let live = self.live(s);
         if live.is_empty() {
@@ -448,10 +515,12 @@ impl<'b> Pins<'b> {
         for w in written {
             for (src, holders) in &live {
                 let pin = &self.by_source[src];
-                if w.conflicts(flow.rel, linked, pin) {
+                if let Some(enum_ty) = w.conflict(flow.rel, linked, at, pin) {
                     let (what, holders) = (w.what.clone(), holders.clone());
-                    let linked = w.frame_local().and_then(|r| Some((r, *linked.get(&r)?)));
-                    out.push(Conflict { source: *src, span, what, holders, moves: w.moves, linked });
+                    let parameters = self.two_parameters(flow, *src, w.behind(flow, s, pin));
+                    let linked = w.frame_local().and_then(|r| Some((r, linked.before(r, at)?)));
+                    let (source, moves, inside, of) = (*src, w.moves, w.inside, flow.rel.name(enum_ty));
+                    out.push(Conflict { source, span, what, of, holders, moves, inside, linked, parameters });
                 }
             }
         }
@@ -542,6 +611,38 @@ fn stored_payload_links(rel: &TypeRel, module: ModuleId, body: &Body) -> Vec<Dia
     stored.map(error).collect()
 }
 
+/// Where the function `f`, or one that it calls, writes a value that may hold an enum `pin` freezes: the write that
+/// makes a call of `f` an error, as a label. The nearest one, in calls from `f`.
+fn write_inside(
+    rel: &TypeRel,
+    program: &Program,
+    bodies: &FxHashMap<DefId, Body>,
+    f: DefId,
+    pin: &Pin,
+) -> Option<Label> {
+    let (mut seen, mut todo) = (BTreeSet::from([f]), VecDeque::from([f]));
+    while let Some(f) = todo.pop_front() {
+        let Some(body) = bodies.get(&f) else { continue };
+        let frozen = |p: &Place| {
+            let ty = rel.place_ty(&body.locals, p);
+            ty.is_some_and(|ty| pin.enums.iter().any(|e| Written::holds(rel, ty, *e, false)))
+        };
+        if let Some((p, span)) = writes_seen_outside(rel, body).into_iter().find(|(p, _)| frozen(p)) {
+            let named = p.global.is_some() || body.local(p.local).shown_name().is_some();
+            let ty = rel.place_ty(&body.locals, &p).map(|ty| format!("a value of type `{}`", rel.name(ty)));
+            let written = match (named, ty) {
+                (false, Some(ty)) => ty,
+                (true, Some(ty)) => format!("{}, {ty},", rel.tcx.place_ref_in(body, &p)),
+                (_, None) => rel.tcx.place_ref_in(body, &p),
+            };
+            let msg = format!("`{}` writes {written} here", item_path(program, f));
+            return Some(Label { module: def_module(program, f), span, msg });
+        }
+        todo.extend(summaries::callees(rel, body).into_iter().flatten().filter(|g| seen.insert(*g)));
+    }
+    None
+}
+
 /// How a link escapes, for the message.
 fn escape_desc(program: &Program, flow: &LinkFlow, how: &Escape) -> String {
     match how {
@@ -578,36 +679,79 @@ fn escape_error(module: ModuleId, body: &Body, pin: &Pin, source: Local, why: &s
         .hint(hint)
 }
 
-fn duty_error(module: ModuleId, body: &Body, pin: &Pin, c: &Conflict) -> Diag {
+/// Whether a holder is a variable that the program names (not a temporary, a hidden parameter or the result).
+fn is_named(body: &Body, l: Local) -> bool {
+    body.local(l).name.as_ref().is_some_and(|n| !n.starts_with('<'))
+}
+
+/// The `holders` of a link as messages name them, each once.
+fn holder_names(body: &Body, holders: &[Local]) -> Vec<String> {
     let mut names: Vec<String> = Vec::new();
-    for h in &c.holders {
-        let name = match body.local(*h).name.as_ref() {
-            Some(n) if !n.starts_with('<') => format!("`{n}`"),
-            Some(_) | None => "a temporary".to_string(),
+    for h in holders {
+        let name = match body.local(*h).name.as_ref().filter(|_| is_named(body, *h)) {
+            Some(n) => format!("`{n}`"),
+            None if *h == RETURN_PLACE => "the returned link".to_string(),
+            None => "a temporary".to_string(),
         };
         if !names.contains(&name) {
             names.push(name);
         }
     }
+    names
+}
+
+/// How to end the use of a link into a payload before a write (`shown`: the names of its `holders`).
+fn end_of_use(body: &Body, holders: &[Local], shown: &str) -> String {
+    if holders.contains(&RETURN_PLACE) {
+        "the caller uses the returned link after this write: return a copy of the value instead, or make sure that the \
+         write happens before the link is taken"
+            .to_string()
+    } else if holders.iter().all(|h| is_named(body, *h)) {
+        format!(
+            "use {shown} only before this point, or move this write after the last use; if only the value is needed \
+             afterwards, copy it out first"
+        )
+    } else {
+        "the loop or expression that uses the link goes on after this write: move the write behind it, or copy the \
+         value out of the enum first and use the copy"
+            .to_string()
+    }
+}
+
+fn duty_error(module: ModuleId, body: &Body, pin: &Pin, c: &Conflict) -> Diag {
+    let names = holder_names(body, &c.holders);
     let holders = match names.split_last() {
         Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
         Some(_) | None => names.concat(),
     };
     let verb = if names.len() > 1 { "link" } else { "links" };
-    let msg = format!("{} may change the variant of an enum while {holders} {verb} into its payload", c.what);
+    let msg = format!(
+        "{} may change the variant of an enum while {holders} {verb} into its payload (the enum is a `{}`)",
+        c.what, c.of
+    );
     let created = match pin.source {
         Source::Call | Source::Link => "the link into the payload is created here".to_string(),
         Source::Binding => format!("`{}` is bound in place here", local_name(body, c.source)),
     };
-    let mut d = Diag::error(module, c.span, msg).local_label(c.span, c.what.clone()).local_label(pin.span, created);
-    for h in c.holders.iter().filter(|h| body.local(**h).name.as_ref().is_some_and(|n| !n.starts_with('<'))) {
+    let written = match c.parameters {
+        Some((a, b)) => {
+            let (a, b) = (local_name(body, a), local_name(body, b));
+            format!("this write goes through `{b}`, which may lead to the same storage as `{a}`")
+        }
+        None => c.what.clone(),
+    };
+    let mut d = Diag::error(module, c.span, msg).local_label(c.span, written).local_label(pin.span, created);
+    for h in c.holders.iter().filter(|h| is_named(body, **h)) {
         d = d.local_label(body.local(*h).span, format!("`{}` is declared here", local_name(body, *h)));
     }
     let d = d.note(
         "a link into the payload of an enum stays valid only while the enum keeps its variant: writing the enum (or \
          a value containing it) destroys the payload and may put a value of another type in its place",
     );
-    let before = format!("use {holders} only before this point, or move this write after the last use");
+    let before = end_of_use(body, &c.holders, &holders);
+    if let Some(parameters) = c.parameters {
+        return two_parameters_advice(d, body, parameters, before);
+    }
     match c.linked {
         // a variable of the frozen type that was linked: it may be the enum, as far as the compiler can tell
         Some((r, at)) => {
@@ -628,4 +772,17 @@ fn duty_error(module: ModuleId, body: &Body, pin: &Pin, c: &Conflict) -> Diag {
             .note("the write does not go to a variable of this function by its name, so it may land in the linked enum")
             .hint(before),
     }
+}
+
+/// Adds why a write through the parameter `b` may change an enum behind the parameter `a`, and what to do (`before`:
+/// the hint about the order of the write and the uses of the link).
+fn two_parameters_advice(d: Diag, body: &Body, (a, b): (Local, Local), before: String) -> Diag {
+    let (first, second) = (local_name(body, a), local_name(body, b));
+    d.local_label(body.local(a).span, format!("the linked enum lies in storage that `{first}` leads to"))
+        .local_label(body.local(b).span, format!("a caller may pass a link to the same storage in `{second}`"))
+        .note(format!(
+            "`{first}` and `{second}` may lead to the same storage: nothing stops a caller from passing links to the \
+             same value in both, and then this write changes the linked enum"
+        ))
+        .hint(before)
 }

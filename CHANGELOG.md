@@ -459,7 +459,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Crashes and uses after free in safe code are fixed: a link into the payload of an enum (`p` in `if some(p) =
   number(&mut a[0])`) could still be used after the enum had got another variant under another name. This happened
   with two parameters that lead to the same value (`f(&mut v, &mut v)`), after its owner or array had moved (also by
-  `pop`), through links stored in an argument, and when a function changed an element of an array it was given by value. While such a link is in
+  `pop`), through links stored in an argument, when a function changed an element of an array it was given by value,
+  and when a destructor changed the enum after the function had computed the link it returns. While such a link is in
   use, no enum of its type may be changed now, unless it lies in a variable that no link was taken of before. This
   also refuses correct programs that change another enum of the type, such as a loop over one field that fills another
   one (`for x in s.v?! { s.w = some(new [x]) }`, both of type `?[usize]`): change it after the last use of the link,

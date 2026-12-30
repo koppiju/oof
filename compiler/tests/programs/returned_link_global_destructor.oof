@@ -1,0 +1,17 @@
+//@ compile-fail: may change the variant of an enum while
+// The destructor of a local writes a global that the returned link points into.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+@tls mut J G = J::Num(3)
+struct D(usize n)
+impl D { @implicit pub u0 drop(Self self) { G = J::Obj("text") } }
+?&mut usize num(&mut J j) {
+    _d := D(1)
+    match j { J::Num(mut n) => some(&mut n), _ => none }
+}
+u8 main() {
+    p := num(&mut G)?!
+    *p = 99999
+    if J::Obj(t) = &G { io::println(f"{t[0]}") }
+    0
+}

@@ -1,0 +1,19 @@
+//@ compile-fail: may change the variant of an enum while
+// The returned link lies in a struct.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+struct D(&mut J j)
+impl D { @implicit pub u0 drop(Self self) { *self.j = J::Obj("text") } }
+struct H(&mut usize n)
+?H num(&mut J j) {
+    _d := D(&mut *j)
+    match j { J::Num(mut n) => some(H(&mut n)), _ => none }
+}
+u8 main() {
+    mut j := J::Num(3)
+    h := num(&mut j)?!
+    p := h.n
+    *p = 99999
+    if J::Obj(t) = &j { io::println(f"{t[0]}") }
+    0
+}

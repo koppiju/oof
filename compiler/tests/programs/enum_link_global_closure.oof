@@ -1,5 +1,5 @@
-//@ compile-fail: calling a function value (which may write anything) may change the variant of an enum while `k` links into its payload
-// A closure value may write any global: calling it breaks the duty.
+//@ compile-fail: calling `main::lambda#1` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// Must be rejected: a lambda without captures that writes the global the link points into.
 use std.io
 struct P(*mut i64 o)
 @tls mut ?P H = some(P(new 7))

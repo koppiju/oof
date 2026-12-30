@@ -1,0 +1,19 @@
+//@ compile-fail: calling a function value (which may write anything) may change the variant of an enum while `k` links into its payload
+// Must be rejected: a function value that is not known when the program is compiled may write any global.
+use std.io
+struct P(*mut i64 o)
+@tls mut ?P slot = some(P(new 7))
+u0 kill() { slot = none }
+u0 keep() {}
+u0 call_first(&[fn u0 ()] fs) {
+    mut ?&P k = none
+    if some(p) = &slot { k = some(&p) }
+    (fs[0])()
+    if some(p) = k { io::println(*p.o) }
+}
+u8 main() {
+    mut [fn u0 ()] fs = []
+    for i in 0..4 { fs.push(if i % 2 == 0 { kill } else { keep }) }
+    call_first(&fs)
+    0
+}

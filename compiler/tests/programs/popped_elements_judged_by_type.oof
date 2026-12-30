@@ -1,0 +1,35 @@
+//@ compile-fail: overwriting `w[..]` may change the variant of an enum while `p` links into its payload
+// The program is correct, but refused: writes are judged by the types of the written values, and the row that `pulled`
+// takes out of the global holds the type that `p` links into as well.
+use std.io
+
+enum Value(Number(usize), Text([]char))
+
+?&mut usize number(&mut Value v) {
+    match v {
+        Value::Number(mut n) => some(&mut n),
+        _ => none,
+    }
+}
+
+@tls mut [[Value]] ROWS = new [[Value]]
+
+?[Value] pulled() { ROWS.pop() }
+
+u8 main() {
+    mut row := new [Value]
+    row.push(Value::Number(3))
+    ROWS.push([Value::Number(1)])
+    if some(p) = number(&mut row[0]) {
+        if some(x) = pulled() {
+            mut w := x
+            w[0] = Value::Text("text")
+            *p = 7
+        }
+    }
+    match &row[0] {
+        Value::Number(n) => io::println(n),
+        Value::Text(t) => io::println(t),
+    }
+    0
+}

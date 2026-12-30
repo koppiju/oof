@@ -47,7 +47,7 @@ payload is gone. The same holds for the payload of an enum. So a link into such 
 the value keeps its variant: while the link may still be used, no write of a value of the optional's type (or of a
 type holding it inline) may happen that could reach the linked value, not even in a function called meanwhile. The
 compiler judges this by types; a write is known to miss the linked value only if it writes a local variable that no
-link was ever taken of, or if it starts a task that is given nothing holding such a value (see
+link was taken of yet, or if it starts a task that is given nothing holding such a value (see
 [Matching a link](../expr/match.md#matching-a-link) for the details).
 
 ```oof,error
@@ -62,6 +62,10 @@ p = none                // error: `r` links into the payload of `p` and is used 
 #     0
 # }
 ```
+
+Moving an owner does not move what it owns: after `t := change(s)`, a link into an element of the array in `s` leads
+into `t`, so an assignment to that element inside `change` counts as well. A link that a function returns is in use until
+the function has ended, which includes the destructors of its local variables and parameters.
 
 A link ends at its last use, so the program is accepted once `r` is used before the assignment. If the link must
 outlive such a write, there are two ways out: link to the optional itself (`&p`, of type `&?Point`) and look into it

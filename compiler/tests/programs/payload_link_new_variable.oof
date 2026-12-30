@@ -1,0 +1,14 @@
+//@ run
+// The first value of a variable overwrites nothing, also if a link to the variable is taken later.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+u8 main() {
+    mut j := J::Num(3)
+    p := num(&mut j)?!
+    mut k := J::Num(5)
+    if some(q) = num(&mut k) { io::println(f"{*q}") }
+    *p = 7
+    if J::Num(n) = &j { io::println(f"{n}") }
+    0
+}

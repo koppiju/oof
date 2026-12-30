@@ -1,0 +1,16 @@
+//@ compile-fail: may change the variant of an enum while
+// The destructor of a local empties the optional after the link into its payload was computed.
+use std.io
+struct P(usize a, *mut usize b)
+struct D(&mut ?P o)
+impl D { @implicit pub u0 drop(Self self) { *self.o = none } }
+&P get(&mut ?P o) {
+    _d := D(o)
+    &(*o)?!
+}
+u8 main() {
+    mut ?P o = P(1, new 5)
+    p := get(&mut o)
+    io::println(f"{*p.b}")
+    0
+}

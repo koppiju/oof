@@ -1,0 +1,18 @@
+//@ compile-fail: may change the variant of an enum while
+// A function assigns to an element of an inner array of the array it was given by value.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+[[J]] change(mut [[J]] s) {
+    s[0][0] = J::Obj("text")
+    s
+}
+u8 main() {
+    mut s := new [[J]]
+    s.push([J::Num(3)])
+    p := num(&mut s[0][0])?!
+    t := change(s)
+    *p = 99999
+    if J::Obj(x) = &t[0][0] { io::println(f"{x[0]}") }
+    0
+}

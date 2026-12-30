@@ -1,0 +1,19 @@
+//@ compile-fail: may change the variant of an enum while
+// A closure takes the captured owner when it is called, and writes an element of its array.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+struct S([J] a)
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+u8 main() {
+    mut s := S([J::Num(3)])
+    p := num(&mut s.a[0])?!
+    change := () => {
+        mut t := s
+        t.a[0] = J::Obj("text")
+        t
+    }
+    t := change()
+    *p = 99999
+    if J::Obj(x) = &t.a[0] { io::println(f"{x[0]}") }
+    0
+}

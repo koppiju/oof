@@ -1,0 +1,16 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// A called function empties the optional whose object holds the growable array that the loop runs over.
+use std.io
+
+struct Box([i64] numbers, i64 id)
+
+u0 forget(&mut ?*mut Box box) { *box = none }
+
+u8 main() {
+    mut ?*mut Box box = some(new Box(new [5, 6, 7], 1))
+    for &n in (box?!).numbers {
+        io::println(f"{*n}")
+        forget(&mut box)
+    }
+    0
+}

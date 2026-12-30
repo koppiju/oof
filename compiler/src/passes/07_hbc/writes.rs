@@ -83,6 +83,7 @@ use super::summaries::{body_runs, destroyed_places};
 use super::types::TypeRel;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{Body, Callee, Operand, Place, Projection, Rvalue, StatementKind, TerminatorKind};
+use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::fx_hash::FxHashMap;
@@ -406,6 +407,32 @@ fn written_places(st: &StatementKind) -> Vec<&Place> {
         StatementKind::SetNone(p) => vec![p],
         _ => destroyed_places(st).map(|(ps, _)| ps.iter().collect()).unwrap_or_default(),
     }
+}
+
+/// The places `body` itself (without the functions it calls) writes in storage that its callers may reach, each with
+/// where it does so, in the order of the body: what its write summary is made of, for messages.
+pub(crate) fn writes_seen_outside(rel: &TypeRel, body: &Body) -> Vec<(Place, Span)> {
+    let lengths = Lengths::new(rel, body);
+    let mut out = Vec::new();
+    for bb in &body.blocks {
+        for st in &bb.statements {
+            out.extend(written_places(&st.kind).into_iter().map(|p| (p.clone(), st.origin.span)));
+        }
+        let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind else { continue };
+        let through_links = match callee {
+            Callee::Intrinsic { kind: Intrinsic::Push | Intrinsic::Pop, .. } => {
+                lengths.resize(callee, args).and_then(|r| r.buffer().cloned()).into_iter().collect()
+            }
+            Callee::Intrinsic { kind: kind @ (Intrinsic::Swap | Intrinsic::Replace), .. } => {
+                exchanged(kind, args).unwrap_or_default()
+            }
+            _ => Vec::new(),
+        };
+        let written = through_links.into_iter().chain([destination.clone()]);
+        out.extend(written.map(|p| (p, bb.terminator.origin.span)));
+    }
+    out.retain(|(p, _)| lengths.reachable_from_outside(p));
+    out
 }
 
 /// The places a `swap` or `replace` with the arguments `args` writes: the targets of both links, or of the one link

@@ -1,0 +1,29 @@
+//@ run
+// The result may link behind three parameters: into an optional in a struct that is optional itself, into an enum in an
+// array, and into an optional optional. The function is used as a value, directly and stored in an array.
+use std.io
+struct Inner(usize n, *usize o)
+struct Outer(?Inner inner, usize k)
+enum Value(Number(Inner i), Text([]char t))
+&usize first(&?Outer a, &[Value] b, &?(?Inner) c, &usize d) {
+    if some(x) = a { if some(y) = &x.inner { return &y.n } }
+    if b.len > 0 { if Value::Number(i) = &b[0] { return &i.n } }
+    if some(z) = c { if some(w) = &z { return &w.n } }
+    d
+}
+&usize passed_on(&?Outer a, &[Value] b, &?(?Inner) c, &usize d) { first(a, b, c, d) }
+u8 main() {
+    d := 4usize
+    some_outer := some(Outer(some(Inner(1, new 9)), 8))
+    empty_outer := some(Outer(none, 8))
+    ?Outer no_outer = none
+    [Value] numbers = [Value::Number(Inner(2, new 9))]
+    [Value] texts = [Value::Text("t")]
+    ?(?Inner) three = some(some(Inner(3, new 9)))
+    ?(?Inner) nothing = some(none)
+    f := passed_on
+    io::println(f"{*f(&some_outer, &numbers, &three, &d)} {*f(&empty_outer, &numbers, &three, &d)}")
+    fs := [passed_on, first]
+    for g in fs { io::println(f"{*g(&no_outer, &texts, &three, &d)} {*g(&no_outer, &texts, &nothing, &d)}") }
+    0
+}

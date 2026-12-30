@@ -1,0 +1,17 @@
+//@ compile-fail: may change the variant of an enum while
+// A destructor of an element of a local array writes the enum after the returned link was computed.
+use std.io
+enum J(Num(usize n), Obj([]char t))
+struct D(&mut J j)
+impl D { @implicit pub u0 drop(Self self) { *self.j = J::Obj("text") } }
+?&mut usize num(&mut J j) {
+    _ds := [D(&mut *j)]
+    match j { J::Num(mut n) => some(&mut n), _ => none }
+}
+u8 main() {
+    mut j := J::Num(3)
+    p := num(&mut j)?!
+    *p = 99999
+    if J::Obj(t) = &j { io::println(f"{t[0]}") }
+    0
+}

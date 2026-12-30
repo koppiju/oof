@@ -1,0 +1,44 @@
+//@ compile-fail: calling `Rows::put_text` (which may write the enum) may change the variant of an enum while `p` links into its payload
+// The program is correct, but refused: writes are judged by the types of the written values, and `other` holds the type
+// that `p` links into as well.
+use std.io
+
+enum Value(Number(usize), Text([]char))
+
+?&mut usize number(&mut Value v) {
+    match v {
+        Value::Number(mut n) => some(&mut n),
+        _ => none,
+    }
+}
+
+struct Rows(&mut [Value] rows)
+impl Rows {
+    u0 mut.put_text() { this.rows[0] = Value::Text("text") }
+}
+
+struct Counter(&mut [Value] rows, usize n)
+impl Counter {
+    u0 mut.count() { this.n += this.rows.len }
+}
+
+u8 main() {
+    mut row := new [Value]
+    row.push(Value::Number(3))
+    mut other := new [Value]
+    other.push(Value::Number(1))
+    if some(p) = number(&mut row[0]) {
+        mut rows := Rows(&mut other)
+        rows.put_text()
+        mut counter := Counter(&mut row, 0)
+        counter.count()
+        *p = 7 + counter.n
+    }
+    for v in [&row[0], &other[0]] {
+        match v {
+            Value::Number(n) => io::println(n),
+            Value::Text(t) => io::println(t),
+        }
+    }
+    0
+}

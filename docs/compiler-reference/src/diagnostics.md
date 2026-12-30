@@ -142,6 +142,9 @@ another variant, because the contents would be gone. Messages that begin with *t
 *calling* or *starting a task* report the same problem. So do the messages that a `lock` block ends while such a link exists, and that the link
 is stored in a place that the compiler cannot watch.
 
+The compiler compares types, not places: it also refuses a change of another enum of the same type. In particular, two
+parameters may lead to the same enum, because a caller may write `f(&mut v, &mut v)`. The message then names both.
+
 Finish using the link before the change, or copy what you need. See
 [links into a payload](../../language-reference/book/expr/match.html#links-into-a-payload-beyond-the-arm).
 

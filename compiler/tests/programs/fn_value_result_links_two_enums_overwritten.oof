@@ -1,0 +1,27 @@
+//@ compile-fail: overwriting `b` may change the variant of an enum while `r` links into its payload
+// Must be rejected: the result of the function value may link into either optional, so neither may change.
+use std.io
+struct A(usize k, *usize o)
+struct B(usize k, *usize o)
+&usize either(&?A a, &?B b, &usize d) {
+    if some(x) = a { return &x.k }
+    if some(y) = b { return &y.k }
+    d
+}
+&usize outer(&?A a, &?B b, &usize d) { either(a, b, d) }
+&usize third(&?A a, &?B b, &usize d) {
+    _ := (a, b)
+    d
+}
+u8 main() {
+    d := 3usize
+    mut ?A a = none
+    mut b := some(B(5, new 1))
+    mut [fn &usize (&?A, &?B, &usize)] fs = []
+    for i in 0..4 { fs.push(if i % 2 == 0 { outer } else { third }) }
+    r := (fs[0])(&a, &b, &d)
+    b = none
+    io::println(*r)
+    a = none
+    0
+}

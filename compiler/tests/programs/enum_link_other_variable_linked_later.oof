@@ -1,5 +1,5 @@
-//@ compile-fail: overwriting `spare` may change the variant of an enum while `e` links into its payload
-// Must be rejected: the same, with the other variable linked only after the write.
+//@ run
+// The same, with the other variable linked only after the write: no link reaches it when it is written.
 use std.io
 struct Entry([char] name, i64 v)
 ?&mut Entry find(&mut [?Entry] es, i64 v) {
