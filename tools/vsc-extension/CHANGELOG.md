@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- *(preview)* Raw strings (`r"\d"`, `r#".."#`) and texts over several lines (`""" .. """`, also with `r` or `f`) have the
+  colour of strings, and the `r` has that of the `f`.
 - *(preview)* Parameters with default values (`u32 width = 20`) are highlighted like other parameters.
 - *(preview)* Setting `oof.flags`, passed to the language server: options of `oofc check` such as `--strict`, with which
   the programs are checked.

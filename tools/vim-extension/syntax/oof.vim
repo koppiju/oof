@@ -90,8 +90,14 @@ syn match  oofEscape    display contained '\\\%([nrt0\\'"]\|x\x\x\)'
 syn match  oofBadEscape display contained '\\\%([nrt0\\'"]\|x\x\x\)\@!.'
 syn match  oofCharacter display "'\%([^\\']\|\\\%([nrt0\\'\"]\|x\x\x\)\)'" contains=oofEscape
 syn region oofString    start='"' skip='\\\\\|\\"' end='"\|$' contains=oofEscape,oofBadEscape,@Spell
+syn region oofString    start='"""' skip='\\\\\|\\"' end='"""' contains=oofEscape,oofBadEscape,@Spell
+" raw strings: no escapes; `r#"""` starts a text over several lines only at the end of its line
+syn region oofString    start='\<r\z(#*\)"' end='"\z1\|$' contains=@Spell
+syn region oofString    start='\<r"""' end='"""' contains=@Spell
+syn region oofString    start='\<r\z(#\+\)"""\s*$' end='"""\z1' contains=@Spell
 " f-strings (0.0.7): `{{`/`}}` escape braces, holes `{expr}` / `{expr:spec}` are code
 syn region oofFString   matchgroup=oofString start='\<f"' skip='\\\\\|\\"' end='"\|$' contains=oofEscape,oofBadEscape,oofFBrace,oofFHole,@Spell
+syn region oofFString   matchgroup=oofString start='\<f"""' skip='\\\\\|\\"' end='"""' contains=oofEscape,oofBadEscape,oofFBrace,oofFHole,@Spell
 syn match  oofFBrace    display contained '{{\|}}'
 " the format specification after `:` ends the hole together with the `}`
 syn region oofFHole     matchgroup=oofFormat start='{\%({\)\@!' end=':\%(:\)\@![^}"]*}\|}' contained contains=TOP
@@ -107,7 +113,8 @@ syn keyword oofTodo         contained TODO FIXME XXX NOTE
 syn region  oofLineComment  start='//' end='$' contains=oofTodo,@Spell
 syn region  oofDocComment   start='///' end='$' contains=oofTodo,@Spell
 syn region  oofBlockComment start='/\*' end='\*/' contains=oofBlockComment,oofTodo,@Spell
-syn sync ccomment oofBlockComment
+" from 200 lines above on, which also finds the start of a text over several lines
+syn sync ccomment oofBlockComment minlines=200
 
 hi def link oofConditional  Conditional
 hi def link oofRepeat       Repeat

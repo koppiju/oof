@@ -19,6 +19,7 @@
         { "open": "(", "close": ")" },
         { "open": "\"", "close": "\"", "notIn": ["string", "comment"] },
         { "open": "f\"", "close": "\"", "notIn": ["string", "comment"] },
+        { "open": "r\"", "close": "\"", "notIn": ["string", "comment"] },
         { "open": "'", "close": "'", "notIn": ["string", "comment"] }
     ],
     // auto-closing happens before these characters (and at the end of a line)

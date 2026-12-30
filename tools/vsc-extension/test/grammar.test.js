@@ -17,15 +17,39 @@ test("the committed grammar is the generated one", () => {
 });
 
 test("the prefix f of an f-string is coloured like mut, the quote as a string", () => {
-  const fstrings = grammar.repository.fstrings;
+  const [triple, fstrings] = grammar.repository.fstrings.patterns;
   const begin = new RegExp(fstrings.begin);
+  assert.deepStrictEqual(triple.beginCaptures[1], fstrings.beginCaptures[1]);
   assert.strictEqual('x := f"a {b}"'.match(begin)?.index, 5);
   assert.strictEqual('if"a"'.match(begin), null, "a name ending in f is no prefix");
   assert.match(scopes(fstrings.beginCaptures[1])[0], /^storage\.modifier\./);
   assert.match(scopes(fstrings.beginCaptures[2])[0], /^string\./);
   // the code in a hole is not string: its names get the colours of code
-  const hole = fstrings.patterns.find((p) => p.begin === "\\{");
+  const hole = grammar.repository["fstring-content"].patterns.find((p) => p.begin === "\\{");
   assert.strictEqual(hole.contentName, "source.oof");
+});
+
+test("every form of a text literal is a string, with the r of raw ones coloured like the f", () => {
+  const rules = grammar.repository.strings.patterns;
+  /** The first rule that starts at the start of `text`, and what follows its opening quotes. */
+  const opened = (text) => {
+    for (const rule of rules) {
+      const m = text.match(new RegExp(`^(?:${rule.begin})`));
+      if (m) return { name: rule.name ?? rule.contentName, end: rule.end.replace("\\3", m[3] || "") };
+    }
+  };
+  assert.deepStrictEqual(opened('"a"'), { name: "string.quoted.double.oof", end: '"|$' });
+  assert.deepStrictEqual(opened('r"\\d"'), { name: "string.quoted.double.raw.oof", end: '"|$' });
+  assert.deepStrictEqual(opened('r##"a"##'), { name: "string.quoted.double.raw.oof", end: '"##|$' });
+  assert.deepStrictEqual(opened('"""'), { name: "string.quoted.triple.oof", end: '"""' });
+  assert.deepStrictEqual(opened('r"""'), { name: "string.quoted.triple.raw.oof", end: '"""' });
+  assert.deepStrictEqual(opened('r#"""'), { name: "string.quoted.triple.raw.oof", end: '"""#' });
+  assert.deepStrictEqual(opened('r#"""#'), { name: "string.quoted.double.raw.oof", end: '"#|$' }, "on one line");
+  assert.strictEqual(opened("r#own"), undefined);
+  for (const rule of rules.filter((r) => r.contentName)) {
+    assert.match(scopes(rule.beginCaptures[1])[0], /^storage\.modifier\./);
+    assert.match(scopes(rule.beginCaptures[2])[0], /^string\./);
+  }
 });
 
 test("the keyword mut keeps its storage modifier scope", () => {

@@ -85,6 +85,43 @@ const typeCapture = { patterns: [{ include: '#types' }] };
 // ---------------------------------------------------------------------------------------------------------------------
 // Rules
 
+/** The rule of a string literal of the kind `kind` between the patterns `begin` and `end`. */
+const string = (kind, begin, end, patterns) => ({
+    name: `string.quoted.${kind}.oof`,
+    begin,
+    beginCaptures: { 0: { name: 'punctuation.definition.string.begin.oof' } },
+    end,
+    endCaptures: { 0: { name: 'punctuation.definition.string.end.oof' } },
+    patterns,
+});
+
+/**
+ * The rule of a raw string of the kind `kind`: `r` in the colour of the `f` of f-strings, then text without escapes. `end`
+ * names the `#` after the `r` as `\\3`.
+ */
+const rawString = (kind, quotes, end) => ({
+    begin: `\\b(r)(${quotes})`,
+    beginCaptures: {
+        1: { name: 'storage.modifier.raw.oof' },
+        2: { name: `string.quoted.${kind}.raw.oof punctuation.definition.string.begin.oof` },
+    },
+    end,
+    endCaptures: { 0: { name: `string.quoted.${kind}.raw.oof punctuation.definition.string.end.oof` } },
+    contentName: `string.quoted.${kind}.raw.oof`,
+});
+
+/** The rule of an f-string of the kind `kind` between the patterns `quotes` and `end` (see `fstrings`). */
+const fstring = (kind, quotes, end) => ({
+    begin: `\\b(f)(${quotes})`,
+    beginCaptures: {
+        1: { name: 'storage.modifier.format.oof' },
+        2: { name: `string.quoted.${kind}.format.oof punctuation.definition.string.begin.oof` },
+    },
+    end,
+    endCaptures: { 0: { name: `string.quoted.${kind}.format.oof punctuation.definition.string.end.oof` } },
+    patterns: [{ include: '#fstring-content' }],
+});
+
 const repository = {
     comments: {
         patterns: [
@@ -115,27 +152,24 @@ const repository = {
     todo: { name: 'keyword.other.todo.oof', match: '\\b(?:TODO|FIXME|XXX|NOTE)\\b' },
 
     strings: {
-        name: 'string.quoted.double.oof',
-        begin: '"',
-        beginCaptures: { 0: { name: 'punctuation.definition.string.begin.oof' } },
-        end: '"|$',
-        endCaptures: { 0: { name: 'punctuation.definition.string.end.oof' } },
-        patterns: [{ include: '#escapes' }],
+        patterns: [
+            // `r".."`, `r#".."#`: no escapes; `r#"""` starts a text over several lines only at the end of its line
+            rawString('triple', '"""|(#+)"""(?=\\s*$)', '"""\\3'),
+            rawString('double', '(#*)"', '"\\3|$'),
+            string('triple', '"""', '"""', [{ include: '#escapes' }]),
+            string('double', '"', '"|$', [{ include: '#escapes' }]),
+        ],
     },
     // f-strings (0.0.7): `{{` and `}}` are braces, a hole `{expr}` / `{expr:spec}` is code
     // The prefix `f` is a modifier of the literal, coloured like `mut`; the rest is a string: the string scope covers
     // the quotes, the text and the escapes of an f-string, but not its holes: a name in a hole would take the colour
     // of the string in themes that colour no plain names.
-    fstrings: {
-        begin: '\\b(f)(")',
-        beginCaptures: {
-            1: { name: 'storage.modifier.format.oof' },
-            2: { name: 'string.quoted.double.format.oof punctuation.definition.string.begin.oof' },
-        },
-        end: '"|$',
-        endCaptures: { 0: { name: 'string.quoted.double.format.oof punctuation.definition.string.end.oof' } },
+    fstrings: { patterns: [fstring('triple', '"""', '"""'), fstring('double', '"', '"|$')] },
+    'fstring-content': {
         patterns: [
             { name: 'string.quoted.double.format.oof', match: '[^{}"\\\\]+' },
+            // a quote that does not end the text (`"""`)
+            { name: 'string.quoted.double.format.oof', match: '"' },
             { include: '#escapes' },
             { name: 'string.quoted.double.format.oof constant.character.escape.brace.oof', match: '\\{\\{|\\}\\}' },
             {

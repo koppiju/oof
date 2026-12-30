@@ -129,45 +129,142 @@
       "match": "\\b(?:TODO|FIXME|XXX|NOTE)\\b"
     },
     "strings": {
-      "name": "string.quoted.double.oof",
-      "begin": "\"",
-      "beginCaptures": {
-        "0": {
-          "name": "punctuation.definition.string.begin.oof"
-        }
-      },
-      "end": "\"|$",
-      "endCaptures": {
-        "0": {
-          "name": "punctuation.definition.string.end.oof"
-        }
-      },
       "patterns": [
         {
-          "include": "#escapes"
+          "begin": "\\b(r)(\"\"\"|(#+)\"\"\"(?=\\s*$))",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.modifier.raw.oof"
+            },
+            "2": {
+              "name": "string.quoted.triple.raw.oof punctuation.definition.string.begin.oof"
+            }
+          },
+          "end": "\"\"\"\\3",
+          "endCaptures": {
+            "0": {
+              "name": "string.quoted.triple.raw.oof punctuation.definition.string.end.oof"
+            }
+          },
+          "contentName": "string.quoted.triple.raw.oof"
+        },
+        {
+          "begin": "\\b(r)((#*)\")",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.modifier.raw.oof"
+            },
+            "2": {
+              "name": "string.quoted.double.raw.oof punctuation.definition.string.begin.oof"
+            }
+          },
+          "end": "\"\\3|$",
+          "endCaptures": {
+            "0": {
+              "name": "string.quoted.double.raw.oof punctuation.definition.string.end.oof"
+            }
+          },
+          "contentName": "string.quoted.double.raw.oof"
+        },
+        {
+          "name": "string.quoted.triple.oof",
+          "begin": "\"\"\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.oof"
+            }
+          },
+          "end": "\"\"\"",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.oof"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.double.oof",
+          "begin": "\"",
+          "beginCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.begin.oof"
+            }
+          },
+          "end": "\"|$",
+          "endCaptures": {
+            "0": {
+              "name": "punctuation.definition.string.end.oof"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#escapes"
+            }
+          ]
         }
       ]
     },
     "fstrings": {
-      "begin": "\\b(f)(\")",
-      "beginCaptures": {
-        "1": {
-          "name": "storage.modifier.format.oof"
+      "patterns": [
+        {
+          "begin": "\\b(f)(\"\"\")",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.modifier.format.oof"
+            },
+            "2": {
+              "name": "string.quoted.triple.format.oof punctuation.definition.string.begin.oof"
+            }
+          },
+          "end": "\"\"\"",
+          "endCaptures": {
+            "0": {
+              "name": "string.quoted.triple.format.oof punctuation.definition.string.end.oof"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#fstring-content"
+            }
+          ]
         },
-        "2": {
-          "name": "string.quoted.double.format.oof punctuation.definition.string.begin.oof"
+        {
+          "begin": "\\b(f)(\")",
+          "beginCaptures": {
+            "1": {
+              "name": "storage.modifier.format.oof"
+            },
+            "2": {
+              "name": "string.quoted.double.format.oof punctuation.definition.string.begin.oof"
+            }
+          },
+          "end": "\"|$",
+          "endCaptures": {
+            "0": {
+              "name": "string.quoted.double.format.oof punctuation.definition.string.end.oof"
+            }
+          },
+          "patterns": [
+            {
+              "include": "#fstring-content"
+            }
+          ]
         }
-      },
-      "end": "\"|$",
-      "endCaptures": {
-        "0": {
-          "name": "string.quoted.double.format.oof punctuation.definition.string.end.oof"
-        }
-      },
+      ]
+    },
+    "fstring-content": {
       "patterns": [
         {
           "name": "string.quoted.double.format.oof",
           "match": "[^{}\"\\\\]+"
+        },
+        {
+          "name": "string.quoted.double.format.oof",
+          "match": "\""
         },
         {
           "include": "#escapes"
