@@ -56,6 +56,7 @@
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
 //! | [`versioning`] | overflow and bounds checks of index arithmetic in range loops (guarded unchecked loop copies) |
 //! | [`headers`] | the header fields the remaining operations use, per heap root type (not in the table) |
+//! | [`heap_blocks`] | the error for blocks of `sal.heap` in a program without the metadata table |
 //! | [`start_roots`] | the heap object types whose count is found without registering the objects (not in the table) |
 //! | [`stack`] | stack use: recursion with a proven depth, and the stack checks (`P`) of the other cycles of the call graph (in every mode, not in the table) |
 //! | [`mirrors`] | the back links found through their mirrors, which ownership checks follow (not in the table) |
@@ -100,6 +101,7 @@ pub(crate) mod frozen;
 pub(crate) mod feasibility;
 pub(crate) mod fusion;
 pub(crate) mod headers;
+pub(crate) mod heap_blocks;
 pub(crate) mod in_place;
 pub(crate) mod known_results;
 pub(crate) mod length_bound;

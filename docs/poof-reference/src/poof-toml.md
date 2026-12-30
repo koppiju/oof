@@ -174,7 +174,8 @@ default is `true`. See the option [`--no-cycle-checks`](../../compiler-reference
 
 How the runtime checks work inside. They are meant for measurements; see the options
 [`--ownership-repr`](../../compiler-reference/book/options.html#ownership-repr) and
-[`--metadata`](../../compiler-reference/book/options.html#metadata).
+[`--metadata`](../../compiler-reference/book/options.html#metadata). With `metadata = "header"`, a program cannot use blocks of
+`sal.heap`.
 
 ## `[mode.<name>]`
 

@@ -274,8 +274,8 @@ node.next = none
 An assignment through the raw pointer, `(*p).next = none`, doesn't give the old link back, because the compiler cannot know
 whether there was one: raw memory may be uninitialized. The link then counts forever, and `dealloc` panics.
 
-Links into memory from elsewhere, such as C's `malloc`, are not counted. Neither are links into
-any block with `--metadata=header`.
+Links into memory from elsewhere, such as C's `malloc`, are not counted. Blocks of `sal.heap` need the
+[metadata table](hbc/runtime-checks.md#where-the-metadata-lives): with `--metadata=header`, their use is an error.
 
 **Linear values.** A value of a [linear type](ownership/lifecycle.md#destructors) cannot be passed to `destroy`: move it out
 with `take` and consume it. If the `drop` of a generic container frees its block and neither it nor a function that it calls

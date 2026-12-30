@@ -198,7 +198,8 @@ reference.
 ### `--metadata=table`, `--metadata=header` {#metadata}
 
 Where the program keeps what it needs for the checks of memory safety, such as the number of links to an object: in a separate
-table, the default, or in front of each object. See
+table, the default, or in front of each object. With `header`, a program that uses blocks of `sal.heap` is an error, since the
+links into them are counted in the table. See
 [where the metadata lives](../../language-reference/book/hbc/runtime-checks.html#where-the-metadata-lives).
 
 ### `--ownership-repr=<how>` {#ownership-repr}

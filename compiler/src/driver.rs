@@ -458,6 +458,9 @@ pub(crate) fn requirement_violations(
         diags.extend(report::static_mode::operation_violations(&requirements, &mir.bodies, hbc));
         diags.extend(report::capabilities::violations(program, typed, &mir.bodies, hbc));
     }
+    if options.metadata == Metadata::Header {
+        diags.extend(hbc::heap_blocks::blocks_without_table(program, &mir.bodies));
+    }
     diags.extend(report::stack::violations(&requirements, program, &hbc.stack));
     diags.extend(timing::time("termination", || {
         let code = (&mir.bodies, &hbc.stack);

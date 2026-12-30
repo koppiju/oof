@@ -55,6 +55,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Links into a block of `sal.heap` are counted, also if the block is an arena of `u8` whose addresses are cast to other types.
   `mem::take` and `mem::destroy` panic if a link to the value still exists, `heap::realloc` and `heap::dealloc` if one into the
   block does. Until now, such a link could be used after the memory was freed.
+  With `--metadata=header`, where these links are not counted, the use of `sal.heap` is an error.
 - `drain` ends an array of linear values: `files->drain((f) => f->close())`. `Map`, `Set`, `Deque` and `Heap`
   have a `drain` too, but cannot hold linear values.
   `v->free()` ends an array that is empty, which the program checks where the compiler cannot prove it.

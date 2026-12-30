@@ -327,6 +327,17 @@ fn linear_errors_suggest_only_visible_consumers() {
     assert!(stderr.contains(public), "{stderr}");
 }
 
+/// A program with blocks of `sal.heap` is rejected without the metadata table, where links into them would not be counted.
+#[test]
+fn heap_blocks_need_the_metadata_table() {
+    let file = std::path::Path::new("tests/programs/raw_values.oof");
+    let (code, _, stderr) = check_with(file, &["--metadata=header", "--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("error: blocks of `sal.heap` need the metadata table\n"), "{stderr}");
+    assert!(stderr.contains("remove the option `--metadata=header`"), "{stderr}");
+    assert_eq!(check_with(file, &["--metadata=table"]).0, Some(0));
+}
+
 /// A function that the compiler made of a lambda has no name in the source: it is not suggested as a consumer.
 #[test]
 fn linear_errors_suggest_no_lambdas() {

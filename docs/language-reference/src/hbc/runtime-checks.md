@@ -201,7 +201,8 @@ Two consequences for programs:
 With `--metadata=header` the compiler keeps the metadata in a header in front of every heap root and next to every
 variable that is a root: a counted link is then two words (the address and a reference
 to its root), and a slice three. This exists for comparison; both choices run the same checks and bookkeeping
-operations and decide every check the same way. A program in which a [frozen check](destruction.md#frozen-storage)
+operations and decide every check the same way. Blocks of `sal.heap` need the table, so a program that
+uses them is an error in this mode. A program in which a [frozen check](destruction.md#frozen-storage)
 remains keeps its metadata in the table anyway: the check finds the root of an address there.
 
 ### Which roots have metadata
