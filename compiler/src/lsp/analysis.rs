@@ -49,11 +49,10 @@ pub struct ProgramAnalysis {
     pub symbols: SymbolTable,
     /// the errors and warnings of the passes that ran
     pub diags: Vec<Diag>,
-    /// one note per runtime operation that remains, at its site: the entries of the instrumentation report and the
-    /// slices whose bounds are checked (none for a rejected program and until the back end ran)
+    /// one note per runtime operation that remains, at its site: the entries of the instrumentation report (its
+    /// arithmetic checks included) and the slices whose bounds are checked (none for a rejected program and until the
+    /// back end ran)
     pub residual: Vec<Diag>,
-    /// one note per integer operation whose overflow, division or shift check remains (shown as hints)
-    pub arithmetic: Vec<Diag>,
     /// the values given up by error-path destructors at error exits (none until the back end ran)
     pub error_releases: Vec<ErrorRelease>,
     /// the front end accepted the program and its back end has not been started yet
@@ -64,8 +63,8 @@ impl ProgramAnalysis {
     fn new(front: FrontEnd) -> Self {
         let back_end_pending = !front.has_errors() && front.typed.is_some();
         let FrontEnd { program, typed, symbols, diags } = front;
-        let (residual, arithmetic, error_releases) = (Vec::new(), Vec::new(), Vec::new());
-        ProgramAnalysis { program, typed, symbols, diags, residual, arithmetic, error_releases, back_end_pending }
+        let (residual, error_releases) = (Vec::new(), Vec::new());
+        ProgramAnalysis { program, typed, symbols, diags, residual, error_releases, back_end_pending }
     }
 
     /// The module of the program whose file is `path` (for a library module: its copy, see [`document_path`]).
@@ -74,10 +73,9 @@ impl ProgramAnalysis {
     }
 
     /// The notes of the runtime checks that remain, with how they are shown: those of the instrumentation report
-    /// and the slices, then the arithmetic checks.
+    /// and the slices.
     pub fn runtime_notes(&self) -> impl Iterator<Item = (&Diag, DiagSource)> {
-        let residual = self.residual.iter().map(|d| (d, DiagSource::Hbc));
-        residual.chain(self.arithmetic.iter().map(|d| (d, DiagSource::Arithmetic)))
+        self.residual.iter().map(|d| (d, DiagSource::Hbc))
     }
 
     /// The errors and warnings of the passes as the editor shows them: a diagnostic that groups several locations
@@ -160,7 +158,6 @@ impl Analysis {
             let program = &mut self.programs[result.index];
             program.diags = result.diags;
             program.residual = result.residual;
-            program.arithmetic = result.arithmetic;
             program.error_releases = result.error_releases;
         }
     }
@@ -223,8 +220,6 @@ struct BackEndResult {
     diags: Vec<Diag>,
     /// one note per runtime operation that remains (see [`ProgramAnalysis::residual`])
     residual: Vec<Diag>,
-    /// one note per arithmetic check that remains (see [`ProgramAnalysis::arithmetic`])
-    arithmetic: Vec<Diag>,
     /// the values given up by error-path destructors at error exits
     error_releases: Vec<ErrorRelease>,
 }
@@ -247,19 +242,14 @@ impl BackEndInput {
         let BackEndInput { index, mut program, typed, diags } = self;
         match driver::back_end(&mut program, typed, diags, Options::default()) {
             Ok(BackEnd { typed, mir, hbc, warnings }) => {
-                // the arithmetic checks get notes of their own, which editors show less prominently
-                let contents = report::Contents { explicit: false, arithmetic: false };
+                // the arithmetic checks are entries of the report like the others (D-2026-12-17d)
+                let contents = report::Contents { explicit: false, arithmetic: true };
                 let report = report::build(&program, &typed, &hbc, &mir.bodies, contents);
                 let mut residual = report::residual_diags(&report);
-                let notes = report::checked_operations::notes(&program, &typed, &mir.bodies, &hbc);
-                residual.extend(notes.slices);
-                let arithmetic = notes.arithmetic;
-                BackEndResult { index, diags: warnings, residual, arithmetic, error_releases: mir.error_releases }
+                residual.extend(report::checked_operations::slice_notes(&program, &typed, &mir.bodies, &hbc));
+                BackEndResult { index, diags: warnings, residual, error_releases: mir.error_releases }
             }
-            Err(diags) => {
-                let (residual, arithmetic, error_releases) = (Vec::new(), Vec::new(), Vec::new());
-                BackEndResult { index, diags, residual, arithmetic, error_releases }
-            }
+            Err(diags) => BackEndResult { index, diags, residual: Vec::new(), error_releases: Vec::new() },
         }
     }
 }

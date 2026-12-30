@@ -266,30 +266,18 @@ fn remaining_runtime_checks_are_reported() {
     client.shutdown();
 }
 
-/// The kinds of notes of remaining runtime checks: those of the instrumentation report and the slices are shown as
-/// information, the arithmetic checks as hints with the code `arithmetic`.
-#[derive(Clone, Copy)]
-enum NoteKind {
-    Information,
-    Arithmetic,
-}
-
-/// The message of the only diagnostic of `text`, checked to be a note of a remaining runtime check of `kind` that
-/// marks exactly `needle` (for an operation: the operation, not the assignment it is part of).
-fn only_note(client: &mut Client, main: &str, text: &str, needle: &str, kind: NoteKind) -> String {
+/// The message of the only diagnostic of `text`, checked to be a note of a remaining runtime check (shown as
+/// information) that marks exactly `needle` (for an operation: the operation, not the assignment it is part of).
+fn only_note(client: &mut Client, main: &str, text: &str, needle: &str) -> String {
     let diagnostics = client.diagnostics(main);
     assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
     let d = &diagnostics[0];
-    let (severity, code) = match kind {
-        NoteKind::Information => (json!(3), Value::Null),
-        NoteKind::Arithmetic => (json!(4), json!("arithmetic")),
-    };
-    assert_eq!((&d["severity"], &d["code"], &d["source"]), (&severity, &code, &json!("oof-hbc")), "{d}");
+    assert_eq!((&d["severity"], &d["code"], &d["source"]), (&json!(3), &Value::Null, &json!("oof-hbc")), "{d}");
     assert_eq!(d["range"], range_of(text, needle, 0), "{d}");
     d["message"].as_str().unwrap().to_string()
 }
 
-/// An integer operation whose overflow is not proven gets a hint with the hover of a remaining runtime check; with
+/// An integer operation whose overflow is not proven gets a note with the hover of a remaining runtime check; with
 /// a test that bounds its operands, it has none.
 #[test]
 fn unproven_overflow_checks_are_reported() {
@@ -298,8 +286,8 @@ fn unproven_overflow_checks_are_reported() {
     let text = "u32 sum([]u32 a) {\n    mut u32 s = 0\n    for x in a { s = s + x }\n    s\n}\n\
                 u8 main() {\n    _x := sum(&[1, 2])\n    0\n}\n";
     client.open(&main, text);
-    let message = only_note(&mut client, &main, text, "s + x", NoteKind::Arithmetic);
-    let headline = "runtime check in `sum`: `s + x` may overflow, and the compiler cannot prove that the result fits in \
+    let message = only_note(&mut client, &main, text, "s + x");
+    let headline = "runtime check V0001 in `sum`: `s + x` may overflow, and the compiler cannot prove that the result fits in \
                     `u32`";
     assert_eq!(message, headline);
     let hover = client.hover(&main, text, "s + x", 0).unwrap();
@@ -313,18 +301,24 @@ fn unproven_overflow_checks_are_reported() {
     client.shutdown();
 }
 
-/// The note of an arithmetic check marks its own operation: each operation of a nested expression separately, and
-/// a compound assignment as a whole (it is the operation).
+/// The arithmetic checks of a function are one note of the report (D-2026-12-17d): it marks the first operation, and
+/// the further ones are related locations, each marking its own operation: each operation of a nested expression
+/// separately, and a compound assignment as a whole (it is the operation).
 #[test]
-fn arithmetic_notes_mark_their_operation() {
+fn arithmetic_checks_mark_their_operation() {
     let main = uri(&workspace("operation_ranges").join("main.oof"));
     let mut client = Client::start();
     let text = "u32 f(u32 a, u32 b, u32 c) {\n    mut u32 s = 0\n    s = a * b + c\n    s += c\n    s\n}\n\
                 u8 main() {\n    _x := f(1, 2, 3)\n    0\n}\n";
     client.open(&main, text);
-    let mut ranges: Vec<Value> = client.diagnostics(&main).iter().map(|d| d["range"].clone()).collect();
-    ranges.sort_by_key(|r| (r["start"]["line"].as_u64(), r["start"]["character"].as_u64(), r["end"]["character"].as_u64()));
-    assert_eq!(ranges, [range_of(text, "a * b", 0), range_of(text, "a * b + c", 0), range_of(text, "s += c", 0)]);
+    let diagnostics = client.diagnostics(&main);
+    assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
+    assert_eq!(diagnostics[0]["range"], range_of(text, "a * b", 0));
+    let message = diagnostics[0]["message"].as_str().unwrap();
+    assert!(message.starts_with("runtime check V0001 in `f`: `a * b` may overflow"), "{message}");
+    let related = diagnostics[0]["relatedInformation"].as_array().expect("the further checks");
+    let ranges: Vec<&Value> = related.iter().map(|r| &r["location"]["range"]).collect();
+    assert_eq!(ranges, [&range_of(text, "a * b + c", 0), &range_of(text, "s += c", 0)]);
     client.shutdown();
 }
 
@@ -335,8 +329,8 @@ fn unproven_divisions_are_reported_with_their_precondition() {
     let mut client = Client::start();
     let text = "u32 ratio(u32 a, u32 b) {\n    a / b\n}\nu8 main() {\n    _x := ratio(6, 2)\n    0\n}\n";
     client.open(&main, text);
-    let message = only_note(&mut client, &main, text, "a / b", NoteKind::Arithmetic);
-    assert!(message.starts_with("runtime check in `ratio`: `a / b` divides by a value that may be 0"), "{message}");
+    let message = only_note(&mut client, &main, text, "a / b");
+    assert!(message.starts_with("runtime check Z0001 in `ratio`: `a / b` divides by a value that may be 0"), "{message}");
     let hover = client.hover(&main, text, "a / b", 0).unwrap();
     assert!(hover.contains("the divisor is not 0"), "{hover}");
     assert!(hover.contains("excludes 0 for the parameter `b`"), "{hover}");
@@ -357,13 +351,13 @@ fn unproven_slices_are_reported_and_index_checks_not_duplicated() {
     let text = "u32 first([]u32 a, usize lo, usize hi) {\n    s := a[lo..hi]\n    s.len as u32\n}\n\
                 u8 main() {\n    _x := first(&[1, 2, 3], 0, 2)\n    0\n}\n";
     client.open(&main, text);
-    let message = only_note(&mut client, &main, text, "a[lo..hi]", NoteKind::Information);
+    let message = only_note(&mut client, &main, text, "a[lo..hi]");
     assert!(message.starts_with("runtime check in `first`: slice of `a`, and the compiler cannot prove"), "{message}");
     let hover = client.hover(&main, text, "a[lo..hi]", 0).unwrap();
     assert!(hover.contains("`if lo <= hi && hi <= a.len`"), "{hover}");
     let indexed = "u32 at([]u32 a, usize i) {\n    a[i]\n}\nu8 main() {\n    _x := at(&[1, 2, 3], 0)\n    0\n}\n";
     client.change(&main, 2, indexed);
-    let message = only_note(&mut client, &main, indexed, "a[i]", NoteKind::Information);
+    let message = only_note(&mut client, &main, indexed, "a[i]");
     assert!(message.starts_with("runtime check B0001 in `at`"), "{message}");
     client.shutdown();
 }
@@ -382,7 +376,7 @@ fn unproven_unreachable_is_reported() {
     assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
     let unproven = text.replace("if x < 0 { return -1 }\n", "");
     client.change(&main, 2, &unproven);
-    let message = only_note(&mut client, &main, &unproven, note, NoteKind::Information);
+    let message = only_note(&mut client, &main, &unproven, note);
     let headline = "runtime check N0001 in `sign`: reaching `unreachable(\"x is 0\")`, and the compiler cannot prove \
                     that this point is never reached";
     assert_eq!(message, headline);

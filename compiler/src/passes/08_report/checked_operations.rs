@@ -5,9 +5,9 @@
 //! Each is described with the missing precondition of D242 where there is one, in three forms:
 //! - the arithmetic ones as checks of the instrumentation report (D-2026-12-17a, [`arithmetic_entries`]): an
 //!   overflow, a shift amount or a negation with the letter [`OVERFLOW_CODE`], a division with [`DIVISION_CODE`],
-//!   both of the category [`CATEGORY`] (`--no-arith-report` leaves them out); `--static=arith` makes them errors
+//!   both of the category [`CATEGORY`] (`--no-arith-report` leaves them out); static mode for `arith` makes them errors
 //!   (`super::static_mode`);
-//! - all of them as notes for editors ([`notes`]), which show the arithmetic ones less prominently;
+//! - the slices as notes for editors ([`slice_notes`]; the editor shows the arithmetic ones as report entries);
 //! - as the sites of a `@nopanic` function that break it (`super::capabilities`, through [`note`]).
 //!
 //! The functions of the library are left out of the report and the notes: their files get no diagnostics in the
@@ -42,31 +42,16 @@ pub const DIVISION_CODE: char = 'Z';
 /// The category of the report entries of integer operations.
 pub const CATEGORY: &str = "arithmetic";
 
-/// The notes of the operations whose checks remain, by kind: editors show the arithmetic ones less prominently.
-#[derive(Debug, Default)]
-pub struct Notes {
-    /// overflows, divisions, shifts and negations: usually harmless, and often intended to panic
-    pub arithmetic: Vec<Diag>,
-    /// the bounds of slices, which guard memory accesses like the bounds checks of the instrumentation report
-    pub slices: Vec<Diag>,
-}
-
-/// One note per integer operation or slice of the program's own functions whose check remains in the final
-/// `bodies` (after hybrid borrow checking, which found `hbc`): what is
-/// checked, why the compiler could not prove it and how to make it static. The instances of a generic function
-/// share their notes.
-pub fn notes(
-    program: &Program,
-    typed: &Typed,
-    bodies: &FxHashMap<DefId, Body>,
-    hbc: &HbcOutput,
-) -> Notes {
+/// One note per slice of the program's own functions whose bounds check remains in the final `bodies` (after hybrid
+/// borrow checking, which found `hbc`): what is checked, why the compiler could not prove it and how to make it
+/// static. The instances of a generic function share their notes. (The integer operations are entries of the
+/// report, [`arithmetic_entries`].)
+pub fn slice_notes(program: &Program, typed: &Typed, bodies: &FxHashMap<DefId, Body>, hbc: &HbcOutput) -> Vec<Diag> {
     let mut seen = FxHashSet::default();
-    let mut out = Notes::default();
+    let mut out = Vec::new();
     each_remaining(program, typed, bodies, hbc, |f| is_own(program, f), |sites, op| {
-        if seen.insert((op.module, op.site.span, op.op.check)) {
-            let list = if op.is_arithmetic() { &mut out.arithmetic } else { &mut out.slices };
-            list.push(op.note(sites));
+        if !op.is_arithmetic() && seen.insert((op.module, op.site.span)) {
+            out.push(op.note(sites));
         }
     });
     out
