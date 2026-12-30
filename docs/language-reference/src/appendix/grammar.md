@@ -95,12 +95,13 @@ ext_decl        = "ext" module_path "::" entries terminator
                 | "ext" named_type terminator ;
 module_path     = [ "." ] identifier { "." identifier } ;     // starts with ".", "src", "std", "sal", "cix" or "dep"
 entries         = entry | "{" [ entry { "," entry } [ "," ] ] "}" ;
-entry           = { attribute } identifier [ "as" identifier ] ;
+entry           = { attribute } identifier { "::" identifier } [ "as" identifier ] ;
 named_type      = type "as" identifier [ generic_params ] ;
 
 // type declarations                                          (Structs, Enums)
 struct_decl     = "struct" identifier [ generic_params ] "(" [ field { "," field } [ "," ] ] ")" ;
-field           = { attribute } [ "pub" ] type identifier [ condition ] [ default_value ] ;
+field           = { attribute } [ "pub" ] ( type | nested_type ) identifier [ condition ] [ default_value ] ;
+nested_type     = ( "struct" | "enum" ) identifier "(" .. ")" ;                  // as above, without type parameters
 enum_decl       = "enum" identifier [ generic_params ] "(" [ variant { "," variant } [ "," ] ] ")" ;
 variant         = { attribute } identifier [ "=" const_expr ]                    // without a payload
                 | { attribute } identifier "(" [ type { "," type } [ "," ] ] ")"
@@ -295,7 +296,7 @@ See [Types](../types/index.md).
 ```ebnf
 type            = intersection_ty { "|" intersection_ty } ;              // enum sets
 intersection_ty = unary_type { "&" unary_type } ;
-unary_type      = path [ type_args ]
+unary_type      = path [ type_args [ "::" path ] ]                       // `Tree[u32]::Node`: a type inside a struct
                 | "Self"
                 | "[" type ";" const_expr "]"                            // array
                 | "[" type "]"                                           // growable array

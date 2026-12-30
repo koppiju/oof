@@ -191,6 +191,9 @@ The bound also need not be repeated where such a type appears in the header of a
 in `B second_of[A, B](Pair[A, B] p) { p.second }`, `A` and `B` are copy types. If the type appears only inside of a
 function, write the bound: `[T: Copy]`.
 
+**Types inside a struct.** A type [declared inside a generic struct](../items/structs.md#types-declared-inside-a-struct)
+has the type parameters of the struct. It is written `Tree[u32]::Node`.
+
 **Clone.** A generic struct declared [`@impl(Clone)`](../items/traits.md#clone) can be cloned for those type arguments
 that can be cloned themselves.
 

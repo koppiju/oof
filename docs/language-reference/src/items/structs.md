@@ -33,7 +33,8 @@ Ada is at 2, 3
 ```ebnf
 struct_decl = { attribute } [ "pub" ] "struct" identifier [ generic_params ]
               "(" [ field { "," field } [ "," ] ] ")" ;
-field       = [ "pub" ] type identifier [ ":" condition ] [ "=" expression ] ;
+field       = { attribute } [ "pub" ] ( type | nested_type ) identifier [ ":" condition ] [ "=" expression ] ;
+nested_type = ( "struct" | "enum" ) identifier "(" .. ")" ;      (* like the declarations of structs and enums *)
 ```
 
 Functions of a struct, such as `move_by`, are written in an [`impl` block](traits.md). Structs with type parameters are
@@ -127,6 +128,92 @@ like a `&U`.
 
 Reading a field that is not a copy type moves its value out of the struct
 ([Transfers](../ownership/copy-move.md#transfers)).
+
+## Types declared inside a struct
+
+A struct or an enum that belongs to one struct can be declared right where the struct uses it, as the type of a field:
+
+```oof
+use std.io
+
+@impl(Fmt)
+pub struct LexerErr(
+    @copy
+    pub enum Kind(INVALID_TOKEN, UNEXPECTED_EOF) kind,
+    pub usize location,
+)
+
+impl LexerErr::Kind {
+    pub u1 .is_fatal() { *this == UNEXPECTED_EOF }
+}
+
+impl LexerErr {
+    pub Self at_end(usize length) { Self(Kind::UNEXPECTED_EOF, length) }
+}
+
+u8 main() {
+    a := LexerErr(LexerErr::Kind::INVALID_TOKEN, 12)
+    b := LexerErr(Kind::INVALID_TOKEN, 12)          // the field says which `Kind` is meant
+    c := LexerErr(INVALID_TOKEN, 12)                // and which enum the variant belongs to
+    LexerErr::Kind kind = LexerErr::at_end(80).kind
+    io::println(f"{a} {b.kind == c.kind} {kind.is_fatal()}")
+    0
+}
+```
+
+```text
+LexerErr(kind: INVALID_TOKEN, location: 12) true true
+```
+
+The type is an ordinary type with the name `LexerErr::Kind`. It can be used everywhere, and it can have its own `impl`
+blocks.
+
+1. **Names.** Inside `LexerErr`, that is, in its list of fields and in its `impl` blocks, `Kind` alone names the type.
+   Elsewhere, `Kind` is enough where a value of this type is expected. If something else with the name `Kind` is in
+   scope there, that one is meant.
+2. **Visibility.** The field and its type share one `pub`. Without it, both are private to the module.
+3. **Importing.** `use src.lexer::LexerErr::Kind` makes the type known as `Kind` in another module.
+4. **Place.** Only the type of a field can be declared like this, not a part of it: in `[struct Item(u32 id)] items`,
+   `Item` must be declared outside of the struct. Types may be nested deeper: a field of `Kind` could declare a type as
+   well.
+5. **Attributes** such as `@copy` stand before the declaration and before its `pub`, on the same line or on lines of
+   their own.
+6. **Conflicts.** The struct cannot have a function with the name of the type, and the type cannot have the name of a
+   struct around it or of one of its type parameters.
+7. **`@impl`** of the struct also covers the types declared inside it, at every depth. In the example, `LexerErr::Kind`
+   and `LexerErr` can both be formatted. If the inner type implements a trait itself, only its own implementation is
+   used. This also holds if that implementation is for some type arguments only: with an `impl Fmt for Tree[u8]::Node`,
+   a `Tree[u32]::Node` cannot be formatted, although `Tree` has `@impl(Fmt)`. Its own `@impl` can add further traits. All other attributes, and `@impl` with a trait that a
+   [generator](annotations.md#generators) implements, apply to the outer struct alone.
+
+A type declared inside a generic struct has all type parameters of that struct, even those it does not use. The type
+arguments stand after the name of the struct:
+
+```oof
+use std.io
+
+struct Tree[T](struct Node(T value, usize depth) root)
+
+impl Tree[T]::Node {
+    pub usize .level() { this.depth }
+}
+
+u8 main() {
+    n := Tree[u32]::Node(7, 0)
+    m := Tree::Node(7u32, 1)                        // `T` is inferred
+    io::println(f"{n.value + m.value} {m.level()}")
+    0
+}
+```
+
+```text
+14 1
+```
+
+Inside of `Tree`, `Node` means `Tree[T]::Node`. `Tree[u32]::Node` and `Tree[u8]::Node` are different types.
+
+Declare a type inside a struct if it only makes sense together with it. If several structs use the type, declare it on
+its own.
 
 ## Constructors
 
@@ -507,7 +594,8 @@ u8 main() {
 Book(title: Emma, pages: 474) true
 ```
 
-Every field must have the trait itself. The rules for each trait are described under
+Every field must have the trait itself. A type [declared inside the struct](#types-declared-inside-a-struct) gets the
+traits of the struct's `@impl` as well. The rules for each trait are described under
 [Compiler-implemented traits](traits.md#compiler-implemented-traits). Copy structs have `Copy` and `Clone` without
 asking.
 

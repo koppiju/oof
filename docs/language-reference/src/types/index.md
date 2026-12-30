@@ -36,7 +36,7 @@ where another one is needed is described under [Conversions](conversions.md).
 ## Writing types
 
 ```ebnf
-type           = path [ type_args ]                 // a named type, with type arguments if it is generic
+type           = path [ type_args [ "::" path ] ]   // a named type, with type arguments if it is generic
                | "Self"                              // the type of the surrounding `impl`
                | "[" type ";" const_expr "]"         // array
                | "[" type "]"                        // growable array

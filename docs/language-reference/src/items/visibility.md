@@ -50,6 +50,8 @@ make sure that nobody deposits a negative amount.
 Some things have no `pub` of their own:
 
 - the variants of an enum are as visible as the enum,
+- a type [declared inside a struct](structs.md#types-declared-inside-a-struct) shares the `pub` of its field, and is
+  public only if the struct is public, too,
 - the functions of a trait are as visible as the trait, and so are their implementations,
 - `impl` and `extern` blocks are only containers,
 - `main` is never public.

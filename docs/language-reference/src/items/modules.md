@@ -85,7 +85,7 @@ named_type   = type "as" identifier [ generic_params ] ;
 import_tail  = import_entry
              | "{" import_entry { "," import_entry } [ "," ] "}"
              | "*" ;
-import_entry = identifier [ "as" identifier ] ;
+import_entry = identifier { "::" identifier } [ "as" identifier ] ;
 ```
 
 A `use` declaration makes names known in the whole module, as if the module had declared them itself. It ends at the
@@ -131,7 +131,8 @@ Your name? Hello, Ada
 - Variants of an enum and functions of a type cannot be imported by themselves. They are named through their type,
   such as `Color::Red`.
 - Importing an item does not import the module. If both are needed, write both declarations.
-- In braces stand single names only, no paths.
+- A path of several names is only allowed for a type that is
+  [declared inside a struct](structs.md#types-declared-inside-a-struct): `use src.lexer::LexerErr::Kind`.
 
 ### Wildcard imports
 

@@ -186,6 +186,8 @@ pub u0 examples() {
 If something else has the same name, for example a function `Fine`, the short name is ambiguous, which is an error. A
 local variable of that name is preferred over the variant.
 
+The enum can also be [declared inside a struct](structs.md#types-declared-inside-a-struct), as the type of a field.
+
 ### Constructors
 
 An enum can have constructors, like a [struct](structs.md#user-defined-constructors): functions named `init` that
