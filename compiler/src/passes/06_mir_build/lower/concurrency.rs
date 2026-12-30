@@ -52,19 +52,23 @@ impl Builder<'_, '_> {
             acquisition = Some(id);
         }
         for (p, t) in places {
+            let l = self.declare(t.binding);
+            let link = Rvalue::Link { mutable: t.mutable, place: p.clone() };
+            self.at_span(header, |b| b.assign(Place::local(l), link));
             let mut registration = None;
             if !t.sync {
                 let target = self.desc(&p);
+                // the binding stays on the locked storage, a link on the way to it may be changed in the block
+                let place = if self.may_be_relinked(&p) { Place::local(l).project(Projection::Deref) } else { p.clone() };
                 let desc = format!("held view: register a view of `{target}`");
-                let enter = RtOpKind::EnterView { place: p.clone(), mutable: t.mutable, holder: ViewHolder::Lock };
+                let enter = RtOpKind::EnterView { place: place.clone(), mutable: t.mutable, holder: ViewHolder::Lock };
                 let id = self.explicit_rt(RtKind::ViewRegistration, enter, desc, header);
                 registration = Some(id);
                 let held = format!("this `lock` block holds a view of `{target}` until it ends");
                 self.sites.add_related(id, header, held);
-                let view = HeldView { place: p.clone(), mutable: t.mutable, span: header, arm: false };
+                let view = HeldView { place, mutable: t.mutable, span: header, arm: false };
                 self.scopes[depth].views.push(view);
             }
-            let l = self.declare(t.binding);
             self.lock_bindings.insert(l);
             if t.sync {
                 self.body.sync_bindings.insert(l, p.clone());
@@ -78,11 +82,18 @@ impl Builder<'_, '_> {
             if t.mutable {
                 self.carry_condition(l, &p);
             }
-            let link = Rvalue::Link { mutable: t.mutable, place: p };
-            self.at_span(header, |b| b.assign(Place::local(l), link));
         }
         self.expr_into(dest, body);
         self.pop_scope();
+    }
+
+    /// Whether `p` may be other storage when it is evaluated again: it is reached through a link, an owner or an
+    /// array that can be changed, i.e. not only through the target of an immutable variable.
+    fn may_be_relinked(&self, p: &Place) -> bool {
+        let p = self.tcx.explicit_derefs(&self.body.locals, p);
+        let derefs = p.projection.iter().enumerate().filter(|(_, q)| matches!(q, Projection::Deref));
+        let changes = |k: usize| k > 0 || p.global.is_some() || self.body.local(p.local).mutable;
+        derefs.into_iter().any(|(k, _)| changes(k))
     }
 
     /// The check `A` that the targets of a `lock` block on shared-mutable storage (`locks`) that may be the same

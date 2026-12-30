@@ -1,0 +1,20 @@
+//@ run
+// The link that led to the locked value is changed inside of the block: the block still ends its view on the value it
+// locked, and both values can be written afterwards.
+use std.io
+
+struct Counter(u32 n)
+
+u8 main() {
+    mut first := Counter(0)
+    mut second := Counter(10)
+    mut link := &mut first
+    lock *link as mut counter {
+        link = &mut second
+        counter.n += 1
+    }
+    first.n += 1
+    second.n += 1
+    io::println(f"{first.n} {second.n}")
+    0
+}
