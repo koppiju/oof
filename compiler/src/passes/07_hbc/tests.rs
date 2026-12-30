@@ -42,6 +42,7 @@ mod regions;
 mod reinterpretation;
 mod release_order;
 mod sealed;
+mod shared_types;
 mod shared_writes;
 mod solver;
 mod stack;

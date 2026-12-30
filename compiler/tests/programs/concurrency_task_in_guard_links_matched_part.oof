@@ -1,0 +1,57 @@
+//@ run
+// A task that starts in the guard of a `match` links into the matched part while its surroundings link to the whole
+// value: both count their links at the same object, so both have to do it with atomic operations.
+use std.io
+use std.thread
+
+struct Item(i64 n)
+enum Slot(Full(Item item), Empty)
+struct Box(i64 k, Slot slot)
+
+@tls mut [&Slot] slots = new [&Slot]
+
+i64 count_items(&Item item) {
+    mut links := new [&Item]
+    for _ in 0..30000 {
+        links.push(item)
+        discard links.pop()
+    }
+    links.len as i64 + item.n
+}
+
+i64 count_slots(&Slot slot) {
+    for _ in 0..30000 {
+        slots.push(slot)
+        discard slots.pop()
+    }
+    slots.len as i64
+}
+
+i64 in_variable() {
+    slot := Slot::Full(Item(1))
+    whole := &slot
+    match slot {
+        Slot::Full(item) if {
+            task := thread::spawn { count_items(&item) }
+            count_slots(whole) + task->join() == 1
+        } => item.n,
+        _ => 0i64,
+    }
+}
+
+i64 in_object() {
+    box := new Box(5, Slot::Full(Item(2)))
+    whole := &box.slot
+    match box.slot {
+        Slot::Full(item) if {
+            task := thread::spawn { count_items(&item) }
+            count_slots(whole) + task->join() == 2
+        } => item.n,
+        _ => 0i64,
+    }
+}
+
+u8 main() {
+    io::println(f"{in_variable()} {in_object()}")
+    0
+}

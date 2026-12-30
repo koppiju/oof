@@ -1,14 +1,14 @@
 //! Program-level code for concurrency (`docs/language-reference/src/concurrency.md`): which roots need atomic bookkeeping, the
 //! environments and entry functions of contexts, and the isolation glue of the check `T`.
 //!
-//! **Atomic bookkeeping.** Link counts and view states are updated with atomic operations exactly for the roots of
-//! the *shared types* (`hbc::concurrency::shared_types`, decided with hybrid borrow checking): the types of the
-//! locals contexts use by link and of shared-mutable storage, closed under the types stored in them (fields,
-//! payloads, elements, owner and link targets). Every other root is only ever accessed by one thread at a time — it
-//! is reachable from another thread only through a moved (isolated) value, whose transfer is ordered by the start
-//! and join of the thread — so its bookkeeping stays plain.
-//! A root of a shared type is reached through places and links whose types are parts of its type, hence also
-//! shared: all threads use the same (atomic) operations on it.
+//! **Atomic bookkeeping.** Link counts and view states are updated with atomic operations exactly for the roots of the
+//! *shared types* (`hbc::concurrency::shared_types`, decided with hybrid borrow checking): the types of the roots that
+//! tasks may link into (with the values around a linked part) and of shared-mutable storage, closed under the types
+//! stored in them (fields, payloads, elements, owner and link targets). Every other root is only ever accessed by one
+//! thread at a time — it is reachable from another thread only through a moved (isolated) value, whose transfer is
+//! ordered by the start and join of the thread — so its bookkeeping stays plain. A root of a shared type is reached
+//! through places and links whose types are parts of its type, hence also shared: all threads use the same (atomic)
+//! operations on it.
 //!
 //! **Contexts.** Every lifted function `F` gets an environment `struct oof_ctx_N { params; result; }` and an entry
 //! function `oof_ctx_run_N(void *env)` that calls `F` with the parameters and stores its value (runtime:
