@@ -1,0 +1,27 @@
+//@ panic: links to it still exist
+// `&*i` leads to the item itself. A guard that destroys the item while the link exists stops the program.
+use std.io
+
+struct Item(i64 id)
+struct Holder(?*Item item)
+
+u1 clear(&mut Holder h) {
+    h.item = none
+    true
+}
+
+// `ask` is a function of the caller, which could keep `x`
+u1 check[T](&T x, &mut Holder h, fn u1 (&T) ask) { clear(h) && ask(x) }
+
+u0 show(&mut Holder h) {
+    match h.item {
+        some(i) if check(&*i, h, x => x.id == 1) => io::println(f"item {i.id}"),
+        _ => io::println("other"),
+    }
+}
+
+u8 main() {
+    mut h := Holder(some(new Item(1)))
+    show(&mut h)
+    0
+}

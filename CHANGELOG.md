@@ -448,6 +448,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   and writing through the copy was accepted. The same held for the conversion of such an array to a growable one, and for
   a `&mut` link behind another link as an argument of `replace` and `swap`, as a slice (`fill(*a)`, `s[0..1]`) and in
   `for &mut x in *a`. All of these are errors now; `for l in s` over a `[]&mut T` gives a `&T`.
+- A use after free in safe code is fixed: the guard of a `match` arm could change the matched value through a link, a global
+  or a destructor (`some(v) if clear(s) => ..`), and the arm then read a payload that was gone. Variables of copy types
+  are now copied before such a guard, and an arm that takes something out of the value or links to it tests its pattern
+  again after the guard. The test is a reported runtime check, left out where the guard cannot change the value. A guard
+  that assigns to the matched value or moves it is a compile error. While the guard links to a part of the value, it may
+  write the other fields beside the value, but not the value itself.
 - Out-of-bounds accesses in safe code are fixed: a link to an element of an array (`l := &mut v[0]`) still leads to that
   element after the array has moved (`w := v`, into a struct or another array, or through a function), but the compiler
   only watched links taken of `w` itself. After a test like `i < w[k].len` a change through `l` could go unnoticed, and

@@ -1,0 +1,21 @@
+//@ compile-fail: cannot assign to `o` in a guard of the `match` on `o`
+// An assignment to the matched variable in a guard would take the payload from the arm.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+u8 main() {
+    mut ?*Item o = some(new Item(1))
+    match o {
+        some(item) if {
+            o = none
+            true
+        } => io::println(f"item {item.id}"),
+        _ => io::println("none"),
+    }
+    0
+}

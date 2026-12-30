@@ -1,0 +1,29 @@
+//@ panic: a guard changed the matched value: no arm matches it any more
+// `first` returns a link into a list, and the guard of the `_` puts another job there.
+use std.io
+
+enum Job(Print([char] text), Stop)
+struct Q([Job] jobs, i64 seen)
+
+impl Q {
+    &Job .first() { &this.jobs[0] }
+
+    u1 mut.expired() {
+        this.jobs[0] = Job::Stop
+        this.seen > 0
+    }
+
+    [char] mut.next() {
+        match this.first() {
+            Job::Stop => "stop",
+            _ if this.expired() => "expired",
+            Job::Print(t) => t.clone(),
+        }
+    }
+}
+
+u8 main() {
+    mut q := Q([Job::Print("hello")], 0)
+    io::println(q.next())
+    0
+}

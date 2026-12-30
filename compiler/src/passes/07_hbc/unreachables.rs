@@ -12,15 +12,21 @@
 //! call it is a warning that suggests the return type `never` for such a callee, which ends the chain at the call.
 //! Library modules are not reported.
 //!
+//! The same check stands where a guard would have changed the matched value ([`Unreached::Guard`]). It is also proven
+//! if nothing between the test of the value and the check can change it ([`super::guard_changes`]), and it is never an
+//! error.
+//!
 //! [`FailUnreachable`]: crate::datastructures::ir::mir::RtOpKind::FailUnreachable
 
 use std::collections::HashMap;
 
+use super::guard_changes::Changes;
 use super::ranges::{self, CallSite, Reach};
 use super::sorted_defs;
+use super::storage_writes::StorageWrites;
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::{Reason, ReasonKind, Verdict};
-use crate::datastructures::ir::mir::{Body, InstrId, RtOpKind, StatementKind};
+use crate::datastructures::ir::mir::{Body, GuardClaim, InstrId, RtOpKind, StatementKind, Unreached};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::utils::diag::{Diag, Severity};
@@ -29,7 +35,11 @@ use crate::utils::items::item_path;
 
 /// The verdicts of the `unreachable` checks of all bodies, and an error for each one reached whenever its function
 /// runs (once per source location).
-pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
+pub(crate) fn classify(
+    rel: &TypeRel,
+    bodies: &FxHashMap<DefId, Body>,
+    writes: &StorageWrites,
+) -> (HashMap<InstrId, Verdict>, Vec<Diag>) {
     let program = rel.tcx.program;
     let mut verdicts = HashMap::new();
     let mut errors = Vec::new();
@@ -42,13 +52,19 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> (HashM
         }
         let blocks: Vec<usize> = sites.iter().map(|s| s.block).collect();
         let module = rel.tcx.def_module(def);
+        let mut changes = None;
         for (site, reach) in sites.iter().zip(ranges::reach(rel, body, &blocks)) {
-            let verdict = match reach {
-                Reach::Never => Verdict::Proven,
+            let verdict = match (&reach, site.guard) {
+                (Reach::Never, _) => Verdict::Proven,
+                (_, Some(claim)) => {
+                    let changes = changes.get_or_insert_with(|| Changes::new(program, writes, def, body));
+                    changes.verdict(site.block, claim)
+                }
                 _ => Verdict::Residual(vec![Reason::new(ReasonKind::MaybeReached, MAYBE_REACHED.to_string())]),
             };
             verdicts.insert(site.id, verdict);
-            if let Reach::Always { after } = reach
+            if site.guard.is_none()
+                && let Reach::Always { after } = reach
                 && !program.module(module).is_library()
                 && reported.insert((module, site.span))
             {
@@ -68,22 +84,28 @@ const MAYBE_REACHED: &str = "the compiler finds a path to this point on which ne
                              `match`, `while` on integers, characters and booleans) nor the values it knows of the \
                              variables rule the point out";
 
-/// An `unreachable` check: its id, its block and its location.
-struct Site {
+/// An `N` check: its id, its block and its location.
+struct Site<'b> {
     id: InstrId,
     block: usize,
     span: Span,
+    /// the claim of a check behind a guard
+    guard: Option<&'b GuardClaim>,
 }
 
 /// The `unreachable` checks of `body`.
-fn sites(body: &Body) -> Vec<Site> {
+fn sites(body: &Body) -> Vec<Site<'_>> {
     let mut out = Vec::new();
     for (block, bb) in body.blocks.iter().enumerate() {
         for st in &bb.statements {
             if let StatementKind::Rt(op) = &st.kind
-                && let RtOpKind::FailUnreachable { .. } = op.kind
+                && let RtOpKind::FailUnreachable { claim } = &op.kind
             {
-                out.push(Site { id: op.id, block, span: st.origin.span });
+                let guard = match claim {
+                    Unreached::Guard(claim) => Some(&**claim),
+                    Unreached::Written(_) => None,
+                };
+                out.push(Site { id: op.id, block, span: st.origin.span, guard });
             }
         }
     }

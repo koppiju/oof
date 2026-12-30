@@ -111,10 +111,11 @@ impl Cx<'_> {
                     }
                     StatementKind::Rt(op) => match &op.kind {
                         RtOpKind::CheckUnlinked { place }
-                        | RtOpKind::EnterView { place, .. }
                         | RtOpKind::ExitView { place, .. }
-                        | RtOpKind::CheckAccess { place, .. }
                         => places.push(place),
+                        RtOpKind::EnterView { place, part, .. } | RtOpKind::CheckAccess { place, part, .. } => {
+                            places.extend([place].into_iter().chain(part))
+                        }
                         RtOpKind::SetParent { parent_place: Some(p), .. } => places.push(p),
                         RtOpKind::AcquireLocks { targets } => places.extend(targets.iter().map(|(p, _)| p)),
                         RtOpKind::CheckLockOrder { targets } => places.extend(targets),

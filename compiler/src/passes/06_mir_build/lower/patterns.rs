@@ -10,6 +10,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
 use crate::utils::diag::Diag;
+use super::access::{common_part, matched_parts};
 use super::scopes::HeldView;
 
 /// A variable bound by a pattern: bound after all tests of the pattern (and its guard, see `guards`) succeeded.
@@ -155,6 +156,35 @@ impl Builder<'_, '_> {
         binds
     }
 
+    /// Adds the places whose values [`Self::test_pat`] reads for the pattern `pat` on the value at `place`.
+    pub(super) fn tested_places(&self, pat: PatId, place: Place, tested: &mut Vec<Place>) {
+        let pt = self.hir.pat(pat);
+        let place = self.adjust(place, pt.ty);
+        match &pt.kind {
+            PatKind::Wild | PatKind::Binding { .. } => return,
+            PatKind::Tuple(elems) => {
+                for (i, e) in elems.iter().enumerate() {
+                    self.tested_places(*e, place.project(Projection::Field(i as u32)), tested);
+                }
+                return;
+            }
+            PatKind::Or(alts) => return alts.iter().for_each(|alt| self.tested_places(*alt, place.clone(), tested)),
+            PatKind::Some(sub) => self.tested_places(*sub, place.project(Projection::Payload), tested),
+            PatKind::Variant { def, fields } => {
+                if let Some((_, vi, _, _)) = self.variant_info(*def) {
+                    let payload = place.project(Projection::Downcast(vi));
+                    for (i, f) in fields.iter().enumerate() {
+                        self.tested_places(*f, payload.project(Projection::Field(i as u32)), tested);
+                    }
+                }
+            }
+            _ => {}
+        }
+        if !tested.contains(&place) {
+            tested.push(place);
+        }
+    }
+
     /// Declares and initializes the variables bound by a matched pattern.
     ///
     /// Moving a payload field out of an enum place consumes the whole enum (book: `expr/match.md`, "Bindings"):
@@ -181,7 +211,7 @@ impl Builder<'_, '_> {
             let op = self.move_or_copy(b.place, ty);
             self.assign(Place::local(l), Rvalue::Use(op));
         }
-        let registrations = self.hold_in_place_views(&mut links, matched);
+        let registrations = self.hold_in_place_views(&mut links, matched, ViewHolder::Arm);
         for b in links {
             let BindingMode::Link { mutable, in_place } = b.mode else { continue };
             let l = self.declare(b.local);
@@ -213,7 +243,12 @@ impl Builder<'_, '_> {
     /// The view is released on the storage it was registered on, also if the arm changes a link or an owner on the
     /// way to it: a root that may be other storage when it is evaluated again is reached through a link of the arm
     /// from here on, by the view and by the bindings (whose places are changed accordingly).
-    fn hold_in_place_views(&mut self, binds: &mut [Bind], matched: ExprId) -> Vec<(LocalId, InstrId)> {
+    pub(super) fn hold_in_place_views(
+        &mut self,
+        binds: &mut [Bind],
+        matched: ExprId,
+        holder: ViewHolder,
+    ) -> Vec<(LocalId, InstrId)> {
         let mut roots: Vec<ViewedRoot> = Vec::new();
         for b in binds.iter() {
             let BindingMode::Link { mutable, in_place: true } = b.mode else { continue };
@@ -245,20 +280,32 @@ impl Builder<'_, '_> {
                 }
             }
             let span = self.hir.local(locals[0]).span;
-            let desc = format!("held view: register the view of a match arm on `{root}`");
-            let enter = RtOpKind::EnterView { place: place.clone(), mutable, holder: ViewHolder::Arm };
+            let (view, held) = match holder {
+                ViewHolder::Guard => (
+                    "a guard",
+                    format!("matched here: the guard holds a view of the value in `{root}` while it links to a part of it"),
+                ),
+                _ => ("a match arm", format!("matched in place: the arm holds a view of `{root}` until it ends")),
+            };
+            let desc = format!("held view: register the view of {view} on `{root}`");
+            let matched_parts = matched_parts(&evaluated, &bound);
+            let common = matched_parts.iter().skip(1).fold(matched_parts[0].clone(), |a, b| common_part(&a, b));
+            let part = Some(place.project_all(&common.projection[evaluated.projection.len()..]));
+            let enter = RtOpKind::EnterView { place: place.clone(), mutable, holder, part };
             let id = self.explicit_rt(RtKind::ViewRegistration, enter, desc, span);
-            self.protect_matched(id, &evaluated, &bound);
-            let held = format!("matched in place: the arm holds a view of `{root}` until it ends");
+            self.protect_matched(id, matched_parts);
             self.sites.add_related(id, self.hir.expr(matched).span, held);
             for l in locals {
                 let decl = self.hir.local(l);
-                let points = format!("`{}` points into `{root}` while the arm runs", decl.name);
+                let points = match holder {
+                    ViewHolder::Guard => format!("the guard links to `{}`, a part of `{root}`", decl.name),
+                    _ => format!("`{}` points into `{root}` while the arm runs", decl.name),
+                };
                 self.sites.add_related(id, decl.span, points);
                 self.sites.add_subject(id, decl.name.clone());
                 registrations.push((l, id));
             }
-            self.scopes[depth].views.push(HeldView { place, written: evaluated, of: root, mutable, span, arm: true });
+            self.scopes[depth].views.push(HeldView { place, written: evaluated, of: root, mutable, span, holder });
         }
         registrations
     }

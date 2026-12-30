@@ -74,7 +74,7 @@ impl Builder<'_, '_> {
             ExprKind::Error => self.terminate(TerminatorKind::Panic("compile error".into())),
             ExprKind::Assign { op, place, value, joint } => self.assign_expr(*op, *place, *value, *joint),
             ExprKind::Binary { op: op @ (BinOp::And | BinOp::Or), lhs, rhs } => {
-                self.short_circuit_into(dest, *op, *lhs, *rhs)
+                self.short_circuit_into(dest, *op, |this| this.operand(*lhs), |this| this.expr_into(dest, *rhs))
             }
             ExprKind::Binary { op: BinOp::Coalesce, lhs, rhs } => self.coalesce_into(dest, *lhs, *rhs),
             ExprKind::Call { callee, args, .. } => self.call_into(dest, *callee, args),

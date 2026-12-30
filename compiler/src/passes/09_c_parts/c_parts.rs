@@ -214,6 +214,9 @@ pub(crate) struct Cx<'a> {
     /// whether a frozen check (`F`) remains: the destruction walks then freeze the roots they enter
     /// (`destruction.rs`, [`Cx::freeze`], [`Cx::freeze_span`])
     pub(crate) freezes: bool,
+    /// the registrations of the views that guards hold of parts of storage roots: if there are any, writes and exclusive
+    /// views are checked with the part they concern
+    pub(crate) part_views: HashSet<InstrId>,
     /// the functions a probe executable runs (`probe_main.rs`); empty when generating the program itself
     probes: Vec<DefId>,
 
@@ -335,6 +338,7 @@ impl<'a> Cx<'a> {
             traces: traces::TraceSites::default(),
             viewed_globals: viewed_globals(typed, bodies.values()),
             freezes: bodies.values().any(mir::Body::has_frozen_checks),
+            part_views: bodies.values().flat_map(mir::Body::guard_views).collect(),
             probes: Vec::new(),
             fwd: String::new(),
             fwd_done: HashSet::new(),

@@ -45,6 +45,8 @@
 //!
 //! Checked in every mode; not in the instrumentation table.
 
+mod guards;
+
 use std::cell::OnceCell;
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -85,12 +87,12 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
             continue;
         }
         let module = def_module(program, *d);
-        let mut escapes: Vec<(Local, String)> = Vec::new();
+        let mut escapes: Vec<(Local, String, usize)> = Vec::new();
         // the locals whose storage other code may write without being given a link at the call: a link into it
         // left the body other than by being returned (stored in a global, in a parameter's storage, kept by a
         // callee or a context)
         let mut exposed: BTreeSet<Local> = BTreeSet::new();
-        flow.run(&mut |_, e| {
+        flow.run(&mut |block, e| {
             if let Event::Escape(targets, how) = e {
                 if how != Escape::Returned {
                     exposed.extend(targets.iter().filter_map(|t| match t {
@@ -100,14 +102,20 @@ pub(crate) fn check(rel: &TypeRel, program: &Program, bodies: &FxHashMap<DefId, 
                 }
                 for s in pins.hit(&targets) {
                     if !(how == Escape::Returned && pins.params(s).is_some()) {
-                        escapes.push((s, escape_desc(program, &flow, &how)));
+                        escapes.push((s, escape_desc(program, &flow, &how), block));
                     }
                 }
             }
         });
-        escapes.sort_by_key(|(s, _)| *s);
+        escapes.sort_by_key(|(s, _, _)| *s);
         escapes.dedup();
-        out.extend(escapes.into_iter().map(|(s, why)| escape_error(module, body, &pins.by_source[&s], s, &why)));
+        out.extend(escapes.into_iter().map(|(s, why, block)| {
+            let pin = &pins.by_source[&s];
+            match body.guard_links.get(&s) {
+                Some(links) => guards::kept_link_error(rel, module, (body, block), (s, &pin.enums, links), &why),
+                None => escape_error(module, body, pin, s, &why),
+            }
+        }));
         let mut writes: Vec<Conflict> = Vec::new();
         flow.before_each(&mut |s, point| writes.extend(pins.conflicts(program, &flow, &exposed, s, point)));
         writes.sort_by_key(|c| (c.span.lo, c.source));
@@ -559,8 +567,8 @@ fn escape_error(module: ModuleId, body: &Body, pin: &Pin, source: Local, why: &s
         false => (
             format!("a link into the payload bound in place by `{name}`"),
             format!(
-                "keep the link in a variable of this function, or match the value itself (not a link) to move \
-                 `{name}` out"
+                "keep the link in a variable of this function, or move `{name}` out first: in the arm of a `match` on \
+                 the value itself (not a link), `{name}` is a variable of its own"
             ),
         ),
     };

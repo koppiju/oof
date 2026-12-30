@@ -118,7 +118,9 @@ impl Builder<'_, '_> {
             // whether the copy may leave the place is judged on the lowered body (`write_access`)
             return Operand::Copy(p);
         }
-        self.check_guard_access(&p, GuardAccess::Move);
+        if self.check_guard_access(&p, GuardAccess::Move) {
+            return Operand::Move(p);
+        }
         if let Some(payload) = self.payload_to_take(&p, ty, unpacking) {
             let taken = self.take_payload(&payload);
             let part = self.in_taken_payload(&p, &payload, taken).expect("a part of the payload");

@@ -1,0 +1,30 @@
+//@ panic: the guard changed the matched value: it does not match the pattern of the arm any more
+// The guard stores another variant, whose payload the arm would read as its own.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+enum Shape(Dot(i64), Named(*Item))
+struct Holder(?Shape shape)
+
+u1 to_dot(&mut Holder h) {
+    h.shape = some(Shape::Dot(3))
+    true
+}
+
+u0 show(&mut Holder h) {
+    match h.shape {
+        some(Shape::Named(item)) if to_dot(h) => io::println(f"item {item.id}"),
+        _ => io::println("other"),
+    }
+}
+
+u8 main() {
+    mut h := Holder(some(Shape::Named(new Item(1))))
+    show(&mut h)
+    0
+}

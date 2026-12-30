@@ -7,6 +7,7 @@
 //! as with the table.
 
 use super::Machine;
+use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::mir::{InstrId, Place, Projection, RtOp, RtOpKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -14,7 +15,7 @@ use crate::interpreter::layout::Member;
 use crate::interpreter::limits::{Run, Stop};
 use crate::interpreter::memory::Addr;
 use crate::interpreter::values::Val;
-use crate::interpreter::views;
+use crate::interpreter::views::{self, PartView};
 use crate::passes::c_parts::Phase;
 use crate::utils::items;
 
@@ -41,29 +42,43 @@ impl<'a> Machine<'a> {
                 let data = self.read_member_addr(buf, buffer, Member::Data)?;
                 self.check_root_unlinked(self.roots.root_at(data), site)
             }
-            RtOpKind::EnterView { place, mutable, .. } => {
+            RtOpKind::EnterView { place, part, mutable, holder } => {
                 let Some(root) = self.place_root(place)? else { return Ok(()) };
+                let (start, size) = self.extent(part.as_ref().unwrap_or(place))?;
+                let beside = views::parts_beside(&self.task().parts, root, (start, size)).unwrap_or(0);
                 let thread = self.task().thread;
                 let meta = self.roots.meta(root);
-                match views::add_lock_view(meta.views, *mutable, thread) {
+                match views::add_lock_view(meta.views, *mutable, beside, thread) {
                     Ok(v) => {
                         meta.views = v;
+                        if *holder == ViewHolder::Guard {
+                            self.task_mut().parts.push(PartView { root, start, size });
+                        }
                         Ok(())
                     }
                     Err(why) => Err(self.check_failed(site, why, span)),
                 }
             }
-            RtOpKind::ExitView { place, mutable } => {
+            RtOpKind::ExitView { place, mutable, holder } => {
                 if let Some(root) = self.place_root(place)? {
+                    if *holder == ViewHolder::Guard {
+                        self.task_mut().parts.pop();
+                    }
+                    let beside = views::parts_beside(&self.task().parts, root, (Addr::NULL, 0)).unwrap_or(0);
                     let meta = self.roots.meta(root);
-                    meta.views = views::remove_lock_view(meta.views, *mutable);
+                    meta.views = views::remove_lock_view(meta.views, *mutable, beside);
                 }
                 Ok(())
             }
-            RtOpKind::CheckAccess { place, write, lent, beside, .. } => match self.access_conflict(place, *write, self.lent(lent), beside.len())? {
-                Some(why) => Err(self.check_failed(site, why, span)),
-                None => Ok(()),
-            },
+            RtOpKind::CheckAccess { place, part, write, lent, beside, .. } => {
+                // (the views of guards beside the access are found by their place)
+                let guards = |m: &Self| m.frame().body.guard_views().filter(|v| beside.contains(v)).count();
+                let own = if beside.is_empty() { 0 } else { beside.len() - guards(self) };
+                match self.access_conflict((place, part.as_ref()), *write, self.lent(lent), own)? {
+                    Some(why) => Err(self.check_failed(site, why, span)),
+                    None => Ok(()),
+                }
+            }
             RtOpKind::CheckNotAncestor { owner, destination } => {
                 if self.owns_destination(owner, destination)? {
                     return Err(self.check_failed(site, "moving the owner here would make the object own itself", span));
@@ -92,9 +107,7 @@ impl<'a> Machine<'a> {
             RtOpKind::FailPrecondition { text, callee, .. } => {
                 Err(self.check_failed(op.id, &RtOpKind::precondition_message(text, callee.as_deref()), span))
             }
-            RtOpKind::FailUnreachable { reason } => {
-                Err(self.check_failed(site, &RtOpKind::unreachable_message(reason.as_deref()), span))
-            }
+            RtOpKind::FailUnreachable { claim } => Err(self.check_failed(site, &claim.message(), span)),
             RtOpKind::AcquireLocks { targets } => {
                 // a task that waits for a lock acquires again on its next turn
                 if !self.acquire_locks(site, targets)? {
@@ -129,7 +142,9 @@ impl<'a> Machine<'a> {
                     Err(stop) => Err(stop),
                 }
             }
-            RtOpKind::CheckAccess { place, write, .. } => Ok(self.access_conflict(place, *write, false, 0)?.is_none()),
+            RtOpKind::CheckAccess { place, part, write, .. } => {
+                Ok(self.access_conflict((place, part.as_ref()), *write, false, 0)?.is_none())
+            }
             RtOpKind::CheckNoLocksHeld => Ok(self.locks_held_conflict().is_none()),
             RtOpKind::CheckNotAncestor { owner, destination } => Ok(!self.owns_destination(owner, destination)?),
             _ => Err(self.unsupported("the test of a runtime check that has none natively")),
@@ -169,16 +184,38 @@ impl<'a> Machine<'a> {
 
     /// Why an access (a write if `write`) to `place` conflicts with the views held on its root, if it does; through
     /// a `lent` link only the views of tasks and the locks of shared-mutable storage count, and `beside` shared views of
-    /// arms do not.
-    fn access_conflict(&mut self, place: &Place, write: bool, lent: bool, beside: usize) -> Run<Option<&'static str>> {
+    /// arms do not. A write conflicts with the view of a guard if the storage they concern (`part` of `place`)
+    /// overlaps.
+    fn access_conflict(
+        &mut self,
+        (place, part): (&Place, Option<&Place>),
+        write: bool,
+        lent: bool,
+        beside: usize,
+    ) -> Run<Option<&'static str>> {
         let Some(root) = self.place_root(place)? else { return Ok(None) };
+        let mut beside = beside as i32;
+        if write && !self.task().parts.is_empty() {
+            let extent = self.extent(part.unwrap_or(place))?;
+            match views::parts_beside(&self.task().parts, root, extent) {
+                Some(parts) => beside += parts,
+                None => return Ok(Some("access conflicts with a held view")),
+            }
+        }
         let mut state = self.roots.meta(root).views;
         if lent {
             state = views::views(0, views::thread_views(state));
         } else if beside > 0 {
-            state = views::views(views::lock_views(state) - beside as i32, views::thread_views(state));
+            state = views::views(views::lock_views(state) - beside, views::thread_views(state));
         }
         Ok(views::access_conflict(state, write, self.task().thread, self.has_inner_writes()))
+    }
+
+    /// The address and the size of the storage of `place`; all addresses for the elements of a sequence and the variant
+    /// of an enum.
+    fn extent(&mut self, place: &Place) -> Run<(Addr, u64)> {
+        let p = self.place(place)?;
+        Ok(p.sized().map_or((Addr::NULL, u64::MAX), |ty| (p.addr, self.layouts.size(ty))))
     }
 
     /// Whether the value at `owner` owns (transitively) the storage that `destination` lies in: installing the value

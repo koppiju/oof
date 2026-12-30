@@ -1,0 +1,21 @@
+//@ panic: failed: access conflicts with a held view
+// Inside of the guard on one field an arm on another field holds an exclusive view. That is fine, the write of the matched field after it is not.
+use std.io
+struct Pool(?[char] item, ?[i64] seen, i64 clears)
+u1 fits(&mut Pool p, &[char] item, u1 clear) {
+    match &mut p.seen {
+        some(mut seen) => { seen.push(item.len as i64); p.clears += 1 }
+        none => {}
+    }
+    if clear { p.item = none }
+    item.len > 2
+}
+?[char] take(&mut Pool p, u1 clear) {
+    match p.item { some(item) if fits(p, &item, clear) => some(item), _ => none }
+}
+u8 main() {
+    mut p := Pool(some("abcd"), some(new [i64]), 0)
+    io::println(take(&mut p, true) else "none")
+    io::println(f"{p.clears} {(p.seen else [])[0]}")
+    0
+}

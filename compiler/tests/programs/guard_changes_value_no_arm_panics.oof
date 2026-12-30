@@ -1,0 +1,30 @@
+//@ panic: a guard changed the matched value: no arm matches it any more
+// The guard fails after it has emptied the optional: the arm for `none` has been tried already.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+struct Holder(?*Item item)
+
+u1 empty(&mut Holder h) {
+    h.item = none
+    false
+}
+
+i64 id(&mut Holder h) {
+    match h.item {
+        none => 0,
+        some(item) if empty(h) => item.id,
+        some(item) => item.id + 1,
+    }
+}
+
+u8 main() {
+    mut h := Holder(some(new Item(1)))
+    io::println(f"id {id(&mut h)}")
+    0
+}

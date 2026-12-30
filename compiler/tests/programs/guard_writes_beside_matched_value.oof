@@ -1,0 +1,39 @@
+//@ run
+// The guards link to the item and write other fields of the same value: nothing they write overlaps the item.
+use std.io
+struct Pool(?[char] item, i64 tries, [[char]] log)
+impl Pool {
+    u1 mut.fits(&[char] item) { this.tries += 1; item.len > 2 }
+    u0 mut.note([]char s) { this.log.push(f"{s}") }
+    ?[char] mut.take() {
+        match this.item { some(item) if this.fits(&item) => some(item), _ => none }
+    }
+}
+u1 tried(&mut Pool p, &[char] item) { p.tries += 1; item.len > 2 }
+u1 counted(&[char] item, &mut i64 tries) { *tries += 1; item.len > 2 }
+?[char] take(&mut Pool p) {
+    match p.item { some(item) if tried(p, &item) => some(item), _ => none }
+}
+?[char] take_noted(&mut Pool p) {
+    match p.item {
+        some(item) if {
+            if item.len < 5 { p.note("short") }
+            item.len > 2
+        } => some(item),
+        _ => none
+    }
+}
+?[char] take_counted(&mut Pool p) {
+    match p.item { some(item) if counted(&item, &mut p.tries) => some(item), _ => none }
+}
+u8 main() {
+    mut p := Pool(some("abcd"), 0, [])
+    io::println(take(&mut p) else "none")
+    p.item = some("ab")
+    io::println(p.take() else "none")
+    io::println(take_noted(&mut p) else "none")
+    p.item = some("efgh")
+    io::println(take_counted(&mut p) else "none")
+    io::println(f"{p.tries} {p.log.len}")
+    0
+}

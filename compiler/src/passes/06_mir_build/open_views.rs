@@ -19,7 +19,7 @@ pub(crate) fn step_views(s: &Statement, open: &mut Vec<OpenView>) {
         RtOpKind::EnterView { place, mutable, .. } => {
             open.push(OpenView { id: op.id, place: place.clone(), mutable: *mutable });
         }
-        RtOpKind::ExitView { place, mutable } => {
+        RtOpKind::ExitView { place, mutable, .. } => {
             if let Some(i) = open.iter().rposition(|v| v.place == *place && v.mutable == *mutable) {
                 open.remove(i);
             }

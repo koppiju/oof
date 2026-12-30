@@ -1,0 +1,25 @@
+//@ panic: access conflicts with a held view
+// `look` gets a link to the content of `h.content` and the place itself. While the link lives, the optional must keep
+// its content.
+use std.io
+
+struct Content([i64] numbers, i64 id)
+struct Holder(?Content content)
+
+u1 look(&Content c, &mut Holder h) {
+    h.content = none
+    c.id == 4
+}
+
+u0 show(&mut Holder h) {
+    match h.content {
+        some(c) if look(&c, h) => io::println(f"{c.numbers.len}"),
+        _ => io::println("other"),
+    }
+}
+
+u8 main() {
+    mut h := Holder(some(Content([7, 8], 5)))
+    show(&mut h)
+    0
+}

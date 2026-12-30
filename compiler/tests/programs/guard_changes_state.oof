@@ -1,0 +1,52 @@
+//@ run
+// An arm whose pattern binds nothing takes nothing out of the matched value, so its guard may change the value. A value
+// that owns something is destroyed as what it is after the guard.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+enum State(Idle, Running)
+struct Machine(State state, i64 starts)
+impl Machine {
+    u1 mut.try_start() {
+        this.state = State::Running
+        this.starts += 1
+        true
+    }
+
+    u0 mut.step() {
+        match this.state {
+            State::Idle if this.try_start() => io::println("started"),
+            State::Idle => io::println("idle"),
+            State::Running => io::println("running"),
+        }
+    }
+}
+
+enum Slot(Empty, Full(*Item item))
+
+u1 fill(&mut Slot s) {
+    *s = Slot::Full(new Item(1))
+    true
+}
+
+u0 use_slot() {
+    mut s := Slot::Empty
+    match s {
+        Slot::Empty if fill(&mut s) => io::println("filled"),
+        Slot::Empty => io::println("empty"),
+        Slot::Full(item) => io::println(f"item {item.id}"),
+    }
+}
+
+u8 main() {
+    mut m := Machine(State::Idle, 0)
+    m.step()
+    m.step()
+    use_slot()
+    0
+}

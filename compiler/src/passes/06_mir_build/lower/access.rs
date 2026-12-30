@@ -124,6 +124,24 @@ fn views_held(blocks: &[BasicBlock]) -> Vec<Vec<OpenView>> {
     held.into_iter().map(Option::unwrap_or_default).collect()
 }
 
+/// The matched values among the parts `bound` of `root`, each up to the payload that is bound (of a tuple, the element
+/// that is matched).
+pub(super) fn matched_parts(root: &Place, bound: &[Place]) -> Vec<Place> {
+    let in_root = root.projection.len();
+    let payload = |q: &Projection| matches!(q, Projection::Payload | Projection::Downcast(_));
+    let up_to_payload = |p: &Place| {
+        let end = p.projection[in_root..].iter().position(payload).map_or(p.projection.len(), |i| in_root + i);
+        Place { projection: p.projection[..end].to_vec(), ..p.clone() }
+    };
+    bound.iter().map(up_to_payload).collect()
+}
+
+/// The smallest place that both `a` and `b`, parts of the same root, lie in as far as their paths tell.
+pub(super) fn common_part(a: &Place, b: &Place) -> Place {
+    let common = a.projection.iter().zip(&b.projection).take_while(|(x, y)| x == y).count();
+    Place { projection: a.projection[..common].to_vec(), ..a.clone() }
+}
+
 /// Whether `a` and `b` (with explicit dereferences) are different fields of one struct, or parts of such fields, in the
 /// same storage root. Both are reached from the same local, at most through one link that `fixed` says is not changed,
 /// and only through fields up to the one that differs.
@@ -298,16 +316,9 @@ impl Builder<'_, '_> {
         (through_owner && self.held.contexts.contains(&ty)).then_some(owning)
     }
 
-    /// Records what the view `id` of an arm on `root` protects: the matched values among the parts `bound`, each up to
-    /// the payload the arm binds (of a tuple, the element that is matched).
-    pub(super) fn protect_matched(&mut self, id: InstrId, root: &Place, bound: &[Place]) {
-        let in_root = root.projection.len();
-        let matched = bound.iter().map(|p| {
-            let payload = |q: &Projection| matches!(q, Projection::Payload | Projection::Downcast(_));
-            let end = p.projection[in_root..].iter().position(payload).map_or(p.projection.len(), |i| in_root + i);
-            Place { projection: p.projection[..end].to_vec(), ..p.clone() }
-        });
-        self.matched_by_view.insert(id, matched.collect());
+    /// Records what the view `id` of an arm or a guard protects ([`matched_parts`]).
+    pub(super) fn protect_matched(&mut self, id: InstrId, matched: Vec<Place>) {
+        self.matched_by_view.insert(id, matched);
     }
 
     /// Names the values the arms protect by the places that the links in temporaries lead to ([`Self::linked_place`]).
@@ -371,7 +382,10 @@ impl Builder<'_, '_> {
             Access::MoveOut => "move out of",
         };
         let id = self.site_on(RtKind::AccessCheck, &format!("access check: {what} {{}} while a view may be held"), &p);
-        Some(Statement { kind: StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckAccess { place: p, write, moves: how == Access::MoveOut, lent, beside }, test: None }), origin })
+        let moves = how == Access::MoveOut;
+        let part = (part.projection.len() > p.projection.len()).then(|| part.clone());
+        let kind = RtOpKind::CheckAccess { place: p, part, write, moves, lent, beside };
+        Some(Statement { kind: StatementKind::Rt(RtOp { id, kind, test: None }), origin })
     }
 
     /// The checks of an access to `p`: of its root and of its owning root (see the module documentation).

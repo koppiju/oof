@@ -739,6 +739,25 @@ static inline int64_t oofrt_load_views(oofrt_header *root, bool atomic) {
 void oofrt_enter_view(oofrt_header *root, bool exclusive, bool atomic, const oofrt_site *site);
 void oofrt_exit_view(oofrt_header *root, bool exclusive, bool atomic);
 
+/* The view that a guard holds of a part of a root, the matched value, while it links into it. It counts as a shared view of
+ * the root, and the thread lists it with its range, innermost first: what goes beside it does not conflict. */
+typedef struct oofrt_part_view {
+    struct oofrt_part_view *outer;
+    oofrt_header *root;
+    uintptr_t start;
+    size_t size;
+} oofrt_part_view;
+
+/* `view` is storage of the caller until the matching `oofrt_exit_part`. The views end in the reverse order. */
+void oofrt_enter_part(oofrt_part_view *view, oofrt_header *root, bool atomic, const void *start, size_t size,
+                      const oofrt_site *site);
+void oofrt_exit_part(oofrt_header *root, bool atomic);
+/* `oofrt_enter_view` of an exclusive view on the `size` bytes at `start` in the root */
+void oofrt_enter_view_of_part(oofrt_header *root, bool atomic, const void *start, size_t size, const oofrt_site *site);
+/* `oofrt_check_access_beside` of a write to the `size` bytes at `start` (SIZE_MAX: not known) */
+void oofrt_check_write_of_part(oofrt_header *root, bool lent, uint32_t own, bool atomic, const void *start, size_t size,
+                               const oofrt_site *site);
+
 /* Why an access to a root with the view state `views` by the running thread conflicts (NULL: it does not). */
 const char *oofrt_access_conflict(int64_t views, bool write);
 

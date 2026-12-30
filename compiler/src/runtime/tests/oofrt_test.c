@@ -899,6 +899,30 @@ int main(void) {
     assert(!ok);
     oofrt_exit_view(h, true, false);
     oofrt_check_access(h, true, false, &site);
+    /* the view of a guard conflicts with writes to the part it protects, not with those beside it */
+    char *value = (char *)h + 64;
+    oofrt_part_view outer, inner;
+    oofrt_enter_part(&outer, h, false, value, 8, &site);
+    oofrt_check_write_of_part(h, false, 0, false, value + 8, 8, &site);
+    oofrt_check_write_of_part(h, true, 0, false, value + 8, 8, &site);
+    ok = true;
+    oofrt_check_write_of_part(h, true, 0, false, value + 7, 8, &test_site);
+    assert(!ok);
+    ok = true;
+    oofrt_check_write_of_part(h, false, 0, false, NULL, SIZE_MAX, &test_site);
+    assert(!ok);
+    /* an exclusive view beside it leaves it as it was */
+    oofrt_enter_part(&inner, h, false, value + 16, 8, &site);
+    oofrt_enter_view_of_part(h, false, value + 8, 8, &site);
+    oofrt_exit_view(h, true, false);
+    ok = true;
+    oofrt_enter_view_of_part(h, false, value + 16, 8, &test_site);
+    assert(!ok);
+    oofrt_exit_part(h, false);
+    oofrt_check_write_of_part(h, false, 0, false, value + 16, 8, &site);
+    oofrt_exit_part(h, false);
+    assert(*oofrt_views_of(h) == 0);
+    oofrt_check_access(h, true, false, &site);
     /* but it does with the view of a context running on another thread */
     *oofrt_views_of(h) = oofrt_views(0, -(int32_t)(oofrt_thread_id() + 1));
     ok = true;

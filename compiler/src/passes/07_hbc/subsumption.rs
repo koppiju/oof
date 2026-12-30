@@ -161,12 +161,12 @@ impl Subsumption<'_> {
     /// otherwise a check that fails if it does not pass is added to `s` (a test does not fail, so it adds nothing).
     /// Checks of globals are never subsumed: another thread may change their views.
     fn access(&self, s: &mut State, op: &RtOp) -> Option<InstrId> {
-        let RtOpKind::CheckAccess { place, write, lent, beside, .. } = &op.kind else { return None };
+        let RtOpKind::CheckAccess { place, part, write, lent, beside, .. } = &op.kind else { return None };
         // (a check that leaves views out says nothing about others)
         if place.global.is_some() || !beside.is_empty() {
             return None;
         }
-        let root = self.root(place);
+        let root = self.root(part.as_ref().unwrap_or(place));
         let by = s.iter().filter(|p| p.covers(&root, *write, *lent)).map(|p| p.by).min();
         if by.is_none() && op.test.is_none() {
             s.insert(Passed { root, write: *write, lent: *lent, by: op.id });
@@ -175,8 +175,12 @@ impl Subsumption<'_> {
     }
 
     /// The place up to its last crossing into another storage root (the whole local if it stays in its frame):
-    /// places with the same such prefix lie in the same root.
+    /// places with the same such prefix lie in the same root. Where guards hold views of parts of roots, the place
+    /// itself: a check that passes for one part says nothing about another one then.
     fn root(&self, place: &Place) -> Place {
+        if self.rel.views_parts() {
+            return place.clone();
+        }
         let crossings = self.rel.crossings(&self.body.locals, place);
         let end = crossings.last().map_or(0, |(k, _)| k + 1);
         Place { projection: place.projection[..end].to_vec(), ..place.clone() }

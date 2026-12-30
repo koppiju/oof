@@ -1,0 +1,20 @@
+//@ compile-fail: cannot move out of
+// Moving a part out of the matched payload in a guard would empty the optional.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+i64 consume(*Item item) { item.id }
+
+u8 main() {
+    ?(*Item, *Item) o = some((new Item(1), new Item(2)))
+    match o {
+        some((a, _)) if consume((o?!).1) == 2 => io::println(f"item {a.id}"),
+        _ => io::println("none"),
+    }
+    0
+}

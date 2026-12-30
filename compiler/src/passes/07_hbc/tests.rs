@@ -18,6 +18,7 @@ mod facts;
 mod field_conds;
 mod full_mode;
 mod fusion;
+mod guard_changes;
 mod function_summaries;
 mod headers;
 mod invariants;

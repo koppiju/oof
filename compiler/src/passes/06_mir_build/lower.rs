@@ -76,9 +76,9 @@ mod unreachable;
 use std::collections::{HashMap, HashSet};
 
 use self::scopes::{LoopCx, Scope, ScopeKind};
-use super::{PTy, Sites, TyCx};
+use super::{PTy, Sites, TyCx, guard_links};
 use super::ty_cx::{TEMPORARY_VALUE, Temporaries};
-use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId, PatId};
+use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalId};
 use crate::datastructures::ir::mir::{
     BasicBlock, BlockId, Body, CondObligation, InstrId, Local, LocalDecl, LockMode, Origin, Place, Projection,
     RETURN_PLACE, RtKind, RtOp, RtOpKind, Statement, StatementKind, Terminator, TerminatorKind,
@@ -86,6 +86,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::instrumentation::SiteRole;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
 
@@ -146,7 +147,7 @@ pub(crate) fn held_types(tcx: &TyCx) -> HeldTypes {
                 held.contexts.insert(ty);
             }
         }
-        let matched = in_place_view_types(body);
+        let matched = in_place_view_types(tcx.typed, body);
         held.all.extend(matched.iter().copied());
         held.matched.extend(matched);
     }
@@ -244,30 +245,23 @@ fn lock_roots(tcx: &TyCx, containers: &Containers, body: &hir::Body, e: ExprId) 
     }
 }
 
-/// The types of the matched values that the arms with in-place bindings (D121) of `body` may hold views of: of every
-/// pattern that contains such a binding (a superset of the storage roots the views are registered on).
-pub(super) fn in_place_view_types(body: &hir::Body) -> Vec<TyId> {
-    fn has_in_place(body: &hir::Body, pat: &hir::Pat) -> bool {
-        matches!(pat.kind, hir::PatKind::Binding { mode: hir::BindingMode::Link { in_place: true, .. }, .. })
-            || contains_in_place(body, pat)
+/// The types of the matched values that the arms with in-place bindings (D121) of `body`, and the guards that link to a
+/// variable of their pattern (`guard_links`), may hold views of: of every pattern that contains such a binding (a
+/// superset of the storage roots the views are registered on).
+pub(super) fn in_place_view_types(typed: &Typed, body: &hir::Body) -> Vec<TyId> {
+    let guarded = guard_links::of_body(typed, body);
+    let viewed = |pat: &hir::Pat| match &pat.kind {
+        hir::PatKind::Binding { mode: hir::BindingMode::Link { in_place, .. }, .. } => *in_place,
+        hir::PatKind::Binding { local, .. } => guarded.contains(local),
+        _ => false,
+    };
+    fn contains(body: &hir::Body, pat: &hir::Pat, viewed: &dyn Fn(&hir::Pat) -> bool) -> bool {
+        guard_links::sub_patterns(&pat.kind).into_iter().any(|sub| {
+            let sub = body.pat(sub);
+            viewed(sub) || contains(body, sub, viewed)
+        })
     }
-    fn contains_in_place(body: &hir::Body, pat: &hir::Pat) -> bool {
-        let inner = |sub: &PatId| has_in_place(body, body.pat(*sub));
-        match &pat.kind {
-            hir::PatKind::Some(sub) | hir::PatKind::Member { pat: sub, .. } => inner(sub),
-            hir::PatKind::Variant { fields: subs, .. } | hir::PatKind::Tuple(subs) | hir::PatKind::Or(subs) => {
-                subs.iter().any(inner)
-            }
-            hir::PatKind::Binding { .. }
-            | hir::PatKind::Wild
-            | hir::PatKind::Lit { .. }
-            | hir::PatKind::Range { .. }
-            | hir::PatKind::Bool(_)
-            | hir::PatKind::None
-            | hir::PatKind::Const(_) => false,
-        }
-    }
-    body.pats.iter().filter(|p| contains_in_place(body, p)).map(|p| p.ty).collect()
+    body.pats.iter().filter(|p| contains(body, p, &viewed)).map(|p| p.ty).collect()
 }
 
 /// The state of lowering one body.
@@ -298,7 +292,9 @@ pub(crate) struct Builder<'a, 'b> {
     matched_by_view: HashMap<InstrId, Vec<Place>>,
     /// the by-value bindings of the pattern whose guard is being lowered, with the matched part each denotes in
     /// place (see `guards.rs`)
-    guard_bindings: HashMap<LocalId, Place>,
+    guard_bindings: HashMap<LocalId, guards::InPlace>,
+    /// the matched values whose guards are being lowered, innermost last
+    guarded: Vec<guards::Guarded>,
     /// value expressions already evaluated into a (scope-extended) temporary
     preplaced: HashMap<ExprId, Local>,
     /// destination of values that are not used (statements of type `u0`, loop bodies, `break` without loop value)
@@ -378,6 +374,7 @@ pub(crate) fn lower_body(
         matched_by_view: HashMap::new(),
         temp_sites: Vec::new(),
         guard_bindings: HashMap::new(),
+        guarded: Vec::new(),
         preplaced: HashMap::new(),
         unit_sink: RETURN_PLACE,
         ret_value: Place::local(RETURN_PLACE),

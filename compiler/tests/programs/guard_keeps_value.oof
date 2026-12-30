@@ -1,0 +1,70 @@
+//@ run
+//@ report: 2 checks (2 arithmetic)
+// Guards that only read, print, or write something else behind the same link: the tests after them are proven (the
+// two checks are those of the additions).
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+struct Store(?*Item item, i64 tries, i64 limit)
+impl Store {
+    u1 .allowed() { this.tries < this.limit }
+
+    u1 mut.count() {
+        this.tries += 1
+        this.tries < this.limit
+    }
+
+    i64 mut.take() {
+        match this.item {
+            some(item) if this.allowed() => id(item),
+            _ => 0,
+        }
+    }
+
+    i64 mut.take_counted() {
+        match this.item {
+            some(item) if this.count() && item.id > 5 => id(item),
+            some(item) if this.count() => id(item) + 100,
+            _ => 0,
+        }
+    }
+}
+
+i64 id(*Item item) { item.id }
+
+i64 take_from(&mut Store s, &Store other) {
+    match s.item {
+        some(item) if other.allowed() => id(item),
+        _ => 0,
+    }
+}
+
+u1 shown(i64 n) {
+    io::println(f"seen {n}")
+    true
+}
+
+i64 take_shown(&mut Store s) {
+    match s.item {
+        some(item) if shown(item.id) => id(item),
+        _ => 0,
+    }
+}
+
+u8 main() {
+    mut s := Store(some(new Item(1)), 0, 9)
+    io::println(f"{s.take()}")
+    s.item = some(new Item(2))
+    io::println(f"{s.take_counted()}")
+    s.item = some(new Item(3))
+    other := Store(none, 0, 1)
+    io::println(f"{take_from(&mut s, &other)}")
+    s.item = some(new Item(4))
+    io::println(f"{take_shown(&mut s)}")
+    0
+}

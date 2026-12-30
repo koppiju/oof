@@ -23,7 +23,7 @@
 
 use crate::datastructures::instrumentation::{
     AssumePlace, Assumable, CheckCategory, Classified, InstrTable, ModeRequest, ReasonKind, SiteRole,
-    StaticDecl, StaticMode, StaticOrigin, Verdict,
+    StaticDecl, StaticMode, StaticOrigin, Verdict, is_guard_claim,
 };
 use crate::datastructures::ir::mir::{Body, InstrId, RtKind};
 use crate::datastructures::span::Span;
@@ -282,8 +282,10 @@ fn operation_violation(program: &Program, a: &CheckedEntry, request: Request) ->
 /// mode is requested and the declarations the reasons are about; in strict mode, the `assume` that replaces the check.
 fn violation(program: &Program, registrations: &Registrations, e: &Classified, request: Request) -> Diag {
     let id = &e.info.id;
+    let guard = is_guard_claim(&e.info.description);
     let what = match id.kind {
         RtKind::Assumption => format!("the assumption {id}"),
+        RtKind::Unreachable if guard => format!("the test {id} of a matched value after its guard"),
         RtKind::Unreachable => format!("the unproven `unreachable` {id}"),
         RtKind::MeasureCheck => format!("the unproven measure {id}"),
         RtKind::PreconditionCheck => format!("the unproven precondition {id}"),
@@ -301,6 +303,8 @@ fn violation(program: &Program, registrations: &Registrations, e: &Classified, r
             .note("static code requires proofs at compile time, whatever categories it names: an `assume` is checked at \
                    run time")
             .hint("prove the condition with a test the compiler sees (`if`), or use strict mode, which allows `assume`"),
+        RtKind::Unreachable if guard => d
+            .note(format!("{mode} requires a proof at compile time that a guard does not change the matched value")),
         RtKind::Unreachable => d
             .note(format!(
                 "{mode} requires every `unreachable` to be proven at compile time: an unproven one is a runtime check \

@@ -19,7 +19,7 @@ use super::Builder;
 use crate::datastructures::ir::hir::{
     BindingMode, Body, CaptureMode, Coercion, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, LocalId, PatKind,
 };
-use crate::datastructures::ir::mir::{Const, Operand, Place, Rvalue};
+use crate::datastructures::ir::mir::{Const, Operand, Place, Projection, Rvalue};
 use crate::datastructures::types::ty::TyId;
 
 /// What a sequence of expressions may write: for each kind of write, the index of the last expression with one.
@@ -123,7 +123,7 @@ impl Builder<'_, '_> {
 
     /// Computes the values on the path of the place expression `e` from left to right, each into a temporary that
     /// [`Self::place`] reads until [`Self::unsettle`] is called for the expressions added to `settled`.
-    fn settle_path(&mut self, e: ExprId, settled: &mut Vec<ExprId>) {
+    pub(super) fn settle_path(&mut self, e: ExprId, settled: &mut Vec<ExprId>) {
         if self.preplaced.contains_key(&e) {
             return;
         }
@@ -152,7 +152,7 @@ impl Builder<'_, '_> {
     }
 
     /// Ends the use of the temporaries of [`Self::settle_path`]: an expression that is lowered again is computed again.
-    fn unsettle(&mut self, settled: Vec<ExprId>) {
+    pub(super) fn unsettle(&mut self, settled: Vec<ExprId>) {
         for e in settled {
             self.preplaced.remove(&e);
         }
@@ -181,10 +181,56 @@ impl Builder<'_, '_> {
     }
 
     /// Whether evaluating `e` may write something, or run code that may (see [`Self::value_writes`]).
-    fn may_write(&self, e: ExprId) -> bool {
+    pub(super) fn may_write(&self, e: ExprId) -> bool {
         let mut writes = Writes::default();
         self.value_writes(e, 0, &mut writes);
         !writes.is_empty()
+    }
+
+    /// Whether evaluating the guard `guard` may write something, or run code that may.
+    pub(super) fn guard_writes(&self, guard: ExprId) -> bool {
+        !self.writes_of_guard(guard).is_empty()
+    }
+
+    /// What evaluating the guard `guard` may write. The temporaries of a guard end with it, before the arm begins, so
+    /// their destructors count too (those of other operands run after the operation, at the end of the statement).
+    fn writes_of_guard(&self, guard: ExprId) -> Writes {
+        let mut writes = Writes::default();
+        self.value_writes(guard, 0, &mut writes);
+        if self.destroys_temporary(guard) {
+            writes.reachable = Some(0);
+        }
+        writes
+    }
+
+    /// Whether `e` or a part of it is a value whose destruction does more than release links, and that may live until
+    /// the end of `e`. (The temporaries of the statements in a block end with them.)
+    pub(super) fn destroys_temporary(&self, e: ExprId) -> bool {
+        let ex = self.hir.expr(e);
+        let parts = match &ex.kind {
+            ExprKind::Block(block) => block.tail.into_iter().collect(),
+            kind => kind.children().0,
+        };
+        (!self.is_place(e) && self.tcx.needs_destroy(ex.ty) && !self.tcx.destroys_only_links(ex.ty))
+            || parts.into_iter().any(|c| self.destroys_temporary(c))
+    }
+
+    /// Whether evaluating the guard `guard` may change the value of the matched expression `matched`, which is read at
+    /// `places`. A place behind a pointer counts by where it leads, also if the pointer itself is in a temporary: any
+    /// write may change it.
+    pub(super) fn guard_may_change(&mut self, guard: ExprId, matched: ExprId, places: &[Place]) -> bool {
+        let writes = self.writes_of_guard(guard);
+        let source = linked_place(&self.hir.expr(matched).kind).unwrap_or(matched);
+        let root = root_local(self.hir, source);
+        if root.is_some_and(|l| writes.locals.contains_key(&l)) {
+            return true;
+        }
+        let elsewhere = |p: &Place| {
+            let place = self.tcx.explicit_derefs(&self.body.locals, p);
+            place.global.is_some() || place.projection.contains(&Projection::Deref)
+        };
+        (!writes.is_empty() && places.iter().any(elsewhere))
+            || (writes.reachable.is_some() && root.is_some_and(|l| self.linked_mutably(l)))
     }
 
     /// What the expressions `es` after the first may write.
@@ -199,6 +245,11 @@ impl Builder<'_, '_> {
     /// Whether an expression after the `i`-th one may change the value at `place`, which the `i`-th one, `e`, reads.
     fn may_change(&mut self, writes: &Writes, i: usize, e: ExprId, place: &Place) -> bool {
         let later = |at: Option<&usize>| at.is_some_and(|at| *at > i);
+        // a variable of a pattern that refers to the matched value, which the guard may change
+        let stale = |l| self.guard_bindings.get(&l).is_some_and(|b| b.rematch.is_some());
+        if root_local(self.hir, e).is_some_and(stale) {
+            return later(writes.reachable.as_ref()) || writes.locals.values().any(|at| *at > i);
+        }
         let root = root_local(self.hir, e).filter(|l| self.locals.get(l) == Some(&place.local));
         if root.is_some_and(|l| later(writes.locals.get(&l))) {
             return true;

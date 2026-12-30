@@ -1,0 +1,48 @@
+//@ run
+// Links to a variable of the pattern in a guard: `&c`, a method call, a lambda. They end with their part of the guard,
+// so a later part may change the value, and the arm takes what is there then.
+use std.io
+
+struct Content([i64] numbers, i64 id)
+impl Content {
+    u1 .has(i64 x) { this.numbers.len > 0 && this.numbers[0] == x }
+}
+struct Holder(?Content content, [?Content] list)
+
+i64 number(&Content c) { c.id }
+u1 ask(fn u1 () f) { f() }
+u1 fill(&mut Holder h, i64 id) {
+    h.content = some(Content([id], id))
+    true
+}
+i64 taken(Content c) { c.id + c.numbers.len as i64 }
+
+u0 show(&mut Holder h) {
+    match h.content {
+        some(c) if number(&c) == 1 => io::println(f"link {taken(c)}"),
+        some(c) if c.has(2) => io::println(f"method {taken(c)}"),
+        some(c) if ask(() => c.id == 3) => io::println(f"lambda {taken(c)}"),
+        some(c) if number(&c) == 4 && fill(h, 40) && c.has(40) => io::println(f"filled {taken(c)}"),
+        some(c) => io::println(f"other {taken(c)}"),
+        none => io::println("none"),
+    }
+}
+
+u0 show_element(&mut Holder h, usize i) {
+    match h.list[i] {
+        some(c) if c.has(6) && number(&c) == 6 => io::println(f"element {taken(c)}"),
+        _ => io::println("no element"),
+    }
+}
+
+u8 main() {
+    mut h := Holder(none, [some(Content([6, 6], 6)), none])
+    for i in 1..6 {
+        h.content = some(Content([i], i))
+        show(&mut h)
+    }
+    show(&mut h)
+    show_element(&mut h, 0)
+    show_element(&mut h, 1)
+    0
+}

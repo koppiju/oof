@@ -1,0 +1,70 @@
+//@ run
+// A variable of a copy type is copied before the guard: what the guard, a later argument or a destructor in the guard
+// does to the matched value changes nothing for the guard and the arm. If the guard is false, the next arm sees the new
+// value.
+use std.io
+
+enum Value(Number(i64 n), Text([]char s), Call(fn i64 (i64) f))
+
+@tls mut Value current = Value::Text("hello")
+
+/// Its destructor changes the matched value.
+struct Eraser(i64 id)
+impl Eraser {
+    @implicit
+    pub u0 drop(Self self) { current = Value::Number(1000) }
+}
+
+i64 change(&mut Value v) {
+    *v = Value::Text("changed")
+    4
+}
+
+i64 to_number(&mut Value v) {
+    *v = Value::Number(1000)
+    4
+}
+
+u1 larger(i64 n, i64 than) { n > than }
+
+i64 twice(i64 x) { 2 * x }
+
+u1 calls(fn i64 (i64) f, i64 x) { f(x) == 8 }
+
+u0 destructor() {
+    current = Value::Text("hello")
+    match current {
+        Value::Text(s) if Eraser(1).id == 1 => io::println(f"text {s.len} {s}"),
+        _ => io::println("other"),
+    }
+    current = Value::Text("hello")
+    match current {
+        Value::Text(s) if Eraser(1).id == 2 => io::println(f"text {s}"),
+        Value::Number(n) => io::println(f"number {n}"),
+        _ => io::println("other"),
+    }
+}
+
+u0 through_link(&mut Value v) {
+    match &mut *v {
+        Value::Number(n) if larger(n, change(v)) => io::println(f"number {n}"),
+        _ => io::println("other"),
+    }
+}
+
+u8 main() {
+    mut Value v = Value::Number(5)
+    match v {
+        Value::Number(n) if larger(n, change(&mut v)) => io::println(f"number {n}"),
+        _ => io::println("other"),
+    }
+    v = Value::Call(twice)
+    match v {
+        Value::Call(f) if calls(f, to_number(&mut v)) => io::println(f"call {f(1)}"),
+        _ => io::println("other"),
+    }
+    v = Value::Number(7)
+    through_link(&mut v)
+    destructor()
+    0
+}

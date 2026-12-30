@@ -1,0 +1,51 @@
+//@ run
+// A guard that puts another value that matches the same pattern into the place: the arm takes the parts of the value
+// that is there after the guard. A guard whose calls change something else changes nothing for the arm.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+struct Holder(?*Item item, i64 count)
+
+u1 exchange(&mut Holder h) {
+    h.item = some(new Item(2))
+    true
+}
+
+u1 count(&mut Holder h) {
+    h.count += 1
+    h.count > 1
+}
+
+u0 show(&mut Holder h) {
+    match h.item {
+        some(item) if exchange(h) => io::println(f"item {item.id}"),
+        _ => io::println("none"),
+    }
+}
+
+u0 show_counted(&mut Holder h) {
+    match h.item {
+        some(item) if count(h) => io::println(f"counted {item.id}"),
+        some(item) if item.id > 5 => io::println(f"large {item.id}"),
+        some(item) => {
+            io::println(f"small {item.id}")
+            h.item = some(item)
+        }
+        none => io::println("none"),
+    }
+}
+
+u8 main() {
+    mut h := Holder(some(new Item(1)), 0)
+    show(&mut h)
+    h.item = some(new Item(3))
+    show_counted(&mut h)
+    show_counted(&mut h)
+    show_counted(&mut h)
+    0
+}

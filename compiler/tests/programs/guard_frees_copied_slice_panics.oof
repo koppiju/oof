@@ -1,0 +1,27 @@
+//@ panic: links to it still exist
+// The variable `s` is a slice of its own, which keeps its target: the guard cannot free the array while the arm
+// needs it.
+use std.io
+
+enum View(Part([]i64 s), Nothing)
+struct Holder(View view, [i64] data)
+
+u1 free(&mut Holder h) {
+    h.view = View::Nothing
+    h.data = [7]
+    true
+}
+
+u0 show(&mut Holder h) {
+    match h.view {
+        View::Part(s) if free(h) => io::println(f"{s.len} {s[0]}"),
+        _ => io::println("other"),
+    }
+}
+
+u8 main() {
+    mut h := Holder(View::Nothing, [1, 2, 3])
+    h.view = View::Part(h.data[..])
+    show(&mut h)
+    0
+}

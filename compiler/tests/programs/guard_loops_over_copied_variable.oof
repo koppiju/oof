@@ -1,0 +1,58 @@
+//@ run
+// The guard frees the list that holds the matched value, and goes on reading an array or a slice of the pattern: during
+// the guard, too, the variable is a copy.
+use std.io
+
+@copy
+enum Part(Slice([]i64 items), Array([i64; 3] items), Empty)
+
+@tls mut [Part] parts = []
+
+u0 wipe() { parts = [] }
+
+u0 read_array() {
+    parts = [Part::Empty, Part::Array([1, 2, 3])]
+    match parts[1] {
+        Part::Array(xs) if {
+            wipe()
+            xs[0] == 1
+        } => io::println(f"array {xs[2]}"),
+        _ => io::println("other"),
+    }
+}
+
+u0 loop_over_array() {
+    parts = [Part::Empty, Part::Array([4, 5, 6])]
+    match parts[1] {
+        Part::Array(xs) if {
+            for x in xs {
+                io::println(f"element {x}")
+                wipe()
+            }
+            true
+        } => io::println(f"array {xs[2]}"),
+        _ => io::println("other"),
+    }
+}
+
+u0 loop_over_slice() {
+    [i64] numbers = [7, 8, 9]
+    parts = [Part::Empty, Part::Slice(numbers[..])]
+    match parts[1] {
+        Part::Slice(xs) if {
+            for x in xs {
+                io::println(f"element {x}")
+                parts.clear()
+            }
+            true
+        } => io::println(f"slice {xs[2]}"),
+        _ => io::println("other"),
+    }
+}
+
+u8 main() {
+    read_array()
+    loop_over_array()
+    loop_over_slice()
+    0
+}

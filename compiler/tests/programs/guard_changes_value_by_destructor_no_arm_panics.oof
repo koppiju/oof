@@ -1,0 +1,22 @@
+//@ panic: a guard changed the matched value: no arm matches it any more
+// The guard is false, but the destructor of its temporary has stored a value that the arm above has already refused.
+use std.io
+
+enum Value(Number(i64 n), Text([]char s))
+
+@tls mut Value current = Value::Text("hello")
+
+struct Eraser(i64 id)
+impl Eraser {
+    @implicit
+    pub u0 drop(Self self) { current = Value::Number(1000) }
+}
+
+u8 main() {
+    match current {
+        Value::Number(n) => io::println(f"number {n}"),
+        Value::Text(s) if Eraser(1).id == 2 => io::println(f"text {s}"),
+        Value::Text(s) => io::println(f"last {s}"),
+    }
+    0
+}

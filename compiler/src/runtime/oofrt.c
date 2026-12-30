@@ -681,8 +681,35 @@ const char *oofrt_access_conflict(int64_t views, bool write) {
     return NULL;
 }
 
+/* the views of the guards of the running thread, innermost first */
+static OOFPORT_TLS oofrt_part_view *oofrt_part_views;
+
+/* The number of guards of the thread that hold a view of a part of `root`, all of them outside of the `size` bytes at
+ * `start`; -1 if a part overlaps the bytes. */
+static int32_t oofrt_parts_beside(const oofrt_header *root, uintptr_t start, size_t size) {
+    int32_t parts = 0;
+    for (const oofrt_part_view *v = oofrt_part_views; v; v = v->outer) {
+        if (v->root != root) {
+            continue;
+        }
+        bool apart = start < v->start ? size <= v->start - start : start - v->start >= v->size;
+        if (!apart) {
+            return -1;
+        }
+        parts += 1;
+    }
+    return parts;
+}
+
+/* a view of a `lock` block or an arm to add: `beside` shared views on the root do not conflict with it */
+typedef struct oofrt_lock_view {
+    bool exclusive;
+    int32_t beside;
+} oofrt_lock_view;
+
 static const char *oofrt_add_lock_view(int64_t old, int64_t *next, const void *arg) {
-    bool exclusive = *(const bool *)arg;
+    const oofrt_lock_view *view = arg;
+    bool exclusive = view->exclusive;
     int32_t lock = oofrt_lock_views(old), thread = oofrt_thread_views(old);
     /* a lock view conflicts with the views of contexts like an access through the place */
     const char *why = oofrt_access_conflict(oofrt_views(0, thread), exclusive);
@@ -690,7 +717,7 @@ static const char *oofrt_add_lock_view(int64_t old, int64_t *next, const void *a
         return why;
     }
     if (exclusive) {
-        if (lock != 0) {
+        if (lock != view->beside) {
             return "exclusive view conflicts with a held view";
         }
         *next = oofrt_views(OOFRT_EXCLUSIVE, thread);
@@ -704,24 +731,59 @@ static const char *oofrt_add_lock_view(int64_t old, int64_t *next, const void *a
 }
 
 static const char *oofrt_remove_lock_view(int64_t old, int64_t *next, const void *arg) {
-    bool exclusive = *(const bool *)arg;
+    const oofrt_lock_view *view = arg;
     int32_t lock = oofrt_lock_views(old);
-    *next = oofrt_views(exclusive ? 0 : lock - 1, oofrt_thread_views(old));
+    *next = oofrt_views(view->exclusive ? view->beside : lock - 1, oofrt_thread_views(old));
     return NULL;
 }
 
-void oofrt_enter_view(oofrt_header *root, bool exclusive, bool atomic, const oofrt_site *site) {
+static void oofrt_enter_lock_view(oofrt_header *root, bool atomic, oofrt_lock_view view, const oofrt_site *site) {
     if (root) {
-        const char *why = oofrt_update_views(root, atomic, oofrt_add_lock_view, &exclusive);
+        const char *why = oofrt_update_views(root, atomic, oofrt_add_lock_view, &view);
         if (why) {
             oofrt_fail(site, why);
         }
     }
 }
 
+void oofrt_enter_view(oofrt_header *root, bool exclusive, bool atomic, const oofrt_site *site) {
+    oofrt_enter_lock_view(root, atomic, (oofrt_lock_view){exclusive, 0}, site);
+}
+
 void oofrt_exit_view(oofrt_header *root, bool exclusive, bool atomic) {
     if (root) {
-        oofrt_update_views(root, atomic, oofrt_remove_lock_view, &exclusive);
+        /* (an exclusive view was added beside the views of the guards that are still held) */
+        oofrt_lock_view view = {exclusive, exclusive ? oofrt_parts_beside(root, 0, 0) : 0};
+        oofrt_update_views(root, atomic, oofrt_remove_lock_view, &view);
+    }
+}
+
+void oofrt_enter_view_of_part(oofrt_header *root, bool atomic, const void *start, size_t size, const oofrt_site *site) {
+    int32_t beside = oofrt_parts_beside(root, (uintptr_t)start, size);
+    oofrt_enter_lock_view(root, atomic, (oofrt_lock_view){true, beside < 0 ? 0 : beside}, site);
+}
+
+void oofrt_enter_part(oofrt_part_view *view, oofrt_header *root, bool atomic, const void *start, size_t size,
+                      const oofrt_site *site) {
+    oofrt_enter_view(root, false, atomic, site);
+    *view = (oofrt_part_view){oofrt_part_views, root, (uintptr_t)start, size};
+    oofrt_part_views = view;
+}
+
+void oofrt_exit_part(oofrt_header *root, bool atomic) {
+    oofrt_part_views = oofrt_part_views->outer;
+    oofrt_exit_view(root, false, atomic);
+}
+
+void oofrt_check_write_of_part(oofrt_header *root, bool lent, uint32_t own, bool atomic, const void *start, size_t size,
+                               const oofrt_site *site) {
+    if (root) {
+        int32_t beside = oofrt_parts_beside(root, (uintptr_t)start, size);
+        if (beside < 0) {
+            oofrt_fail(site, "access conflicts with a held view");
+            return;
+        }
+        oofrt_check_access_beside(root, true, lent, own + (uint32_t)beside, atomic, site);
     }
 }
 

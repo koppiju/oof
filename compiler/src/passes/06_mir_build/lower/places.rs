@@ -1,7 +1,7 @@
 //! Places of place expressions and bounds checks (`B`).
 
 use super::Builder;
-use super::guards::GuardAccess;
+use super::guards::{GuardAccess, InPlace};
 use crate::datastructures::ir::hir::{self, Coercion, ExprId, ExprKind, LocalId};
 use crate::datastructures::ir::mir::{
     Local, Operand, Origin, Place, Projection, RtKind, RtOpKind, Rvalue, StatementKind, TerminatorKind, UNWRAPPED_NONE,
@@ -92,12 +92,16 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// The place of a HIR local: its MIR local, or the matched part a guard binding denotes.
+    /// The place of a HIR local: its MIR local, or the matched part a guard binding denotes (the pattern is
+    /// tested again if the guard may have changed the matched value, [`super::guards`]).
     pub(super) fn local_place(&mut self, l: LocalId) -> Place {
-        match self.guard_bindings.get(&l) {
-            Some(p) => p.clone(),
-            None => Place::local(self.local_of(l)),
+        let Some(InPlace { place, rematch }) = self.guard_bindings.get(&l).cloned() else {
+            return Place::local(self.local_of(l));
+        };
+        if let Some(rematch) = rematch {
+            self.match_again(&rematch);
         }
+        place
     }
 
     /// Evaluates a value expression into a new temporary of the current scope.

@@ -1,0 +1,24 @@
+//@ panic: does not match the pattern of the arm any more
+// The arm only links to the item, but it was chosen for the number beside it, which the guard changes.
+use std.io
+
+struct Item(i64 id)
+struct Entry((i64, ?*Item) slot)
+
+u1 renumber(&mut Entry e) {
+    e.slot.0 = 8
+    true
+}
+
+u0 show(&mut Entry e) {
+    match &e.slot {
+        (1 | 2, some(item)) if renumber(e) => io::println(f"low {item.id}"),
+        _ => io::println("other"),
+    }
+}
+
+u8 main() {
+    mut e := Entry((1, some(new Item(5))))
+    show(&mut e)
+    0
+}

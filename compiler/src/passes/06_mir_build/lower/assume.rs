@@ -15,6 +15,7 @@
 use std::collections::HashMap;
 
 use super::Builder;
+use super::guards::InPlace;
 use crate::datastructures::instrumentation::{SiteRole, category};
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{Claim, ExprId, ExprKind, LocalId};
@@ -40,8 +41,8 @@ impl Builder<'_, '_> {
     /// result of a function at its return place, a `mut` parameter at its copy from the start, the variable of a
     /// counting loop at its counter). Returns the sites of the checks.
     pub(super) fn assume_with(&mut self, cond: ExprId, bound: &[(LocalId, Place)]) -> Vec<InstrId> {
-        let saved: HashMap<LocalId, Option<Place>> =
-            bound.iter().map(|(l, p)| (*l, self.guard_bindings.insert(*l, p.clone()))).collect();
+        let saved: HashMap<LocalId, Option<InPlace>> =
+            bound.iter().map(|(l, p)| (*l, self.guard_bindings.insert(*l, InPlace::fixed(p.clone())))).collect();
         let sites = self.assume(cond);
         for (l, old) in saved {
             match old {

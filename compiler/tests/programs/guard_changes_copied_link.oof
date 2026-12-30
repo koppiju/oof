@@ -1,0 +1,69 @@
+//@ run
+// A link and an array in the matched value are copy types too: the arm uses the ones it was selected for, although the
+// guard has put a number (or `none`) in their place.
+use std.io
+
+enum Source(Link(&usize target), Number(usize n))
+enum Shape(Corners([usize; 3] ids), Boxed(*usize id))
+
+@tls mut ?&usize current = none
+
+u1 to_number(&mut Source s) {
+    *s = Source::Number(4096)
+    true
+}
+
+u1 to_box(&mut Shape s) {
+    *s = Shape::Boxed(new 9)
+    true
+}
+
+u1 clear() {
+    current = none
+    true
+}
+
+u0 matched_by_value() {
+    x := 5usize
+    mut s := Source::Link(&x)
+    match s {
+        Source::Link(p) if to_number(&mut s) => io::println(f"value {*p}"),
+        _ => io::println("other"),
+    }
+}
+
+u0 matched_by_link() {
+    x := 6usize
+    mut s := Source::Link(&x)
+    match &mut s {
+        Source::Link(p) if to_number(&mut s) => io::println(f"link {*p}"),
+        _ => io::println("other"),
+    }
+}
+
+u0 matched_array() {
+    mut s := Shape::Corners([7, 8, 9])
+    match &mut s {
+        Shape::Corners(ids) if to_box(&mut s) => io::println(f"array {ids[0]} {ids[2]}"),
+        Shape::Boxed(id) => io::println(f"box {*id}"),
+        _ => io::println("other"),
+    }
+}
+
+u0 matched_global() {
+    x := 10usize
+    current = some(&x)
+    match current {
+        some(p) if clear() => io::println(f"global {*p}"),
+        _ => io::println("other"),
+    }
+    io::println(f"empty {current == none}")
+}
+
+u8 main() {
+    matched_by_value()
+    matched_by_link()
+    matched_array()
+    matched_global()
+    0
+}

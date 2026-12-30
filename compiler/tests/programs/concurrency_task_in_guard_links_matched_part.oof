@@ -5,10 +5,8 @@ use std.io
 use std.thread
 
 struct Item(i64 n)
-enum Slot(Full(Item item), Empty)
-struct Box(i64 k, Slot slot)
 
-@tls mut [&Slot] slots = new [&Slot]
+@tls mut [&?Item] slots = new [&?Item]
 
 i64 count_items(&Item item) {
     mut links := new [&Item]
@@ -19,7 +17,7 @@ i64 count_items(&Item item) {
     links.len as i64 + item.n
 }
 
-i64 count_slots(&Slot slot) {
+i64 count_slots(&?Item slot) {
     for _ in 0..30000 {
         slots.push(slot)
         discard slots.pop()
@@ -27,31 +25,19 @@ i64 count_slots(&Slot slot) {
     slots.len as i64
 }
 
-i64 in_variable() {
-    slot := Slot::Full(Item(1))
+i64 count() {
+    slot := some(Item(1))
     whole := &slot
     match slot {
-        Slot::Full(item) if {
-            task := thread::spawn { count_items(&item) }
+        some(item) if {
+            task := thread::spawn { count_items(&slot?!) }
             count_slots(whole) + task->join() == 1
         } => item.n,
         _ => 0i64,
     }
 }
 
-i64 in_object() {
-    box := new Box(5, Slot::Full(Item(2)))
-    whole := &box.slot
-    match box.slot {
-        Slot::Full(item) if {
-            task := thread::spawn { count_items(&item) }
-            count_slots(whole) + task->join() == 2
-        } => item.n,
-        _ => 0i64,
-    }
-}
-
 u8 main() {
-    io::println(f"{in_variable()} {in_object()}")
+    io::println(count())
     0
 }

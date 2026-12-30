@@ -1,0 +1,32 @@
+//@ panic: the guard changed the matched value: it does not match the pattern of the arm any more
+// The temporary in the guard is destroyed before the arm begins, and its destructor empties the optional.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+struct Holder(?*Item item)
+
+struct Eraser(&mut Holder h, i64 id)
+impl Eraser {
+    @implicit
+    pub u0 drop(Self self) { self.h.item = none }
+}
+
+i64 consume(*Item item) { item.id }
+
+u0 show(&mut Holder h) {
+    match h.item {
+        some(item) if Eraser(h, 1).id == 1 => io::println(f"item {consume(item)}"),
+        _ => io::println("none"),
+    }
+}
+
+u8 main() {
+    mut h := Holder(some(new Item(7)))
+    show(&mut h)
+    0
+}

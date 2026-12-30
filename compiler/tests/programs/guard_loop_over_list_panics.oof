@@ -1,0 +1,23 @@
+//@ panic: access conflicts with a held view
+// The loop in the guard holds the list of the pattern: a function that destroys it during the loop stops the program.
+use std.io
+
+struct Cell(*i64 number)
+enum Value(List([Cell] cells), Empty)
+
+u0 empty(&mut Value v) { *v = Value::Empty }
+
+u8 main() {
+    mut v := Value::List([Cell(new 1), Cell(new 2)])
+    match v {
+        Value::List(xs) if {
+            for &x in xs {
+                io::println(f"element {*x.number}")
+                empty(&mut v)
+            }
+            true
+        } => io::println("in"),
+        _ => io::println("other"),
+    }
+    0
+}

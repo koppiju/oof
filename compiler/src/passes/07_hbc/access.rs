@@ -152,7 +152,7 @@ fn mode_sites(
 /// The place of a registration of a view held by `holder`, excluding reads if `exclusive`.
 fn enter_views_of(op: &RtOpKind, holder: ViewHolder, exclusive: bool) -> Option<&Place> {
     match op {
-        RtOpKind::EnterView { place, mutable, holder: h } if *h == holder && *mutable == exclusive => Some(place),
+        RtOpKind::EnterView { place, mutable, holder: h, .. } if *h == holder && *mutable == exclusive => Some(place),
         _ => None,
     }
 }
@@ -168,7 +168,7 @@ pub(crate) fn access_checks(op: &RtOpKind) -> Option<&Place> {
 /// analysis; still what functions with unknown callers run under).
 fn all_views(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Under {
     let mut all = Under::default();
-    for holder in [ViewHolder::Lock, ViewHolder::Arm] {
+    for holder in [ViewHolder::Lock, ViewHolder::Arm, ViewHolder::Guard] {
         for exclusive in [false, true] {
             for s in sites(rel, bodies, &|op| enter_views_of(op, holder, exclusive)) {
                 all.add_types(holder, &s.roots, exclusive);
@@ -199,7 +199,7 @@ pub(crate) fn classify(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, regions: 
         let own_views = OwnViews::new(views);
         views.for_each_point(&mut |at, held| {
             let Some(StatementKind::Rt(op)) = body.blocks[at.0].statements.get(at.1).map(|st| &st.kind) else { return };
-            let RtOpKind::CheckAccess { place, write, moves, lent, beside } = &op.kind else { return };
+            let RtOpKind::CheckAccess { place, write, moves, lent, beside, .. } = &op.kind else { return };
             // an access through the target of a foreign-free parameter runs under no view of the callers (D243)
             let own: Option<Param> = through_param(rel, defs, place).map(|q| (d, q));
             let under = if own.is_some_and(|p| facts.free.contains(&p)) { &none } else { under };
@@ -339,7 +339,7 @@ impl Access<'_> {
         };
         let tested = tested.into_iter().filter(|v| !is_beside(v));
         let tested = tested.map(|v| (&own.views.views[v], own.anchors(regions, v)));
-        for (view, on) in tested.filter(|(v, _)| (self.write || v.exclusive) && !(lent && v.is_lexical())) {
+        for (view, on) in tested.filter(|(v, _)| (self.write || v.exclusive) && !(lent && v.lends())) {
             // (a view that can share no private root with the access, and no shared one of a common type, does not
             // conflict: its roots at the point need not be computed)
             let may_conflict =
@@ -415,6 +415,11 @@ impl Access<'_> {
                  written with `&mut`), and its binding {points} into the storage accessed here: reading {accessed} \
                  would bypass the binding while it may change the payload"
             ),
+            (ViewHolder::Guard, _) => format!(
+                "a guard that links to a part of the matched value is still running, and its link {points} into the \
+                 storage accessed here: writing {accessed} would destroy the value the guard links to if it is (a part \
+                 of) the matched one"
+            ),
             (ViewHolder::Context, _) => format!(
                 "a task spawned here may still be running and {uses} the storage accessed here by link: its \
                  future is not joined before the access to {accessed}"
@@ -437,6 +442,7 @@ fn held_by(holders: &BTreeSet<ViewHolder>, callers: CallerKind) -> String {
         .map(|h| match h {
             ViewHolder::Lock => "in a `lock` block",
             ViewHolder::Arm => "in a match arm that binds it in place",
+            ViewHolder::Guard => "in a guard that links to a part of it",
             ViewHolder::Context if callers == CallerKind::Pointer => "for a task that is still running",
             ViewHolder::Context => "for a task it started and has not joined yet",
         })
@@ -654,7 +660,7 @@ pub(crate) fn erasable_views<S: BuildHasher>(
             }
         }
     }
-    // the matching exits: those of the same place and mode in the same function, if all their registrations are
+    // the matching exits: those of the same place, mode and holder in the same function, if all their registrations are
     // erased (registrations of one place and mode have the same roots, so they are erased together)
     for d in sorted_defs(bodies) {
         let ops = bodies[&d].blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
@@ -664,8 +670,8 @@ pub(crate) fn erasable_views<S: BuildHasher>(
         let (mut enters, mut exits): (Vec<_>, Vec<_>) = (Vec::new(), Vec::new());
         for op in ops {
             match &op.kind {
-                RtOpKind::EnterView { place, mutable, .. } => enters.push((op.id, (place, *mutable))),
-                RtOpKind::ExitView { place, mutable } => exits.push((op.id, (place, *mutable))),
+                RtOpKind::EnterView { place, mutable, holder, .. } => enters.push((op.id, (place, *mutable, *holder))),
+                RtOpKind::ExitView { place, mutable, holder } => exits.push((op.id, (place, *mutable, *holder))),
                 _ => {}
             }
         }

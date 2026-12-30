@@ -3,7 +3,7 @@
 //! helper of the bridge.
 
 use super::{FnLl, PlaceLl, PlaceTy};
-use crate::datastructures::instrumentation::OwnershipRepr;
+use crate::datastructures::instrumentation::{OwnershipRepr, ViewHolder};
 use crate::datastructures::ir::mir::{
     BlockEnd, FieldAvailability, InstrId, Lent, Operand, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
 };
@@ -31,6 +31,9 @@ enum Member {
 /// The bytes the backend reserves for the copy of a site that a test of a memory predicate makes (`oofrt_site`; the
 /// bridge checks that it fits).
 const SITE_BYTES: u64 = 64;
+
+/// The bytes the backend reserves for the view of a guard (`oofrt_part_view`: two pointers, an address and a size).
+const PART_VIEW_BYTES: u64 = 32;
 
 /// The bytes the backend reserves for a frozen span (`oofrt_frozen_span`: two pointers, a size and a link).
 const FROZEN_SPAN_BYTES: u64 = 32;
@@ -75,16 +78,33 @@ impl Ll<'_, '_> {
                 let check = format!("oofrt_check_unlinked{}", self.cx.atomic_suffix(elem));
                 self.rt(&mut f.b, &check, &[root, site]);
             }
+            RtOpKind::EnterView { place, part, holder: ViewHolder::Guard, .. } => {
+                let (root, atomic) = self.root_and_atomic(f, place)?;
+                let (start, size) = self.extent(f, part.as_ref().unwrap_or(place))?;
+                let view = f.b.alloca(PART_VIEW_BYTES, 8);
+                self.rt(&mut f.b, "oofrt_enter_part", &[view, root, Value::bool(atomic), start, size, site]);
+            }
+            RtOpKind::EnterView { place, part, mutable: true, .. } if !self.cx.part_views.is_empty() => {
+                let (root, atomic) = self.root_and_atomic(f, place)?;
+                let (start, size) = self.extent(f, part.as_ref().unwrap_or(place))?;
+                self.rt(&mut f.b, "oofrt_enter_view_of_part", &[root, Value::bool(atomic), start, size, site]);
+            }
             RtOpKind::EnterView { place, mutable, .. } => {
                 let (root, atomic) = self.root_and_atomic(f, place)?;
                 self.rt(&mut f.b, "oofrt_enter_view", &[root, Value::bool(*mutable), Value::bool(atomic), site]);
             }
-            RtOpKind::ExitView { place, mutable } => {
+            RtOpKind::ExitView { place, holder: ViewHolder::Guard, .. } => {
+                let (root, atomic) = self.root_and_atomic(f, place)?;
+                self.rt(&mut f.b, "oofrt_exit_part", &[root, Value::bool(atomic)]);
+            }
+            RtOpKind::ExitView { place, mutable, .. } => {
                 let (root, atomic) = self.root_and_atomic(f, place)?;
                 self.rt(&mut f.b, "oofrt_exit_view", &[root, Value::bool(*mutable), Value::bool(atomic)]);
             }
-            RtOpKind::CheckAccess { place, write, lent, beside, .. } => {
-                self.check_access(f, place, *write, lent, beside.len(), &site)?
+            RtOpKind::CheckAccess { place, part, write, lent, beside, .. } => {
+                // (the runtime finds the views of guards beside the access itself)
+                let own = beside.iter().filter(|view| !self.cx.part_views.contains(view)).count();
+                self.check_access(f, (place, part.as_ref()), *write, lent, own, &site)?
             }
             RtOpKind::CheckNoLocksHeld => {
                 self.rt(&mut f.b, "oofrt_check_no_locks", &[site]);
@@ -99,8 +119,8 @@ impl Ll<'_, '_> {
                 let msg = Value::ptr(self.module.c_str(msg.as_bytes()));
                 self.rt(&mut f.b, "oofrt_fail", &[site, msg]);
             }
-            RtOpKind::FailUnreachable { reason } => {
-                let msg = RtOpKind::unreachable_message(reason.as_deref());
+            RtOpKind::FailUnreachable { claim } => {
+                let msg = claim.message();
                 let msg = Value::ptr(self.module.c_str(msg.as_bytes()));
                 self.rt(&mut f.b, "oofrt_fail", &[site, msg]);
             }
@@ -134,7 +154,7 @@ impl Ll<'_, '_> {
     fn check_access(
         &mut self,
         f: &mut FnLl,
-        place: &Place,
+        (place, part): (&Place, Option<&Place>),
         write: bool,
         lent: &Lent,
         beside: usize,
@@ -147,6 +167,13 @@ impl Ll<'_, '_> {
             Lent::IfLent(p) => Some(f.lending.get(p).cloned().ok_or("a lending flag of an unflagged parameter")?),
         };
         match lent {
+            _ if write && !self.cx.part_views.is_empty() => {
+                let (start, size) = self.extent(f, part.unwrap_or(place))?;
+                let lent = lent.unwrap_or_else(|| Value::bool(false));
+                let own = Value::int(Scalar::I32, beside as i128);
+                let args = [root, lent, own, Value::bool(atomic), start, size, site.clone()];
+                self.rt(&mut f.b, "oofrt_check_write_of_part", &args)
+            }
             _ if beside > 0 => {
                 let lent = lent.unwrap_or_else(|| Value::bool(false));
                 let own = Value::int(Scalar::I32, beside as i128);
@@ -225,7 +252,9 @@ impl Ll<'_, '_> {
                 let path = u64::from(self.through_counted_link(f, place)?);
                 self.check_unlinked(f, place, &quiet, path)?;
             }
-            RtOpKind::CheckAccess { place, write, .. } => self.check_access(f, place, *write, &Lent::No, 0, &quiet)?,
+            RtOpKind::CheckAccess { place, part, write, .. } => {
+                self.check_access(f, (place, part.as_ref()), *write, &Lent::No, 0, &quiet)?
+            }
             RtOpKind::CheckNoLocksHeld => {
                 self.rt(&mut f.b, "oofrt_check_no_locks", &[quiet]);
             }
@@ -314,6 +343,16 @@ impl Ll<'_, '_> {
             matches!(self.cx.kind(t), TyKind::Link { .. }) && !self.link_root(t, lp.addr.clone()).is_null()
         });
         Ok(counted && !link.whole_local().is_some_and(|l| f.body.uncounted_links.contains(&l)))
+    }
+
+    /// The address and the size of the storage of `place`; all addresses for the elements of a sequence and the variant
+    /// of an enum.
+    fn extent(&mut self, f: &mut FnLl, place: &Place) -> Gen<(Value, Value)> {
+        let p = self.place(f, place)?;
+        Ok(match p.sized() {
+            Some(ty) => (p.addr, Value::int(Scalar::I64, self.layouts.layout(self.cx, ty).size.into())),
+            None => (Value::null(), Value::int(Scalar::I64, u64::MAX.into())),
+        })
     }
 
     /// The header of the root containing `place` and whether its bookkeeping is atomic (`root_and_atomic`).

@@ -461,9 +461,10 @@ fn rt_locals(op: &RtOpKind, used: &mut Vec<Local>) {
         | RtOpKind::CheckIsolated { place: p }
         | RtOpKind::CheckBufferUnlinked { buffer: p }
         | RtOpKind::CheckNotFrozen { place: p }
-        | RtOpKind::EnterView { place: p, .. }
-        | RtOpKind::ExitView { place: p, .. }
-        | RtOpKind::CheckAccess { place: p, .. } => place_locals(p, used),
+        | RtOpKind::ExitView { place: p, .. } => place_locals(p, used),
+        RtOpKind::EnterView { place: p, part, .. } | RtOpKind::CheckAccess { place: p, part, .. } => {
+            [p].into_iter().chain(part).for_each(|p| place_locals(p, used));
+        }
         RtOpKind::Expose { link: p, pointer: q } | RtOpKind::Replace { new: p, old: q } => {
             place_locals(p, used);
             place_locals(q, used);

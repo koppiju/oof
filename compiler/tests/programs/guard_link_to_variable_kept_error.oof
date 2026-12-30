@@ -1,0 +1,24 @@
+//@ compile-fail: link to `c` in the body of the arm
+// The guard stores a link to its variable: after the guard nothing would hold the content it points into.
+use std.io
+
+struct Content([i64] numbers, i64 id)
+struct Holder(?Content content, ?&Content kept)
+
+u1 keep(&mut Holder h, &Content c) {
+    h.kept = some(c)
+    true
+}
+
+u0 show(&mut Holder h) {
+    match h.content {
+        some(c) if keep(h, &c) => io::println(f"{c.id}"),
+        _ => io::println("other"),
+    }
+}
+
+u8 main() {
+    mut h := Holder(some(Content([7, 8], 5)), none)
+    show(&mut h)
+    0
+}

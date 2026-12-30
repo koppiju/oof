@@ -1,0 +1,23 @@
+//@ compile-fail: cannot assign to `parts` in a guard of the `match` on `parts[1]`
+// The assignment in the loop would free the list with the matched value.
+use std.io
+
+@copy
+enum Part(Array([i64; 3] items), Empty)
+
+@tls mut [Part] parts = []
+
+u8 main() {
+    parts = [Part::Empty, Part::Array([1, 2, 3])]
+    match parts[1] {
+        Part::Array(xs) if {
+            for x in xs {
+                io::println(f"element {x}")
+                parts = []
+            }
+            true
+        } => io::println("in"),
+        _ => io::println("other"),
+    }
+    0
+}

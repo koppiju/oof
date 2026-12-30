@@ -1123,9 +1123,10 @@ fn checked_places(op: &RtOp) -> Vec<&Place> {
         RtOpKind::CheckUnlinked { place }
         | RtOpKind::CheckIsolated { place }
         | RtOpKind::CheckBufferUnlinked { buffer: place }
-        | RtOpKind::EnterView { place, .. }
-        | RtOpKind::ExitView { place, .. }
-        | RtOpKind::CheckAccess { place, .. } => vec![place],
+        | RtOpKind::ExitView { place, .. } => vec![place],
+        RtOpKind::EnterView { place, part, .. } | RtOpKind::CheckAccess { place, part, .. } => {
+            [place].into_iter().chain(part).collect()
+        }
         RtOpKind::Retain { link } | RtOpKind::Release { link } => vec![link],
         RtOpKind::Replace { new, old } => vec![new, old],
         RtOpKind::SetParent { owner, parent_place } => [owner].into_iter().chain(parent_place).collect(),

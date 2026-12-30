@@ -488,6 +488,8 @@ pub enum ReasonKind {
     /// an `unreachable` expression: the analysis of integer ranges and conditions finds a path to it on which nothing
     /// it knows rules the path out; the detail says which values it could not exclude
     MaybeReached,
+    /// something in a guard (the detail names it) may change the value the `match` tested before
+    GuardMayChange,
     /// the facts the analysis knows where a measure (`decreases e`) is checked do not show that it is smaller than
     /// where it was taken; the detail says what the compiler compared
     MaybeNotDecreasing,
@@ -539,6 +541,9 @@ pub enum ViewHolder {
     /// a match arm (or the pattern of an `if` or `while`) that binds a payload in place (D121), until the arm ends:
     /// the matched value must keep its variant and payload while the bindings point into it
     Arm,
+    /// the guard of a `match` arm that links to a part of the matched value, until the use of the link ends. It holds
+    /// the matched place only: writes beside it do not conflict
+    Guard,
     /// a running task that uses the storage by link, until its future is joined
     Context,
 }
@@ -854,6 +859,14 @@ pub fn is_distinct_locks(operation: &str) -> bool {
 }
 
 const DISTINCT_LOCKS: &str = "locking ";
+
+/// The end of the operation of an `N` check behind a guard, which tells it from that of an `unreachable`.
+pub const GUARD_CLAIM: &str = "must leave the matched value as it is";
+
+/// Whether `operation` is the operation of the check behind a guard ([`GUARD_CLAIM`]).
+pub fn is_guard_claim(operation: &str) -> bool {
+    operation.ends_with(GUARD_CLAIM)
+}
 
 /// The end of the operation of a measure check (`M`) before a recursive call, which tells it from that of a loop.
 pub const RECURSIVE_CALL: &str = "in every recursive call";

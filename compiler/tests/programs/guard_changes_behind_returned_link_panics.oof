@@ -1,0 +1,28 @@
+//@ panic: a guard changed the matched value: no arm matches it any more
+// The guard belongs to a `_`, which tests nothing. But it changes what the other arms test: the matched value is a link
+// in a temporary, and the value it leads to is `B` when no arm for `B` is left.
+use std.io
+
+enum E(A, B)
+
+u1 change(&mut E m) {
+    *m = E::B
+    false
+}
+
+&E pick(&E l) { l }
+
+i64 f(&E l, &mut E m) {
+    match pick(l) {
+        E::B => 1,
+        _ if change(m) => 0,
+        E::A => 2,
+    }
+}
+
+u8 main() {
+    mut e := E::A
+    p := &mut e
+    io::println(f"{f(p, p)}")
+    0
+}

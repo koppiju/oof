@@ -63,13 +63,13 @@ impl Builder<'_, '_> {
                 // the binding stays on the locked storage, a link on the way to it may be changed in the block
                 let place = if self.may_be_relinked(&p) { Place::local(l).project(Projection::Deref) } else { p.clone() };
                 let desc = format!("held view: register a view of `{target}`");
-                let enter = RtOpKind::EnterView { place: place.clone(), mutable: t.mutable, holder: ViewHolder::Lock };
+                let (mutable, holder) = (t.mutable, ViewHolder::Lock);
+                let enter = RtOpKind::EnterView { place: place.clone(), mutable, holder, part: None };
                 let id = self.explicit_rt(RtKind::ViewRegistration, enter, desc, header);
                 registration = Some(id);
                 let held = format!("this `lock` block holds a view of `{target}` until it ends");
                 self.sites.add_related(id, header, held);
-                let mutable = t.mutable;
-                let view = HeldView { place, written: p.clone(), of: target, mutable, span: header, arm: false };
+                let view = HeldView { place, written: p.clone(), of: target, mutable, span: header, holder };
                 self.scopes[depth].views.push(view);
             }
             self.lock_bindings.insert(l);

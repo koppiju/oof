@@ -1,0 +1,22 @@
+//@ panic: does not match the pattern of the arm any more
+// A guard that pops the matched element and pushes another one has changed the value: the arm must not take the owner
+// that is gone.
+use std.io
+
+u1 exchange(u1 result) { result }
+
+u8 main() {
+    mut [?*i64] values = [some(new 5)]
+    match values[0] {
+        some(value) if {
+            _old := values.pop()
+            values.push(none)
+            exchange(true)
+        } => {
+            taken := value
+            io::println(f"value {*taken}")
+        },
+        _ => io::println("other"),
+    }
+    0
+}

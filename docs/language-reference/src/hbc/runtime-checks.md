@@ -138,7 +138,7 @@ capacity of arrays, so no `push` is known not to grow the array.
 | Code | Bookkeeping | Maintains | Needed by |
 |---|---|---|---|
 | `l` | increment / decrement of a link count; with `--metadata=header` also the exposure of the target of a link converted to a raw pointer (see [Unsafe code](../unsafe.md#obligations-towards-hybrid-borrow-checking)) | link count of the target root | `L`, `R`, `T` |
-| `a` | registration of a held view (of a `lock` block, of a match arm with in-place bindings, or of a task for as long as it runs) | access state of the root | `A` |
+| `a` | registration of a held view (of a `lock` block, of a match arm with in-place bindings, of a [guard](../expr/match.md#guards) while it links to a part of the matched value, or of a task for as long as it runs). The view of a guard protects only the matched value: writes beside it pass | access state of the root | `A` |
 | `o` | update of the ownership parent (or root, see [the ownership forest](ownership-forest.md#representations)) | ownership parent (root) of a heap object | `O` (not with `--ownership-repr=descent`) |
 
 ## Metadata
@@ -274,8 +274,9 @@ costs nothing at run time.
 
 An access check (`A`) is also removed where an earlier access check of the same storage root has passed
 on every path to it and nothing since could make the later one fail. The earlier check covers it if it checked a
-write (no view conflicts with a write, so none conflicts with a read either) or if both check reads. Between the
-two checks there must be no
+write (no view conflicts with a write, so none conflicts with a read either) or if both check reads. If a guard in the
+program holds a view of a matched value, both checks must also be of the same place. Between the two checks there must
+be no
 
 - view registration (a `lock` block, a match arm that binds in place) and no acquisition or release of the locks of
   shared-mutable storage,

@@ -7,6 +7,7 @@
 //! conservative.)
 
 use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{OnceLock, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use super::reinterpretation::Reinterpretations;
@@ -188,6 +189,8 @@ pub(crate) struct TypeRel<'a> {
     /// the root types of the targets of link parameters, by their arguments (`access::foreign::param_roots`);
     /// empty before they are computed
     param_roots: RwLock<FxHashMap<(DefId, Local), TySet>>,
+    /// whether guards may hold views of parts of storage roots ([`Self::views_parts`])
+    part_views: AtomicBool,
     /// the types that the program uses storage of other types as (none for a relation that knows no bodies)
     reinterpreted: Reinterpretations,
     /// whether the program has a function that foreign code may call with a pointer (not for a relation that knows no
@@ -282,6 +285,7 @@ impl<'a> TypeRel<'a> {
             writes: Default::default(),
             shared_writes: Default::default(),
             param_roots: Default::default(),
+            part_views: AtomicBool::new(true),
             reinterpreted: Default::default(),
             lends_to_callbacks: false,
         }
@@ -430,6 +434,18 @@ impl<'a> TypeRel<'a> {
     /// (`None`: any type).
     pub fn param_target_roots(&self, def: DefId, param: Local) -> Option<TySet> {
         read(&self.param_roots).get(&(def, param)).cloned()
+    }
+
+    /// Records whether a guard in `bodies` holds a view of a matched value.
+    pub fn record_part_views(&self, bodies: &FxHashMap<DefId, Body>) {
+        let any = bodies.values().any(|b| b.guard_views().next().is_some());
+        self.part_views.store(any, Ordering::Relaxed);
+    }
+
+    /// Whether a guard may hold a view of a part of a storage root: an access check that passes for one part of the
+    /// root says nothing about another part then. Before that is recorded, it may.
+    pub fn views_parts(&self) -> bool {
+        self.part_views.load(Ordering::Relaxed)
     }
 
     /// Records the functions that may write through shared links ([`super::shared_writes`]).

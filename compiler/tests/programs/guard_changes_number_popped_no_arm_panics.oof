@@ -1,0 +1,21 @@
+//@ panic: no arm matches it any more
+// The first arm has ruled out the numbers up to 4. The guard of the second one puts such a number there and fails, so
+// no arm is left for it.
+use std.io
+
+u8 main() {
+    mut i := 0usize
+    i += 0
+    mut [i64] values = [5]
+    match values[i] {
+        0..=4 => io::println("small"),
+        n if {
+            _old := values.pop()
+            values.push(3)
+            n == 4
+        } => io::println(f"n {n}"),
+        5..=9223372036854775807 => io::println("large"),
+        -9223372036854775808..0 => io::println("negative"),
+    }
+    0
+}

@@ -1,0 +1,23 @@
+//@ panic: access conflicts with a held view
+// The loop in the guard holds the array inside of the matched value: destroying its owners stops the program.
+use std.io
+
+struct Cell(*i64 number)
+enum Value(Array([Cell; 2] cells), Empty)
+
+u0 empty(&mut Value v) { *v = Value::Empty }
+
+u8 main() {
+    mut v := Value::Array([Cell(new 1), Cell(new 2)])
+    match v {
+        Value::Array(xs) if {
+            for &x in xs {
+                io::println(f"element {*x.number}")
+                empty(&mut v)
+            }
+            true
+        } => io::println("in"),
+        _ => io::println("other"),
+    }
+    0
+}

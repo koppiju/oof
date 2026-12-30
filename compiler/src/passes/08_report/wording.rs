@@ -8,7 +8,8 @@
 use std::collections::BTreeSet;
 
 use crate::datastructures::instrumentation::{
-    EntryKind, RECURSIVE_CALL, Reason, ReasonKind, ReportEntry, SourceSite, ViewHolder, is_distinct_locks, is_sync_move,
+    EntryKind, RECURSIVE_CALL, Reason, ReasonKind, ReportEntry, SourceSite, ViewHolder, is_distinct_locks,
+    is_guard_claim, is_sync_move,
 };
 use crate::datastructures::ir::mir::RtKind;
 
@@ -45,6 +46,7 @@ pub fn checks(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<Strin
         RtKind::DeadlockCheck => "that the thread holds no lock when it is about to wait (or, before a `lock`, only \
              locks that come earlier in the lock order)",
         RtKind::Assumption => "the condition of the `assume` statement",
+        RtKind::Unreachable if is_guard_claim(operation) => "that the guard has not changed the matched value",
         RtKind::Unreachable => "that the `unreachable` is never reached",
         RtKind::MeasureCheck => "that the measure (`decreases`) decreased",
         RtKind::PreconditionCheck => "that the precondition of the called function holds",
@@ -54,11 +56,13 @@ pub fn checks(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<Strin
     .to_string())
 }
 
+const ALL_HOLDERS: [ViewHolder; 4] = [ViewHolder::Lock, ViewHolder::Arm, ViewHolder::Guard, ViewHolder::Context];
+
 /// What may hold the views an access check with these reasons guards against: those its reasons name, else (full
 /// instrumentation, which names none) every kind of view an access can conflict with.
 fn view_holders(reasons: &[Reason]) -> BTreeSet<ViewHolder> {
     let named: BTreeSet<ViewHolder> = reasons.iter().flat_map(|r| r.views.iter().map(|(h, _)| *h)).collect();
-    if named.is_empty() { BTreeSet::from([ViewHolder::Lock, ViewHolder::Arm, ViewHolder::Context]) } else { named }
+    if named.is_empty() { ALL_HOLDERS.into() } else { named }
 }
 
 /// "a, b or c"
@@ -87,6 +91,7 @@ fn access_goal(reasons: &[Reason]) -> String {
         .map(|h| match h {
             ViewHolder::Lock => "`lock` block",
             ViewHolder::Arm => "match arm binding in place",
+            ViewHolder::Guard => "guard linking to a matched value",
             ViewHolder::Context => "running task",
         })
         .collect();
@@ -101,6 +106,7 @@ fn access_checked(reasons: &[Reason]) -> String {
     let holders = view_holders(reasons);
     let instead = match holders.iter().collect::<Vec<_>>().as_slice() {
         [ViewHolder::Arm] => "letting a binding point into a payload that was overwritten or destroyed",
+        [ViewHolder::Guard] => "letting the guard use a link into a payload that was overwritten or destroyed",
         _ => "letting the access conflict with the view",
     };
     format!(
@@ -127,6 +133,10 @@ fn access_hints(reasons: &[Reason], bindings: &[String]) -> Vec<String> {
                      arm keeps its view of the matched value while {names} may point into it."
                 )
             }
+            ViewHolder::Guard => "write the value in the arm's body instead of the guard, or let the guard work on a copy \
+                                  of the matched part: it keeps its view of the matched value while it links to a \
+                                  part of it."
+                .to_string(),
             ViewHolder::Lock => {
                 "access the value through the binding of the `lock` block while the block runs, not through other \
                  paths."
@@ -195,6 +205,7 @@ fn missing_fact(kind: ReasonKind) -> Option<&'static str> {
         | ReasonKind::HeldView
         | ReasonKind::Removal
         | ReasonKind::MaybeReached
+        | ReasonKind::GuardMayChange
         | ReasonKind::MaybeNotDecreasing
         | ReasonKind::UnprovenPrecondition
         | ReasonKind::HeldLink => return None,
@@ -219,6 +230,7 @@ fn goal(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> {
         RtKind::IsolationCheck => "that nothing outside the task links into it",
         RtKind::DeadlockCheck if is_order_check(reasons) => "that it comes after every lock the thread holds",
         RtKind::DeadlockCheck => "that the thread holds no lock there",
+        RtKind::Unreachable if is_guard_claim(operation) => "that this holds",
         RtKind::Unreachable => "that this point is never reached",
         RtKind::MeasureCheck => "that the measure decreases",
         RtKind::PreconditionCheck => "that it holds here",
@@ -279,6 +291,10 @@ fn checked(kind: RtKind, operation: &str, reasons: &[Reason]) -> Option<String> 
         RtKind::Assumption => {
             "the program checks the condition of the `assume` statement at run time; if it does not hold, the \
              program stops with a panic."
+        }
+        RtKind::Unreachable if is_guard_claim(operation) => {
+            "after the guard, the program tests the matched value again; if the guard has changed it so that it does \
+             not match any more, the program stops with a panic instead of reading a value that is not there."
         }
         RtKind::Unreachable => {
             "the `unreachable` stays in the program as a runtime check: if it is ever reached, the program stops \
@@ -564,6 +580,10 @@ pub fn hints(kind: RtKind, operation: &str, reasons: &[Reason], bindings: &[Stri
              pass the arguments computed from the parameters), and keep the measure defined at the end of every \
              iteration (`hi - lo` with `lo <= hi`); a test before the change (`if lo < mid`) tells the compiler \
              the order of the values.",
+        ),
+        RtKind::Unreachable if is_guard_claim(operation) => out.push(
+            "take the value out first (`x := place`, or `replace(&mut place, none)` for a value that is moved) and \
+             match on the variable, or change the value in the arm's body instead of the guard.",
         ),
         RtKind::Unreachable => out.push(
             "let the compiler see why the point cannot be reached: test the variable earlier with an `if` or a \

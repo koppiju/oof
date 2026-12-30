@@ -10,6 +10,7 @@ use std::rc::Rc;
 
 use super::Builder;
 use super::claims::LoopInvariant;
+use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::hir::LocalId;
 use crate::datastructures::ir::mir::{BlockId, InstrId, Local, LocalDecl, LockMode, Place, RtKind, RtOpKind, StatementKind};
 use crate::datastructures::span::Span;
@@ -35,8 +36,7 @@ pub(super) struct HeldView {
     pub mutable: bool,
     /// where the view is written: the header of the `lock` block, or the in-place binding of the arm (D141)
     pub span: Span,
-    /// the view of a match arm with in-place bindings (D121), not of a `lock` block
-    pub arm: bool,
+    pub holder: ViewHolder,
 }
 
 #[derive(Debug)]
@@ -194,15 +194,19 @@ impl Builder<'_, '_> {
         }
         let scope = &self.scopes[k];
         let views: Vec<_> =
-            scope.views.iter().rev().map(|v| (v.place.clone(), v.of.clone(), v.mutable, v.arm, v.span)).collect();
+            scope.views.iter().rev().map(|v| (v.place.clone(), v.of.clone(), v.mutable, v.holder, v.span)).collect();
         let bindings: Vec<Place> =
             scope.locals.iter().rev().filter(|l| self.ends_before_release(scope, **l)).map(|l| Place::local(*l)).collect();
         let locks = (!scope.locks.is_empty()).then(|| StatementKind::ReleaseLocks { targets: scope.locks.clone() });
         let inner = scope.inner.clone().map(|(root, frame, places)| StatementKind::ReleaseInner { root, frame, places });
-        for (place, of, mutable, arm, span) in views {
-            let view = if arm { "the view of a match arm on" } else { "the view of" };
+        for (place, of, mutable, holder, span) in views {
+            let view = match holder {
+                ViewHolder::Arm => "the view of a match arm on",
+                ViewHolder::Guard => "the view of a guard on",
+                ViewHolder::Lock | ViewHolder::Context => "the view of",
+            };
             let desc = format!("held view: release {view} `{of}`");
-            self.explicit_rt(RtKind::ViewRegistration, RtOpKind::ExitView { place, mutable }, desc, span);
+            self.explicit_rt(RtKind::ViewRegistration, RtOpKind::ExitView { place, mutable, holder }, desc, span);
         }
         self.destroy_group(bindings);
         for release in locks.into_iter().chain(inner) {

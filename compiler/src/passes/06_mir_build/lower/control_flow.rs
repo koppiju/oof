@@ -2,6 +2,7 @@
 
 use super::Builder;
 use super::scopes::{LoopCx, ScopeKind};
+use crate::datastructures::instrumentation::ViewHolder;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::hir::{self, Claim, Cond, ExprId, LoopMeasure, PatId};
 use crate::datastructures::ir::mir::{BlockId, Const, Operand, Place, Projection, Rvalue, TerminatorKind};
@@ -25,7 +26,7 @@ impl Builder<'_, '_> {
     }
 
     /// The place of a scrutinee (`match`, `if let`, `while let`).
-    fn scrutinee(&mut self, e: ExprId) -> Place {
+    pub(super) fn scrutinee(&mut self, e: ExprId) -> Place {
         if self.is_place(e) { self.place(e) } else { self.eval_to_temp(e) }
     }
 
@@ -51,7 +52,7 @@ impl Builder<'_, '_> {
     /// the in-place bindings were entered where the pattern matched: there is none to release here.
     pub(super) fn leave_failed_pattern(&mut self, depth: usize, fail: BlockId) {
         self.cur = fail;
-        self.scopes[depth].views.retain(|view| !view.arm);
+        self.scopes[depth].views.retain(|view| view.holder != ViewHolder::Arm);
         self.cleanup(depth);
         self.scopes.pop();
     }
@@ -165,18 +166,19 @@ impl Builder<'_, '_> {
 
     pub(super) fn match_into(&mut self, dest: &Place, scrutinee: ExprId, arms: &[hir::Arm]) {
         self.push_scope(ScopeKind::Block);
-        let p = self.scrutinee(scrutinee);
+        let mut matched = self.matched_value(scrutinee, arms);
         let join = self.new_block();
         for arm in arms {
             let saved = self.set_origin(arm.body);
             let next = self.new_block();
+            let p = self.unchanged_place(&mut matched);
             let binds = self.test_pat(arm.pat, p.clone(), next);
             let depth = self.push_scope(ScopeKind::Block);
-            let binds = match arm.guard {
-                Some(g) => self.guard(binds, g, scrutinee, depth, next),
-                None => binds,
+            let taken = (binds, self.unpacked_variants(arm.pat, &p));
+            let (binds, unpacked) = match arm.guard {
+                Some(g) => self.guard(taken, g, arm.pat, &mut matched, (depth, next)),
+                None => taken,
             };
-            let unpacked = self.unpacked_variants(arm.pat, &p);
             self.bind(binds, scrutinee, unpacked);
             self.expr_into(dest, arm.body);
             self.cleanup(depth);
@@ -185,21 +187,27 @@ impl Builder<'_, '_> {
             self.cur = next;
             self.origin = saved;
         }
-        self.terminate(TerminatorKind::Unreachable);
+        self.no_arm_matches(matched);
         self.cur = join;
         self.pop_scope();
     }
 
     /// `lhs && rhs` / `lhs || rhs`: `rhs` is only evaluated if `lhs` does not decide the result.
-    pub(super) fn short_circuit_into(&mut self, dest: &Place, op: BinOp, lhs: ExprId, rhs: ExprId) {
-        let a = self.operand(lhs);
+    pub(super) fn short_circuit_into(
+        &mut self,
+        dest: &Place,
+        op: BinOp,
+        lhs: impl FnOnce(&mut Self) -> Operand,
+        rhs: impl FnOnce(&mut Self),
+    ) {
+        let a = lhs(self);
         let rhs_bb = self.new_block();
         let short_bb = self.new_block();
         let join = self.new_block();
         let (then, else_) = if op == BinOp::And { (rhs_bb, short_bb) } else { (short_bb, rhs_bb) };
         self.branch(a, then, else_);
         self.cur = rhs_bb;
-        self.expr_into(dest, rhs);
+        rhs(self);
         self.goto(join);
         self.cur = short_bb;
         self.assign(dest.clone(), Rvalue::Use(Operand::Const(Const::Bool(op == BinOp::Or))));

@@ -56,10 +56,23 @@ pub(crate) struct View {
 }
 
 impl View {
-    /// Whether it is held by `lock` blocks or match arms (not by a context).
+    /// Whether it is held by `lock` blocks, match arms or guards (not by a context).
     pub(crate) fn is_lexical(&self) -> bool {
         self.place.is_some()
     }
+
+    /// Whether an access through a link lent by a holder of a view on the root (D193) does not conflict with this one
+    /// ([`lent_access_passes`]).
+    pub(crate) fn lends(&self) -> bool {
+        self.ops.iter().all(|(_, h)| lent_access_passes(*h))
+    }
+}
+
+/// Whether an access through a link lent by a holder of an exclusive view (D193) misses the views `holder` holds on the
+/// root: no other `lock` block or arm holds one then. A guard may hold one of another part of the root, and a write beside
+/// the lent part (`CheckAccess::beside`) may reach that.
+fn lent_access_passes(holder: ViewHolder) -> bool {
+    matches!(holder, ViewHolder::Lock | ViewHolder::Arm)
 }
 
 /// A set of views of a body (indices into [`BodyViews::views`]) as a bit set: built without sorting or allocating per
@@ -154,7 +167,7 @@ impl Held {
         out
     }
 
-    /// The indices of the lexical views (those of `lock` blocks and match arms, [`View::is_lexical`]).
+    /// The indices of the lexical views (those of `lock` blocks, match arms and guards, [`View::is_lexical`]).
     fn lexical_views(&self) -> impl Iterator<Item = usize> + '_ {
         self.lexical.iter().filter(|(_, n)| **n > 0).map(|(v, _)| *v)
     }
@@ -241,7 +254,7 @@ impl<'b> BodyViews<'b> {
         // lexical views first: their indices are those of `lexical`
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
             if let StatementKind::Rt(op) = &st.kind
-                && let RtOpKind::EnterView { place, mutable, holder } = &op.kind
+                && let RtOpKind::EnterView { place, mutable, holder, .. } = &op.kind
             {
                 let v = out.lexical_view(place, *mutable);
                 out.views[v].ops.push((op.id, *holder));
@@ -300,7 +313,7 @@ impl<'b> BodyViews<'b> {
                             changed = true;
                         }
                     }
-                    RtOpKind::ExitView { place, mutable } => {
+                    RtOpKind::ExitView { place, mutable, .. } => {
                         if let Some(v) = self.lexical.iter().position(|(p, m)| p == place && m == mutable)
                             && let Some(n) = s.lexical.get_mut(&v).filter(|n| **n < MAX_NESTING)
                         {
@@ -388,8 +401,7 @@ impl Under {
         let mut on = TySet::default();
         let mut holders = BTreeSet::new();
         for ((h, exclusive), held) in &self.views {
-            let lexical = matches!(h, ViewHolder::Lock | ViewHolder::Arm);
-            if (write || *exclusive) && !(lent && lexical) && held.intersects(types) {
+            if (write || *exclusive) && !(lent && lent_access_passes(*h)) && held.intersects(types) {
                 on.extend(&held.intersection(types));
                 holders.insert(*h);
             }

@@ -2,6 +2,7 @@
 //! `oofrt_access_conflict`): the low half of a root's view state counts the views of `lock` blocks and match arms
 //! (or holds [`EXCLUSIVE`]), the high half the views of running tasks or, on shared-mutable storage, its lock.
 
+use super::memory::Addr;
 use crate::datastructures::ir::mir::LockMode;
 
 /// One exclusive lock view (`OOFRT_EXCLUSIVE`).
@@ -14,6 +15,25 @@ pub(crate) const SMU_WRITER: i32 = 1 << 29;
 pub(crate) const SMU_FRAME: i32 = 1 << 27;
 /// The readers, or the writing thread (`OOFRT_SMU_COUNT`).
 pub(crate) const SMU_COUNT: i32 = SMU_FRAME - 1;
+
+/// The view that a guard holds of the `size` bytes at `start` in the root `root` (`oofrt_part_view`).
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct PartView {
+    pub root: Addr,
+    pub start: Addr,
+    pub size: u64,
+}
+
+/// The number of the views `parts` on `root` if they all lie outside of the `size` bytes at `start`
+/// (`oofrt_parts_beside`).
+pub(crate) fn parts_beside(parts: &[PartView], root: Addr, (start, size): (Addr, u64)) -> Option<i32> {
+    let apart = |v: &PartView| match start < v.start {
+        true => size <= v.start.0 - start.0,
+        false => start.0 - v.start.0 >= v.size,
+    };
+    let mut on_root = parts.iter().filter(|v| v.root == root);
+    on_root.try_fold(0, |n, v| apart(v).then_some(n + 1))
+}
 
 /// The lock views of a view state.
 pub(crate) fn lock_views(views: i64) -> i32 {
@@ -59,14 +79,14 @@ pub(crate) fn access_conflict(views: i64, write: bool, thread: u32, inner_writes
 }
 
 /// The view state after a lock view (`exclusive` or shared) is entered, or why it conflicts
-/// (`oofrt_add_lock_view`).
-pub(crate) fn add_lock_view(old: i64, exclusive: bool, thread: u32) -> Result<i64, &'static str> {
+/// (`oofrt_add_lock_view`). `beside`: the views of guards on the root that an exclusive one lies beside.
+pub(crate) fn add_lock_view(old: i64, exclusive: bool, beside: i32, thread: u32) -> Result<i64, &'static str> {
     let (lock, task) = (lock_views(old), thread_views(old));
     if let Some(why) = access_conflict(views(0, task), exclusive, thread, false) {
         return Err(why);
     }
     if exclusive {
-        if lock != 0 {
+        if lock != beside {
             return Err("exclusive view conflicts with a held view");
         }
         Ok(views(EXCLUSIVE, task))
@@ -77,9 +97,9 @@ pub(crate) fn add_lock_view(old: i64, exclusive: bool, thread: u32) -> Result<i6
     }
 }
 
-/// The view state after a lock view is left (`oofrt_remove_lock_view`).
-pub(crate) fn remove_lock_view(old: i64, exclusive: bool) -> i64 {
-    let lock = if exclusive { 0 } else { lock_views(old) - 1 };
+/// The view state after a lock view is left (`oofrt_remove_lock_view`), where guards hold `beside` views on the root.
+pub(crate) fn remove_lock_view(old: i64, exclusive: bool, beside: i32) -> i64 {
+    let lock = if exclusive { beside } else { lock_views(old) - 1 };
     views(lock, thread_views(old))
 }
 
@@ -145,15 +165,15 @@ mod tests {
 
     #[test]
     fn shared_views_allow_reads_and_exclusive_ones_nothing() {
-        let shared = add_lock_view(0, false, 1).unwrap();
+        let shared = add_lock_view(0, false, 0, 1).unwrap();
         assert_eq!(access_conflict(shared, false, 1, false), None);
         assert_eq!(access_conflict(shared, true, 1, false), Some("access conflicts with a held view"));
-        assert_eq!(add_lock_view(shared, true, 1), Err("exclusive view conflicts with a held view"));
-        assert_eq!(remove_lock_view(shared, false), 0);
-        let exclusive = add_lock_view(0, true, 1).unwrap();
+        assert_eq!(add_lock_view(shared, true, 0, 1), Err("exclusive view conflicts with a held view"));
+        assert_eq!(remove_lock_view(shared, false, 0), 0);
+        let exclusive = add_lock_view(0, true, 0, 1).unwrap();
         assert_eq!(access_conflict(exclusive, false, 1, false), Some("access conflicts with a held view"));
-        assert_eq!(add_lock_view(exclusive, false, 1), Err("shared view conflicts with a held exclusive view"));
-        assert_eq!(remove_lock_view(exclusive, true), 0);
+        assert_eq!(add_lock_view(exclusive, false, 0, 1), Err("shared view conflicts with a held exclusive view"));
+        assert_eq!(remove_lock_view(exclusive, true, 0), 0);
     }
 
     #[test]
@@ -182,8 +202,26 @@ mod tests {
         let unlocked = views(0, SMU);
         assert_eq!(access_conflict(unlocked, false, 1, false), None);
         assert_eq!(access_conflict(unlocked, true, 1, false), None);
-        let matched = add_lock_view(unlocked, true, 1).unwrap();
+        let matched = add_lock_view(unlocked, true, 0, 1).unwrap();
         assert_eq!(access_conflict(matched, false, 1, false), Some("access conflicts with a held view"));
-        assert_eq!(remove_lock_view(matched, true), unlocked);
+        assert_eq!(remove_lock_view(matched, true, 0), unlocked);
+    }
+
+    #[test]
+    fn views_of_guards_conflict_with_what_overlaps_them() {
+        let (root, other) = (Addr(0x1000), Addr(0x2000));
+        let part = |root, offset: u64, size| PartView { root, start: Addr(0x1000 + offset), size };
+        let parts = [part(root, 16, 8), part(root, 32, 8), part(other, 0, 64)];
+        let beside = |offset: u64, size| parts_beside(&parts, root, (Addr(0x1000 + offset), size));
+        assert_eq!(beside(0, 16), Some(2));
+        assert_eq!(beside(24, 8), Some(2));
+        assert_eq!(beside(0, 17), None);
+        assert_eq!(beside(39, 1), None);
+        assert_eq!(parts_beside(&parts, root, (Addr::NULL, u64::MAX)), None);
+        // an exclusive view beside the views of the guards leaves them as they were
+        let guards = add_lock_view(add_lock_view(0, false, 0, 1).unwrap(), false, 0, 1).unwrap();
+        assert!(add_lock_view(guards, true, 1, 1).is_err());
+        let matched = add_lock_view(guards, true, 2, 1).unwrap();
+        assert_eq!(remove_lock_view(matched, true, 2), guards);
     }
 }

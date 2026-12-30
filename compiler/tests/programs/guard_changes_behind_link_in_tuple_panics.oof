@@ -1,0 +1,25 @@
+//@ panic: a guard changed the matched value: no arm matches it any more
+// The matched value is a tuple with a link. The guard of the `_` changes the value behind this link.
+use std.io
+
+enum E(A, B)
+
+u1 change(&mut E m) {
+    *m = E::B
+    false
+}
+
+i64 f(&E l, &mut E m) {
+    match (l, 1) {
+        (E::B, _) => 1,
+        _ if change(m) => 0,
+        (E::A, _) => 2,
+    }
+}
+
+u8 main() {
+    mut e := E::A
+    p := &mut e
+    io::println(f"{f(p, p)}")
+    0
+}

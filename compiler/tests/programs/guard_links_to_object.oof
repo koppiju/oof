@@ -1,0 +1,37 @@
+//@ run
+// `&i` in a guard leads to the owner inside of the optional, `&*i` to the item itself. A function that is known to keep
+// nothing takes either; one that may keep the link takes `&*i`.
+use std.io
+
+struct Item(i64 id)
+struct Holder(?*Item item, i64 asked)
+
+u1 look(&*Item i) { i.id == 1 }
+
+// `ask` is a function of the caller, which could keep `x`
+u1 check[T](&T x, &mut Holder h, fn u1 (&T) ask) {
+    h.asked += 1
+    ask(x)
+}
+
+i64 taken(*Item i) { i.id }
+
+u0 show(&mut Holder h) {
+    match h.item {
+        some(i) if look(&i) => io::println(f"owner {taken(i)}"),
+        some(i) if check(&*i, h, x => x.id == 2) => io::println(f"object {taken(i)}"),
+        some(i) => io::println(f"other {taken(i)}"),
+        none => io::println("none"),
+    }
+}
+
+u8 main() {
+    mut h := Holder(none, 0)
+    for id in 1..4 {
+        h.item = some(new Item(id))
+        show(&mut h)
+    }
+    show(&mut h)
+    io::println(f"asked {h.asked}")
+    0
+}

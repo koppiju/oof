@@ -1,0 +1,29 @@
+//@ panic: a guard changed the matched value: no arm matches it any more
+// The matched value is a link in a field of a temporary struct.
+use std.io
+
+enum E(A, B(i64 n), C)
+struct View(&E e, i64 k)
+
+u1 change(&mut E m) {
+    *m = E::A
+    false
+}
+
+View mk(&E e) { View(e, 1) }
+
+i64 f(&E l, &mut E m) {
+    match mk(l).e {
+        E::A => 1,
+        _ if change(m) => 0,
+        E::B(n) => n,
+        E::C => 3,
+    }
+}
+
+u8 main() {
+    mut e := E::C
+    p := &mut e
+    io::println(f"{f(p, p)}")
+    0
+}

@@ -1,0 +1,19 @@
+//@ run
+// The guard links to the item of one element and writes the item of another one: only the index tells them apart.
+use std.io
+struct Slot(?[char] item, i64 tries)
+u1 fits(&mut [Slot] slots, usize other, &[char] item) {
+    slots[other].item = some("new")
+    slots[other].tries += 1
+    item.len > 2
+}
+?[char] take(&mut [Slot] slots, usize i, usize other) {
+    match slots[i].item { some(item) if fits(slots, other, &item) => some(item), _ => none }
+}
+u8 main() {
+    mut slots := new [Slot(some("abcd"), 0), Slot(some("old"), 0)]
+    io::println(take(&mut slots, 0, 1) else "none")
+    io::println(slots[1].item else "none")
+    io::println(slots[1].tries)
+    0
+}

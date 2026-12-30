@@ -1,0 +1,27 @@
+//@ panic: out of range for length
+// The guard clears the array whose element is matched: the element is looked up again.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+u1 clear(&mut [?*Item] items) {
+    items.clear()
+    true
+}
+
+u0 show(&mut [?*Item] items) {
+    match (*items)[0] {
+        some(item) if clear(items) => io::println(f"item {item.id}"),
+        _ => io::println("none"),
+    }
+}
+
+u8 main() {
+    mut [?*Item] items = [some(new Item(1))]
+    show(&mut items)
+    0
+}

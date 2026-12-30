@@ -1,0 +1,8 @@
+drop 1
+stored 2
+drop 2
+stored 3
+arm has 3
+drop 3
+end
+drop 4

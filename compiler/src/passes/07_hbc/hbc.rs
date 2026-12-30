@@ -100,6 +100,7 @@ pub(crate) mod facts;
 pub(crate) mod frozen;
 pub(crate) mod feasibility;
 pub(crate) mod fusion;
+pub(crate) mod guard_changes;
 pub(crate) mod headers;
 pub(crate) mod heap_blocks;
 pub(crate) mod in_place;
@@ -129,6 +130,7 @@ pub(crate) mod returned_links;
 pub(crate) mod shared_writes;
 pub mod stack;
 pub(crate) mod start_roots;
+pub(crate) mod storage_writes;
 pub(crate) mod subsumption;
 pub(crate) mod summaries;
 pub(crate) mod sync_moves;
@@ -313,7 +315,13 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     // first: the operations that always fail are errors, and the analyses below go on past them (see there)
     let mut diags = timing::time("always failing operations", || ranges::report_always_failing(&rel, &mut mir.bodies));
     let always_failing = !diags.is_empty();
-    let (unreachable, reached) = timing::time("unreachable", || unreachables::classify(&rel, &mir.bodies));
+    let (unchanged, reached) = timing::time("unreachable", || {
+        let writes = storage_writes::StorageWrites::new(&rel, &mir.bodies);
+        let (mut verdicts, errors) = unreachables::classify(&rel, &mir.bodies, &writes);
+        let views = guard_changes::idle_views(program, &writes, &mir.bodies);
+        verdicts.extend(views.into_iter().map(|id| (id, Verdict::Proven)));
+        (verdicts, errors)
+    });
     diags.extend(reached);
     let failure_free = timing::time("failure-free functions", || feasibility::failure_free(&rel, &mir.bodies));
     diags.extend(timing::time("emptiness", || emptiness::check(&rel, program, &mir.bodies, &failure_free)));
@@ -383,12 +391,14 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     timing::time("lent accesses", || access::lending::mark_lent_accesses(&rel, &mut mir.bodies));
     let plan = timing::time("ownership descent", || ownership::descent::plan(&rel, &mir.bodies, settings.ownership_repr));
     if settings.mode == HbcMode::Optimized {
-        // a proven `unreachable` leaves its block without code
-        let proven: HashSet<InstrId> = unreachable.iter().filter(|(_, v)| **v == Verdict::Proven).map(|(id, _)| *id).collect();
+        // a proven `unreachable` leaves its block without code, and the view of a guard that writes nothing it
+        // conflicts with is not held
+        let proven: HashSet<InstrId> = unchanged.iter().filter(|(_, v)| **v == Verdict::Proven).map(|(id, _)| *id).collect();
         for body in mir.bodies.values_mut() {
             erase::remove(body, &proven);
         }
-        verdicts.extend(unreachable);
+        rel.record_part_views(&mir.bodies);
+        verdicts.extend(unchanged);
         let mut hbc = Hbc {
             program,
             rel: &rel,

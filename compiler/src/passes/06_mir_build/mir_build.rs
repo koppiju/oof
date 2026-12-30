@@ -69,6 +69,7 @@ mod elaborate;
 mod freers;
 mod frozen_checks;
 mod generic_check;
+mod guard_links;
 mod init_order;
 mod lambdas;
 mod last_use;

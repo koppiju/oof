@@ -1,0 +1,19 @@
+//@ run
+// The guard links to one payload of a variant and writes another one of the same variant: the matched value is the
+// optional in the first payload. It is written only if a parameter says so.
+use std.io
+enum Entry(Named(?[char] name, i64 uses), Unnamed(i64 uses))
+u1 used(&mut Entry e, []char name, u1 forget) {
+    match e {
+        Entry::Named(mut own, mut uses) => { uses += 1; if forget { own = none } }
+        Entry::Unnamed(mut uses) => { uses += 1 }
+    }
+    name.len > 1
+}
+i64 count(&Entry e) { match e { Entry::Named(_, n) => n, Entry::Unnamed(n) => n } }
+u8 main() {
+    mut e := Entry::Named(some("abc"), 1)
+    len := match e { Entry::Named(some(s), _) if used(&mut e, s[..], false) => s.len, _ => 0 }
+    io::println(f"{len} {count(&e)}")
+    0
+}

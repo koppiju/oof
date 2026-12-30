@@ -1,0 +1,29 @@
+//@ panic: the guard changed the matched value: it does not match the pattern of the arm any more
+// The guard empties the optional through a link: the arm has nothing to bind any more.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+struct Holder(?*Item item)
+
+u1 empty(&mut Holder h) {
+    h.item = none
+    true
+}
+
+u0 show(&mut Holder h) {
+    match h.item {
+        some(item) if empty(h) => io::println(f"item {item.id}"),
+        _ => io::println("none"),
+    }
+}
+
+u8 main() {
+    mut h := Holder(some(new Item(1)))
+    show(&mut h)
+    0
+}

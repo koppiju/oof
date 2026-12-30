@@ -21,6 +21,7 @@ use crate::datastructures::types::def::DefId;
 use crate::interpreter::limits::{Run, Stop};
 use crate::interpreter::memory::{Addr, Memory};
 use crate::interpreter::values::Val;
+use crate::interpreter::views::PartView;
 use crate::utils::fx_hash::FxHashMap;
 
 /// The index of a task in [`Machine::tasks`]; `main` is task 0.
@@ -70,6 +71,8 @@ pub(crate) struct Task<'a> {
     pub(crate) result: Option<Val>,
     /// the views the task holds on roots of its starter until it is joined: (root, exclusive)
     pub(crate) views: Vec<(Addr, bool)>,
+    /// the views that guards of the task hold of parts of storage roots (`oofrt_part_views`)
+    pub(crate) parts: Vec<PartView>,
     /// the keys of the locks the task holds, one per `lock` block it is in (`oofrt_held_keys`)
     pub(crate) held: Vec<LockKey>,
     /// the `lock` blocks the task is in, also those whose locks were erased: it keeps its turn inside them
@@ -152,6 +155,7 @@ impl<'a> Task<'a> {
             pinned: false,
             result: None,
             views: Vec::new(),
+            parts: Vec::new(),
             held: Vec::new(),
             blocks: 0,
             inner_writes: Vec::new(),

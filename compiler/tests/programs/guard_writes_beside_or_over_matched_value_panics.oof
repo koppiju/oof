@@ -1,0 +1,21 @@
+//@ panic: failed: access conflicts with a held view
+// Whether the guard writes the matched item depends on a number: the write beside it passes, the one over it stops the
+// program.
+use std.io
+struct Pool(?[char] item, i64 tries)
+u1 fits(&mut Pool p, &[char] item, u1 clear) {
+    p.tries += 1
+    if clear { p.item = none }
+    item.len > 2
+}
+?[char] take(&mut Pool p, u1 clear) {
+    match p.item { some(item) if fits(p, &item, clear) => some(item), _ => none }
+}
+u8 main() {
+    mut p := Pool(some("abcd"), 0)
+    io::println(take(&mut p, false) else "none")
+    p.item = some("efgh")
+    io::println(f"{p.tries}")
+    io::println(take(&mut p, true) else "none")
+    0
+}

@@ -32,6 +32,7 @@ impl Rewrite<'_> {
             uncounted_links,
             unpacked,
             in_place,
+            guard_links,
             sync_bindings,
             lock_links,
             lenders,
@@ -56,6 +57,7 @@ impl Rewrite<'_> {
                 })
                 .collect();
         }
+        *guard_links = std::mem::take(guard_links).into_iter().map(|(l, at)| (self.mapped(l), at)).collect();
         *lenders = std::mem::take(lenders).into_iter().map(|(l, id)| (self.mapped(l), id)).collect();
         lending_flags.iter_mut().for_each(|l| (self.local)(l));
         locks.atomic = std::mem::take(&mut locks.atomic).into_iter().map(|(l, a)| (self.mapped(l), a)).collect();
@@ -174,12 +176,14 @@ impl Rewrite<'_> {
             }
             RtOpKind::CheckUnlinked { place }
             | RtOpKind::CheckIsolated { place }
-            | RtOpKind::EnterView { place, mutable: _, holder: _ }
-            | RtOpKind::ExitView { place, mutable: _ } => (self.place)(place),
+            | RtOpKind::ExitView { place, mutable: _, holder: _ } => (self.place)(place),
+            RtOpKind::EnterView { place, part, mutable: _, holder: _ } => {
+                [place].into_iter().chain(part).for_each(|p| (self.place)(p));
+            }
             RtOpKind::CheckBufferUnlinked { buffer } => (self.place)(buffer),
             RtOpKind::CheckNotFrozen { place } => (self.place)(place),
-            RtOpKind::CheckAccess { place, lent, .. } => {
-                (self.place)(place);
+            RtOpKind::CheckAccess { place, part, lent, .. } => {
+                [place].into_iter().chain(part).for_each(|p| (self.place)(p));
                 self.lent(lent);
             }
             RtOpKind::SetParent { owner, parent_place } => {

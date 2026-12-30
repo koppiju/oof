@@ -127,6 +127,53 @@ An arm can have an additional condition, a *guard*. If it is false, the next arm
 
 The guard can read the variables of the pattern, but not change or move them.
 
+A guard may not assign to the matched value or move something out of it: that is a compile error. But it can call a
+function that changes the value, through a link or a global variable. Then these rules hold:
+
+- A variable of a copy type is copied before the guard. The guard and the arm use this copy, whatever the guard changes.
+  If the variable is a link, the copy is one more link to the object during the guard. So a guard that destroys this
+  object stops the program with a panic, like any code that destroys an object that is still linked to.
+- If the arm moves something out of the value or has a link to a part of it, the program tests the pattern again after
+  the guard, before the arm runs. If the pattern does not match any more, the program stops with a panic. If the guard
+  has stored another value that also matches, the arm gets the new value.
+- If the guard is false, the next arm tests the value as it is now. If no arm is left that matches, the program stops
+  with a panic.
+- The guard may link to a variable of a move type, for example with `&v` or by calling a method on it. The value must
+  then keep its variant while the guard uses the link, as in an arm that [matches a link](#matching-a-link): a function
+  that empties the optional during that time stops the program with a panic. The guard may write what lies beside the
+  value: in `match p.item { some(item) if fits(p, &item) => ..`, the function may change `p.tries`. Storing the link
+  somewhere to use it after the guard is a compile error.
+
+```oof,panic
+use std.io
+
+struct Slot(?*u32 value)
+
+u1 clear(&mut Slot s) {
+    s.value = none
+    true
+}
+
+?*u32 take(&mut Slot s) {
+    match s.value {
+        some(v) if clear(s) => some(v),     // panics: `clear` has emptied the slot
+        _                   => none,
+    }
+}
+
+u8 main() {
+    mut s := Slot(some(new 1))
+    v := take(&mut s)
+    io::println(f"{v == none}")
+    0
+}
+```
+
+The compiler leaves the second test out if it can show that the guard does not change the value. A guard may change
+other fields of the same struct, other variables and other lists, or call functions that do. Otherwise the test is
+reported as a runtime check. To get rid of the check, take the value out first and match on the variable that holds it:
+`value := replace(&mut s.value, none)`.
+
 ## Exhaustiveness
 
 The arms must cover every possible value. Arms with a guard do not count, because the guard may be false.

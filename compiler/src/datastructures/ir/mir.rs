@@ -85,6 +85,9 @@ pub struct Body {
     /// The bindings of payload parts matched through a link, bound in place (D121): links derived from them must not
     /// outlive their arms (`passes::hbc::in_place`).
     pub in_place: std::collections::BTreeSet<Local>,
+    /// The bindings among [`Self::in_place`] that a guard has for a variable of its pattern, with the expressions in
+    /// the guard that link to the variable: while the guard runs, the variable names the matched part itself.
+    pub guard_links: std::collections::BTreeMap<Local, Vec<Span>>,
     /// The bindings of `lock` blocks on shared-mutable storage, with the place each one locks: links derived from
     /// them must not outlive their blocks (`passes::hbc::lock_links`), since afterwards other threads may write the
     /// storage.
@@ -231,8 +234,8 @@ pub struct AtomicLock {
 
 impl Body {
     /// The target of a `lock` block at `place` as the program writes it: `s.l` for the target of the temporary link
-    /// that the block locks it through ([`Body::lock_links`]), else `place`. Only for messages and for what the type of the
-    /// way there tells: the storage at the written place may be another by now.
+    /// that the block locks it through ([`Body::lock_links`]), else `place`. Only for messages and for what the type
+    /// of the way there tells: the storage at the written place may be another by now.
     pub fn as_locked<'p>(&'p self, place: &'p Place) -> &'p Place {
         let written = self.lock_links.get(&place.local);
         written.filter(|_| place.global.is_none() && place.projection == [Projection::Deref]).unwrap_or(place)
@@ -244,6 +247,14 @@ impl Body {
         let bound = |(_, p): &(&Local, &Place)| p.local == link && p.global.is_none();
         let binding = self.lock_links.get(&link).and_then(|_| self.sync_bindings.iter().find(bound));
         binding.map_or(link, |(b, _)| *b)
+    }
+
+    /// The registrations of the views that guards of the body hold.
+    pub fn guard_views(&self) -> impl Iterator<Item = InstrId> {
+        self.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {
+            StatementKind::Rt(RtOp { id, kind: RtOpKind::EnterView { holder: ViewHolder::Guard, .. }, .. }) => Some(*id),
+            _ => None,
+        })
     }
 
     /// Whether a frozen check (`F`) remains in the body.
@@ -267,6 +278,7 @@ impl Body {
             uncounted_links: Default::default(),
             unpacked: Default::default(),
             in_place: Default::default(),
+            guard_links: Default::default(),
             sync_bindings: Default::default(),
             lock_links: Default::default(),
             lenders: Default::default(),
@@ -987,10 +999,10 @@ pub enum TerminatorKind {
     Return,
     /// an unconditional panic
     Panic(String),
-    /// a panic naming the error `error` (`docs/language-reference/src/errors.md#panics`): "unhandled error `Set::ID` from call to
-    /// `call`" for a failed call handled by `!!`, "error `Set::ID`" for `oof e!!` (`call` is `None`). `traced`: the
-    /// error may have a trace to print (D227) — not for `oof::E!!`, which panics with a new error. `text`: the
-    /// formatted value (a `[char]`) of an error held as a value, printed after its type (D228)
+    /// a panic naming the error `error` (`docs/language-reference/src/errors.md#panics`): "unhandled error `Set::ID`
+    /// from call to `call`" for a failed call handled by `!!`, "error `Set::ID`" for `oof e!!` (`call` is `None`).
+    /// `traced`: the error may have a trace to print (D227) — not for `oof::E!!`, which panics with a new error.
+    /// `text`: the formatted value (a `[char]`) of an error held as a value, printed after its type (D228)
     PanicError { error: Operand, call: Option<String>, traced: bool, text: Option<Operand> },
     /// statically unreachable
     Unreachable,
@@ -1234,17 +1246,20 @@ pub enum RtOpKind {
     /// growable array is moved in or out, or the value is destroyed), and a destruction walk that has run the
     /// destructor of that root, or is walking its parts, would destroy a value twice or miss one
     CheckNotFrozen { place: Place },
-    /// `a`: register a held view on the root of `place`, held by `holder` (a `lock` block or a match arm)
-    EnterView { place: Place, mutable: bool, holder: ViewHolder },
+    /// `a`: register a held view on the root of `place`, held by `holder` (a `lock` block, a match arm or a guard).
+    /// `part`: the part of the root the holder depends on, if it is known: the matched value. The view of a guard
+    /// conflicts with writes to this part only, and with exclusive views whose part overlaps it
+    EnterView { place: Place, mutable: bool, holder: ViewHolder, part: Option<Place> },
     /// `a`: unregister the held view
-    ExitView { place: Place, mutable: bool },
+    ExitView { place: Place, mutable: bool, holder: ViewHolder },
     /// `A`: the access must not conflict with a held view. `lent`: whether the access goes through a link lent by
     /// the holder of a view on the accessed root (D193); the views of `lock` blocks and match arms on the root are
     /// then the holder's own or do not conflict, so only the views of contexts and the locks of shared-mutable
     /// storage are checked. `beside`: the registrations of shared views that arms of this body hold on the root during
     /// the access, for matched values in other fields than the accessed place: they do not conflict. `moves`: the
-    /// write is a move out of the place (for messages; it is checked like any write)
-    CheckAccess { place: Place, write: bool, moves: bool, lent: Lent, beside: Vec<InstrId> },
+    /// write is a move out of the place (for messages; it is checked like any write). `part`: the part of the root
+    /// that the access goes through, if `place` names more than that
+    CheckAccess { place: Place, part: Option<Place>, write: bool, moves: bool, lent: Lent, beside: Vec<InstrId> },
     /// `o`: the owner in `owner` is now stored in the root containing `parent_place`. In an implicit destructor, an
     /// `o` on (a part of) a field of the receiver applies only if the availability mask passed to the destructor
     /// marks the field available (the moved-out fields of the receiver hold stale owners)
@@ -1293,9 +1308,10 @@ pub enum RtOpKind {
     /// the block the check branches to when the condition is false, which ends with `TerminatorKind::Unreachable`:
     /// the analyses learn the condition from the branch, and a proven check leaves no code (D-2026-12-22l)
     FailPrecondition { cond: Local, text: String, callee: Option<String>, param: String },
-    /// `N`: an `unreachable` expression is reached: the program panics with the `reason` it gives. The operation is
-    /// the last statement of its block, which ends with `TerminatorKind::Unreachable`, so a proven site leaves no code
-    FailUnreachable { reason: Option<String> },
+    /// `N`: a point is reached that the `claim` says is never reached: the program panics with its message. The
+    /// operation is the last statement of its block, which ends with `TerminatorKind::Unreachable`, so a proven site
+    /// leaves no code
+    FailUnreachable { claim: Unreached },
     /// `M`: the measure of a loop or a recursive function (`decreases e`) decreased: `new < old`, unsigned integers
     /// of one type (book: `items/capabilities.md`, "Measures")
     CheckMeasure { new: Operand, old: Operand },
@@ -1310,12 +1326,41 @@ impl RtOpKind {
             None => format!("the precondition `{text}` of the function pointer's type does not hold"),
         }
     }
+}
 
-    /// The panic message of a reached `unreachable` with the reason `reason`.
-    pub fn unreachable_message(reason: Option<&str>) -> String {
-        match reason {
-            Some(r) => format!("reached unreachable code: {r}"),
-            None => "reached unreachable code".to_string(),
+/// The claim that a point of a body is never reached ([`RtOpKind::FailUnreachable`]).
+#[derive(Debug, Clone, PartialEq)]
+pub enum Unreached {
+    /// an `unreachable` expression, with the reason it gives
+    Written(Option<String>),
+    /// a guard leaves the matched value as it is (`mir_build::lower::guards`)
+    Guard(Box<GuardClaim>),
+}
+
+/// The point after a guard where the matched value is found changed: it was tested before the guard ran.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GuardClaim {
+    /// a local whose lifetime starts after the tests of the value and before the guard (if `exhausted`: before all
+    /// tests of the `match`)
+    pub start: Local,
+    /// the places whose values the tests read
+    pub tested: Vec<Place>,
+    /// whether no arm matches any more (otherwise: the pattern of the guard's own arm does not match any more)
+    pub exhausted: bool,
+}
+
+impl Unreached {
+    /// The panic message when the point is reached.
+    pub fn message(&self) -> String {
+        match self {
+            Unreached::Written(Some(r)) => format!("reached unreachable code: {r}"),
+            Unreached::Written(None) => "reached unreachable code".to_string(),
+            Unreached::Guard(claim) if claim.exhausted => {
+                "a guard changed the matched value: no arm matches it any more".to_string()
+            }
+            Unreached::Guard(_) => {
+                "the guard changed the matched value: it does not match the pattern of the arm any more".to_string()
+            }
         }
     }
 }

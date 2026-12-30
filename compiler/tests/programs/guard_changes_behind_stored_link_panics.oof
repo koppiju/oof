@@ -1,0 +1,40 @@
+//@ panic: the guard changed the matched value: it does not match the pattern of the arm any more
+// The guard assigns through a link that is stored in an element of a list. An assignment to another field of the same
+// object changes nothing for the arm; the one that empties the optional does.
+use std.io
+
+struct Item(i64 id)
+struct Holder(?*Item item, [i64] seen)
+struct Leaf(&mut Holder up)
+struct Tree([Leaf] leaves)
+
+u1 forget(&mut Tree t) {
+    t.leaves[0].up.seen = []
+    true
+}
+
+u1 cut(&mut Tree t) {
+    t.leaves[0].up.item = none
+    true
+}
+
+u0 show(&mut Holder h, &mut Tree t) {
+    match h.item {
+        some(i) if forget(t) => {
+            io::println(f"item {i.id}, seen {h.seen.len}")
+            h.item = some(i)
+        }
+        _ => io::println("none"),
+    }
+    match h.item {
+        some(i) if cut(t) => io::println(f"item {i.id}"),
+        _ => io::println("none"),
+    }
+}
+
+u8 main() {
+    mut h := Holder(some(new Item(1)), [4, 5])
+    mut t := Tree([Leaf(&mut h)])
+    show(&mut h, &mut t)
+    0
+}

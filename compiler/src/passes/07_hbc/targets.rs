@@ -219,6 +219,38 @@ impl<'r> Flow<'r> {
         flow
     }
 
+    /// The solved flow of the program.
+    fn of_program(rel: &'r TypeRel<'r>, bodies: &FxHashMap<DefId, Body>) -> Flow<'r> {
+        let defs = sorted_defs(bodies);
+        let mut flow = Flow::new(rel);
+        for d in &defs {
+            flow.scan_addresses(*d, &bodies[d]);
+        }
+        for d in &defs {
+            flow.constrain(*d, &bodies[d]);
+        }
+        flow.solve(bodies);
+        flow
+    }
+
+    /// The functions that the call of the type `key` through the pointer `read` is replaced by, if their set is
+    /// known, has at most [`MAX_TARGETS`] functions with bodies, and none is foreign (see the module documentation).
+    fn direct_targets(
+        &self,
+        bodies: &FxHashMap<DefId, Body>,
+        read: &Option<Src>,
+        key: &FnKey,
+    ) -> Option<BTreeSet<DefId>> {
+        let targets = self.targets(read);
+        let known = !self.foreign.contains(&key.signature) && read.is_some();
+        // an empty set is known as well: no function reaches the pointer, so the call is never executed; a target
+        // of another type (converted to the type of the pointer) is not called directly
+        let fits = targets.len() <= MAX_TARGETS
+            && self.typed_as(&targets, key)
+            && targets.iter().all(|f| bodies.contains_key(f));
+        (known && fits).then_some(targets)
+    }
+
     /// The function types inside the types `tys` (through every kind of type) are foreign.
     fn mark_foreign(&mut self, tys: &[TyId]) {
         let mut seen: HashSet<TyId> = HashSet::new();
@@ -570,36 +602,34 @@ impl<'r> Flow<'r> {
     }
 }
 
+/// The functions that replace a call through a function pointer, by the body and the block of the call.
+pub(crate) type DirectTargets = FxHashMap<(DefId, BlockId), BTreeSet<DefId>>;
+
+/// The calls that [`devirtualize`] can replace, with their targets. Such a call reaches no other function (*Soundness*,
+/// in the module documentation). With full instrumentation the calls stay as they are.
+pub(crate) fn direct_targets(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> DirectTargets {
+    let flow = Flow::of_program(rel, bodies);
+    let replaced = |(def, b, read, key): &(DefId, usize, Option<Src>, FnKey)| {
+        Some(((*def, BlockId(*b as u32)), flow.direct_targets(bodies, read, key)?))
+    };
+    flow.calls.iter().filter_map(replaced).collect()
+}
+
 /// Computes the target sets of all calls through function pointers and devirtualizes those with a known set of at
 /// most [`MAX_TARGETS`] functions with bodies whose type is not foreign (see the module documentation).
 pub(crate) fn devirtualize(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> Resolution {
-    let defs = sorted_defs(bodies);
-    let mut flow = Flow::new(rel);
-    for d in &defs {
-        flow.scan_addresses(*d, &bodies[d]);
-    }
-    for d in &defs {
-        flow.constrain(*d, &bodies[d]);
-    }
-    flow.solve(bodies);
+    let flow = Flow::of_program(rel, bodies);
     let mut res = Resolution::default();
     let mut rewrites: Vec<(DefId, usize, Vec<DefId>)> = Vec::new();
     for (def, b, read, key) in &flow.calls {
-        let targets = flow.targets(read);
-        let known = !flow.foreign.contains(&key.signature) && read.is_some();
-        // an empty set is known as well: no function reaches the pointer, so the call is never executed; a target
-        // of another type (converted to the type of the pointer) is not called directly
-        let fits = targets.len() <= MAX_TARGETS
-            && flow.typed_as(&targets, key)
-            && targets.iter().all(|f| bodies.contains_key(f));
-        if known && fits {
+        if let Some(targets) = flow.direct_targets(bodies, read, key) {
             rewrites.push((*def, *b, targets.into_iter().collect()));
             res.devirtualized += 1;
         } else {
             res.kept += 1;
             // a call that stays may reach every function whose address is taken and whose type converts to its own
             res.escaping.extend(flow.keys.iter().filter(|(_, k)| k.may_become(rel, key)).map(|(f, _)| *f));
-            res.escaping.extend(targets);
+            res.escaping.extend(flow.targets(read));
         }
     }
     let taken = address_taken(bodies);

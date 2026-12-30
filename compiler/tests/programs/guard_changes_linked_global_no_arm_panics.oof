@@ -1,0 +1,23 @@
+//@ panic: a guard changed the matched value: no arm matches it any more
+// The guard is false and has stored a number in the global that is matched through a link. The arm for numbers has been
+// tried already, and the last arm would read the number as a text.
+use std.io
+
+enum Value(Number(usize n), Text([]char s))
+
+@tls mut Value current = Value::Number(1)
+
+u1 to_number() {
+    current = Value::Number(4096)
+    false
+}
+
+u8 main() {
+    current = Value::Text("text")
+    match &current {
+        Value::Number(n) => io::println(f"number {n}"),
+        Value::Text(s) if to_number() => io::println(f"text {s}"),
+        Value::Text(s) => io::println(f"last {s.len} {s[0]}"),
+    }
+    0
+}

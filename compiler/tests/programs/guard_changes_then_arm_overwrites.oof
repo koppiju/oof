@@ -1,0 +1,38 @@
+//@ run
+// The guard overwrites the matched value, and the arm overwrites it again. Each old value is destroyed once,
+// and the arm keeps the value it has taken out.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+struct Holder(?*Item item)
+
+*Item item(i64 id) { new Item(id) }
+
+u1 renew(&mut Holder h, i64 id, u1 result) {
+    h.item = some(item(id))
+    io::println(f"stored {id}")
+    result
+}
+
+u0 step(&mut Holder h) {
+    match h.item {
+        some(i) if renew(h, 2, false) => io::println(f"not taken: {i.id}"),
+        some(i) if renew(h, 3, true)  => {
+            h.item = some(item(4))
+            io::println(f"arm has {i.id}")
+        },
+        _ => io::println("no item"),
+    }
+}
+
+u8 main() {
+    mut h := Holder(some(item(1)))
+    step(&mut h)
+    io::println("end")
+    0
+}

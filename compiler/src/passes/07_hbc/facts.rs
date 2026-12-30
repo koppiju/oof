@@ -7,7 +7,8 @@
 //! - `Unlinked(P)`: no counted link points into the storage that destroying the value at `P` would check (for a
 //!   place that is a part of its root, a field: only the storage the value owns, not the root containing it, D159),
 //! - `Unlocked`: the thread holds no lock on shared-mutable storage,
-//! - `Unviewed(P)`: no held view conflicts with a write to the root containing `P`,
+//! - `Unviewed(P)`: no held view conflicts with a write to the root containing `P` (if guards of the program hold views of
+//!   parts of roots: a write to `P`),
 //! - `IsNone(P)`: the optional at `P` is `none` (D132), so destroying it destroys nothing,
 //! - `Points(l, P)`: the link local `l` points to `P` (to translate facts about `*l` into facts about `P`),
 //! - `Const(c, v)`: the `u1` local `c` holds `v` (to join facts conditional on `c` with paths that set it),
@@ -457,9 +458,10 @@ impl Facts<'_> {
         self.rel.tcx.through_pointer(&self.body.locals, p)
     }
 
-    /// Whether the fact `Unviewed(q)` covers an access to `p`: the same place, or places in the same frame root.
+    /// Whether the fact `Unviewed(q)` covers an access to `p`: the same place, or places in the same frame root (if no
+    /// guard may hold a view of a part of it).
     fn same_root(&self, q: &Place, p: &Place) -> bool {
-        q == p || (q.local == p.local && p.global.is_none() && !self.through_pointer(q) && !self.through_pointer(p))
+        q == p || (!self.rel.views_parts() && q.local == p.local && p.global.is_none() && !self.through_pointer(q) && !self.through_pointer(p))
     }
 
     /// Whether a write to (or a move out of) `dest` may reach places of other locals: it goes through a pointer or

@@ -686,9 +686,10 @@ pub(crate) fn rt_places(op: &RtOpKind) -> Vec<&Place> {
         // themselves, with the targets the pointer carries
         RtOpKind::Expose { .. } => vec![],
         RtOpKind::CheckUnlinked { place }
-        | RtOpKind::EnterView { place, .. }
-        | RtOpKind::ExitView { place, .. }
-        | RtOpKind::CheckAccess { place, .. } => vec![place],
+        | RtOpKind::ExitView { place, .. } => vec![place],
+        RtOpKind::EnterView { place, part, .. } | RtOpKind::CheckAccess { place, part, .. } => {
+            [place].into_iter().chain(part).collect()
+        }
         RtOpKind::CheckBufferUnlinked { buffer } => vec![buffer],
         RtOpKind::CheckNotFrozen { place } => vec![place],
         RtOpKind::SetParent { owner, parent_place } => {
