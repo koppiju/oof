@@ -1,0 +1,9 @@
+//@ compile-fail: unterminated string literal
+// A `"` is closed on its line: the forgotten quote is reported there, not at the end of the file.
+use std.io
+
+u8 main() {
+    io::println("first)
+    io::println("second")
+    0
+}

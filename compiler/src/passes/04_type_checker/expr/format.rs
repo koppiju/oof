@@ -661,10 +661,16 @@ impl<'p> Checker<'p> {
     fn percent_fix(&self, args: &[ast::Arg]) -> Option<Fix> {
         let source = &self.program.module(self.module).source;
         let (first, rest) = args.split_first()?;
-        if args.iter().any(|a| a.name.is_some()) || !matches!(first.value.kind, ast::ExprKind::Lit(ast::Lit::Str(_))) {
+        if args.iter().any(|a| a.name.is_some()) {
             return None;
         }
-        let lit = source.get(first.value.span.lo + 1..first.value.span.hi.checked_sub(1)?)?;
+        // the text between the quotes of `".."`; raw texts and texts over several lines follow other rules
+        let quoted = |e: &ast::Expr| {
+            let is_text = matches!(e.kind, ast::ExprKind::Lit(ast::Lit::Str(_)));
+            let written = source.get(e.span.lo..e.span.hi).filter(|t| is_text && !t.starts_with("\"\"\""))?;
+            written.strip_prefix('"')?.strip_suffix('"')
+        };
+        let lit = quoted(&first.value)?;
         let pieces: Vec<&str> = lit.split('%').collect();
         if pieces.len() != rest.len() + 1 {
             return None;
@@ -677,7 +683,7 @@ impl<'p> Checker<'p> {
             let src = source.get(arg.value.span.lo..arg.value.span.hi)?;
             match &arg.value.kind {
                 // a string argument becomes part of the text
-                ast::ExprKind::Lit(ast::Lit::Str(_)) => text.push_str(&escape(&src[1..src.len() - 1])),
+                ast::ExprKind::Lit(ast::Lit::Str(_)) => text.push_str(&escape(quoted(&arg.value)?)),
                 _ if src.contains(['"', '\n']) => return None,
                 _ => {
                     text.push('{');

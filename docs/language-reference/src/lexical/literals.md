@@ -134,10 +134,113 @@ as `[]char` to assign text of any length.
 After the last byte, the compiler stores a zero byte that is not part of the text. So a literal can be passed to C
 functions, which expect it ([Unsafe code and FFI](../unsafe.md)).
 
+### Raw strings
+
+```ebnf
+raw_string = "r" { "#" } '"' { utf-8 character except line feed } '"' { "#" } ;   // the same number of "#"
+```
+
+In a raw string, a backslash is an ordinary character. This suits texts with many backslashes, such as search patterns
+and paths of Windows. If the text contains a `"`, write a `#` before and after the quotes. If it contains `"#`, write
+two, and so on:
+
+```oof
+# use std.io
+# u8 main() {
+io::println(r"\d+\.\d*")                  // the same text as "\\d+\\.\\d*"
+io::println(r"C:\new\table")
+io::println(r#"{"path": "C:\new"}"#)
+#     0
+# }
+```
+
+```text
+\d+\.\d*
+C:\new\table
+{"path": "C:\new"}
+```
+
+A raw string has the same type as every other string literal. `r` has this meaning only directly before a `"`, or before
+`#` and a `"`. Everywhere else it is an ordinary name.
+
+### Texts over several lines
+
+```ebnf
+multi_line_string = '"""' line break { line } '"""'
+                  | "r" { "#" } '"""' line break { line } '"""' { "#" } ;    // the same number of "#"
+```
+
+A `"` must be closed on its line, so that a forgotten quote is reported where it is missing. A text over several lines
+stands between `"""` and `"""`:
+
+```oof
+use std.io
+
+[]char HELP = """
+    usage: copy [options] <from> <to>
+      -f    replace the file <to>
+      -h    show "this" text
+    """
+
+u8 main() {
+    io::println(HELP)
+    0
+}
+```
+
+```text
+usage: copy [options] <from> <to>
+  -f    replace the file <to>
+  -h    show "this" text
+```
+
+1. The text starts on the line after the opening quotes. Nothing else may follow them on their line.
+2. The closing quotes stand on a line of their own. Their indentation is removed from every line of the text, so the text
+   can be indented like the code around it. A line that is indented less, or with other blanks (tabs instead of spaces), is an
+   error. Only empty lines need no indentation.
+3. The line break before the closing quotes does not belong to the text. For a text that ends with a line break, leave an
+   empty line before them, or write `\n` at the end of the last line.
+4. A line break in the text is always the single byte `\n`, even if the lines of the source file end with `\r\n`.
+5. The escapes are those of other strings. A `"` needs no escape; three in a row are written as `\"""`.
+
+With `r` before the opening quotes, a backslash is an ordinary character here too. If the text contains `"""`, write `#`
+as for other raw strings:
+
+```oof
+# use std.io
+# u8 main() {
+io::println(r"""
+    \d+  a number
+    \s*  blanks
+    """)
+#     0
+# }
+```
+
+```text
+\d+  a number
+\s*  blanks
+```
+
+`f"""` starts an [f-string](#f-strings) over several lines.
+
+The closing quotes must not follow the last line of the text directly, since their indentation has a meaning:
+
+```oof,error
+# use std.io
+# u8 main() {
+io::println("""
+    usage:
+      copy <from> <to>""")    // error: the closing quotes must be the first characters of their line
+#     0
+# }
+```
+
 ## f-strings
 
 ```ebnf
-f_string  = 'f"' { utf-8 character except '"', "\", "{", "}" and line feed | escape | "{{" | "}}" | hole } '"' ;
+f_string  = 'f"' { f_char } '"' | 'f"""' line break { line } '"""' ;
+f_char    = utf-8 character except '"', "\", "{", "}" and line feed | escape | "{{" | "}}" | hole ;
 hole      = "{" expression [ ":" format_spec ] "}" ;     // on one line; inside, `\"` stands for `"`
 ```
 
@@ -180,7 +283,28 @@ io::println(f"{if n > 9 { "big" } else { "small" }:>8} {f"<{n}>".to_str()}")
    small <3>
 ```
 
-An f-string ends on the line where it starts. A `:` starts the format only outside of brackets, literals and `::`.
+A `:` starts the format only outside of brackets, literals and `::`.
+
+**Several lines.** An f-string with `"` ends on the line where it starts. With `f"""`, it follows the rules of
+[texts over several lines](#texts-over-several-lines). Each hole must end on its line:
+
+```oof
+# use std.io
+# u8 main() {
+name := "Ada"
+n := 42
+io::println(f"""
+    Dear {name},
+      your number is {n}.
+    """)
+#     0
+# }
+```
+
+```text
+Dear Ada,
+  your number is 42.
+```
 
 ## The `none` literal
 

@@ -6,6 +6,7 @@
 
 mod texts;
 
+use std::borrow::Cow;
 use std::sync::OnceLock;
 
 use crate::datastructures::span::Span;
@@ -292,7 +293,7 @@ pub enum TokenKind {
         suffix: Option<FloatSuffix>,
     },
     Char(u8),
-    /// the bytes of the string literal with escapes resolved
+    /// the bytes of the string literal (`".."`, `r".."` or in `"""`) with escapes resolved
     Str(Vec<u8>),
     /// an f-string `f"x = {x:>8}"` (D115): text and holes, in order
     FStr(Vec<FPart>),
@@ -333,7 +334,7 @@ pub struct LexError {
     pub msg: String,
     pub loc: Span,
     /// how to fix it
-    pub hint: &'static str,
+    pub hint: Cow<'static, str>,
     /// secondary locations with their messages
     pub labels: Vec<(Span, String)>,
 }
@@ -405,7 +406,7 @@ impl<'a> Lexer<'a> {
     }
 
     fn error(&mut self, msg: impl Into<String>, lo: usize, hi: usize, hint: &'static str) {
-        self.errors.push(LexError { msg: msg.into(), loc: Span { lo, hi }, hint, labels: Vec::new() });
+        self.errors.push(LexError { msg: msg.into(), loc: Span { lo, hi }, hint: hint.into(), labels: Vec::new() });
     }
 
     fn push(&mut self, kind: TokenKind, lo: usize) {
@@ -440,16 +441,16 @@ impl<'a> Lexer<'a> {
     /// Lexes the token starting with the character `c` at the current position.
     fn token(&mut self, c: u8) {
         let lo = self.pos;
-        if c == b'f' && self.peek(1) == Some(b'"') {
-            self.fstring();
+        if matches!(c, b'"' | b'f' | b'r')
+            && let Some(start) = self.text_start()
+        {
+            self.text(start);
         } else if c.is_ascii_alphabetic() || c == b'_' {
             self.ident_or_keyword();
         } else if c.is_ascii_digit() {
             self.number();
         } else if c == b'\'' {
             self.char_literal();
-        } else if c == b'"' {
-            self.string();
         } else if let Some((text, punct)) = self.punctuation(c) {
             self.pos += text.len();
             self.push(TokenKind::Punct(*punct), lo);
@@ -718,10 +719,8 @@ impl<'a> Lexer<'a> {
         }
 
         self.pos += 1;
-        let content = match self.literal_char(b'\'') {
-            Some(Ok(bytes)) => Some(bytes),
-            Some(Err(())) => None,
-            None => {
+        let content = match self.peek(0) {
+            None | Some(b'\'' | b'\n') => {
                 self.error(
                     "empty character literal",
                     lo,
@@ -729,6 +728,15 @@ impl<'a> Lexer<'a> {
                     "write one character between the quotes, e.g. `'a'`",
                 );
                 None
+            }
+            Some(b'\\') => {
+                let mut bytes = Vec::new();
+                self.escape(None, &mut bytes).then_some(bytes)
+            }
+            Some(c) => {
+                let char_lo = self.pos;
+                self.pos = (self.pos + utf8_len(c)).min(self.src.len());
+                Some(self.src[char_lo..self.pos].to_vec())
             }
         };
 

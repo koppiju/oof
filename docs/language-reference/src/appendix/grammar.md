@@ -36,8 +36,13 @@ float_literal  = dec_digits "." dec_digits [ exponent ] [ float_suffix ]
 exponent       = ( "e" | "E" ) [ "+" | "-" ] dec_digits ;
 float_suffix   = "f32" | "f64" ;
 char_literal   = "'" ( ascii character except "'", "\" and line feed | escape ) "'" ;
-string_literal = '"' { utf-8 character except '"', "\" and line feed | escape } '"' ;
-f_string       = 'f"' { utf-8 character except '"', "\", "{", "}" and line feed | escape | "{{" | "}}" | hole } '"' ;
+string_literal = '"' { utf-8 character except '"', "\" and line feed | escape } '"'
+               | "r" { "#" } '"' { utf-8 character except line feed } '"' { "#" }     // the same number of "#"
+               | '"""' line break { line } '"""'                  // the lines hold characters and escapes
+               | "r" { "#" } '"""' line break { line } '"""' { "#" } ;    // without escapes
+f_string       = 'f"' { f_char } '"'
+               | 'f"""' line break { line } '"""' ;               // the lines hold `f_char`
+f_char         = utf-8 character except '"', "\", "{", "}" and line feed | escape | "{{" | "}}" | hole ;
 hole           = "{" expression [ ":" format_spec ] "}" ;     // `\"` in the expression stands for `"`
 format_spec    = [ [ ascii character ] ( "<" | ">" | "^" ) ] [ "#" ] [ "0" ] [ dec_digits ] [ "." dec_digits ]
                  [ "x" | "X" | "o" | "b" ]

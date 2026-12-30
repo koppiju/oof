@@ -166,6 +166,11 @@ fn the_percent_form_is_replaced_by_f_strings() {
     // not mechanical: one argument too few
     let d = error_with("use std.io\nu8 main() { io::println(\"% %\", 1); 0 }", "the `%` form was removed");
     assert!(d.fixes.is_empty());
+    // the text has other rules than that of an f-string on one line
+    for text in ["r\"%\\d\"", "\"\"\"\n  %\n  \"\"\""] {
+        let d = error_with(&format!("use std.io\nu8 main() {{ io::println({text}, 1); 0 }}"), "the `%` form was removed");
+        assert!(d.fixes.is_empty(), "{text}");
+    }
 }
 
 #[test]

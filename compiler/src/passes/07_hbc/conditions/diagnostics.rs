@@ -520,9 +520,15 @@ fn field_hint(field: &str, construction: bool, several: bool, static_mode: bool)
     }
 }
 
-/// The fix that inserts `assume <text>` on a line of its own before the line of `span`.
+/// The fix that inserts `assume <text>` on a line of its own before the line of `span`, or, if that line starts with the
+/// closing quotes of a text over several lines, before the line where the text starts.
 fn assume_fix(source: &str, span: Span, text: &str) -> Fix {
-    let (start, indent) = line_start(source, span.lo);
+    let (mut start, mut indent) = line_start(source, span.lo);
+    while source[start..].starts_with("\"\"\"")
+        && let Some(opening) = source[..start].rfind("\"\"\"")
+    {
+        (start, indent) = line_start(source, opening);
+    }
     let edit = Edit { span: Span::new(start, start), text: format!("assume {text}\n{indent}") };
     Fix { title: format!("insert `assume {text}`"), edits: vec![edit] }
 }
@@ -549,7 +555,9 @@ fn guard(source: &str, span: Span, text: &str) -> Option<(Span, String)> {
         && !statement.starts_with("return")
         && !statement.ends_with('{')
         && span.hi <= start + statement.len()
-        && !statement.contains("//");
+        && !statement.contains("//")
+        // a line of a text over several lines, or the one after it
+        && !statement.contains("\"\"\"");
     simple.then(|| (Span::new(start, start + statement.len()), format!("if {text} {{ {statement} }}")))
 }
 
@@ -559,4 +567,19 @@ fn line_start(source: &str, pos: usize) -> (usize, &str) {
     let indent = &source[line..pos];
     let width = indent.len() - indent.trim_start_matches([' ', '\t']).len();
     (line + width, &source[line..line + width])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fixes_leave_texts_over_several_lines_alone() {
+        let source = "{\n    f(\"\"\"\n      a\n      \"\"\", x / y)\n}\n";
+        let at = source.find("x / y").unwrap();
+        let fix = assume_fix(source, Span::new(at, at + 5), "y != 0");
+        let line = source.find("f(").unwrap();
+        assert_eq!((fix.edits[0].span, &fix.edits[0].text[..]), (Span::new(line, line), "assume y != 0\n    "));
+        assert!(guard_fix(source, Span::new(at, at + 5), "y != 0").is_none());
+    }
 }

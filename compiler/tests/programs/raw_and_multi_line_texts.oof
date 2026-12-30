@@ -1,0 +1,128 @@
+//@ run
+// The forms of text literals (item 708): `r".."` without escapes, `""" .. """` over several lines without the
+// indentation of its closing quotes, and `r""" .. """` and `f""" .. """`. They are texts like `".."` everywhere: in
+// constants, patterns, attributes and the templates of generators.
+use std.io
+use std.meta::{Code, Item}
+use std.meta
+
+[]char HELP = """
+    usage: tool [options]
+      -h  shows "this"
+    """
+
+[]char PATTERN = r"\d+\s*"
+
+trait Describe { [char] describe() }
+
+@implements(Describe)
+Code describe(&Item item) {
+    mut Code notes = Code::empty()
+    match item {
+        Item::StructItem(s) => {
+            for f in &s.fields {
+                if some(n) = f.attr[note] {
+                    notes = code {
+                        $notes
+                        if true {
+                            text := $(meta::text(&n.text))
+                            out = f"{out}|{text}"
+                        }
+                    }
+                }
+            }
+            code {
+                impl Describe for $(s.ty.copy()) {
+                    [char] describe() {
+                        mut [char] out = """
+                            generated $notes {
+                              \tnot a hole: \x24(x)
+                            """
+                        $notes
+                        out = f"{out}|{r"\n".len}"
+                        out
+                    }
+                }
+            }
+        }
+        Item::EnumItem(_) => code { }
+    }
+}
+
+pub attr(field) for Describe note([char] text)
+
+@impl(Describe)
+struct Point(@note(r"\d") i64 x, @note("""
+    two
+    lines
+    """) i64 y)
+
+u32 kind([]char s) {
+    match s {
+        r"\n" => 1,
+        r#"say "hi""# => 2,
+        """
+        a
+          b
+        """ | "c" => 3,
+        "\n" => 4,
+        _ => 0,
+    }
+}
+
+u32 length([]char s: s.len > 1) { s.len as u32 }
+
+// `r` and `f` are names wherever no quote follows directly
+u32 r(u32 f) { f + 1 }
+
+u0 show([]char s) { io::println(f"[{s}]") }
+
+u8 main() {
+    show(HELP)
+    show(PATTERN)
+    show(r"C:\new\table")
+    show(r"\")
+    show(r#"{"key": "a\b"}"#)
+    show(r##"r#"nested"#"##)
+    show("""
+        first
+          second
+
+        \tthird \"""quoted\""" \\ "fourth" \x41
+        """)
+    show("""
+        ends with a line break
+
+        """)
+    show("""
+        """)
+    show(r"""
+        \d+ \
+        {x} "quoted"
+        """)
+    show(r#"""
+        """
+        inner
+        """
+        """#)
+    n := 42
+    name := "Ada"
+    io::println(f"""
+        {name:>6} is {n + 1}
+          {{braces}} {if n > 9 { "big" } else { "small" }} \t|
+        {f"<{r"\n"}>".to_str()}{n}
+        """)
+    []char s = """
+        abc
+        """
+    io::println(f"{s.len}")
+    io::println(f"{kind(r"\n")} {kind("say \"hi\"")} {kind("a\n  b")} {kind("c")} {kind("\n")} {kind("n")}")
+    io::println(f"{length(r"\\")} {r(1)}")
+    x := """
+        method
+        """.to_upper()
+    show(x)
+    p := Point(1, 2)
+    show(f"{Point::describe()} {p.x + p.y}".to_str())
+    0
+}

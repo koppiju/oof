@@ -1,0 +1,10 @@
+//@ compile-fail: this line is indented less than the closing quotes of the text
+use std.io
+
+u8 main() {
+    io::println("""
+        first
+      second
+        """)
+    0
+}

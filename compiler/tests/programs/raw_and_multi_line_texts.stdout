@@ -1,0 +1,29 @@
+[usage: tool [options]
+  -h  shows "this"]
+[\d+\s*]
+[C:\new\table]
+[\]
+[{"key": "a\b"}]
+[r#"nested"#]
+[first
+  second
+
+	third """quoted""" \ "fourth" A]
+[ends with a line break
+]
+[]
+[\d+ \
+{x} "quoted"]
+["""
+inner
+"""]
+   Ada is 43
+  {braces} big 	|
+<\n>42
+3
+1 2 3 3 4 0
+2 2
+[METHOD]
+[generated $notes {
+  	not a hole: $(x)|\d|two
+lines|2 3]
