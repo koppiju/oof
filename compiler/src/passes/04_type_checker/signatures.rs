@@ -10,6 +10,7 @@ use crate::datastructures::capabilities::{CapDecl, Capability};
 use crate::datastructures::span::Span;
 use crate::datastructures::stack::EXTERNAL_FRAMES;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::datastructures::types::foreign_links::Direction;
 use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, ParamSig, StructSig, VariantSig};
 use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
@@ -252,7 +253,7 @@ impl<'p> Checker<'p> {
                     .hint("remove the error clause and check the result after the call");
                 self.emit(d);
             }
-            self.check_c_signature(&params, sig, ret);
+            self.check_c_signature(&params, sig, ret, Direction::ToC);
             if f.body.is_some() {
                 let d = self
                     .err(sig.span, "functions in an `extern` block cannot have a body")
@@ -564,8 +565,9 @@ impl<'p> Checker<'p> {
     }
 
     /// Checks that the parameters `params` and the result `ret` of `sig` have FFI-safe types, as a function C calls or
-    /// is called by needs (an `extern` or exported function).
-    pub(super) fn check_c_signature(&mut self, params: &[ParamSig], sig: &ast::FnSig, ret: TyId) {
+    /// is called by needs (an `extern` or exported function), and that C code can store no link through them. The
+    /// parameters go in the direction `params_go`.
+    pub(super) fn check_c_signature(&mut self, params: &[ParamSig], sig: &ast::FnSig, ret: TyId, params_go: Direction) {
         for (p, ast_p) in params.iter().zip(&sig.params) {
             self.check_ffi_safe(p.ty, ast_p.ty.span);
         }
@@ -573,6 +575,7 @@ impl<'p> Checker<'p> {
         if ret != self.common.unit && ret != self.common.never {
             self.check_ffi_safe(ret, sig.ret.span);
         }
+        self.check_links_for_c(params, sig, ret, params_go);
     }
 
     fn check_ffi_safe(&mut self, ty: TyId, span: Span) {

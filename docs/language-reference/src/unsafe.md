@@ -332,6 +332,32 @@ this tracking. Unsafe code must therefore maintain the following invariants:
     assumes that such values change only by the program's own writes and by calls as described here. Keeping a pointer
     beyond the call is allowed (see [`@noescape`](items/extern.md#noescape) for what that costs).
 
+    Foreign code must not store a link or slice, not even one that the program gave it: nothing counts it, so its
+    target may be destroyed while the link exists. The only exception is exchanging links with each other within the
+    same storage, as a sorting function does. The compiler rejects a declaration whose types lead foreign code to a
+    place for a link ([Links behind raw pointers](items/extern.md#links-behind-raw-pointers)). It cannot see the
+    following cases, so there the program must make sure that the foreign code stores no link:
+
+    - links beside other fields in a struct, or in an enum, behind a writable pointer, also in an array, owner or
+      growable array there;
+    - storage with links whose raw pointer was converted to another type, such as `#mut u8`, `#mut #T` or `usize`;
+    - storage with links behind a pointer that is not writable (`#?&T`): foreign code must not write there at all;
+    - functions with links or places for links in their type, if the pointer to them passes the border after a
+      conversion to `#u8` or `usize`;
+    - memory given away as `#own ?&T`, if the program still has another pointer to it.
+
+    ```oof
+    struct Entry(u32 id, ?&Entry next)
+
+    extern "C" {
+        u0 set_id(#mut Entry e, u32 id)                     // fine: writes only `id`
+        u0 copy_entry(#mut Entry to, #Entry from)           // wrong: also stores the link in `next`
+    }
+    ```
+
+    Owners may be moved by foreign code, as long as each object keeps exactly one, but only with the default
+    representation of ownership (not with `--ownership-repr`, which is meant for tests).
+
     The compiler relies on this when it decides which facts about lengths survive a call of a foreign function: the
     length of an array or slice that lies outside this memory, and is not reached through a pointer, link or owner
     stored in it, is the same after the call, unless an oof function that the foreign code may call back

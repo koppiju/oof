@@ -64,7 +64,11 @@ pub fn render_ty_aliased(
             format!("{l} {} {r}", op.binop().symbol())
         }
         TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| r(*e)).collect::<Vec<_>>().join(", ")),
-        TyKind::Optional(t) => format!("?{}", r(t)),
+        TyKind::Optional(t) => match r(t) {
+            // `??` is an operator
+            inner if inner.starts_with('?') => format!("?({inner})"),
+            inner => format!("?{inner}"),
+        },
         TyKind::Owner { mutable, target } => format!("*{}{}", mutability(mutable), r(target)),
         TyKind::Buffer(t) => format!("[{}]", r(t)),
         TyKind::Link { mutable, target } => format!("&{}{}", mutability(mutable), r(target)),

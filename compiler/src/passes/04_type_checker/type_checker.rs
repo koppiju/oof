@@ -80,6 +80,7 @@ mod error_unions;
 mod variant_ids;
 mod expr;
 mod exts;
+mod foreign_links;
 mod generic_traits;
 mod generators;
 mod generics;
@@ -145,6 +146,7 @@ use crate::datastructures::types::aliases::TypeAliases;
 use crate::datastructures::types::annotations::Annotations;
 use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::foreign_links::Summaries;
 use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, TraitImpl, TraitSig};
 use crate::datastructures::types::goals::Goals;
 use crate::datastructures::types::implements::ImplIndex;
@@ -362,6 +364,8 @@ pub(super) struct Checker<'p> {
     implements_goals: Goals,
     /// the entries of `trait_impls` by trait and type, updated when it is asked
     impl_index: ImplIndex,
+    /// which types lead C code to links, as far as it was asked ([`foreign_links`])
+    foreign_links: Summaries,
     /// the values of immutable globals computed by `const_static`, or why they have none
     const_cache: HashMap<DefId, Result<i128, const_errors::ConstError>>,
     /// globals and associated constants whose constant value is being computed, each for the one before it (to
@@ -460,6 +464,7 @@ impl<'p> Checker<'p> {
             defer_obligations: true,
             implements_goals: Goals::default(),
             impl_index: ImplIndex::default(),
+            foreign_links: Summaries::default(),
             const_cache: HashMap::new(),
             const_evaluating: Vec::new(),
             assoc_const_cache: HashMap::new(),

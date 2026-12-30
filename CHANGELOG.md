@@ -246,6 +246,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   certainly there when the loop starts, also without a later use. Before, the check in front of the loop stopped the program.
 - `-fsanitize=thread` and `-fsanitize=address` in `OOFC_CFLAGS` check the program itself again. Since the C backend was
   removed, they only checked the runtime, so data races and wrong accesses in `unsafe` code were not reported.
+- Changed (memory safety): a foreign function can no longer be declared with a type through which C code could overwrite a
+  link or slice (`#mut &T`, `#mut [?&T; 2]`, `#mut []T`), because nothing counts a link that C code stores. Declare
+  `#mut #T` and make the link in `unsafe` code after the call. The same holds for the function types that C code gets or
+  gives, and these have no links as parameters or results either: use `#T`, and make the link inside of the function.
+  Structs with links beside other fields stay allowed.
 - Changed: the promise of `@noescape` is stricter. After the function returns, an address it was given is only used
   through a pointer that its declaration shows: the result, or a place whose declared type is a pointer. The function
   never hands it out as a number or as bytes. Remove the attribute from a function that does otherwise, such as one that

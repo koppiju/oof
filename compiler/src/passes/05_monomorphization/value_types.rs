@@ -48,7 +48,7 @@ impl Mono<'_> {
         let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
         let written = match self.tuple_origin.get(&def) {
             Some(elems) => elems.clone(),
-            None => self.parts_as_written(def, |m, d| m.generic_structs.get(&d).map(struct_parts)),
+            None => self.parts_as_written(def, |m, d| m.generic_structs.get(&d).map(StructSig::member_types)),
         };
         let types: Vec<TyId> = match written.is_empty() {
             true => fields.iter().map(|f| f.ty).collect(),
@@ -65,7 +65,7 @@ impl Mono<'_> {
             return self.typed.enums[&of_values].variants.iter().cloned().zip(members.into_iter().map(|m| vec![m])).collect();
         }
         let variants = self.typed.enums.get(&def).map(|e| e.variants.clone()).unwrap_or_default();
-        let mut written = self.parts_as_written(def, |m, d| m.generic_enums.get(&d).map(enum_parts)).into_iter();
+        let mut written = self.parts_as_written(def, |m, d| m.generic_enums.get(&d).map(EnumSig::member_types)).into_iter();
         let types = |v: &VariantSig| v.fields.iter().map(|f| written.next().unwrap_or(*f)).collect();
         let types: Vec<Vec<TyId>> = variants.iter().map(types).collect();
         variants.into_iter().zip(types).collect()
@@ -113,16 +113,6 @@ impl Mono<'_> {
             wrappers: &self.wrapper_sets,
         }
     }
-}
-
-/// The types of the fields of a struct, in order.
-pub(super) fn struct_parts(sig: &StructSig) -> Vec<TyId> {
-    sig.fields.iter().map(|f| f.ty).collect()
-}
-
-/// The types of the payloads of all variants of an enum, in order.
-pub(super) fn enum_parts(sig: &EnumSig) -> Vec<TyId> {
-    sig.variants.iter().flat_map(|v| v.fields.iter().copied()).collect()
 }
 
 /// The representation of the `ext` type `ty` (one level), or `None` for other types.

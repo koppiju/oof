@@ -212,6 +212,122 @@ These types can be parameters and results of foreign functions:
 All others are not: links, owners, optionals, slices, arrays, structs, enums and function types. Pass a raw pointer to
 them instead.
 
+### Links behind raw pointers
+
+A foreign function cannot be declared with a type through which it could overwrite a link or slice, such as `#mut &T`,
+`#mut ?&T` or `#mut []T`. The program counts the links to an object to know when it may be destroyed, and C code cannot
+count the ones it stores. Declare a raw pointer in place of the link, and make the link in `unsafe` code after the call:
+
+```oof
+use std.io
+
+struct Item(u32 id)
+
+extern "C" {
+    // void *memcpy(void *, const void *, size_t), here for one pointer
+    #mut #Item memcpy(#mut #Item target, ##Item source, usize n)
+}
+
+u8 main() {
+    item := Item(7)
+    source := &item as #Item
+    mut found := 0usize as #Item
+    discard unsafe memcpy(&mut found as #mut #Item, &source as ##Item, sizeof(#Item))
+    link := unsafe &*found
+    io::println(f"{link.id}")
+    0
+}
+```
+
+```text
+7
+```
+
+The compiler looks for links and slices behind every writable pointer, link, slice and owner in the type, also inside
+arrays, tuples, growable arrays, optionals, `Result`, `ext` types and the fields of structs:
+
+| Declared type | |
+|---|---|
+| `#mut [&T; 2]`, `#mut (&T, u8)`, `#mut *?&T`, `#&mut ?&T` | rejected |
+| `#S` for `struct S(#mut ?&T at)` | rejected: the pointer in the field leads to a link |
+| `#mut S` for `struct S(?&T at, u32 n)` | allowed: C code may write `n`, but must not store a link |
+| `#mut S` for `struct S(?&T at)` | rejected: there is nothing but links to write |
+| `#&T` | allowed: C code only reads the link |
+| `#own ?&T` as a parameter | allowed: the program gives the memory away, for example to free it |
+
+What C code must not do with a struct that has links among its fields is listed under the [obligations of `unsafe`
+code](../unsafe.md#obligations-towards-hybrid-borrow-checking).
+
+In place of a slice, declare a struct with the pointer and the length that C code writes: `#mut Span` for
+`struct Span(#u8 data, usize len)`. A function like `qsort` that only exchanges links with each other takes `#mut u8`:
+convert the pointer with `&mut links as #mut [&T; 2] as #mut u8`.
+
+The same rule holds for the function types that C code gets or gives, because C code may call the function, or the
+program may call one of C code. These have a second rule: no parameter, result or error is a link or slice, or has one
+stored in it (`?&T`, `(&T, u8)`, a struct with a link). A function gives up the links it gets, and nobody counted a link
+that comes from C code. Use a raw pointer, and make the link inside of the function:
+
+```oof
+use std.io
+
+struct Item(u32 id)
+
+struct Handler(unsafe fn u0 (#Item) run)
+
+unsafe u0 show(#Item p) {
+    item := unsafe &*p
+    io::println(f"{item.id}")
+}
+
+u8 main() {
+    handler := Handler(show)
+    _address := unsafe *(&handler as #Handler as #usize)       // to give to C code; with `&Item`: an error
+    0
+}
+```
+
+C libraries often take a pointer to *user data*, which they only hand back to a callback. If the data has functions with
+links in their types, declare that pointer as `#mut u8`, for the callback as well. Convert it with `as #mut u8` when you
+pass it, and back in the callback:
+
+```oof
+use std.io
+
+struct Event(i32 code)
+
+struct App(u32 n, fn u0 (&Event) on_event)
+
+extern "C" {
+    u0 set_user_data(#mut u8 data)          // not `#mut App`: C code could call `on_event`
+}
+
+u0 show(&Event e) { io::println(f"event {e.code}") }
+
+// C code calls this with the user data
+unsafe u0 fire(#mut u8 data) {
+    app := unsafe &*(data as #mut App)
+    event := Event(3)
+    on_event := app.on_event
+    on_event(&event)
+}
+
+u8 main() {
+    mut app := App(1, show)
+    unsafe fire(&mut app as #mut App as #mut u8)
+    0
+}
+```
+
+```text
+event 3
+```
+
+Function types are checked in declarations (`#fn u0 (#mut T)`), and where a raw pointer to a function pointer, or to a
+struct with one, is converted to a pointer to other data (`#usize`, `##u8`, `#CStruct`) or the other way round. Generic
+code is checked for each instance. Conversions to `usize` and to pointers to bytes or other numbers smaller than an
+address (`#u8`) are not checked, so a program can compare such pointers and free their memory. Neither are conversions
+between pointers to the same functions at the same place, such as from an array of handlers to its first one.
+
 **Structs.** A struct is stored like the same struct in C ([Layout](structs.md#layout)), so C code can work with it
 through a pointer:
 

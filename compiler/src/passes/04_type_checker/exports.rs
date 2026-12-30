@@ -10,6 +10,7 @@
 use super::Checker;
 use crate::datastructures::ir::ast;
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::foreign_links::Direction;
 use crate::datastructures::types::sigs::ParamSig;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::{Layer, is_runtime_function};
@@ -46,7 +47,7 @@ impl<'p> Checker<'p> {
             self.emit(d);
             return None;
         }
-        self.check_c_signature(params, sig, ret);
+        self.check_c_signature(params, sig, ret, Direction::FromC);
         if let Some(&first) = self.exports.get(&symbol) {
             let label = self.def_label(first, "first exported here");
             let d = self

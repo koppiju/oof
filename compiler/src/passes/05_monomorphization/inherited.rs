@@ -11,10 +11,9 @@ use std::collections::HashSet;
 use super::Mono;
 use super::glue::Builder;
 use super::value_sets::push_local;
-use super::value_types::{enum_parts, struct_parts};
 use crate::datastructures::ir::hir::{Arm, BindingMode, ExprId, ExprKind, Handler, LocalKind, PatKind};
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::sigs::FnSig;
+use crate::datastructures::types::sigs::{EnumSig, FnSig, StructSig};
 use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
 use crate::utils::diag::Diag;
 
@@ -116,8 +115,8 @@ impl Mono<'_> {
         }
         let parts = match kind {
             TyKind::Ext { .. } => self.typed.exts.get(&def).map(|e| vec![e.repr]),
-            TyKind::Struct { .. } => self.generic_structs.get(&def).map(struct_parts),
-            _ => self.generic_enums.get(&def).map(enum_parts),
+            TyKind::Struct { .. } => self.generic_structs.get(&def).map(StructSig::member_types),
+            _ => self.generic_enums.get(&def).map(EnumSig::member_types),
         };
         let parts = parts.expect("the declaration of a type with arguments");
         let readings = Readings { ext: &ext, repr: &repr };

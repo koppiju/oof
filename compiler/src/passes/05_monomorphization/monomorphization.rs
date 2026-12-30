@@ -22,7 +22,8 @@
 //! the language implements (`clone` of owners, arrays and structs declared `@impl(Clone)`, `eq` and `cmp` of
 //! primitive types) get synthesized bodies ([`glue`]). A repetition `[x; n]` of a move type becomes `n - 1` clones
 //! and the value itself ([`repeat`]). Instances are created only for what is reachable from concrete code,
-//! and the concrete functions and globals of the library only if the program reaches them ([`reach`]).
+//! and the concrete functions and globals of the library only if the program reaches them ([`reach`]). The conversions
+//! of function pointers for C code are checked in the concrete bodies ([`foreign_links`]).
 //!
 //! Instantiation must terminate: a generic function that calls itself with ever larger type arguments
 //! (`f[T]` calling `f[*T]`) is reported once the nesting of type arguments exceeds [`MAX_TYPE_DEPTH`];
@@ -33,6 +34,7 @@ mod const_args;
 mod derive_glue;
 mod fn_adapters;
 mod fmt_glue;
+mod foreign_links;
 mod glue;
 mod inherited;
 mod instances;
@@ -53,6 +55,7 @@ use crate::datastructures::ir::hir;
 use crate::datastructures::library::LibraryFns;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::foreign_links::Summaries;
 use crate::datastructures::types::generics::GenericItems;
 use crate::datastructures::types::goals::Goals;
 use crate::datastructures::types::implements::{ImplIndex, ImplInstance};
@@ -62,7 +65,6 @@ use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 
 pub use self::check_instances::check_instances;
-use self::value_types::{enum_parts, struct_parts};
 
 /// An instance: the generic item and its arguments.
 type Instance = (DefId, Vec<TyId>);
@@ -146,6 +148,8 @@ struct Mono<'a> {
     chosen_impls: HashMap<(DefId, Vec<TyId>), Option<ImplInstance>>,
     /// the impls by trait and type
     impl_index: ImplIndex,
+    /// which types lead C code to links, as far as it was asked ([`foreign_links`])
+    foreign_links: Summaries,
     /// which types implement which traits, as far as it was asked ([`trait_world`])
     trait_goals: Goals,
     /// the instance being created or rewritten, for diagnostics
@@ -194,6 +198,7 @@ impl<'a> Mono<'a> {
             check_only: None,
             chosen_impls: HashMap::new(),
             impl_index,
+            foreign_links: Summaries::default(),
             trait_goals: Goals::lasting(),
             current: None,
             call_site: None,
@@ -213,7 +218,7 @@ impl<'a> Mono<'a> {
         structs.sort();
         for d in structs {
             let mut sig = self.typed.structs[&d].clone();
-            self.record_ext_parts(d, struct_parts(&sig));
+            self.record_ext_parts(d, sig.member_types());
             for f in &mut sig.fields {
                 f.ty = self.concrete(f.ty, &[]);
             }
@@ -223,7 +228,7 @@ impl<'a> Mono<'a> {
         enums.sort();
         for d in enums {
             let mut sig = self.typed.enums[&d].clone();
-            self.record_ext_parts(d, enum_parts(&sig));
+            self.record_ext_parts(d, sig.member_types());
             for v in &mut sig.variants {
                 for f in &mut v.fields {
                     *f = self.concrete(*f, &[]);

@@ -7,6 +7,7 @@ pub mod consts;
 pub mod def;
 pub mod defaults;
 pub mod display;
+pub mod foreign_links;
 pub mod generics;
 pub mod goals;
 pub mod implements;

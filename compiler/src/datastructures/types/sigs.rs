@@ -67,6 +67,16 @@ pub struct StructSig {
 }
 
 impl StructSig {
+    /// The types of the fields, in order.
+    pub fn member_types(&self) -> Vec<TyId> {
+        self.fields.iter().map(|f| f.ty).collect()
+    }
+
+    /// The definitions of the fields, in order.
+    pub fn member_defs(&self) -> Vec<DefId> {
+        self.fields.iter().map(|f| f.def).collect()
+    }
+
     /// The conditions of the fields (D240), each with the field it is written on.
     pub fn conditions(&self) -> impl Iterator<Item = (&FieldSig, &Condition)> {
         self.fields.iter().filter_map(|f| Some((f, f.cond.as_ref()?)))
@@ -121,6 +131,16 @@ pub struct ExtSig {
 }
 
 impl EnumSig {
+    /// The types of the payloads of all variants, in order.
+    pub fn member_types(&self) -> Vec<TyId> {
+        self.variants.iter().flat_map(|v| v.fields.iter().copied()).collect()
+    }
+
+    /// The variant that each payload belongs to, in order.
+    pub fn member_defs(&self) -> Vec<DefId> {
+        self.variants.iter().flat_map(|v| v.fields.iter().map(|_| v.def)).collect()
+    }
+
     /// A *sum type*: some variant has a payload (otherwise the enum is C-like).
     pub fn is_sum_type(&self) -> bool {
         self.variants.iter().any(|v| !v.fields.is_empty())

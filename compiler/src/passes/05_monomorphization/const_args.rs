@@ -201,7 +201,7 @@ impl Mono<'_> {
     }
 
     /// `name[args]` of the instance of the generic item `def` with the arguments `args`.
-    fn instance_display(&self, def: DefId, args: &[TyId]) -> String {
+    pub(super) fn instance_display(&self, def: DefId, args: &[TyId]) -> String {
         let shown: Vec<String> = args.iter().map(|a| self.ty_display(*a)).collect();
         format!("{}[{}]", self.program.def(def).name, shown.join(", "))
     }
