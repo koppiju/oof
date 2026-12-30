@@ -164,7 +164,9 @@ impl Cx<'_> {
         }
         let name = format!("oof_site_{}", self.sites.len());
         let item = items::item_path(self.program, id.item);
-        self.define_site(&name, &id.to_string(), &item, module, span_lo);
+        let failure = self.failures.get(id).cloned().unwrap_or_default();
+        let (module, at) = failure.called_at.map_or((module, span_lo), |(module, span)| (module, span.lo));
+        self.define_site(&name, &id.to_string(), &item, (module, at), &failure.note);
         self.sites.insert(id, name.clone());
         name
     }
@@ -175,7 +177,7 @@ impl Cx<'_> {
         let name = format!("oof_stack_site_{}", func.0);
         if self.stack_sites.insert(func) {
             let item = items::item_path(self.program, func);
-            self.define_site(&name, STACK_CHECK_ID, &item, module, span_lo);
+            self.define_site(&name, STACK_CHECK_ID, &item, (module, span_lo), "");
         }
         name
     }
@@ -190,14 +192,15 @@ impl Cx<'_> {
     pub(crate) fn define_stack_need_site(&mut self, check: &NeedCheck) {
         let item = items::item_path(self.program, check.caller);
         let module = items::def_module(self.program, check.caller);
-        self.define_site(&Self::stack_need_site(check), &check.id, &item, module, check.span.lo);
+        self.define_site(&Self::stack_need_site(check), &check.id, &item, (module, check.span.lo), "");
     }
 
-    /// Defines the `oofrt_site` `name` of the instrumentation `code` in the item `item`, at `span_lo` in `module`.
-    fn define_site(&mut self, name: &str, code: &str, item: &str, module: ModuleId, span_lo: usize) {
-        let (file, line, col) = self.location(module, span_lo);
+    /// Defines the `oofrt_site` `name` of the instrumentation `code` in the item `item`, at `at` (a module and an offset in
+    /// it), with the further lines `note` of its failure.
+    fn define_site(&mut self, name: &str, code: &str, item: &str, at: (ModuleId, usize), note: &str) {
+        let (file, line, col) = self.location(at.0, at.1);
         let (code, item, file) = (c_str(code.as_bytes()), c_str(item.as_bytes()), c_str(file.as_bytes()));
-        let init = format!("{{{code}, {item}, {file}, {line}, {col}, NULL}}");
+        let init = format!("{{{code}, {item}, {file}, {line}, {col}, NULL, {}}}", c_str(note.as_bytes()));
         self.define_data(DataDef::internal(format!("const oofrt_site {name}"), Some(init)));
     }
 

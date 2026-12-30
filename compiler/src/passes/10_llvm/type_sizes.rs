@@ -23,6 +23,7 @@ use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::c_parts::{Cx, Diagnostics};
 use crate::passes::hbc::HbcOutput;
+use crate::passes::report::failures::Failures;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::FxHashMap;
@@ -32,7 +33,7 @@ type At = (ModuleId, Span);
 
 /// The errors for the types of the checked program that are larger than [`Layout::MAX_SIZE`].
 pub(crate) fn check(program: &Program, typed: &Typed, bodies: &FxHashMap<DefId, mir::Body>, hbc: &HbcOutput) -> Vec<Diag> {
-    let diagnostics = Diagnostics { stack: &hbc.stack, error_traces: false };
+    let diagnostics = Diagnostics { stack: &hbc.stack, error_traces: false, failures: &Failures::default() };
     let cx = Cx::prepared(program, typed, bodies, (&hbc.ownership, &hbc.headers, &hbc.mirrors), diagnostics);
     let mut sizes = Sizes { cx: &cx, layouts: Layouts::default(), contains_too_large: HashMap::new(), diags: Vec::new() };
     let at = |def: DefId| (program.def(def).module, program.def(def).span);

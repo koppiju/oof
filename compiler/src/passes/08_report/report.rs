@@ -10,6 +10,7 @@
 mod attribution;
 pub mod capabilities;
 pub mod checked_operations;
+pub mod failures;
 mod foreign_promises;
 pub mod groups;
 mod held_views;
@@ -696,7 +697,7 @@ fn check_ref(program: &Program, check: &InstrId) -> CheckRef {
 }
 
 /// The reasons why an operation with verdict `verdict` remains.
-fn residual_reasons(verdict: &Verdict) -> Vec<Reason> {
+pub(super) fn residual_reasons(verdict: &Verdict) -> Vec<Reason> {
     match verdict {
         Verdict::Residual(r) => r.clone(),
         Verdict::Refuted(msg) => vec![Reason::new(ReasonKind::PathJoin, msg.clone())],

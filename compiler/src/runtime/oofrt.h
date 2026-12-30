@@ -90,6 +90,8 @@ typedef struct oofrt_site {
     uint32_t column;
     /* NULL for a check; for the test of a memory predicate the result, cleared if the check fails */
     bool *result;
+    /* what a failure says about its cause: further lines of the message, each with its line break */
+    const char *note;
 } oofrt_site;
 
 _Noreturn void oofrt_panic(const char *msg, const char *file, uint32_t line, uint32_t column);

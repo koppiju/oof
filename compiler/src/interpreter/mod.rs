@@ -52,6 +52,7 @@ use crate::driver::Checked;
 use crate::passes::c_parts::{Cx, Diagnostics};
 use crate::passes::hbc::HbcOutput;
 use crate::passes::mir_build::MirOutput;
+use crate::passes::report::failures::Failures;
 use crate::passes::resolver::Program;
 
 /// What a run is given besides the program.
@@ -221,7 +222,12 @@ fn with_machine<'a, R>(
     go: impl FnOnce(&mut eval::Machine) -> R,
 ) -> R {
     let Parts { program, typed, mir, hbc } = checked.into();
-    let diagnostics = Diagnostics { stack: &hbc.stack, error_traces: false };
+    // (a compile-time evaluation runs often, and its caller names the place)
+    let failures = match config.lazy_globals {
+        true => Failures::default(),
+        false => Failures::of_program(program, typed, &mir.bodies, &hbc.table),
+    };
+    let diagnostics = Diagnostics { stack: &hbc.stack, error_traces: false, failures: &failures };
     let plans = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
     let cx = Cx::prepared(program, typed, &mir.bodies, plans, diagnostics);
     let layouts = layout::TypeLayouts::new(cx);

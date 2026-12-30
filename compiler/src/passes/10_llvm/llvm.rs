@@ -51,6 +51,7 @@ use crate::datastructures::stack::StackPlan;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::c_parts::{self, CProgram, Cx, Diagnostics};
+use crate::passes::report::failures::Failures;
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashMap;
 use crate::utils::items;
@@ -154,7 +155,7 @@ pub fn emit_probe_program(
     stack: &StackPlan,
     probes: &[DefId],
 ) -> Result<LlvmProgram, Unsupported> {
-    let diagnostics = Diagnostics { stack, error_traces: false };
+    let diagnostics = Diagnostics { stack, error_traces: false, failures: &Failures::default() };
     emit(program, typed, bodies, plans, diagnostics, probes, false)
 }
 

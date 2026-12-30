@@ -34,6 +34,7 @@ use crate::datastructures::library::{LibraryFns, PreludeModules};
 use crate::passes::monomorphization;
 use crate::passes::llvm;
 use crate::passes::report;
+use crate::passes::report::failures::Failures;
 use crate::passes::resolver::{DiskSources, Overlay, Program, SourceProvider, load_program_with};
 use crate::datastructures::symbols::SymbolTable;
 use crate::passes::type_checker::damage::Damage;
@@ -559,7 +560,9 @@ fn emit(
     });
     if let Some(out) = out {
         let (ownership, headers, mirrors) = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
-        let diagnostics = c_parts::Diagnostics { stack: &hbc.stack, error_traces: !options.no_error_traces };
+        let failures = timing::time("failures", || Failures::of_program(program, typed, &mir.bodies, &hbc.table));
+        let error_traces = !options.no_error_traces;
+        let diagnostics = c_parts::Diagnostics { stack: &hbc.stack, error_traces, failures: &failures };
         let env_flags = std::env::var("OOFC_CFLAGS").unwrap_or_default();
         let layout_flags = hbc.headers.metadata().cflags().iter().copied();
         let assert_flags = options.runtime_asserts.then_some("-DOOFRT_ASSERTS");
@@ -607,7 +610,7 @@ pub fn runtime_library_program() -> Result<llvm::LlvmProgram, String> {
     let checked = check(&path, &Dependencies::default(), &sources, Options::default())
         .map_err(|r| plain::render_errors(&r.program, &r.diags).join("\n"))?;
     let Checked { program, typed, mir, hbc, .. } = &checked;
-    let diagnostics = c_parts::Diagnostics { stack: &hbc.stack, error_traces: false };
+    let diagnostics = c_parts::Diagnostics { stack: &hbc.stack, error_traces: false, failures: &Failures::default() };
     let (ownership, headers, mirrors) = (&hbc.ownership, &hbc.headers, &hbc.mirrors);
     llvm::emit_program(program, typed, &mir.bodies, ownership, headers, mirrors, diagnostics, false).map_err(|e| e.to_string())
 }

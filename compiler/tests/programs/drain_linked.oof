@@ -1,0 +1,20 @@
+//@ panic: links to it still exist
+//@ stderr: drain_linked.oof:20:
+//@ stderr: such a link is created at
+// The check of the array runs inside of `drain`; the message names the line that calls it and where the link comes from.
+struct Item(u32 id)
+
+struct Holder(?&Item link)
+
+u0 end(Item i) { discard i }
+
+u8 main() {
+    items := new [Item(1), Item(2)]
+    h := new Holder(none)
+    h.link = some(&items[0])
+    finish(items)
+    if some(i) = h.link { discard i.id }
+    0
+}
+
+u0 finish([Item] items) { items->drain((i) => end(i)) }

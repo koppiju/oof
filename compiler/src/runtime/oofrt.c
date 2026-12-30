@@ -206,8 +206,8 @@ void oofrt_fail(const oofrt_site *site, const char *msg) {
         *site->result = false;
         return;
     }
-    oofrt_panic_out("panic: runtime check %s in %s failed: %s\n  at %s:%u:%u\n", site->id, site->item, msg,
-                    site->file, site->line, site->column);
+    oofrt_panic_out("panic: runtime check %s in %s failed: %s\n  at %s:%u:%u\n%s", site->id, site->item, msg,
+                    site->file, site->line, site->column, site->note);
 }
 
 void oofrt_fail_bounds(uint64_t index, uint64_t len, const oofrt_site *site) {

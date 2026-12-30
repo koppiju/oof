@@ -239,7 +239,10 @@ impl<'a> Machine<'a> {
     /// The failure of the runtime check `id` as a native build reports it ([`Self::check_failed`]).
     fn check_failure(&self, id: InstrId, msg: &str, span: Span) -> Stop {
         let item = items::item_path(self.program, id.item);
-        let (file, line, col) = items::location(self.program, self.frame().module, span.lo);
-        Stop::Panic(format!("panic: runtime check {id} in {item} failed: {msg}\n  at {file}:{line}:{col}\n"))
+        let failure = self.layouts.cx.failures.get(id).cloned().unwrap_or_default();
+        let (module, span) = failure.called_at.unwrap_or((self.frame().module, span));
+        let (file, line, col) = items::location(self.program, module, span.lo);
+        let note = failure.note;
+        Stop::Panic(format!("panic: runtime check {id} in {item} failed: {msg}\n  at {file}:{line}:{col}\n{note}"))
     }
 }

@@ -19,6 +19,7 @@ use oof::datastructures::ir::mir::*;
 use oof::datastructures::types::consts::ArrayLen;
 use oof::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use oof::passes::resolver::{ModuleData, Program};
+use oof::passes::report::failures::Failures;
 use oof::datastructures::types::sigs::{Destructor, FieldSig, StructSig, Typed};
 use oof::datastructures::types::ty::{TyId, TyKind, Types};
 use oof::datastructures::ir::ast::{self, BinOp, NodeId};
@@ -292,7 +293,7 @@ fn generate(
     bodies: &FxHashMap<DefId, Body>,
     (ownership, headers, mirrors): (&OwnershipPlan, &RootHeaders, &MirrorPlan),
 ) -> LlvmProgram {
-    let diagnostics = Diagnostics { stack: &StackPlan::default(), error_traces: false };
+    let diagnostics = Diagnostics { stack: &StackPlan::default(), error_traces: false, failures: &Failures::default() };
     llvm::emit_program(program, typed, bodies, ownership, headers, mirrors, diagnostics, false).expect("the LLVM backend translates the bodies")
 }
 

@@ -8,7 +8,7 @@
 #include <time.h>
 #include <unistd.h>
 
-static const oofrt_site site = {"L0001", "test", "test.oof", 1, 1, NULL};
+static const oofrt_site site = {"L0001", "test", "test.oof", 1, 1, NULL, ""};
 
 /* the reserve of the stack checks, which every build links in (`oofrt.h`, "stack") */
 const size_t oofrt_stack_reserve = OOFRT_STACK_DEFAULT_RESERVE;

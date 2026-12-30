@@ -63,6 +63,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   taking the values out.
 - A destructor may take `self` apart (`data, len := self`) when a task uses a value of the type that it owns, or a local of the
   function that starts it. This was rejected as if another task could reach the value.
+- A failed lifetime check inside of a library function names the line of the program that called the function. If it is about
+  an element of a growable array, it also names the places where links to the elements are created.
 - The `poof.toml` of a new project (`poof new`, `poof init`) contains the most important settings with their default values
   and a short explanation, so that they can be changed in place.
 - Copying, appending and filling plain data is much faster: `copy`, `to_array`, `concat`, `append`, `try_append`,

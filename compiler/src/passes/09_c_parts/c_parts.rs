@@ -107,6 +107,7 @@ use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::hbc::concurrency::shared_types;
 use crate::passes::mir_build::{TyCx, viewed_globals};
+use crate::passes::report::failures::Failures;
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashMap;
 
@@ -130,6 +131,8 @@ pub struct Diagnostics<'s> {
     pub stack: &'s StackPlan,
     /// whether the sites where errors leave functions are recorded in error traces (D227, `traces.rs`)
     pub error_traces: bool,
+    /// what the failures of the checks say about their causes
+    pub failures: &'s Failures,
 }
 
 /// The code generator of the function bodies (`passes::llvm`). [`emit_program_with`] hands it every body the program
@@ -202,6 +205,8 @@ pub(crate) struct Cx<'a> {
     /// the calls that check the stack before they enter a recursion bounded by the input, by caller and block, each
     /// with the index of its recursion and the number of the recursion's functions (`hbc::stack`)
     pub(crate) stack_needs: HashMap<(DefId, u32), (usize, usize, NeedCheck)>,
+    /// what the failures of the checks say about their causes
+    pub(crate) failures: Failures,
     /// the sites of error traces (`traces.rs`)
     pub(crate) traces: traces::TraceSites,
     /// the mutable globals a view may be held on, rooted (`globals.rs`, [`viewed_globals`])
@@ -302,6 +307,7 @@ impl<'a> Cx<'a> {
             m.entries.iter().for_each(|check| cx.define_stack_need_site(check));
         }
         cx.traces.enabled = diagnostics.error_traces;
+        cx.failures = diagnostics.failures.clone();
         cx
     }
 
@@ -325,6 +331,7 @@ impl<'a> Cx<'a> {
             exposes: bodies.values().any(exposes),
             uses_mklink: false,
             stack_checks: HashMap::new(),
+            failures: Failures::default(),
             traces: traces::TraceSites::default(),
             viewed_globals: viewed_globals(typed, bodies.values()),
             freezes: bodies.values().any(mir::Body::has_frozen_checks),
