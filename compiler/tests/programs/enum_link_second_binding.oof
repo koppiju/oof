@@ -1,0 +1,15 @@
+//@ compile-fail: overwriting `j.x` may change the variant of an enum while `k` links into its payload
+// Must be rejected: a second binding of the same outer payload is written: Local(j) vs. region {Local(i), Local(h)}.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+struct In(?P x)
+u8 main() {
+    mut ?In h = some(In(some(P(new 7))))
+    mut ?&P k = none
+    if some(i) = &h { if some(p) = &i.x { k = some(&p) } }
+    if some(j) = &mut h { j.x = none }
+    show(k)
+    0
+}

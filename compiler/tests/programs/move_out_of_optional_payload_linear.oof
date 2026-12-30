@@ -1,0 +1,18 @@
+//@ compile-fail: value of linear type `Holder` must be consumed: call `Holder::drop`
+// Must be rejected: moving a part out takes the linear payload, whose rest is then not consumed.
+@linear
+struct Lease(i32 id)
+@linear
+struct Holder(Lease l, i32 n)
+impl Holder {
+    u0 drop(Self self) {
+        l, _ := self
+        Lease::drop(l)
+    }
+}
+u8 main() {
+    ?Holder o = some(Holder(Lease(1), 2))
+    x := o?!.l
+    Lease::drop(x)
+    0
+}

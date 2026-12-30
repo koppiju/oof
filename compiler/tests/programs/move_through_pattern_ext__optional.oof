@@ -1,0 +1,13 @@
+//@ run
+// A value bound by a pattern of the payload of an optional inside a value of an ext type: every enclosing owner and payload knows that the part is gone.
+use std.io
+struct Inner([u32] xs)
+struct S1(?Inner f)
+ext S1 as X1
+
+u8 main() {
+    X1 v = (S1(some(Inner([1, 2, 3]))) as X1)
+    if some(x) = v.f { io::println(f"{x.xs.len}") }
+    io::println("end")
+    0
+}

@@ -1,0 +1,16 @@
+//@ compile-fail: calling `kill` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// Must be rejected: the same with a callee given &mut j.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+struct In(?P x)
+u0 kill(&mut In i) { i.x = none }
+u8 main() {
+    mut ?In h = some(In(some(P(new 7))))
+    mut ?&P k = none
+    if some(i) = &h { if some(p) = &i.x { k = some(&p) } }
+    if some(j) = &mut h { kill(&mut j) }
+    show(k)
+    0
+}

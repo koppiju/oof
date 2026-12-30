@@ -1,0 +1,31 @@
+//@ compile-fail: overwriting `e` may change the variant of an enum while `k` links into its payload
+// Must be rejected.
+// the task's result links into the payload of variant A; the enum is overwritten with B, and the integers of B are
+// read as the owner of P.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+struct N(?P h, i64 x)
+struct W(&mut ?P l)
+u0 kill(&mut ?P a) { *a = none }
+u0 killw(W w) { *w.l = none }
+u0 killslow(&mut ?P a) { mut s := 0i64
+    for i in 0..2000000 { s += i % 3 }
+    *a = none }
+u0 killwslow(W w) { mut s := 0i64
+    for i in 0..2000000 { s += i % 3 }
+    *w.l = none }
+enum E(A(P p), B(i64 x, i64 y))
+?&P ga(&E e) { if E::A(p) = e { return some(&p) }
+    none }
+u8 main() {
+    mut e := E::A(P(new 7))
+    f := thread::spawn ga(&e)
+    k := f->join()
+    e = E::B(4919, 4919)
+    show(k)
+    0
+}

@@ -15,6 +15,8 @@
 //!   owning root.
 //!
 //! Intrinsics that modify the place they are given a link to (`push`, `pop`, `replace`, `swap`) write it.
+//! Moving a value out of a place writes it (it is left moved-out; an optional is left `none`, so moving out its
+//! payload writes the whole optional), and so do setting an optional to `none` and destroying a place.
 //!
 //! [`HeldTypes`]: super::HeldTypes
 //! [`HeldTypes::all`]: super::HeldTypes::all
@@ -24,23 +26,66 @@
 use super::Builder;
 use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::{
-    Callee, Lent, Origin, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue, Statement, StatementKind, TerminatorKind,
+    Callee, Lent, Operand, Origin, Place, Projection, RtKind, RtOp, RtOpKind, Rvalue, Statement, StatementKind,
+    TerminatorKind,
 };
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
 
-/// The places an assignment's rvalue reads, for access checks.
-fn reads(rv: &Rvalue) -> Vec<Place> {
-    match rv {
+/// The places an assignment's rvalue accesses, for access checks, each with whether the access writes: an operand
+/// that moves out of a place writes it (it is left moved-out), any other one reads it.
+fn operand_accesses(rv: &Rvalue) -> Vec<(Place, bool)> {
+    let ops: Vec<&Operand> = match rv {
         Rvalue::Use(o) | Rvalue::Unary(_, o) | Rvalue::Cast(o, _) | Rvalue::Some(o) | Rvalue::New(o) | Rvalue::Repeat(o, _) => {
-            o.place().into_iter().cloned().collect()
+            vec![o]
         }
-        Rvalue::Binary(_, a, b) | Rvalue::UncheckedBinary(_, a, b) | Rvalue::Overflows(_, a, b) => {
-            a.place().into_iter().chain(b.place()).cloned().collect()
-        }
-        Rvalue::Aggregate(_, ops) => ops.iter().filter_map(|o| o.place()).cloned().collect(),
-        Rvalue::Len(p) | Rvalue::IsSome(p) | Rvalue::Discriminant(p) => vec![p.clone()],
-        _ => vec![],
+        Rvalue::Binary(_, a, b) | Rvalue::UncheckedBinary(_, a, b) | Rvalue::Overflows(_, a, b) => vec![a, b],
+        Rvalue::Aggregate(_, ops) => ops.iter().collect(),
+        Rvalue::Len(p) | Rvalue::IsSome(p) | Rvalue::Discriminant(p) => return vec![(p.clone(), false)],
+        _ => return vec![],
+    };
+    ops.into_iter().filter_map(operand_access).collect()
+}
+
+/// The place an operand accesses, and whether it writes it. Moving out the payload of an optional moves out the
+/// whole optional: it is left `none`, so the access is a write of the whole.
+fn operand_access(o: &Operand) -> Option<(Place, bool)> {
+    match o {
+        Operand::Move(p) => match p.projection.split_last() {
+            Some((Projection::Payload, whole)) => Some((Place { projection: whole.to_vec(), ..p.clone() }, true)),
+            _ => Some((p.clone(), true)),
+        },
+        Operand::Copy(p) => Some((p.clone(), false)),
+        Operand::Const(_) => None,
+    }
+}
+
+/// Whether a runtime operation only checks and panics: it writes no place of the program, runs no user code, and
+/// takes or releases no lock, count, view or claim. An access check may be left out after one of these (see
+/// `access_checks`); every other operation, including any added later, ends that.
+fn is_pure_check(op: &RtOpKind) -> bool {
+    match op {
+        RtOpKind::CheckUnlinked { .. }
+        | RtOpKind::CheckIsolated { .. }
+        | RtOpKind::CheckBufferUnlinked { .. }
+        | RtOpKind::CheckAccess { .. }
+        | RtOpKind::CheckNotAncestor { .. }
+        | RtOpKind::CheckBounds { .. }
+        | RtOpKind::CheckNoLocksHeld
+        | RtOpKind::CheckLockOrder { .. }
+        | RtOpKind::CheckDistinctLocks { .. }
+        | RtOpKind::FailAssumption { .. }
+        | RtOpKind::FailUnreachable { .. } => true,
+        RtOpKind::Retain { .. }
+        | RtOpKind::Release { .. }
+        | RtOpKind::Replace { .. }
+        | RtOpKind::Expose { .. }
+        | RtOpKind::EnterView { .. }
+        | RtOpKind::ExitView { .. }
+        | RtOpKind::SetParent { .. }
+        | RtOpKind::AcquireLocks { .. }
+        | RtOpKind::InnerMark { .. }
+        | RtOpKind::InnerLock { .. } => false,
     }
 }
 
@@ -222,32 +267,101 @@ impl Builder<'_, '_> {
         self.owning_root(p).is_some() || self.path_types(p).last().is_some_and(|(_, t)| self.held.contexts.contains(t))
     }
 
+    /// Whether destroying a value of the type may run a destructor, which could change what the place it is
+    /// destroyed from names or start an access of its own. A type whose destruction this cannot see through (a type
+    /// parameter, a function value, a future, an ext or tuple value, an owning raw pointer) counts as running one.
+    fn runs_destructor(&self, ty: TyId) -> bool {
+        self.tcx.reaches(ty, true, &|k| match k {
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.tcx.typed.destructor(*def).is_some(),
+            TyKind::Param { .. }
+            | TyKind::Fn(_)
+            | TyKind::Future(_)
+            | TyKind::Ext { .. }
+            | TyKind::Tuple(_)
+            | TyKind::Raw { own: true, .. }
+            | TyKind::IntVar(_)
+            | TyKind::FloatVar(_)
+            | TyKind::Error => true,
+            TyKind::Unit
+            | TyKind::Bool
+            | TyKind::Char
+            | TyKind::Int(_)
+            | TyKind::Float(_)
+            | TyKind::EnumSet(_)
+            | TyKind::Result { .. }
+            | TyKind::Array { .. }
+            | TyKind::Optional(_)
+            | TyKind::Owner { .. }
+            | TyKind::Buffer(_)
+            | TyKind::Link { .. }
+            | TyKind::Slice { .. }
+            | TyKind::Raw { own: false, .. }
+            | TyKind::Sync { .. }
+            | TyKind::Never => false,
+        })
+    }
+
+    /// The places a statement accesses, each with whether it writes: for an assignment its operands (reads, or moves
+    /// out), then the destination, then the place a link is created to; the place a statement sets to `none` (the
+    /// second half of taking an optional's value) or destroys.
+    fn statement_accesses(&self, kind: &StatementKind) -> Vec<(Place, bool)> {
+        match kind {
+            StatementKind::Assign(dest, rv) => {
+                let mut accesses = operand_accesses(rv);
+                accesses.push((dest.clone(), true));
+                if let Rvalue::Link { mutable, place } | Rvalue::SliceOf { mutable, place, .. } = rv
+                    && self.link_is_access(place)
+                {
+                    accesses.push((place.clone(), *mutable));
+                }
+                accesses
+            }
+            StatementKind::SetNone(p) | StatementKind::Drop(p) => vec![(p.clone(), true)],
+            // The destruction of variables at the end of their scope conflicts with no view: views are lexical, so
+            // every arm on a variable has ended before its scope ends.
+            StatementKind::DestroyGroup { .. } => Vec::new(),
+            // (no place of the program is accessed: storage markers, and statements that later passes insert)
+            StatementKind::StorageLive(_)
+            | StatementKind::StorageDead(_)
+            | StatementKind::Rt(_)
+            | StatementKind::EmptyObligation(_)
+            | StatementKind::CondObligation(_)
+            | StatementKind::ReleaseLocks { .. }
+            | StatementKind::ReleaseInner { .. }
+            | StatementKind::Nop => Vec::new(),
+        }
+    }
+
     /// Inserts the access checks into the lowered body: before assignments (reads, then the write, then the place
     /// a link is created to) and before calls (the arguments, then what the call writes).
     pub(super) fn access_checks(&mut self) {
         let mut blocks = std::mem::take(&mut self.body.blocks);
         for bb in &mut blocks {
             let mut stmts = Vec::new();
+            // the place the last statement destroyed, if that ran no destructor: an assignment that overwrites it
+            // right after needs no check of its own (the destruction was checked, and nothing ran in between but pure
+            // checks, such as the ownership check of the new value, [`is_pure_check`]; if one of them panics, the
+            // store does not happen)
+            let mut freed: Option<Place> = None;
             for s in std::mem::take(&mut bb.statements) {
-                if let StatementKind::Assign(dest, rv) = &s.kind {
-                    let mut accesses: Vec<(Place, bool)> = reads(rv).into_iter().map(|p| (p, false)).collect();
-                    accesses.push((dest.clone(), true));
-                    if let Rvalue::Link { mutable, place } | Rvalue::SliceOf { mutable, place, .. } = rv
-                        && self.link_is_access(place)
-                    {
-                        accesses.push((place.clone(), *mutable));
-                    }
-                    for (p, write) in accesses {
+                for (p, write) in self.statement_accesses(&s.kind) {
+                    let overwrite = matches!(&s.kind, StatementKind::Assign(dest, _) if *dest == p);
+                    if !(overwrite && freed.as_ref() == Some(&p)) {
                         self.access_checks_of(&p, write, s.origin, &mut stmts);
                     }
                 }
+                freed = match &s.kind {
+                    StatementKind::Drop(p) if !self.runs_destructor(self.place_ty_id(p)) => Some(p.clone()),
+                    StatementKind::Rt(op) if is_pure_check(&op.kind) => freed,
+                    _ => None,
+                };
                 stmts.push(s);
             }
             if let TerminatorKind::Call { callee, args, .. } = &bb.terminator.kind {
                 let places: Vec<Place> = args.iter().filter_map(|a| a.place()).cloned().collect();
                 let origin = bb.terminator.origin;
-                for p in &places {
-                    self.access_checks_of(p, false, origin, &mut stmts);
+                for (p, write) in args.iter().filter_map(operand_access) {
+                    self.access_checks_of(&p, write, origin, &mut stmts);
                 }
                 for p in call_writes(callee, &places) {
                     self.access_checks_of(&p, true, origin, &mut stmts);

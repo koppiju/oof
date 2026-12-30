@@ -415,10 +415,6 @@ impl<'p> Checker<'p> {
             let what = format!("cannot call the mutating method `{}` on this place", name);
             self.require_mutable_place(recv.place, recv.span, &what);
         }
-        if self.points_into_inline_payload(recv.place) {
-            let hint = "store the payload behind an owner (`?*T`)";
-            self.report_inline_payload(recv.span, "a method receiver cannot be linked inside", hint);
-        }
         self.check_unsafe_call(def, name, span);
         let link = self.link_to(recv.place, recv.ty, mutable);
         self.finish_call(def, resolved, vec![link], span, origin)

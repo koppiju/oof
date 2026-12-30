@@ -1,0 +1,15 @@
+//@ compile-fail: overwriting `h` may change the variant of an enum while `k` links into its payload
+// Must be rejected: the same with a lambda.
+use std.io
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+u8 main() {
+    mut ?P h = some(P(new 7))
+    g := (&?P x) => { mut ?&P r = none
+      if some(p) = x { r = some(&p) }
+      r }
+    k := g(&h)
+    h = none
+    show(k)
+    0
+}

@@ -80,15 +80,13 @@ fn optional_pattern_conditions() {
 }
 
 #[test]
-fn optional_link_restriction() {
-    err(
-        &format!("{}u8 main() {{ ?Point x = some(Point(1, 2)); r := &x?!; 0 }}", POINT),
-        "inline payload of an optional",
-    );
+fn optional_payload_links_are_judged_after_lowering() {
+    // links into the payload of an optional are type-correct: whether the optional keeps its variant while they are
+    // held is the frozen-variant duty of hybrid borrow checking (`passes::hbc::in_place`)
+    ok(&format!("{}u8 main() {{ ?Point x = some(Point(1, 2)); r := &x?!; 0 }}", POINT));
     ok(&format!("{}u8 main() {{ ?*Point x = some(new Point(1, 2)); r := &*x?!; 0 }}", POINT));
-    // D33 also covers fields, array elements and slices inside the payload, but not other storage it refers to
-    err_main("?[i32; 3] a = some([1, 2, 3])\n[]i32 s = a?![0..2]", "inline payload of an optional");
-    err(&format!("{}u8 main() {{ ?Point x = some(Point(1, 2)); r := &x?!.y; 0 }}", POINT), "inline payload");
+    ok_main("?[i32; 3] a = some([1, 2, 3])\n[]i32 s = a?![0..2]");
+    ok(&format!("{}u8 main() {{ ?Point x = some(Point(1, 2)); r := &x?!.y; 0 }}", POINT));
     ok_main("mut b := new [1, 2]\n?[]i32 o = some(b[0..2])\n&i32 e = &o?![0]");
 }
 

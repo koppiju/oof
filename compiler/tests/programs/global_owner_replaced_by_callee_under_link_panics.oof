@@ -1,0 +1,14 @@
+//@ panic: runtime check L0001 in f failed
+// A callee replaces a global owner while a link into the old object is still used: no view is held, so the
+// lifetime check stops the program where the old object would be destroyed under the link.
+use std.io
+struct C(i64 n)
+@tls mut *mut C G = new C(1)
+u0 f() { G = new C(2) }
+u8 main() {
+    l := &mut G.n
+    f()
+    *l += 1
+    io::println(f"{*l}")
+    0
+}

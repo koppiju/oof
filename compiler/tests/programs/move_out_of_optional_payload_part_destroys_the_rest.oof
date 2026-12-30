@@ -1,0 +1,17 @@
+//@ run
+// Moving a part out of the payload of an optional takes the payload: the other parts are destroyed when the statement ends, once; copying a field takes nothing.
+use std.io
+struct Part([char] name)
+impl Part {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.name}") }
+}
+struct Pair(Part a, Part b, u32 n)
+u8 main() {
+    ?Pair o = some(Pair(Part("a"), Part("b"), 7))
+    n := o?!.n
+    io::println(f"copied {n}, still some: {o != none}")
+    x := o?!.a
+    io::println(f"moved {x.name}, now none: {o == none}")
+    io::println("end of main")
+    0
+}

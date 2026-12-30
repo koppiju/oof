@@ -1,0 +1,17 @@
+//@ compile-fail: calling `eat` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// Must be rejected: the same on pop in a callee.
+use std.io
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+struct D(&mut ?P l)
+impl D { @implicit pub u0 drop(Self self) { *self.l = none } }
+u0 eat(&mut [D] v) { _ := v.pop() }
+u8 main() {
+    mut ?P h = some(P(new 7))
+    mut ?&P k = none
+    mut [D] v = new [D(&mut h)]
+    if some(p) = &h { k = some(&p) }
+    eat(&mut v)
+    show(k)
+    0
+}

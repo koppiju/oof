@@ -1,4 +1,4 @@
-//@ compile-fail: calling `clear_second` with `&mut slots` may change the variant of an enum while `v` links into its payload
+//@ compile-fail: calling `clear_second` (which may write the enum) may change the variant of an enum while `v` links into its payload
 // A callee given `&mut` to a growable array can write its elements in place: the enums stored in the element
 // storage are frozen too.
 use std.io

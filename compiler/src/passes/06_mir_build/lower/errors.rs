@@ -155,6 +155,7 @@ impl Builder<'_, '_> {
     /// Tests whether the result in `result` (a call's outcome or a stored result) succeeded and branches: the
     /// current block ends, [`ResultSplit::succeeded`] and [`ResultSplit::failed`] continue.
     fn split_result(&mut self, result: Local) -> ResultSplit {
+        self.split_results.insert(result);
         let ty = self.place_ty_id(&Place::local(result));
         let (error_ty, test_ty, stored) = match self.kind(ty) {
             TyKind::Result { err, .. } => {

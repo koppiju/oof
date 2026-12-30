@@ -1,0 +1,20 @@
+//@ compile-fail: overwriting `*k` may change the variant of an enum while `kept` links into its payload
+// Must be rejected: the same in main, on an optional field.
+use std.io
+
+struct Big(usize a, usize b)
+struct Inner(usize n, [u32] v)
+enum Kind(A(Inner inner), B(*mut Big big))
+struct Player(?Kind kind, u32 gold)
+
+u8 main() {
+    mut player := Player(Kind::A(Inner(5, new [u32])), 0)
+    mut &mut usize kept
+    match &mut player.kind { some(Kind::A(inner)) => { kept = &mut inner.n } _ => return 1 }
+    if some(k) = &mut player.kind {
+        k = Kind::B(new Big(7, 8))
+        *kept = 0x4141414141414141
+        if Kind::B(big) = &k { io::println(f"BAD {big.a}") }
+    }
+    0
+}

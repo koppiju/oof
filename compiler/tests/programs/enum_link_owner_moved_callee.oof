@@ -1,0 +1,18 @@
+//@ compile-fail: calling `f` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// Must be rejected: owner given by value to a callee that writes it and returns it.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+struct N(?P h)
+*mut N f(*mut N n0) { mut n := n0
+  n.h = none
+  n }
+u8 main() {
+    mut n := new N(some(P(new 7)))
+    mut ?&P k = none
+    if some(p) = &n.h { k = some(&p) }
+    m := f(n)
+    show(k)
+    0
+}

@@ -1,0 +1,35 @@
+//@ run
+// A generated program: the owner a joined task returns was taken for a link into a payload and rejected when
+// another task read it. See joined_owner_of_new_object_given_to_task.oof.
+use std.thread
+i32 fz_join(Future[i32] p) { p->join() }
+struct S0(i32 v, *mut S1 f1, ?&S1 f2)
+struct S1(i32 v, ?&mut S1 f1, i32 f2, ?&mut S1 f3, ?*mut S0 f4)
+u8 main() {
+    mut i32 cs = 0
+    p21 := thread::spawn {
+        r22 := {
+            *mut S0 v25 = new S0(3, new S1(30, none, ((cs) % 1000 * (((cs) % 1000 + (4) % 1000) % 1000) % 1000) % 1000, none, none), none)
+            v25
+        }
+        r22
+    }
+    *mut S0 x36 = Future::join(p21)
+    p37 := thread::spawn {
+        r38 := {
+            p40 := thread::spawn {
+                r41 := {
+                    *mut S0 v42 = new S0(0, new S1(((14) % 1000 + (2) % 1000) % 1000, none, (3 + 1000 - (14) % 1000) % 1000, none, none), none)
+                    v42
+                }
+                r41
+            }
+            *mut S0 _x45 = Future::join(p40)
+            i32 v49 = (x36.v + 1000 - (x36.f1.v) % 1000) % 1000
+            v49
+        }
+        r38
+    }
+    cs = (cs * 31 + fz_join(p37)) % 100003
+    0
+}

@@ -1,0 +1,20 @@
+//@ compile-fail: overwriting `o` may change the variant of an enum while a temporary and `x` link into its payload
+// Must be rejected: a copying loop over an array in the payload of an optional that the body sets to `none`.
+use std.io
+struct P(*mut i64 o)
+struct Q(i64 z, [P; 2] arr, P p, [i64; 2] ints)
+struct N(?Q inner, i64 z)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+u0 show1(&P p) { io::println(f"{*p.o}") }
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+Q mkq() { Q(1, [P(new 7), P(new 8)], P(new 9), [1, 2]) }
+
+struct QL(i64 z, [&P; 2] arr)
+u8 main() {
+    a := P(new 1)
+    mut ?QL o = some(QL(1, [&a, &a]))
+    for x in o?!.arr { o = none
+        show1(x) }
+    0
+}

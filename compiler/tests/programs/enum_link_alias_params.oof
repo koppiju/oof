@@ -1,0 +1,16 @@
+//@ compile-fail: overwriting `*a` may change the variant of an enum while `k` links into its payload
+// Must be rejected: two parameters that alias, written by the body itself: Param(0) vs. Param(1).
+use std.io
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+u0 f(&mut ?P a, &?P b) {
+    mut ?&P k = none
+    if some(p) = b { k = some(&p) }
+    *a = none
+    show(k)
+}
+u8 main() {
+    mut ?P h = some(P(new 7))
+    f(&mut h, &h)
+    0
+}

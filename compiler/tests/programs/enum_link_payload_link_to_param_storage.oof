@@ -1,0 +1,29 @@
+//@ compile-fail: calling `killH` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// Must be rejected.
+// the payload's link points into storage of the caller (here a global); a callee writing the global is exempt.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+struct Q(*mut i64 o, ?&?P lnk)
+struct QM(*mut i64 o, &mut ?P lnk)
+?&Q getq(&?Q h) { if some(p) = h { return some(&p) }
+    none }
+?&mut QM getqm(&mut ?QM h) { if some(p) = &mut *h { return some(&mut p) }
+    none }
+@tls mut ?P H = some(P(new 7))
+u0 killH() { H = none }
+u0 kill(&mut ?P a) { *a = none }
+u0 body(&?P y) {
+    mut ?Q a = some(Q(new 1, some(y)))
+    mut ?&P k = none
+    if some(q) = &a { if some(e) = q.lnk { if some(p) = e { k = some(&p) } } }
+    killH()
+    show(k)
+}
+u8 main() {
+    body(&H)
+    0
+}

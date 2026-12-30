@@ -1,0 +1,14 @@
+//@ compile-fail: cannot move the value of the move type `Inner` out of `v[..].f` by indexing
+// Must be rejected: a value moved out (`x := ..`) of a value of an ext type inside an element of a growable array; the move would leave a part missing where it cannot be tracked.
+use std.io
+struct Inner([u32] xs)
+struct S0(Inner f)
+ext S0 as X0
+
+u8 main() {
+    [X0] v = [(S0(Inner([1, 2, 3])) as X0)]
+    x := v[0].f
+    io::println(f"{x.xs.len}")
+    io::println("end")
+    0
+}

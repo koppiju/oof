@@ -1,0 +1,12 @@
+//@ run
+// a pattern takes an optional owner and consumes the enum behind it (it was destroyed twice).
+use std.io
+struct Inner([u32] xs)
+enum Wrap(W(Inner inner), N)
+
+u8 main() {
+    ?*mut Wrap o = some(new Wrap::W(Inner([1, 2, 3])))
+    if some(Wrap::W(inner)) = o { io::println(f"{inner.xs.len}") }
+    io::println("end")
+    0
+}

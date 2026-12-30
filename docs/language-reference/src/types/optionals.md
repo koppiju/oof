@@ -51,9 +51,11 @@ null pointer. They are the building blocks of linked data structures.
 
 ## Restrictions
 
-A [link](indirection.md) must not point into the payload of an optional stored inline (for example `&x?!` where `x`
-has type `?Point`), because assigning `none` to the optional would invalidate it. Links to the optional itself
-(`&x`, type `&?Point`) and links to the target of an optional owner (`&*p?!` where `p` has type `?*Point`) are allowed. The
-exception is a payload matched through a link and bound in place (`if some(p) = &x { .. }`, *since 0.0.6*): the
-arm holds a view of `x`. A link into `p` may outlive the arm (*since 0.0.9*) while `x` keeps its variant: see
+A [link](indirection.md) into the payload of an optional stored inline (for example `&x?!` where `x` has type
+`?Point`) may be used only while the optional keeps its value, because assigning `none` to the optional would
+invalidate it (*since 0.0.9*; before, such a link was not allowed at all). While the link may still be used, the
+optional cannot be written: see [Address stability](../hbc/address-stability.md). Links to the optional itself
+(`&x`, type `&?Point`) and links to the target of an optional owner (`&*p?!` where `p` has type `?*Point`) are not
+affected. A payload matched through a link and bound in place (`if some(p) = &x { .. }`, *since 0.0.6*) makes the
+arm hold a view of `x`; a link into `p` that outlives the arm follows the same rule: see
 [Links into a payload beyond the arm](../expr/match.md#links-into-a-payload-beyond-the-arm).

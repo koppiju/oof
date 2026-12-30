@@ -1,0 +1,11 @@
+//@ run
+// The rewrite the error for a payload of a nested enum suggests: bind the outer payload first and match it on its own.
+use std.io
+struct Inner([u32] xs)
+enum E0(W(Inner inner), N)
+enum E1(W(E0 inner), N)
+u8 main() {
+    E1 v = E1::W(E0::W(Inner([1, 2, 3])))
+    if E1::W(a) = v { if E0::W(x) = a { io::println(f"{x.xs.len}") } }
+    0
+}

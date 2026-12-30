@@ -1,0 +1,16 @@
+//@ run
+// A pattern moving a payload field out of an enum in an optional takes the optional: the other fields are destroyed where the pattern binds, once.
+use std.io
+struct Part([char] name)
+impl Part {
+    @implicit pub u0 drop(Self self) { io::println(f"drop {self.name}") }
+}
+enum Two(Both(Part a, Part b), Neither)
+u8 main() {
+    ?Two o = some(Two::Both(Part("a"), Part("b")))
+    if some(Two::Both(x, _)) = o {
+        io::println(f"bound {x.name}")
+    }
+    io::println(f"after the arm, none: {o == none}")
+    0
+}

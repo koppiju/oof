@@ -1,0 +1,16 @@
+//@ run
+// A value moved out (`x := ..`) of a value of an ext type inside a value of an ext type: every enclosing owner and payload knows that the part is gone.
+use std.io
+struct Inner([u32] xs)
+struct S0(Inner f)
+ext S0 as X0
+struct S1(X0 f)
+ext S1 as X1
+
+u8 main() {
+    X1 v = (S1((S0(Inner([1, 2, 3])) as X0)) as X1)
+    x := v.f.f
+    io::println(f"{x.xs.len}")
+    io::println("end")
+    0
+}

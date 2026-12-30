@@ -1,0 +1,19 @@
+//@ compile-fail: calling `f` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// Must be rejected: the link was stored into S by a callee.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+struct S(?&mut ?P l)
+u0 store(&mut S s, &mut ?P h) { s.l = some(h) }
+u0 f(&mut S s) { if some(l) = s.l { *l = none } }
+u8 main() {
+    mut ?P h = some(P(new 7))
+    mut s := S(none)
+    store(&mut s, &mut h)
+    mut ?&P k = none
+    if some(p) = &h { k = some(&p) }
+    f(&mut s)
+    show(k)
+    0
+}

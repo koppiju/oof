@@ -161,8 +161,10 @@ selected — that is, after its guard has succeeded:
   holds a view of the matched value's storage root while it runs: shared through a `&` link, exclusive through a
   `&mut` link that is not frozen (then the binding can be written). So the value keeps its variant while the arm
   runs: writing it through another path conflicts with the view, a compile error where the conflict is definite and
-  an access check `A` otherwise, listed in the [report](../hbc/report.md) as the view of a match arm. Links into
-  the inline payload of an optional are created only this way (see [Optionals](../types/optionals.md#restrictions)).
+  an access check `A` otherwise, listed in the [report](../hbc/report.md) as the view of a match arm. Moving the
+  value out counts as a write, since it leaves the value moved out (an optional `none`): inside
+  `if some(q) = &o`, `eat(o)`, `if some(v) = o`, `o else d`, `o?!`, `x := o?!.name` and a closure that moves `o` are
+  judged like `o = none`.
   A link into the part outlives the arm only as described in
   [Links into a payload beyond the arm](#links-into-a-payload-beyond-the-arm).
 
@@ -216,16 +218,25 @@ outlive the arm, so that accessors can be written as functions:
   `*Node b`) points into storage the payload *owns*. Changing the variant destroys that storage like any other
   owned storage, so the usual [lifetime rules](../hbc/lifetime.md) apply: a link variable used after such a write is
   a compile error, a stored link a lifetime check `L`.
-- A link into the *inline* payload (`&mut members`, `&mut e` for `some(e) = &mut slot`) depends on the variant
-  itself: a value of another variant stored at the same place would be read through it. While such a link may
-  still be used, the matched value keeps its variant (the *frozen-variant duty*): overwriting the value or a value
-  containing it, moving out of it, `swap`, or calling a function that is given `&mut` access to it (also to an
-  array holding it, or through a value that carries a `&mut` link to it) is a compile error that labels the write,
-  the link's creation and its variable. Writes through the link itself are allowed (they change the payload, not
-  the variant), and so are reads and writes elsewhere. A function that returns such a link passes the duty on to
-  its callers. The link may be kept in variables (and objects owned by them) of the function that holds the duty,
-  not stored elsewhere, and it must not outlive a `lock` block on a shared-mutable value it points into. No runtime
-  check is involved.
+- A link into the *inline* payload (`&mut members`, `&mut e` for `some(e) = &mut slot`, `&o?!.x`) depends on the
+  variant itself: a value of another variant stored at the same place would be read through it. The compiler judges
+  the writes made while such a link may still be used by their *types* (the *frozen-variant duty*): a write that may
+  change the variant of a value of the enum's type (writing it, moving out of it, destroying it, or a value that holds
+  it inline) is an error, also when a function called meanwhile makes it. Only two writes are known to change
+  another value:
+  - a write of a local variable that no link was ever taken of (`a` is linked, `b = none` is fine if `&b` never
+    appears);
+  - the start of a task that is given no value that may hold the enum.
+
+  Every other write of the type is rejected, even where it changes another value: another field of the same
+  variable or another element of the same array (`k := &s.a?!` and then `s.b = none`), a value reached through a
+  parameter (`*p = none` while `k` links into a local), a variable that was linked earlier (`show(&b?!)` before),
+  and a call given a link to such a value (`reset(&mut b)`). Use the link up before the write, or write afterwards.
+  Writing the payload through the link is fine, since that does not change the variant.
+
+A function that returns such a link passes the duty on to its callers. The link may be kept only in variables of
+the function that holds it, and not beyond a `lock` block on a shared-mutable value it points into. No runtime
+check is involved.
 
 ```oof
 ?&mut Point first(&mut ?Point o) {
@@ -240,7 +251,15 @@ o = none                 // error: overwriting `o` may change the variant of an 
 io::println(f"{p.x}")
 ```
 
-A link variable ends at its last use, so the same write after the last use of `p` is fine.
+A link variable ends at its last use, so the program is accepted once `p` is used up before the write:
+
+```oof
+mut ?Point o = some(Point(1, 2))
+p := first(&mut o)?!
+p.x = 5
+io::println(f"{p.x}")
+o = none                 // `p` is no longer used
+```
 
 ### Changing a matched value
 

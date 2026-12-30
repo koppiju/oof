@@ -1,0 +1,28 @@
+//@ compile-fail: overwriting `h` may change the variant of an enum while `k` links into its payload
+// Must be rejected.
+// futures collected in a growable array and joined in a loop.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+struct N(?P h, i64 x)
+struct W(&mut ?P l)
+u0 kill(&mut ?P a) { *a = none }
+u0 killw(W w) { *w.l = none }
+u0 killslow(&mut ?P a) { mut s := 0i64
+    for i in 0..2000000 { s += i % 3 }
+    *a = none }
+u0 killwslow(W w) { mut s := 0i64
+    for i in 0..2000000 { s += i % 3 }
+    *w.l = none }
+u8 main() {
+    mut ?P h = some(P(new 7))
+    mut fs := new [thread::spawn get(&h)]
+    mut ?&P k = none
+    for f in fs { k = f->join() }
+    h = none
+    show(k)
+    0
+}

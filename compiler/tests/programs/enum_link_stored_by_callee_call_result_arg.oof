@@ -1,0 +1,21 @@
+//@ compile-fail: a link into the payload bound in place by `q` is kept where its variant cannot be guarded: it is passed to `put`, which may keep it
+// Must be rejected: a callee given an in-place binding stores the pinning result it is given into it.
+use std.io
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+struct QS(*mut i64 o, ?&P slot)
+?&mut QS getqm(&mut ?QS h) { if some(p) = &mut *h { return some(&mut p) }
+    none }
+u0 put(&mut QS q, ?&P k) { q.slot = k }
+
+u8 main() {
+    mut ?P h = some(P(new 7))
+    mut ?QS b = some(QS(new 1, none))
+    if some(q) = &mut b { put(&mut q, get(&h)) }
+    h = none
+    y := new 4919i64
+    if some(z) = &b { show(z.slot) }
+    0
+}

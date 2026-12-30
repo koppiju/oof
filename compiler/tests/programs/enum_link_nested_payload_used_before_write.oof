@@ -1,0 +1,13 @@
+//@ run
+// A link into a nested payload used before the outer enum is overwritten.
+use std.io
+struct P(*mut i64 o)
+struct Q(i64 tag, ?P inner)
+u8 main() {
+    mut ?Q h = some(Q(1, some(P(new 7))))
+    mut ?&P k = none
+    if some(q) = &h { if some(p) = &q.inner { k = some(&p) } }
+    if some(p) = k { io::println(f"{*p.o}") }
+    h = none
+    0
+}

@@ -1,0 +1,12 @@
+//@ run
+// A value moved out (`x := ..`) of the payload of an optional inside an element of a growable array: every enclosing owner and payload knows that the part is gone.
+use std.io
+struct Inner([u32] xs)
+
+u8 main() {
+    [?Inner] v = [some(Inner([1, 2, 3]))]
+    x := v[0]?!
+    io::println(f"{x.xs.len}")
+    io::println("end")
+    0
+}

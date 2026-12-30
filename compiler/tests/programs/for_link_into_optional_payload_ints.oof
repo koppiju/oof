@@ -1,0 +1,16 @@
+//@ compile-fail: overwriting `o` may change the variant of an enum while a temporary and `x` link into its payload
+// Must be rejected: elements without owners: the loop would read wrong values.
+use std.io
+struct P(*mut i64 o)
+struct Q(P p, i64 z, [i64; 4] arr)
+impl Q { &P .pp() { &this.p }
+  &i64 .zz() { &this.z }
+  &mut i64 mut.zm() { &mut this.z } }
+u0 show1(&P p) { io::println(f"{*p.o}") }
+
+u8 main() {
+    mut ?Q o = some(Q(P(new 7), 1, [1,2,3,4]))
+    for x in &o?!.arr { o = none
+      io::println(f"{*x}") }
+    0
+}

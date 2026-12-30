@@ -1,0 +1,16 @@
+//@ compile-fail: overwriting `o` may change the variant of an enum while a temporary and `x` link into its payload
+// Must be rejected: the payload is the array itself (`?[P; 2]`).
+use std.io
+struct P(*mut i64 o)
+struct Q(i64 z, [P; 2] arr)
+struct Q2(i64 z, [P] arr)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+
+u8 main() {
+    mut ?[P; 2] o = some([P(new 7), P(new 8)])
+    for x in &o?! { o = none
+      b := new 4919i64
+      show1(x)
+      io::println(f"{*b}") }
+    0
+}

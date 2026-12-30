@@ -1,0 +1,16 @@
+//@ run
+// Accepted: two local variables: the link points into one, the other (never linked) is set to `none`; the link comes from an accessor.
+use std.io
+struct P(i64 x)
+?&P first(&?P o) { if some(p) = o { return some(&p) }
+    none }
+u0 show(&P p) { io::println(f"{p.x}") }
+u8 main() {
+    ?P a = some(P(1))
+    mut ?P b = some(P(2))
+    k := first(&a)?!
+    b = none
+    show(k)
+    io::println(f"{b == none}")
+    0
+}

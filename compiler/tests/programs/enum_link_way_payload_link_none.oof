@@ -1,0 +1,33 @@
+//@ compile-fail: overwriting `h` may change the variant of an enum while `k` links into its payload
+// Frozen variant: k links into the payload of an enum reached through a link read out of the payload of another optional; the write sets it to `none`.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+struct N(?P h)
+struct In(?P x)
+u0 kill(&mut ?P x) { *x = none }
+struct D(&mut ?P l)
+impl D { @implicit pub u0 drop(Self self) { *self.l = none } }
+struct Q(*mut i64 o, ?&?P lnk)
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+(&mut ?P, ?&P) both(&mut ?P h) {
+    mut ?&P part = none
+    if some(p) = &*h { part = some(&p) }
+    (h, part)
+}
+struct It(&mut ?P l, i64 n)
+impl Iterator[i64] for It { ?i64 mut.next() { *this.l = none
+   if this.n == 0 { return none }
+   this.n -= 1
+   some(this.n) } }
+u8 main() {
+    mut ?P h = some(P(new 7))
+    mut ?Q a = some(Q(new 1, some(&h)))
+    mut ?&P k = none
+    if some(q) = &a { if some(e) = q.lnk { if some(p) = e { k = some(&p) } } }
+    h = none
+    show(k)
+    0
+}

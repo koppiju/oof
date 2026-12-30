@@ -1,6 +1,7 @@
-//@ panic: runtime check L0001 in f failed
+//@ panic: runtime check A0001 in f failed
 // a lock view on a thread-local global holding an owner; a function replaces the owner while a link into the
-// old object, taken through the binding, is used
+// old object, taken through the binding, is used: destroying the old owner in `f` conflicts with the view of the
+// `lock` block
 use std.io
 struct C(i64 n)
 @tls mut *mut C T = new C(1)

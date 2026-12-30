@@ -42,6 +42,16 @@ owner, or a place reached through a mutable link, where taking an optional is al
 plain owner: the rest of the target is destroyed and the allocation freed when the moved-out owner ends, at the end of
 the statement.
 
+The same holds for a part of an inline payload (*since 0.0.9*): if a part of the payload of an optional moves out, as
+in `x := o?!.a`, the payload itself is taken first: `o` is `none` afterwards, and the other parts of the payload are
+destroyed when the statement that moves the part ends. Without this, the optional would still hold its payload, with
+a hole where the part was. Copying a field (`n := o?!.n`) takes nothing. A pattern that moves a payload field out of
+an enum inside an optional takes the optional the same way: after `if some(W(inner)) = o { .. }`, `o` is `none`, and
+the other fields of the variant are destroyed where the pattern binds. A payload whose type has a destructor is
+judged like a variable of that type: the destructor runs on the rest, and a field it reads cannot be moved out (see
+[Destruction](../hbc/destruction.md#partially-moved-objects)). Parts of an element of a growable array cannot move
+out (the array would hold an element without a value), unless the element is itself an optional, which is taken.
+
 ### Moves out of linked places
 
 The compiler tracks the moved-out state of a place, but not of the links that may point to it. A link to a moved-out

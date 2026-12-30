@@ -1,0 +1,18 @@
+//@ run
+// Accepted: the link a fallible function returns into the payload is used up before the optional is set to none.
+use std.io
+struct P(*mut i64 o)
+struct Q(i64 z, P p)
+enum Err(Missing)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+&P need(&?Q h) !Err {
+    if some(_) = h { return &(*h)?!.p }
+    oof Err::Missing
+}
+u8 main() {
+    mut ?Q o = some(Q(1, P(new 7)))
+    k := need(&o)!!
+    show1(k)
+    o = none
+    0
+}

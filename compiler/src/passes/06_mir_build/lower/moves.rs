@@ -69,6 +69,9 @@ const HINT_INDEX: &str = "exchange the element with `replace(&mut a[i], new_valu
 const WHY_PAYLOAD: &str = "a payload can be moved out of an enum held by a variable, a field of one, or an object \
                            owned by one (the enum is consumed as a whole)";
 const HINT_PAYLOAD: &str = "bind the outer payload first and match it on its own";
+const WHY_OPTIONAL_PART: &str = "the optional would stay `some` with a moved-out part, which it would destroy again";
+const HINT_OPTIONAL_PART: &str = "take the whole payload first (`q := o?!` leaves `o` as `none`) and move the part \
+                                  out of `q`, or exchange the part with `replace(&mut o?!.part, new_value)`";
 const WHY_LOCKED: &str = "the lock binding links to the locked place until the end of the `lock` block";
 const HINT_LOCKED: &str = "move the value after the block";
 const WHY_RECEIVER: &str = "the destructor runs on the destroyed value, whose remaining fields are destroyed after it \
@@ -112,7 +115,7 @@ impl Builder<'_, '_> {
             return Operand::Copy(p);
         }
         self.check_guard_access(&p, GuardAccess::Move);
-        if let Some(rebased) = self.take_optional_owner(&p) {
+        if let Some(rebased) = self.take_optional(&p) {
             return self.transfer(rebased, ty, unpacking);
         }
         match self.move_kind(&p, ty, unpacking) {
@@ -137,27 +140,36 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// For a move out of (a part of) the target of an optional owner, `*o?!` or `(*o?!).f`: takes the owner out of
-    /// the optional into a temporary, leaving `none`, and returns the moved place rebased onto the temporary's
-    /// target. The payload of an optional is not a tracked place, so a move out of the target in place would go
-    /// unnoticed by drop elaboration: the optional would destroy the target again later (releasing its links twice,
-    /// or destroying a moved-out owner). The temporary is a local owner, so the move out of its target is tracked
-    /// and the temporary ends as a shell whose storage is checked and freed. `None` if `p` is not such a place or
-    /// the owner cannot be taken (the move out of `p` is then judged as it is).
-    fn take_optional_owner(&mut self, p: &Place) -> Option<Place> {
+    /// For a move out of a part of the payload of an optional, `o?!.f`, `*o?!` or `(*o?!).f` (the target of an
+    /// optional owner): takes the payload out of the optional into a temporary, leaving `none`, and returns the moved
+    /// place rebased onto the temporary. The payload of an optional is not a tracked place, so a move out of a part
+    /// of it in place would go unnoticed by drop elaboration: the optional would destroy the part again later. The
+    /// temporary is a tracked local, so the move out of its part is tracked and the rest of it is destroyed with it
+    /// (an owner taken this way ends as a shell whose storage is checked and freed). `None` if `p` is not such a place
+    /// or the payload cannot be taken (the move out of `p` is then judged as it is).
+    pub(super) fn take_optional(&mut self, p: &Place) -> Option<Place> {
         if p.global.is_some() {
             return None;
         }
         let explicit = self.tcx.explicit_derefs(&self.body.locals, p);
-        let k = explicit.projection.windows(2).position(|w| w == [Projection::Payload, Projection::Deref])?;
-        let owner = Place { local: explicit.local, projection: explicit.projection[..=k].to_vec(), global: None };
-        let owner_ty = self.tcx.place_ty_id(&self.body.locals, &owner)?;
-        if !matches!(self.kind(owner_ty), TyKind::Owner { .. })
-            || !matches!(self.move_kind(&owner, owner_ty, false), Ok(MoveOut::Take))
-        {
+        let k = (0..explicit.projection.len().saturating_sub(1)).find(|k| {
+            let optional = Place { projection: explicit.projection[..*k].to_vec(), ..explicit.clone() };
+            explicit.projection[*k] == Projection::Payload
+                && matches!(self.place_kind(&optional), Some(TyKind::Optional(_)))
+        })?;
+        // an element cannot be moved out of the taken payload either: the move is refused as it is
+        if explicit.projection[k + 1..].iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_))) {
             return None;
         }
-        let Operand::Move(taken) = self.transfer(owner, owner_ty, false) else { return None };
+        let payload = Place { local: explicit.local, projection: explicit.projection[..=k].to_vec(), global: None };
+        let payload_ty = self.tcx.place_ty_id(&self.body.locals, &payload)?;
+        let takeable = matches!(self.move_kind(&payload, payload_ty, false), Ok(MoveOut::Take));
+        // (a payload type with a destructor is judged like a variable of it: the destructor runs on the rest, and a
+        // field it reads cannot be moved out, `receiver_moves`)
+        if !takeable {
+            return None;
+        }
+        let Operand::Move(taken) = self.transfer(payload, payload_ty, false) else { return None };
         let mut projection = taken.projection;
         projection.extend_from_slice(&explicit.projection[k + 1..]);
         Some(Place { local: taken.local, projection, global: None })
@@ -285,17 +297,44 @@ impl Builder<'_, '_> {
                 None => Forbidden::new(format!("{}: it is reached through a link", what()), WHY_REPLACE, HINT_REPLACE),
             });
         }
-        if p.projection.iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_))) {
+        // the place leaves what drop elaboration tracks at projection `n`: the move is allowed only where the part
+        // it leaves behind is accounted for elsewhere
+        let n = self.tcx.tracked_prefix_len(locals, p);
+        let prefix = Place { local: p.local, projection: p.projection[..n].to_vec(), global: None };
+        // an element anywhere below (`v[i]`, also behind the dereference of a growable array or slice)
+        if p.projection[n..].iter().any(|x| matches!(x, Projection::Index(_) | Projection::ConstIndex(_))) {
             return Err(Forbidden::new(format!("{} by indexing", what()), WHY_INDEX, HINT_INDEX));
         }
-        if let Some(k) = p.projection.iter().position(|x| matches!(x, Projection::Downcast(_))) {
-            let e = Place { local: p.local, projection: p.projection[..k].to_vec(), global: None };
-            if p.projection.len() != k + 2 || self.tcx.tracked_prefix_len(locals, &e) != k {
-                let msg = format!("{}: the enum holding it is nested in another value's payload", what());
-                return Err(Forbidden::new(msg, WHY_PAYLOAD, HINT_PAYLOAD));
+        match &p.projection[n] {
+            Projection::Index(_) | Projection::ConstIndex(_) => {
+                Err(Forbidden::new(format!("{} by indexing", what()), WHY_INDEX, HINT_INDEX))
             }
+            // a payload field of an enum a pattern consumes as a whole (moved into an unpacked temporary,
+            // `patterns::consume_enums`), or of a stored result error handling consumes (`errors::split_result`)
+            Projection::Downcast(_)
+                if p.projection.len() == n + 2
+                    && prefix
+                        .whole_local()
+                        .is_some_and(|l| self.body.unpacked.contains(&l) || self.split_results.contains(&l)) =>
+            {
+                Ok(MoveOut::Plain)
+            }
+            Projection::Downcast(_) => {
+                let msg = format!("{}: the enum holding it is nested in another value's payload", what());
+                Err(Forbidden::new(msg, WHY_PAYLOAD, HINT_PAYLOAD))
+            }
+            // (the payload of an optional is taken above, leaving `none`, where it can be: this is the payload of a
+            // result, or of an optional that cannot be taken)
+            Projection::Payload => {
+                let optional = self.tcx.place_ref(locals, &prefix);
+                let msg = format!("{}: it is a part of the payload of {optional}", what());
+                Err(Forbidden::new(msg, WHY_OPTIONAL_PART, HINT_OPTIONAL_PART))
+            }
+            // a field of shared-mutable storage (reached in a `lock` block, whose rules judge the move) or of a value
+            // reached through a pointer of another kind, and the error value of a failed outcome (which lowering
+            // moves out of a temporary it consumes): not restricted here
+            Projection::Field(_) | Projection::Deref | Projection::ErrorValue => Ok(MoveOut::Plain),
         }
-        Ok(MoveOut::Plain)
     }
 
     /// Moves the value at `whole`, of the move type `ty`, into a new temporary that the unpacking of the value takes

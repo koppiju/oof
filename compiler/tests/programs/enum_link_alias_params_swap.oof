@@ -1,0 +1,18 @@
+//@ compile-fail: calling `swap` with `a` may change the variant of an enum while `k` links into its payload
+// Must be rejected: the same with the intrinsic swap.
+use std.io
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+u0 f(&mut ?P a, &?P b) {
+    mut ?&P k = none
+    mut ?P x = none
+    if some(p) = b { k = some(&p) }
+    swap(a, &mut x)
+    x = none
+    show(k)
+}
+u8 main() {
+    mut ?P h = some(P(new 7))
+    f(&mut h, &h)
+    0
+}

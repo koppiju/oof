@@ -1,0 +1,10 @@
+//@ run
+// The rewrite the error for a move out of an element suggests: exchange the element with `replace`.
+use std.io
+struct Inner([u32] xs)
+u8 main() {
+    mut [[Inner]] v = [[Inner([1, 2, 3])]]
+    x := replace(&mut v[0][0], Inner([]))
+    io::println(f"{x.xs.len} {v[0][0].xs.len}")
+    0
+}

@@ -1,0 +1,28 @@
+//@ compile-fail: a link into the payload of an enum, returned by this call, is kept where its variant cannot be guarded: it is stored into `qq.w.slot`
+// Must be rejected: a pinning link stored behind an owner through an accessor's result held in a variable, read back before the write.
+use std.io
+use std.collections::{ Deque, Map }
+struct P(*mut i64 o)
+struct W(?&P slot, i64 z)
+struct QO(*mut W w, i64 z)
+struct QV([W] v, i64 z)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+u0 show1(&P p) { io::println(f"{*p.o}") }
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+?&mut QO getqo(&mut ?QO h) { if some(p) = &mut *h { return some(&mut p) }
+    none }
+u0 put(&mut W w, ?&P k) { w.slot = k }
+
+u8 main() {
+    mut ?P h = some(P(new 7))
+    mut ?QO b = some(QO(new W(none, 1), 1))
+    q := getqo(&mut b)
+    if some(qq) = q { qq.w.slot = get(&h) }
+    mut ?&P x = none
+    if some(z) = &b { x = z.w.slot }
+    h = none
+    _y := new 4919i64
+    show(x)
+    0
+}

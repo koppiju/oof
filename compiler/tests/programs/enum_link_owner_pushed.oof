@@ -1,0 +1,17 @@
+//@ compile-fail: overwriting `v[..].h` may change the variant of an enum while `k` links into its payload
+// Must be rejected: owner pushed into an array.
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+struct N(?P h)
+u8 main() {
+    mut n := new N(some(P(new 7)))
+    mut ?&P k = none
+    if some(p) = &n.h { k = some(&p) }
+    mut v := new [*mut N]
+    v.push(n)
+    v[0].h = none
+    show(k)
+    0
+}

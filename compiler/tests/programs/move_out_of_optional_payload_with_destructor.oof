@@ -1,0 +1,14 @@
+//@ run
+// The payload type has a destructor that reads no field: moving a part out takes the payload, and the destructor runs on the rest when the statement ends, as for a variable of the type.
+use std.io
+struct Part([char] name)
+struct Pair(Part a, Part b)
+impl Pair {
+    @implicit pub u0 drop(Self self) { io::println("drop pair") }
+}
+u8 main() {
+    ?Pair o = some(Pair(Part("a"), Part("b")))
+    x := o?!.a
+    io::println(f"{x.name}")
+    0
+}

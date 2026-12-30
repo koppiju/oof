@@ -1,0 +1,10 @@
+//@ run
+// Accepted: the link a function of another module returns into the payload is used up before the optional is set to none.
+use src.modules.payload_links::{Q, show1, first_p, mkq}
+u8 main() {
+    mut ?Q o = some(mkq())
+    k := first_p(&o)
+    show1(k)
+    o = none
+    0
+}

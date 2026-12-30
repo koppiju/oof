@@ -1,0 +1,16 @@
+//@ run
+//@ panic: access conflicts with a held view
+// Moving a part out of an optional takes its whole payload and leaves `none`: inside a shared arm on it, a `for` loop
+// that consumes an array of the payload fails its access check instead of leaving the binding `q` pointing to moved-out
+// objects.
+use std.io
+struct P(*mut i64 o)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+struct QA([P; 2] arr, P p)
+u8 main() {
+    ?QA o = some(QA([P(new 7), P(new 8)], P(new 9)))
+    if some(q) = &o { for x in o?!.arr { show1(&x) }
+        _y := new 4919i64
+        show1(&q.p) }
+    0
+}

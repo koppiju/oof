@@ -1,0 +1,13 @@
+//@ run
+// A value moved out of an optional owner in the result of a call, unwrapped with `!!`: every enclosing owner and payload knows that the part is gone.
+use std.io
+struct Inner([u32] xs)
+enum Err(Bad)
+?*mut Inner mk() !Err { some(new Inner([1, 2, 3])) }
+
+u8 main() {
+    x := (*mk()!!?!)
+    io::println(f"{x.xs.len}")
+    io::println("end")
+    0
+}

@@ -1,0 +1,19 @@
+//@ run
+// Accepted: the link points into the payload a parameter links to; a local that was never linked is set to `none`; the link comes from an accessor.
+use std.io
+struct P(i64 x)
+?&P first(&?P o) { if some(p) = o { return some(&p) }
+    none }
+u0 show(&P p) { io::println(f"{p.x}") }
+u0 f(&?P p) {
+    mut ?P l = some(P(2))
+    k := first(p)?!
+    l = none
+    show(k)
+    io::println(f"{l == none}")
+}
+u8 main() {
+    ?P o = some(P(1))
+    f(&o)
+    0
+}

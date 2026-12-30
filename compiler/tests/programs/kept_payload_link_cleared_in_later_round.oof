@@ -1,0 +1,24 @@
+//@ compile-fail: overwriting `*whole` may change the variant of an enum while `kept` links into its payload
+// Must be rejected: a link kept from an earlier round of a loop is written after the payload was set to none.
+use std.io
+struct Inventory(usize n, [u32] v)
+enum Slot(Full(?Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+u0 change(&mut Player player) {
+    mut ?&mut usize kept = none
+    mut usize round = 0
+    while round < 2 {
+        if round == 0 {
+            match &mut player.slot { Slot::Full(some(inventory)) => { kept = some(&mut inventory.n) } _ => return }
+        } else {
+            if Slot::Full(whole) = &mut player.slot { whole = none }
+        }
+        if some(k) = kept { *k = 77 }
+        round += 1
+    }
+}
+u8 main() {
+    mut player := Player(Slot::Full(some(Inventory(5, [1]))), 0)
+    change(&mut player)
+    0
+}

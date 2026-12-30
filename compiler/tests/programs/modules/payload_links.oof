@@ -1,0 +1,7 @@
+use std.io
+pub struct P(*mut i64 o)
+pub struct Q(i64 z, P p, [P; 2] arr)
+pub u0 show1(&P p) { io::println(f"{*p.o}") }
+/// A link into the payload of the optional `o`, created implicitly by `&` on `o?!`.
+pub &P first_p(&?Q o) { &(*o)?!.p }
+pub Q mkq() { Q(1, P(new 7), [P(new 8), P(new 9)]) }

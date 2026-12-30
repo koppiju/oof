@@ -1,4 +1,4 @@
-//@ compile-fail: calling `reset` with `&mut o` may change the variant of an enum while `v` links into its payload
+//@ compile-fail: calling `reset` (which may write the enum) may change the variant of an enum while `v` links into its payload
 // A callee given mutable access to the enum may change its variant: the call breaks the duty.
 use std.io
 struct E(i64 a, i64 b)

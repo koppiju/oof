@@ -1,0 +1,12 @@
+//@ run
+// a pattern takes the payload of an optional and consumes the enum in it.
+use std.io
+struct Inner([u32] xs)
+enum Wrap(W(Inner inner), N)
+u8 main() {
+    ?Wrap o = some(Wrap::W(Inner([1, 2, 3])))
+    if some(Wrap::W(inner)) = o { io::println(f"{inner.xs.len}") }
+    io::println(f"{o == none}")
+    io::println("end")
+    0
+}

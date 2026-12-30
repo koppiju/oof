@@ -1,0 +1,19 @@
+//@ compile-fail: overwriting `a` may change the variant of an enum while `k` links into its payload
+// Must be rejected: in the next round the arm's view guards another enum, but live() skips the source.
+use std.io
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+u8 main() {
+    mut ?P a = some(P(new 7))
+    mut ?P b = some(P(new 8))
+    mut ?&P k = none
+    for i in 0..2 {
+        h := if i == 0 { &a } else { &b }
+        if some(p) = h {
+            if i == 1 { a = none
+                show(k) }
+            k = some(&p)
+        }
+    }
+    0
+}

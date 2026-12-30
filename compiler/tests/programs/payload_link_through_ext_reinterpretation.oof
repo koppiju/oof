@@ -1,0 +1,19 @@
+//@ compile-fail: overwriting `o` may change the variant of an enum while `k` links into its payload
+// Must be rejected: a link into the payload of an optional of an `ext` type, through a reinterpreting coercion.
+use std.io
+struct P(*mut i64 o)
+struct Q(i64 z, [P; 2] arr, P p)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+u0 show1(&P p) { io::println(f"{*p.o}") }
+?&P get(&?P h) { if some(p) = h { return some(&p) }
+    none }
+
+ext Q as Q2
+u8 main() {
+    mut ?Q2 o = some(Q(1, [P(new 7), P(new 8)], P(new 9)) as Q2)
+    k := &(o?! as Q).p
+    o = none
+    _y := new 4919i64
+    show1(k)
+    0
+}

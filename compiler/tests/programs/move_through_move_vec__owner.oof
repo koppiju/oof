@@ -1,0 +1,12 @@
+//@ compile-fail: cannot move the value of the move type `Inner` out of `*v[..]` by indexing
+// Must be rejected: a value moved out (`x := ..`) of an owner inside an element of a growable array; the move would leave a part missing where it cannot be tracked.
+use std.io
+struct Inner([u32] xs)
+
+u8 main() {
+    [*mut Inner] v = [new Inner([1, 2, 3])]
+    x := (*v[0])
+    io::println(f"{x.xs.len}")
+    io::println("end")
+    0
+}

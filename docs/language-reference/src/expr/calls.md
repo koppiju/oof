@@ -105,8 +105,9 @@ k.add(1)                   // error: *k is not a mutable place
 n := Counter(3).get()      // receiver is a temporary
 ```
 
-The automatic link is subject to the same restrictions as an explicit one: it must not point into the inline payload
-of an optional or enum variant.
+The automatic link is judged like an explicit one. A link into the payload of an
+[optional](../types/optionals.md#restrictions) requires that the optional keeps its value until the method returns:
+`o?!.m()` is rejected if `m` may set `o` to `none`.
 
 Methods can also be called like associated functions, passing the receiver link explicitly:
 `Counter::add(&mut c, 5)`.

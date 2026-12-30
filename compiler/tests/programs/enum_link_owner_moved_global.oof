@@ -1,0 +1,18 @@
+//@ compile-fail: calling `kill` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// Must be rejected: owner moved into a global, then a callee writes it (not in exposed).
+use std.io
+use std.thread
+struct P(*mut i64 o)
+u0 show(?&P k) { if some(p) = k { io::println(f"{*p.o}") } }
+struct N(?P h)
+@tls mut ?*mut N G = none
+u0 kill() { if some(g) = &mut G { g.h = none } }
+u8 main() {
+    mut n := new N(some(P(new 7)))
+    mut ?&P k = none
+    if some(p) = &n.h { k = some(&p) }
+    G = some(n)
+    kill()
+    show(k)
+    0
+}

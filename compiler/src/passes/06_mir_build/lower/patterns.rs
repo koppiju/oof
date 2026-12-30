@@ -311,9 +311,10 @@ impl Builder<'_, '_> {
         for b in binds.iter() {
             if let Some((e, vi)) = self.moved_payload(b)
                 && !consumed.iter().any(|(c, _, _)| *c == e)
+                && let Some(whole) = self.consumable_enum(&e)
             {
-                self.check_unpackable_here(&e, b.local);
-                let t = self.unpacked_temp(e.clone(), self.place_ty_id(&e));
+                self.check_unpackable_here(&whole, b.local);
+                let t = self.unpacked_temp(whole.clone(), self.place_ty_id(&whole));
                 consumed.push((e, vi, t));
             }
         }
@@ -375,8 +376,15 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Whether `payload` (a place ending in `Payload`) is the payload of an optional (not the value of a result).
+    fn in_optional(&self, payload: &Place) -> bool {
+        let n = payload.projection.len();
+        let optional = Place { projection: payload.projection[..n - 1].to_vec(), ..payload.clone() };
+        matches!(self.place_kind(&optional), Some(TyKind::Optional(_)))
+    }
+
     /// The enum place and variant whose payload field the binding moves out of: a move-type field bound by value
-    /// (optional fields are taken instead, leaving `none` in the enum) of an enum whose state drop elaboration tracks.
+    /// (optional fields are taken instead, leaving `none` in the enum); see [`Self::consumable_enum`].
     fn moved_payload(&self, b: &Bind) -> Option<(Place, u32)> {
         let n = b.place.projection.len();
         if b.mode != BindingMode::Value || n < 2 || b.place.global.is_some() {
@@ -388,7 +396,30 @@ impl Builder<'_, '_> {
             return None;
         }
         let e = Place { local: b.place.local, projection: b.place.projection[..n - 2].to_vec(), global: None };
-        // only a tracked enum can be consumed; moving out of another one is reported by `move_or_copy`
-        (self.tcx.tracked_prefix_len(&self.body.locals, &e) == e.projection.len()).then_some((e, *vi))
+        Some((e, *vi))
+    }
+
+    /// The place of the enum at `e` that a binding consumes: `e` itself if drop elaboration tracks it, otherwise the
+    /// same enum after the optionals it lies in are taken (`some(W(x)) = o` for `?W o` or `?*W o` leaves `o` as
+    /// `none`, see `moves::take_optional`). `None` if neither works: moving out of the enum is then reported by
+    /// `move_or_copy`.
+    fn consumable_enum(&mut self, e: &Place) -> Option<Place> {
+        let mut e = e.clone();
+        while self.tcx.tracked_prefix_len(&self.body.locals, &e) != e.projection.len() {
+            e = match self.take_optional(&e) {
+                Some(rebased) => rebased,
+                // the enum is the payload itself (`some(W(x)) = o` for `?W o`): it is taken as a whole
+                None if e.projection.last() == Some(&Projection::Payload) && self.in_optional(&e) => {
+                    let ty = self.place_ty_id(&e);
+                    match self.move_or_copy(e.clone(), ty) {
+                        // (a move that is refused leaves the place as it is: the error is reported)
+                        Operand::Move(taken) if taken != e => taken,
+                        Operand::Move(_) | Operand::Copy(_) | Operand::Const(_) => return None,
+                    }
+                }
+                None => return None,
+            };
+        }
+        Some(e)
     }
 }

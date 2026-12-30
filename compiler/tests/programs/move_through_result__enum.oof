@@ -1,0 +1,13 @@
+//@ run
+// A value moved out of the payload of an enum in the result of a call, unwrapped with `!!`: every enclosing owner and payload knows that the part is gone.
+use std.io
+struct Inner([u32] xs)
+enum Err(Bad)
+enum E0(W(Inner inner), N)
+E0 mk() !Err { E0::W(Inner([1, 2, 3])) }
+
+u8 main() {
+    if E0::W(x) = mk()!! { io::println(f"{x.xs.len}") }
+    io::println("end")
+    0
+}

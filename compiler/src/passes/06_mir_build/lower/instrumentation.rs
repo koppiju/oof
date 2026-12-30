@@ -130,8 +130,15 @@ impl Builder<'_, '_> {
         format!("counts the link stored in `{}`", self.desc(p))
     }
 
-    /// `dest = rv` plus the bookkeeping of the stored value: `l` for copied links, `o` for stored owners.
+    /// `dest = rv` plus the bookkeeping of the stored value: `l` for copied links, `o` for stored owners. A link is
+    /// always created in a variable of its own and then moved to a `dest` that is a part of a value: hybrid borrow
+    /// checking tracks a link into the payload of an enum by the variable it is created in (`hbc::in_place`).
     pub(super) fn assign(&mut self, dest: Place, rv: Rvalue) {
+        if matches!(rv, Rvalue::Link { .. } | Rvalue::SliceOf { .. }) && dest.whole_local().is_none() {
+            let link = Place::local(self.temp(self.place_ty_id(&dest)));
+            self.assign(link.clone(), rv);
+            return self.assign(dest, Rvalue::Use(Operand::Move(link)));
+        }
         if !self.guard_bindings.is_empty() {
             self.check_guard_access(&dest, GuardAccess::Assign);
             if let Rvalue::Link { mutable: true, place } | Rvalue::SliceOf { mutable: true, place, .. } = &rv {

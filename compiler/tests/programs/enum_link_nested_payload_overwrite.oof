@@ -1,0 +1,13 @@
+//@ compile-fail: overwriting `h` may change the variant of an enum while `k` links into its payload
+// The link points into a payload nested in the payload of `h`: overwriting `h` destroys it as well.
+use std.io
+struct P(*mut i64 o)
+struct Q(i64 tag, ?P inner)
+u8 main() {
+    mut ?Q h = some(Q(1, some(P(new 7))))
+    mut ?&P k = none
+    if some(q) = &h { if some(p) = &q.inner { k = some(&p) } }
+    h = none
+    if some(p) = k { io::println(f"{*p.o}") }
+    0
+}

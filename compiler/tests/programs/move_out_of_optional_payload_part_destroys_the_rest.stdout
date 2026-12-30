@@ -1,0 +1,5 @@
+copied 7, still some: true
+drop b
+moved a, now none: true
+end of main
+drop a
