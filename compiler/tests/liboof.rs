@@ -290,7 +290,8 @@ fn every_public_library_item_has_a_doc_comment() {
         let source = std::fs::read_to_string(&path).unwrap();
         let lines: Vec<&str> = source.lines().map(str::trim).collect();
         for (i, line) in lines.iter().enumerate() {
-            if !line.starts_with("pub ") || line.starts_with("pub use") {
+            // a field of a struct (`pub u32 port,`) is no item
+            if !line.starts_with("pub ") || line.starts_with("pub use") || line.ends_with(',') {
                 continue;
             }
             // the doc comment comes before the attributes
