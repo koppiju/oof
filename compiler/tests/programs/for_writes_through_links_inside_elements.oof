@@ -1,0 +1,55 @@
+//@ run
+// Which elements a loop may write through is judged by the whole type: the representation of an `ext` type, an optional
+// in a struct, a type parameter. The loops reach the arrays and slices by an index, so they hold them and need write
+// access.
+use std.io
+
+ext (&mut i64, i64) as Step
+
+@copy
+struct Window(?[]mut i64 part, i64 step)
+
+struct Board([Step] steps, [Window] windows)
+
+struct Views([]mut Step steps, []mut Window windows)
+
+struct Items[T]([]mut T items)
+
+u0 add(Step s) {
+    at, step := s as (&mut i64, i64)
+    *at += step
+}
+
+u0 fill(Window w) {
+    if some(part) = w.part { for &mut x in part { *x += w.step } }
+}
+
+u0 through_arrays(&mut [Board] boards) {
+    for s in boards[0].steps { add(s) }
+    for w in boards[0].windows { fill(w) }
+}
+
+u0 through_slices(&mut [Views] views) {
+    for s in views[0].steps { add(s) }
+    for w in views[0].windows { fill(w) }
+}
+
+u0 each[T: Copy](&mut [Items[T]] rows, fn u0 (T) f) {
+    for x in rows[0].items { f(x) }
+}
+
+u8 main() {
+    mut a := 1i64
+    mut numbers := new [10i64, 20]
+    mut boards := new [Board(new [(&mut a, 100i64) as Step], new [Window(some(numbers[..]), 5), Window(none, 6)])]
+    through_arrays(&mut boards)
+    mut views := new [Views(boards[0].steps[..], boards[0].windows[..])]
+    through_slices(&mut views)
+    io::println(f"{a} {numbers[0]} {numbers[1]}")
+    mut links := new [&mut a]
+    []mut &mut i64 whole = links[..]
+    mut rows := new [Items(whole)]
+    each(&mut rows, (l) => { *l = 5 })
+    io::println(f"{a}")
+    0
+}

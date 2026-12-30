@@ -1,0 +1,33 @@
+//@ run
+// `for` over sequences that a path leads to (`expr/control-flow.md#for`), in methods: a slice that gives write access, read
+// through a receiver that only reads, and an array of mutable links in a `mut.` method.
+use std.io
+
+struct Parts([[]mut i64] slices)
+impl Parts {
+    i64 .sum(usize i) {
+        mut n := 0i64
+        for x in this.slices[i] { n += x }
+        n
+    }
+}
+
+struct Entry(i64 v)
+struct Buckets([[&mut Entry]] buckets)
+impl Buckets {
+    u0 mut.raise(usize i) {
+        for e in this.buckets[i] { e.v += 1 }
+    }
+}
+
+u8 main() {
+    mut a := [1i64, 2, 3]
+    p := Parts(new [a[..], a[1..]])
+    io::println(f"{p.sum(0)} {p.sum(1)}")
+    mut e := Entry(1)
+    mut f := Entry(10)
+    mut b := Buckets(new [new [&mut e, &mut f]])
+    b.raise(0)
+    io::println(f"{e.v} {f.v}")
+    0
+}

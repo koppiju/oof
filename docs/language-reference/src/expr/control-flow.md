@@ -309,22 +309,28 @@ u8 main() {
 }
 ```
 
-**Changing what a loop runs over.** The expression after `in` says where the array is; the loop does not copy it. Whether
-the body may change what is there depends on the place of the array.
+**Changing what a loop runs over.** The expression after `in` says in which place the array is; the loop does not copy the
+array. Since the expression is evaluated once, the body can give `i` in `for x in rows[i]` another value: the loop stays
+with its row.
 
-*In a variable, a field, or an object with an owner that is not optional*, the loop finds the array again in every
-iteration. The body may change its elements, assign a new array or change its length:
+*The body may change what lies in that place*: the elements, the length, or the whole array (`numbers = new [..]` in
+`for x in numbers`, `rows[1] = new [..]` in `for x in rows[1]`). The next iteration sees the change:
 
 - `for x in a` over elements of a copy type reads the length once, before the first iteration. If the array is shorter
   when its next element is needed, the bounds check panics. Elements that were added are not visited.
 - `for &x in a` and `for &mut x in a` compare with the current length in every iteration: they end early if the array has
   become shorter, and visit elements that were added.
 
-*Inside an element of a growable array or a slice, or inside the payload of an optional or enum*, the loop holds the array
-with a link until it ends, because the element or the payload could disappear. Removing or moving the element is a compile
-error or a panic, and so is destroying the object of an optional owner (`?*T`). If the array lies in the optional itself
-(`?T`), a body that may change the optional is always a compile error (see
-[Payloads of optionals and enums](../hbc/address-stability.md#payloads-of-optionals-and-enums)):
+If the expression is a slice, the loop keeps the slice it started with, also if the body stores another one in the
+variable (`s = other` in `for x in s`).
+
+*The body must not destroy the place itself.* If an index, an owner or a link that may change leads to the array, the loop
+holds a link to the place until it ends. Removing or moving the row (`rows.clear()`), or replacing the object that the
+array belongs to (`box = new Box(..)` in `for n in box.numbers`), is a compile error or a panic, as for any other link.
+That is the difference to `numbers = new [..]`: the variable `numbers` stays, while the old object of `box` is destroyed.
+The compiler does not always know which object an owner leads to, so replacing another owner of the same type can be
+rejected too. If the array lies in an optional itself (`?T`), a body that may change the optional is always a compile error
+(see [Payloads of optionals and enums](../hbc/address-stability.md#payloads-of-optionals-and-enums)):
 
 ```oof,panic
 use std.io

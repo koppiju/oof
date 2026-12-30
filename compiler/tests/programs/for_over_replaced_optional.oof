@@ -1,0 +1,20 @@
+//@ compile-fail: overwriting `a.o` destroys the `B` it holds, but the loop over `a.o?!.xs`
+// `for` over an array that a path leads to (`expr/control-flow.md#for`): it belongs to the payload of an optional that
+// the body empties.
+struct B([i64] xs)
+struct A(?*mut B o)
+
+?i64 sum() {
+    mut a := A(some(new B(new [1i64, 2, 3])))
+    mut n := 0i64
+    for x in a.o?!.xs {
+        n += x
+        a.o = none
+    }
+    some(n)
+}
+
+u8 main() {
+    discard sum()
+    0
+}

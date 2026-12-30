@@ -1,0 +1,29 @@
+//@ run
+// A `for` loop uses an array in a variable in place (`expr/control-flow.md#for`): the next iteration sees a new array that the
+// body assigns, and the loop ends after the last element there is.
+use std.io
+
+struct S([i64] v)
+
+u8 main() {
+    mut v := new [1i64, 2, 3]
+    for x in &v {
+        io::print(f"{*x} ")
+        v = new [9i64, 8]
+    }
+    for x in &v {
+        io::print(f"{*x} ")
+        discard v.pop()
+    }
+    for x in &v {
+        io::print(f"{*x} ")
+        v.clear()
+    }
+    mut s := S(new [1i64, 2, 3])
+    for x in s.v {
+        io::print(f"{x} ")
+        s = S(new [4i64, 5, 6])
+    }
+    io::println(f"{v.len}")
+    0
+}

@@ -1,4 +1,4 @@
-//@ compile-fail: overwriting `slots[..].box` may change the variant of an enum while a temporary links into its payload
+//@ compile-fail: overwriting `slots[..].box` may change the variant of an enum while the loop over `(slots[0].box?!).numbers` links into its payload
 // A limit of the rule for payloads: it judges by type. The program is correct, since the body empties the optional of
 // another element than the one the loop runs over. `loop_over_payload_copied_first` shows how to write it instead.
 use std.io

@@ -1,0 +1,20 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `for` over an array that a path leads to (`expr/control-flow.md#for`): the copying loop in a method clears the rows.
+use std.io
+
+struct Table([[i64]] rows)
+
+impl Table {
+    u0 mut.each(usize i) {
+        for x in this.rows[i] {
+            io::println(f"{x}")
+            this.rows.clear()
+        }
+    }
+}
+
+u8 main() {
+    mut t := Table(new [new [1i64, 2], new [3i64, 4, 5]])
+    t.each(1)
+    0
+}

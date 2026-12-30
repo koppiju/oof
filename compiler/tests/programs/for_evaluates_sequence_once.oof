@@ -1,0 +1,59 @@
+//@ run
+// The expression after `in` is evaluated once (`expr/control-flow.md#for`): the body changes the index, the link or the slice
+// that led to the elements, and leaves the loop after or without changing the array.
+use std.io
+
+struct Holder(&[i64] v)
+
+i64 first(&mut [[i64]] g) {
+    for x in g[1] {
+        g.clear()
+        return x
+    }
+    0
+}
+
+u8 main() {
+    a := new [1i64, 2, 3]
+    b := new [7i64]
+    mut g := new [new [1i64, 2], new [3i64, 4, 5]]
+
+    mut usize i = 1
+    for x in &g[i] {
+        i += 1
+        io::print(f"{*x} ")
+    }
+    mut l := &a
+    for x in l {
+        l = &b
+        io::print(f"{x} ")
+    }
+    mut h := Holder(&a)
+    for x in h.v {
+        h = Holder(&b)
+        io::print(f"{x} ")
+    }
+    mut s := a[..]
+    for x in s {
+        s = b[..]
+        io::print(f"{x} ")
+    }
+    mut slices := new [b[..], a[..]]
+    for &x in slices[1] {
+        slices.clear()
+        io::print(f"{*x} ")
+    }
+    io::println("")
+
+    for x in g[1] {
+        if x == 3 { continue }
+        for y in g[1] { io::print(f"{x * y} ") }
+    }
+    for x in g[1] {
+        io::print(f"{x} ")
+        g = new [new [8i64], new [9i64, 6]]
+        break
+    }
+    io::println(f"{first(&mut g)} {g.len}")
+    0
+}

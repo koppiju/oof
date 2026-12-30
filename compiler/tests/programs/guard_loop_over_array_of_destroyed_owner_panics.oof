@@ -1,0 +1,30 @@
+//@ panic: the object is destroyed or relocated
+// In a guard, the variable of the pattern names the owner inside of the matched optional. The loop holds a link to the
+// array behind it, so the function that empties the optional stops the program.
+use std.io
+
+struct Cells([i64] numbers)
+struct Row([i64] numbers, *mut Cells own, &mut Cells linked)
+struct Table(?*mut Row row, i64 changes)
+
+u0 empty(&mut Table table) {
+    table.row = none
+    table.changes += 1
+}
+
+u8 main() {
+    mut linked := Cells([4, 5, 6])
+    mut table := Table(some(new Row([1, 2, 3], new Cells([7, 8, 9]), &mut linked)), 0)
+    match table.row {
+        some(row) if {
+            for x in row.numbers {
+                io::println(f"element {x}")
+                empty(&mut table)
+            }
+            true
+        } => io::println("in"),
+        _ => io::println("other"),
+    }
+    io::println(f"{table.changes} changes")
+    0
+}

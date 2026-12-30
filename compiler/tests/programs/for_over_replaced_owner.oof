@@ -1,0 +1,16 @@
+//@ compile-fail: overwriting `t.row` destroys the `Row` it holds, but the loop over `t.row.c`
+// `for` over an array that a path leads to (`expr/control-flow.md#for`): the body replaces the object that owns it. The
+// loop must not go on in the new one.
+use std.io
+
+struct Row([i64] c)
+struct T(*mut Row row, i64 v)
+
+u8 main() {
+    mut t := T(new Row(new [1i64, 2, 3]), 0)
+    for x in t.row.c {
+        io::println(f"{x}")
+        t.row = new Row(new [7i64, 8, 9, 10])
+    }
+    0
+}

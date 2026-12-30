@@ -10,6 +10,9 @@
 //! - `for x in s` over a slice (or a link to an array or growable array) copies copy elements; move elements can
 //!   only be linked.
 //!
+//! The sequence is evaluated once: a path that the body could lead elsewhere (`&g[i]`, `&t.row.c` with an owner `row`)
+//! is turned into a link that the loop holds (`Checker::held_sequence`).
+//!
 //! A body with a value makes the loop collect the values (D65, `collect.rs`). A `Range` value counts like a written
 //! range (`range_values.rs`); other types are iterated through the iterator traits (D225, `iterators.rs`).
 //!
@@ -20,7 +23,7 @@ use super::claims::LoopLocals;
 use super::collect::{CollectInto, Uncounted};
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{self, ElemAccess, ExprId, ExprKind, ForIter, LocalKind};
+use crate::datastructures::ir::hir::{self, Coercion, ElemAccess, ExprId, ExprKind, ForIter, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
@@ -188,7 +191,7 @@ impl<'p> Checker<'p> {
                     self.require_mutable_place(p, span, "cannot iterate mutably over this place");
                 }
                 let et = self.types.link(mutable, elem);
-                (ForIter::Elements { seq: p, access: ElemAccess::Link { mutable } }, et)
+                (self.elements_of(p, ElemAccess::Link { mutable }), et)
             }
             TyKind::Error => (ForIter::Consume { seq: p }, self.common.error),
             _ => {
@@ -259,10 +262,10 @@ impl<'p> Checker<'p> {
                 if mutable {
                     self.require_mutable_place(seq, f.iter.span, "cannot iterate mutably over this place");
                 }
-                (ForIter::Elements { seq, access: ElemAccess::Link { mutable } }, self.types.link(mutable, elem))
+                (self.elements_of(seq, ElemAccess::Link { mutable }), self.types.link(mutable, elem))
             }
             None if self.is_copy(elem) && self.place_mut(seq).is_some() => {
-                (ForIter::Elements { seq, access: ElemAccess::Copy }, self.part_ty(seq, elem))
+                (self.elements_of(seq, ElemAccess::Copy), self.part_ty(seq, elem))
             }
             // elements that leave a frozen container stay frozen
             None => (ForIter::Consume { seq }, self.part_ty(seq, elem)),
@@ -286,14 +289,113 @@ impl<'p> Checker<'p> {
             }
             Some(mutable) => mutable,
             None if self.is_copy(elem) => {
-                return (ForIter::Elements { seq, access: ElemAccess::Copy }, self.linked_part_ty(seq, mutable, elem));
+                return (self.elements_of(seq, ElemAccess::Copy), self.linked_part_ty(seq, mutable, elem));
             }
             None => {
                 self.report_moved_elements(f, seq, elem);
                 false
             }
         };
-        (ForIter::Elements { seq, access: ElemAccess::Link { mutable: link } }, self.types.link(link, elem))
+        (self.elements_of(seq, ElemAccess::Link { mutable: link }), self.types.link(link, elem))
+    }
+
+    /// The iteration over the elements of `seq`, an array, a growable array or a slice.
+    fn elements_of(&mut self, seq: ExprId, access: ElemAccess) -> ForIter {
+        ForIter::Elements { seq: self.held_sequence(seq, access), access }
+    }
+
+    /// The sequence `seq` such that it stays the same one during the loop. The loop reads its length and elements in
+    /// each iteration, and the body may have replaced, moved or freed what a path leads through, or have changed an
+    /// index or link in it. So the loop runs over the target of a link to `seq`, or over a copy of the slice, evaluated
+    /// before the first iteration: then the lifetime rules hold for the sequence as for any other link. Storage that no
+    /// assignment can take from under the loop is read in place.
+    fn held_sequence(&mut self, seq: ExprId, access: ElemAccess) -> ExprId {
+        let ty = self.ety(seq);
+        match self.kind_of(ty) {
+            TyKind::Slice { mutable, elem } if !self.keeps_value(seq) => {
+                let whole = ExprKind::Slice { base: seq, lo: None, hi: None, inclusive: false };
+                let mutable = mutable && self.needs_write_access(seq, access, elem);
+                let ty = self.types.intern(TyKind::Slice { mutable, elem });
+                self.add_derived_expr(whole, ty, seq)
+            }
+            TyKind::Array { elem, .. } | TyKind::Buffer(elem) if !self.keeps_storage(seq) => {
+                let mutable = self.needs_write_access(seq, access, elem);
+                let link = self.link_to(seq, ty, mutable);
+                self.deref_expr(link, ty)
+            }
+            _ => seq,
+        }
+    }
+
+    /// Whether what holds the sequence `seq` during a loop has to give write access: the loop may write through the
+    /// elements, and `seq` is not frozen. (Elements that leave a frozen place only read, see [`Checker::part_ty`], and
+    /// nothing may link mutably to it.)
+    fn needs_write_access(&mut self, seq: ExprId, access: ElemAccess, elem: TyId) -> bool {
+        self.writes_through_elements(access, elem) && self.frozen(seq).is_none()
+    }
+
+    /// Whether a loop with this `access` to elements of type `elem` may write through them, so that it needs a mutable slice:
+    /// it links to them mutably, or copies elements that may store mutable links or slices.
+    fn writes_through_elements(&mut self, access: ElemAccess, elem: TyId) -> bool {
+        if let ElemAccess::Link { mutable } = access {
+            return mutable;
+        }
+        let (mut seen, mut pending) = (Vec::new(), vec![elem]);
+        while let Some(ty) = pending.pop() {
+            if seen.contains(&ty) {
+                continue;
+            }
+            seen.push(ty);
+            match self.kind_of(ty) {
+                TyKind::Link { mutable: true, .. } | TyKind::Slice { mutable: true, .. } | TyKind::Param { .. } => {
+                    return true;
+                }
+                // no copy types: a loop never copies such an element
+                TyKind::Owner { .. } | TyKind::Buffer(_) | TyKind::Future(_) | TyKind::Sync { .. } => return true,
+                TyKind::Optional(part) | TyKind::Array { elem: part, .. } => pending.push(part),
+                TyKind::Result { ok, err } => pending.extend([ok, err]),
+                TyKind::Tuple(parts) => pending.extend(parts),
+                TyKind::EnumSet(set) => pending.extend(set.values),
+                TyKind::Struct { def, args } | TyKind::Enum { def, args } => pending.extend(self.member_tys(def, &args)),
+                TyKind::Ext { .. } => pending.extend(self.ext_repr(ty)),
+                // A stored function value captures nothing, and a raw pointer writes the same however it was reached.
+                TyKind::Fn(_) | TyKind::Raw { .. } => {}
+                TyKind::Link { mutable: false, .. } | TyKind::Slice { mutable: false, .. } => {}
+                TyKind::Unit | TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => {}
+                TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::ConstValue(_) | TyKind::ConstExpr { .. } => {}
+                TyKind::Never | TyKind::Error => {}
+            }
+        }
+        false
+    }
+
+    /// Whether `e` denotes the same storage as long as its variables exist: a variable, a temporary, or a part of one,
+    /// also behind a link or owner that keeps its value. (A variable that a pattern binds by value is one only after the
+    /// guard of its arm: the guard reads the matched value itself.)
+    fn keeps_storage(&self, e: ExprId) -> bool {
+        match self.ex(e).kind {
+            ExprKind::Local(l) => !self.b.guard_bindings.contains(&l),
+            ExprKind::Field { base, .. } => self.keeps_storage(base),
+            ExprKind::Coerce { kind: Coercion::Reinterpret, expr } => self.keeps_storage(expr),
+            ExprKind::Deref(link) => self.keeps_value(link),
+            ExprKind::Index { .. } | ExprKind::Unwrap(_) => false,
+            _ => true,
+        }
+    }
+
+    /// Whether the value of `e` stays the same as long as its variables exist: it is a temporary, or it lies directly in
+    /// a variable, or global variable, that is not mutable.
+    fn keeps_value(&self, e: ExprId) -> bool {
+        match self.ex(e).kind {
+            ExprKind::Local(l) => !self.b.local(l).mutable && !self.b.guard_bindings.contains(&l),
+            ExprKind::Field { base, .. } => self.keeps_value(base),
+            ExprKind::Coerce { kind: Coercion::Reinterpret, expr } => self.keeps_value(expr),
+            ExprKind::Static(d) => {
+                self.static_items.get(&d).is_some_and(|(_, _, item)| item.modifier == ast::DeclModifier::None)
+            }
+            ExprKind::Deref(_) | ExprKind::Index { .. } | ExprKind::Unwrap(_) => false,
+            _ => true,
+        }
     }
 
     /// Reports `for &mut x in s` where `s` (the sequence `seq`) gives read access only.

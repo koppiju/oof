@@ -1,0 +1,13 @@
+//@ panic: index 1 out of range for length 0
+// A copying `for` loop over an array in a variable (`expr/control-flow.md#for`) runs as often as it did at the start: the
+// bounds check fails when the body has removed the elements.
+use std.io
+
+u8 main() {
+    mut v := new [1i64, 2, 3]
+    for x in v {
+        io::println(f"{x}")
+        v.clear()
+    }
+    0
+}

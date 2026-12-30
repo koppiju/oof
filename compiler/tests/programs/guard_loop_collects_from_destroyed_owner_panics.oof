@@ -1,0 +1,29 @@
+//@ panic: the object is destroyed or relocated
+// A loop that collects its values holds its array in the same way as any other loop in a guard.
+use std.io
+
+struct Cells([i64] numbers)
+struct Row([i64] numbers, *mut Cells own, &mut Cells linked)
+struct Table(?*mut Row row, i64 changes)
+
+u0 empty(&mut Table table) {
+    table.row = none
+    table.changes += 1
+}
+
+u8 main() {
+    mut linked := Cells([4, 5, 6])
+    mut table := Table(some(new Row([1, 2, 3], new Cells([7, 8, 9]), &mut linked)), 0)
+    match table.row {
+        some(row) if {
+            doubled := for x in row.numbers {
+                empty(&mut table)
+                x * 2
+            }
+            doubled[0] == 2
+        } => io::println("in"),
+        _ => io::println("other"),
+    }
+    io::println(f"{table.changes} changes")
+    0
+}

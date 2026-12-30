@@ -1,0 +1,15 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `for` over an array that a path leads to (`expr/control-flow.md#for`): it lies in `sync` storage, and the block that holds
+// the lock clears it.
+use std.io
+
+u8 main() {
+    sync [[i64]] rows = new [new [1i64, 2], new [3i64, 4, 5]]
+    lock rows as mut v {
+        for x in &v[1] {
+            io::println(f"{*x}")
+            v.clear()
+        }
+    }
+    0
+}

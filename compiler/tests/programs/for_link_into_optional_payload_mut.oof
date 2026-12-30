@@ -1,4 +1,4 @@
-//@ compile-fail: overwriting `o` may change the variant of an enum while a temporary and `x` link into its payload
+//@ compile-fail: overwriting `o` may change the variant of an enum while the loop over `o?!.arr` and `x` link into its payload
 // Must be rejected: the same with `&mut`.
 use std.io
 struct P(*mut i64 o)

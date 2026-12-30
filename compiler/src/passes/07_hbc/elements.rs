@@ -118,7 +118,7 @@ impl Elements {
                         }
                         None => drop_local(&mut candidate, l),
                     },
-                    (Some(Kind::View), _) if whole => match viewed(rv) {
+                    (Some(Kind::View), _) if whole => match viewed(rel, body, rv) {
                         Some(source) => sources.entry(l).or_default().push(source),
                         None => drop_local(&mut candidate, l),
                     },
@@ -256,11 +256,11 @@ pub(super) fn int_literal(c: &Const) -> Option<i128> {
 }
 
 /// The local a view is taken of by `rv`: a shared link or slice of a whole local, a copy of another view, or the slice
-/// that a view leads to (`s := *this`).
-fn viewed(rv: &Rvalue) -> Option<Local> {
+/// that a view leads to (`s := *this`, `(*this)[..]`).
+fn viewed(rel: &TypeRel, body: &Body, rv: &Rvalue) -> Option<Local> {
     let place = match rv {
-        Rvalue::Link { mutable: false, place } | Rvalue::SliceOf { mutable: false, place, .. } => place,
-        Rvalue::Use(Operand::Copy(place) | Operand::Move(place)) => place,
+        Rvalue::SliceOf { mutable: false, place, .. } => rel.sliced_sequence(&body.locals, place),
+        Rvalue::Link { mutable: false, place } | Rvalue::Use(Operand::Copy(place) | Operand::Move(place)) => place.clone(),
         _ => return None,
     };
     let whole = matches!(place.projection.as_slice(), [] | [Projection::Deref]);

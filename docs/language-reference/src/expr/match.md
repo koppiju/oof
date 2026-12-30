@@ -135,14 +135,16 @@ function that changes the value, through a link or a global variable. Then these
   object stops the program with a panic, like any code that destroys an object that is still linked to.
 - If the arm moves something out of the value or has a link to a part of it, the program tests the pattern again after
   the guard, before the arm runs. If the pattern does not match any more, the program stops with a panic. If the guard
-  has stored another value that also matches, the arm gets the new value.
+  has filled an optional again, the arm gets the new value. An enum must keep its value during such a guard: storing
+  another one stops the program with a panic, also if it has the same variant.
 - If the guard is false, the next arm tests the value as it is now. If no arm is left that matches, the program stops
   with a panic.
-- The guard may link to a variable of a move type, for example with `&v` or by calling a method on it. The value must
-  then keep its variant while the guard uses the link, as in an arm that [matches a link](#matching-a-link): a function
-  that empties the optional during that time stops the program with a panic. The guard may write what lies beside the
-  value: in `match p.item { some(item) if fits(p, &item) => ..`, the function may change `p.tries`. Storing the link
-  somewhere to use it after the guard is a compile error.
+- The guard may link to a variable of a move type, for example with `&v`, by calling a method on it, or with a `for`
+  loop over it. Then no other value may be stored there until the end of that part of the guard (up to the next `&&`
+  or `||`), as in an arm that [matches a link](#matching-a-link): a function that empties the optional or fills it
+  again during that time stops the program with a panic. The guard may write what lies beside the value: in
+  `match p.item { some(item) if fits(p, &item) => ..`, the function may change `p.tries`. Storing the link somewhere to
+  use it after the guard is a compile error.
 
 ```oof,panic
 use std.io

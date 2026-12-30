@@ -1,0 +1,16 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `for` over an array that a path leads to (`expr/control-flow.md#for`): a function clears the global array around it.
+use std.io
+
+@tls mut [[i64]] rows = []
+
+u0 wipe() { rows.clear() }
+
+u8 main() {
+    rows = new [new [1i64, 2], new [3i64, 4, 5]]
+    for x in rows[1] {
+        io::println(f"{x}")
+        wipe()
+    }
+    0
+}

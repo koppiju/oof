@@ -329,6 +329,32 @@ fn links_proving_buffer_storage_are_refuted() {
     }
 }
 
+/// The link that a `for` loop holds has no name in the program: errors about it name the loop. The hint offers a copy of
+/// the sequence only where its elements can be copied.
+#[test]
+fn errors_about_the_sequence_of_a_loop_name_the_loop() {
+    let error = |src: &str| {
+        let o = run(src);
+        assert_eq!(o.hbc.diags.len(), 1, "{:?}", o.errors());
+        (o.hbc.diags[0].msg.clone(), o.hbc.diags[0].hints()[0].to_string())
+    };
+    let boxed = "struct Box([i64; 3] numbers)\nu8 main() { mut box := new Box([5, 6, 7])\n mut n := 0i64\n \
+                 for x in box.numbers { n = x\n box = new Box([1, 2, 3]) }\n 0 }";
+    let (msg, hint) = error(boxed);
+    assert!(msg.contains("but the loop over `box.numbers` "), "{msg}");
+    assert_eq!(hint, "loop over a copy (`box.numbers.clone()`), or do this after the loop");
+    let slice = "u8 main() { mut g := new [new [1i64, 2, 3]]\n mut n := 0i64\n \
+                 for x in g[0][1..] { n = x\n g = new [new [9i64]] }\n 0 }";
+    let (msg, hint) = error(slice);
+    assert!(msg.contains("but the loop over `g[0][1..]` "), "{msg}");
+    assert_eq!(hint, "loop over a copy (`g[0][1..].to_array()`), or do this after the loop");
+    let owners = "struct Row([*mut i64] c)\nu8 main() { mut row := new Row(new [new 1i64])\n mut n := 0i64\n \
+                  for x in &row.c { n = **x\n row = new Row(new [new 2i64]) }\n 0 }";
+    let (msg, hint) = error(owners);
+    assert!(msg.contains("but the loop over `row.c` "), "{msg}");
+    assert_eq!(hint, "do this after the loop, or leave the loop with `break` right after it");
+}
+
 /// D124: a link used after the destruction of what it links to is an error that names the destruction, where the
 /// link was created and where it is used, and offers `assume unlinked(..)` as the runtime alternative.
 #[test]

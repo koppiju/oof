@@ -88,6 +88,9 @@ pub struct Body {
     /// The bindings among [`Self::in_place`] that a guard has for a variable of its pattern, with the expressions in
     /// the guard that link to the variable: while the guard runs, the variable names the matched part itself.
     pub guard_links: std::collections::BTreeMap<Local, Vec<Span>>,
+    /// The temporaries that hold the sequence of a `for` loop (a link to it, or a slice), with the sequence as it is
+    /// written (`rows[1]`): messages about such a link name the loop.
+    pub loop_sequences: std::collections::BTreeMap<Local, String>,
     /// The bindings of `lock` blocks on shared-mutable storage, with the place each one locks: links derived from
     /// them must not outlive their blocks (`passes::hbc::lock_links`), since afterwards other threads may write the
     /// storage.
@@ -279,6 +282,7 @@ impl Body {
             unpacked: Default::default(),
             in_place: Default::default(),
             guard_links: Default::default(),
+            loop_sequences: Default::default(),
             sync_bindings: Default::default(),
             lock_links: Default::default(),
             lenders: Default::default(),

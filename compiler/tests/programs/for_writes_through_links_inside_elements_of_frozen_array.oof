@@ -1,0 +1,18 @@
+//@ compile-fail: cannot copy the value of type `Window` out of
+// The mutable slice in the elements is behind an optional in a struct: a copy would take write access out of the frozen
+// array all the same.
+@copy
+struct Window(?[]mut i64 part)
+
+u0 clear(&[[Window]] rows) {
+    for w in rows[0] {
+        if some(part) = w.part { part[0] = 0 }
+    }
+}
+
+u8 main() {
+    mut numbers := new [1i64]
+    rows := new [new [Window(some(numbers[..]))]]
+    clear(&rows)
+    0
+}

@@ -1,0 +1,25 @@
+//@ panic: the object is destroyed or relocated
+// The variable of the pattern names the owner in the payload of an enum. A function that stores another variant during
+// the loop stops the program.
+use std.io
+
+struct Row([i64] numbers)
+enum Slot(Full(*mut Row row), Empty)
+struct Table(Slot slot)
+
+u0 empty(&mut Table table) { table.slot = Slot::Empty }
+
+u8 main() {
+    mut table := Table(Slot::Full(new Row([1, 2, 3])))
+    match table.slot {
+        Slot::Full(row) if {
+            for x in row.numbers {
+                io::println(f"element {x}")
+                empty(&mut table)
+            }
+            true
+        } => io::println("in"),
+        _ => io::println("other"),
+    }
+    0
+}

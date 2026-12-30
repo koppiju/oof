@@ -808,6 +808,9 @@ impl<'a> TyCx<'a> {
         if place.global.is_some() || decl.shown_name().is_some() || place.local == mir::RETURN_PLACE {
             return format!("`{}`", self.place_desc(&body.locals, place));
         }
+        if let Some(text) = self.sequence_ref(body, place) {
+            return format!("`{text}`");
+        }
         let whole = self
             .temp_destination(temps, place.local)
             .or_else(|| {
@@ -816,6 +819,15 @@ impl<'a> TyCx<'a> {
             })
             .unwrap_or_else(|| TEMPORARY_VALUE.to_string());
         temporary_ref(&self.place_desc(&body.locals, place), &whole).unwrap_or(whole)
+    }
+
+    /// The place as the program writes it if it lies in the sequence that a loop holds: `rows[1]`, `rows[1][..]` for an
+    /// element.
+    pub fn sequence_ref(&self, body: &mir::Body, place: &Place) -> Option<String> {
+        let sequence = body.loop_sequences.get(&place.local).filter(|_| place.global.is_none())?;
+        let desc = self.place_desc(&body.locals, place);
+        let path = desc.strip_prefix('*').unwrap_or(&desc).strip_prefix(TEMPORARY)?;
+        Some(format!("{sequence}{path}"))
     }
 
     /// A reference to `place` for messages written before the body is complete: `` `head.next` ``, or "a temporary

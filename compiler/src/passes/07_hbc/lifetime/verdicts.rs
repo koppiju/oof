@@ -483,10 +483,10 @@ impl Hbc<'_, '_> {
         let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
         let (what, source) = self.checked_operation(body, info, Some(target));
         let msg = format!(
-            "{} check {} always fails: {what}, but `{}` still links into it",
+            "{} check {} always fails: {what}, but {} still links into it",
             category(info.id.kind),
             pretty::instr_id(&info.id),
-            desc(holder)
+            self.holder_name(body, holder)
         );
         let module = def_module(self.program, body.owner);
         let holder_text = match body.local(holder).name.is_some() {
@@ -494,6 +494,9 @@ impl Hbc<'_, '_> {
             false => "the link".to_string(),
         };
         let (why, hint) = match source {
+            _ if let Some(sequence) = body.loop_sequences.get(&holder) => {
+                (self.loop_reads_on(sequence), self.loop_hint(body, (holder, sequence), "this"))
+            }
             _ if info.id.kind == RtKind::RelocationCheck => {
                 let array = desc(source.unwrap_or(target));
                 loop_takes_elements(&holder_text, &format!("use {holder_text} only"), &array)
@@ -600,7 +603,7 @@ impl Hbc<'_, '_> {
         }
         let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
         let (what, source) = self.checked_operation(body, info, live.target);
-        let holders: Vec<String> = live.holders.iter().map(|h| format!("`{}`", desc(*h))).collect();
+        let holders: Vec<String> = live.holders.iter().map(|h| self.holder_name(body, *h)).collect();
         let (holders, are) = match holders.len() {
             1 => (holders[0].clone(), "is"),
             _ => (holders.join(", "), "are"),
@@ -612,6 +615,7 @@ impl Hbc<'_, '_> {
             Some(a) => format!("; if no such link can exist here, `assume {}` checks it at run time", a.condition),
             None => String::new(),
         };
+        let over = live.holders.iter().find_map(|h| Some((*h, body.loop_sequences.get(h)?.as_str())));
         let (why, hint) = match info.id.kind {
             // the value moves into shared-mutable storage: the link stays valid, but its target is shared now
             RtKind::IsolationCheck => (
@@ -624,6 +628,7 @@ impl Hbc<'_, '_> {
                      of the value first"
                 ),
             ),
+            _ if let Some(l) = over => (self.loop_reads_on(l.1), self.loop_hint(body, l, "this")),
             _ => (
                 format!(
                     "a link ends at its last use: {holders} {are} used after this point, so the link must still be \
@@ -666,6 +671,39 @@ impl Hbc<'_, '_> {
         })
     }
 
+    /// How a message names the variable, the loop or the temporary that holds a link.
+    pub(super) fn holder_name(&self, body: &Body, holder: Local) -> String {
+        match body.loop_sequences.get(&holder) {
+            Some(sequence) => format!("the loop over `{sequence}`"),
+            None if body.local(holder).name.is_none() => "a temporary link".to_string(),
+            None => format!("`{}`", self.rel.tcx.place_desc(&body.locals, &Place::local(holder))),
+        }
+    }
+
+    /// Why the link of the loop over `sequence` has to stay valid.
+    fn loop_reads_on(&self, sequence: &str) -> String {
+        format!("the loop reads the next element of `{sequence}` after this point, so the link it holds would dangle")
+    }
+
+    /// How to change the loop over `sequence`, held in `holder`, whose body does something (`act`) that the sequence
+    /// does not survive.
+    pub(super) fn loop_hint(&self, body: &Body, (holder, sequence): (Local, &str), act: &str) -> String {
+        let mut elem = body.local(holder).ty;
+        // (the clone of a slice is the same slice)
+        let copy = if matches!(self.rel.kind(elem), TyKind::Slice { .. }) { "to_array" } else { "clone" };
+        while let TyKind::Link { target: inner, .. }
+        | TyKind::Array { elem: inner, .. }
+        | TyKind::Slice { elem: inner, .. }
+        | TyKind::Buffer(inner) = self.rel.kind(elem)
+        {
+            elem = *inner;
+        }
+        match self.rel.tcx.is_copy(elem) {
+            true => format!("loop over a copy (`{sequence}.{copy}()`), or do {act} after the loop"),
+            false => format!("do {act} after the loop, or leave the loop with `break` right after it"),
+        }
+    }
+
     /// `d` with labels where the link in `holder` that may make the operation `site` fail was created (into the frame
     /// storage of `target`, if known), used after the check, and ended; the declaration of the holder stands in for
     /// the creation if that is not found.
@@ -679,7 +717,8 @@ impl Hbc<'_, '_> {
     ) -> Diag {
         let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
         let named = body.local(holder).name.is_some();
-        let h = if named { format!("`{}`", desc(holder)) } else { "a temporary link".to_string() };
+        let h = self.holder_name(body, holder);
+        let link = if body.loop_sequences.contains_key(&holder) { h.clone() } else { format!("the link in {h}") };
         let created = match target {
             Some(t) => format!("{h} links into `{}` here", desc(moved_from_variable(body, t).unwrap_or(t))),
             None => format!("{h} gets its link here"),
@@ -693,11 +732,11 @@ impl Hbc<'_, '_> {
             d = d.local_label(body.local(holder).span, format!("{h} is declared here"));
         }
         for s in &sites.used {
-            d = d.local_label(*s, format!("the link in {h} is still used here"));
+            d = d.local_label(*s, format!("{link} is still used here"));
         }
         match sites.ends {
             Some(s) if named && !sites.used.iter().any(|u| u.contains(s) || s.contains(*u)) => {
-                d.local_label(s, format!("the link in {h} lives until here"))
+                d.local_label(s, format!("{link} lives until here"))
             }
             _ => d,
         }

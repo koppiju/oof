@@ -1,0 +1,27 @@
+//@ run
+// `for` over an array that a path leads to (`expr/control-flow.md#for`): the body puts another array into the same place. The
+// place stays, so the next iteration reads the new array.
+use std.io
+
+struct Row([i64] cells)
+struct Table([Row] rows)
+
+u8 main() {
+    mut rows := new [new [4i64, 5], new [6i64, 7, 8]]
+    for x in rows[1] {
+        rows[1] = new [70i64, 80, 90, 100]
+        io::print(f"{x} ")
+    }
+    mut table := Table(new [Row(new [1i64]), Row(new [2i64, 3])])
+    for &x in table.rows[1].cells {
+        io::print(f"{*x} ")
+        table.rows[1] = Row(new [20i64, 30, 40])
+    }
+    mut other := new [9i64, 10]
+    for &x in rows[0] {
+        io::print(f"{*x} ")
+        swap(&mut rows[0], &mut other)
+    }
+    io::println("")
+    0
+}

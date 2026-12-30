@@ -111,6 +111,9 @@ pub(super) struct BodyCx {
     pub expected_because: Vec<(Span, Label)>,
     /// the string patterns of the pattern being checked, which its arm tests in its guard (D167, `string_patterns.rs`)
     pub string_patterns: Vec<StringPattern>,
+    /// the variables that the patterns of the guards around the code being checked bind by value: until the arm is taken
+    /// they denote the matched parts themselves, which the guard may change (`expr/for_loops.rs`)
+    pub guard_bindings: Vec<LocalId>,
     /// the bindings that hold a value a pattern moved out of a place (the span of the matched place, D173)
     pub moved_out_bindings: Vec<(LocalId, Span)>,
     /// the bindings that hold a mutable link copied out of a shared global, which only reads (`shared_globals.rs`)

@@ -278,10 +278,11 @@ impl<'b, 'r> Hints<'b, 'r> {
         (!text.is_empty() && !text.contains('\n') && text.len() <= 60).then_some(text)
     }
 
-    /// The array place as it is written in the source (`verts`, `this.toks`); `None` for places of temporaries and
-    /// places with indices.
+    /// The array place as it is written in the source (`verts`, `this.toks`, also the sequence a loop holds); `None` for
+    /// places of other temporaries and places with indices.
     fn source_place(&self, p: &Place) -> Option<SourcePlace> {
-        let text = place_text(self.bounds.rel, self.bounds.body, p)?;
+        let (rel, body) = (self.bounds.rel, self.bounds.body);
+        let text = place_text(rel, body, p).or_else(|| rel.tcx.sequence_ref(body, p))?;
         Some(SourcePlace { place: p.clone(), text })
     }
 

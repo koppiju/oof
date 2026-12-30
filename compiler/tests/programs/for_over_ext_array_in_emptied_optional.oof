@@ -1,0 +1,17 @@
+//@ compile-fail: overwriting `o` may change the variant of an enum while the loop over `o?!`
+// `for` over an array in the payload of an optional (`expr/control-flow.md#for`), seen as another type by an `ext` type:
+// the body empties the optional.
+use std.io
+
+struct P(*mut i64 v)
+ext [P; 2] as Pair
+
+u8 main() {
+    mut ?Pair o = some([P(new 7), P(new 8)] as Pair)
+
+    for x in &o?! {
+        o = none
+        io::println(f"{*x.v}")
+    }
+    0
+}

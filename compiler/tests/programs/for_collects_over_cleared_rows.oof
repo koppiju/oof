@@ -1,0 +1,13 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// `for` over an array that a path leads to (`expr/control-flow.md#for`): a collecting loop clears the rows.
+use std.io
+
+u8 main() {
+    mut g := new [new [1i64, 2, 3], new [4i64, 5]]
+    c := for x in g[1] {
+        g.clear()
+        x + 1
+    }
+    io::println(f"{c}")
+    0
+}

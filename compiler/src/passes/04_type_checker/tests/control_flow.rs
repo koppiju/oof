@@ -77,6 +77,35 @@ fn for_loop_binders() {
     err_main("xs := new [1u32]\nfor &x in &xs { }", "the iterand `&a` already links to the elements");
 }
 
+/// A loop evaluates its sequence once: it holds a link to a sequence that the body could replace, move or free (or a copy of
+/// a slice), and reads the others in place, without a link that a check may be needed for.
+#[test]
+fn loops_hold_sequences_that_may_change() {
+    let types = "struct Row([i64] c)\nstruct T(*mut Row row, [i64] own, &[i64] l, []i64 s)\n[i64; 2] G = [1, 2]\n";
+    let held = |seq: &str| {
+        let t = ok(&format!(
+            "{types}u0 f(&mut T t, &[i64] p, []i64 q, [[i64]] g, T v) {{ mut &[i64] ml = p\nmut []i64 ms = q\nmut T mv = v\n\
+             mut usize i = 0\nfor &x in {seq} {{ discard *x }} }}\nu8 main() {{ 0 }}"
+        ));
+        let mut loops = t.bodies.values().flat_map(|b| b.exprs.iter().map(move |e| (b, e))).filter_map(|(b, e)| match &e.kind {
+            ExprKind::For { iter: ForIter::Elements { seq, .. }, .. } => Some((b, b.expr(*seq))),
+            _ => None,
+        });
+        let (b, seq) = loops.next().expect("the loop");
+        match seq.kind {
+            ExprKind::Deref(link) => matches!(b.expr(link).kind, ExprKind::Link { .. }),
+            ExprKind::Slice { .. } => true,
+            _ => false,
+        }
+    };
+    for seq in ["g[i]", "g[0]", "t.row.c", "mv.row.c", "t.l", "mv.l", "t.s", "ml", "ms", "mv.s"] {
+        assert!(held(seq), "`{seq}` may change");
+    }
+    for seq in ["t.own", "p", "q", "g", "v.row.c", "v.l", "v.s", "mv.own", "G"] {
+        assert!(!held(seq), "`{seq}` stays the same");
+    }
+}
+
 /// D94: leaving a consuming loop over linear elements early would destroy the elements not reached yet.
 #[test]
 fn consuming_loops_over_linear_elements_are_not_left_early() {

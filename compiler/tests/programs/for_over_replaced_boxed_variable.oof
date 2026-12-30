@@ -1,0 +1,15 @@
+//@ compile-fail: overwriting `box` destroys the `Box` it holds, but the loop over `box.numbers`
+// `for` over an array of the object that a variable owns (`expr/control-flow.md#for`): the body replaces the object. The loop
+// must not go on in the new one, whether the owner is a variable or a field.
+use std.io
+
+struct Box([i64; 3] numbers, i64 id)
+
+u8 main() {
+    mut box := new Box([5, 6, 7], 0)
+    for n in box.numbers {
+        box = new Box([15, 16, 17], n)
+        io::println(f"{n}")
+    }
+    0
+}

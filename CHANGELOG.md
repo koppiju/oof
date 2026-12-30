@@ -418,6 +418,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   The same happened to a midpoint `lo + (hi - lo) / 2` computed in several statements if one of its parts was changed
   through a link in between, if the first statement overwrote one of its ends (`hi -= lo; mid := lo + hi / 2`), or if
   the last statement stood a second time where its operands were no parts of a midpoint any more.
+- A use after free in safe code is fixed: a `for` loop over an array that is reached through an index, an owner or a link
+  (`for x in rows[i]`) found it again in every iteration without checking. If the body removed the row (`rows.clear()`) or
+  replaced the object that owns the array (`t.row = new Row(..)` in `for x in t.row.c`), the loop read freed memory or went
+  on in another object. The loop now holds a link to the place of the array, so this is a compile error or a panic.
 - Parameters and fields can have default values: `u0 rule(u32 width = 20, char c = '-')` is called as `rule()` or
   `rule(c: '=')`, and `struct Point(u32 x = 0, u32 y = 0)` is constructed with `Point()`. The value is computed at every
   call that leaves the argument out, with the names visible at the declaration. This works for functions, methods, trait

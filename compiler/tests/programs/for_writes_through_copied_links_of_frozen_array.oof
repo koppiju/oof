@@ -1,0 +1,16 @@
+//@ compile-fail: cannot copy the value of type `Cursor` out of
+// A copy of an element with a mutable link would take write access out of the frozen array, also if the loop holds the
+// array, because it is reached through an index.
+@copy
+struct Cursor(&mut i64 at)
+
+u0 reset(&[[Cursor]] rows) {
+    for c in rows[0] { *c.at = 0 }
+}
+
+u8 main() {
+    mut a := 1i64
+    rows := new [new [Cursor(&mut a)]]
+    reset(&rows)
+    0
+}

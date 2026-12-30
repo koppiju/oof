@@ -316,6 +316,18 @@ fn hints(o: &Out, f: &str) -> Vec<String> {
         .collect()
 }
 
+/// The array of a loop that holds its sequence by a link is named as the program writes it, and the hint names the call
+/// that may change its length instead of advising the loop that is already there.
+#[test]
+fn a_check_of_a_loop_over_a_path_names_the_path() {
+    let src = "struct Row([i64] c)\nstruct T(*mut Row row)\n@tls mut [[i64]] mine = []\n\
+               u0 noise(i64 x) { mine.push(new [x])\n if mine.len > 3 { mine.clear() } }\n\
+               i64 f(&T t) { mut n := 0i64\n for x in t.row.c { n +%= x\n noise(x) }\n n }\nu8 main() { 0 }";
+    let o = run(src);
+    let hints = hints(&o, "f");
+    assert!(hints.iter().any(|h| h.contains("arrays of the type of `t.row.c` out of the loop")), "{hints:?}");
+}
+
 /// "Test the bound before the index is used" helps only if nothing in the loop may change the length: with a call in
 /// the loop and an array whose address is taken, the hint is not given.
 #[test]

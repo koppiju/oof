@@ -1,0 +1,31 @@
+//@ run
+// The elements of an array of mutable links or slices that is reached through an immutable link leave it as immutable
+// ones: the loop holds the array, or the slice stored there, without write access.
+use std.io
+
+struct Row([&mut i64] links, []mut i64 numbers)
+
+i64 sum(&[Row] rows) {
+    mut total := 0i64
+    for l in rows[0].links { total += *l }
+    for n in rows[0].numbers { total += n }
+    total
+}
+
+i64 sum_slices(&[[[]mut i64]] slices) {
+    mut total := 0i64
+    for s in slices[0] { for n in s { total += n } }
+    total
+}
+
+u8 main() {
+    mut a := 1i64
+    mut b := 2i64
+    mut numbers := new [30i64, 40]
+    mut more := new [500i64, 600]
+    rows := new [Row(new [&mut a, &mut b], numbers[..])]
+    []mut i64 slice = more[..]
+    slices := new [new [slice]]
+    io::println(f"{sum(&rows)} {sum_slices(&slices)}")
+    0
+}

@@ -12,6 +12,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::generics::range_fields;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::mir_build::successors;
+use crate::utils::items::def_module;
 
 /// How the variable of a loop over the elements of a place gets each element.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,14 +95,14 @@ impl Builder<'_, '_> {
             ForIter::RangeValue { range } => self.range_value_loop(binding, *range, body, blocks),
             ForIter::Elements { seq, access } => {
                 let mut base = self.place(*seq);
+                self.name_loop(&base, *seq);
                 if matches!(self.place_kind(&base), Some(TyKind::Link { .. } | TyKind::Owner { .. })) {
                     base = base.project(Projection::Deref);
                 }
-                let (mode, mutable) = match access {
-                    ElemAccess::Link { mutable } => (ElemMode::Link { mutable: *mutable }, *mutable),
-                    ElemAccess::Copy => (ElemMode::Copy, false),
+                let mode = match access {
+                    ElemAccess::Link { mutable } => ElemMode::Link { mutable: *mutable },
+                    ElemAccess::Copy => ElemMode::Copy,
                 };
-                let base = self.held_sequence(base, mutable);
                 self.elements_loop(base, binding, mode, body, blocks);
             }
             ForIter::Consume { seq } => {
@@ -133,6 +134,19 @@ impl Builder<'_, '_> {
         self.cur = blocks.exit;
         self.finish_collection(dest, body.collector.as_ref());
         self.pop_scope();
+    }
+
+    /// Notes the sequence `seq` as the program writes it for the temporary that `base` lies in, if it does.
+    fn name_loop(&mut self, base: &Place, seq: ExprId) {
+        let span = self.hir.expr(seq).span;
+        let module = def_module(self.tcx.program, self.owner);
+        let written = self.tcx.program.modules[module.0 as usize].source.get(span.lo..span.hi);
+        if let Some(written) = written.filter(|text| !text.is_empty())
+            && base.global.is_none()
+            && self.body.local(base.local).name.is_none()
+        {
+            self.body.loop_sequences.insert(base.local, written.to_string());
+        }
     }
 
     /// `for x in lo..hi` / `for x in lo..=hi`.
@@ -324,41 +338,6 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// The place a loop iterating in place reads its elements from, in every round: `base` itself if it stays the
-    /// same storage whatever the body does, otherwise the target of a link to `base` created before the loop and held
-    /// until its end. The loop checks only once that `base` exists (the payload of an optional is `some`, an index
-    /// is in bounds); the held link lets the analyses see that the body must not change that (a variant change of
-    /// the enum whose payload holds the sequence, a growable array shrinking under an element holding it).
-    fn held_sequence(&mut self, base: Place, mutable: bool) -> Place {
-        if self.stays_in_place(&base) {
-            return base;
-        }
-        let ty = self.tcx.place_ty_id(&self.body.locals, &base).expect("the type of an iterated sequence");
-        let link_ty = self.tcx.typed.types.find(&TyKind::Link { mutable, target: ty });
-        let held = self.temp(link_ty.expect("the link to a sequence is interned by `mir_build::lift`"));
-        self.assign(Place::local(held), Rvalue::Link { mutable, place: base });
-        Place::local(held).project(Projection::Deref)
-    }
-
-    /// Whether every projection of `base` names the same storage in every round of a loop, whatever the body
-    /// writes: fields, elements of arrays and the targets of pointers are read again where they are; an element of a
-    /// growable array or slice may be gone, and the payload of an enum or optional may have changed its variant.
-    fn stays_in_place(&self, base: &Place) -> bool {
-        let mut prefix = Place { projection: Vec::new(), ..base.clone() };
-        for p in &base.projection {
-            let stays = match p {
-                Projection::Field(_) | Projection::ConstIndex(_) | Projection::Deref => true,
-                Projection::Index(_) => matches!(self.place_kind(&prefix), Some(TyKind::Array { .. })),
-                Projection::Payload | Projection::Downcast(_) | Projection::ErrorValue => false,
-            };
-            if !stays {
-                return false;
-            }
-            prefix = prefix.project(p.clone());
-        }
-        true
-    }
-
     /// A temporary holding the length of the sequence at `base`.
     fn len_of(&mut self, base: &Place) -> Local {
         let len = self.temp(self.tcx.typed.common.usize);
@@ -368,7 +347,8 @@ impl Builder<'_, '_> {
 
     /// The bounds check of the access to the element `idx` of `base`, whose length is in `len`.
     fn element_bounds_check(&mut self, base: &Place, idx: Local, len: Local) {
-        let desc = format!("bounds check: element of `{}`", self.desc(base));
+        let array = self.tcx.sequence_ref(&self.body, base).unwrap_or_else(|| self.desc(base));
+        let desc = format!("bounds check: element of `{array}`");
         self.bounds_check(idx, len, desc);
     }
 

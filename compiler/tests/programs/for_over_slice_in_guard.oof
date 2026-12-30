@@ -1,0 +1,28 @@
+//@ run
+// `for` over a slice that a path leads to (`expr/control-flow.md#for`), in a guard: the loop only reads, so the slice may
+// belong to the matched value, which a guard must not change.
+use std.io
+
+struct Row([]mut i64 parts, i64 rank)
+
+i64 rank(&mut [i64; 3] numbers) {
+    match some(Row(numbers[..], 4)) {
+        some(mut row) if {
+            mut sum := 0i64
+            for x in row.parts { sum += x }
+            for &x in row.parts { sum += *x }
+            sum > 6
+        } => {
+            row.rank += 1
+            row.rank
+        }
+        _ => 0
+    }
+}
+
+u8 main() {
+    mut small := [1i64, 1, 1]
+    mut large := [1i64, 2, 3]
+    io::println(f"{rank(&mut small)} {rank(&mut large)}")
+    0
+}

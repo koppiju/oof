@@ -1,0 +1,24 @@
+//@ panic: the object is destroyed or relocated
+// The matched enum lies behind an owner itself. Storing another variant in it during the loop stops the program.
+use std.io
+
+struct Row([i64] numbers)
+enum Slot(Full(*mut Row row), Empty)
+struct Table(*mut Slot slot)
+
+u0 empty(&mut Table table) { *table.slot = Slot::Empty }
+
+u8 main() {
+    mut table := Table(new Slot::Full(new Row([1, 2, 3])))
+    match *table.slot {
+        Slot::Full(row) if {
+            for x in row.numbers {
+                io::println(f"element {x}")
+                empty(&mut table)
+            }
+            true
+        } => io::println("in"),
+        _ => io::println("other"),
+    }
+    0
+}

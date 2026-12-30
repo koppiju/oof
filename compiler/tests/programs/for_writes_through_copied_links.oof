@@ -1,0 +1,33 @@
+//@ run
+// A loop copies elements that store mutable links, out of an array that it reaches through an index, an owner or a link.
+// The loop holds the array, and what the copies link to can still be written.
+use std.io
+
+@copy
+struct Cursor(&mut i64 at, i64 step)
+
+struct Row([Cursor] cursors)
+
+struct Page(*mut Row row, [Row] rows)
+
+u0 advance_all(&mut Page p) {
+    for c in p.row.cursors { *c.at += c.step }
+    for c in p.rows[0].cursors { *c.at += c.step * 100 }
+}
+
+u0 write_all[T: Copy](&mut [[T]] rows, fn u0 (T) write) {
+    for x in rows[0] { write(x) }
+}
+
+u8 main() {
+    mut a := 1i64
+    mut b := 2i64
+    mut page := Page(new Row(new [Cursor(&mut a, 10), Cursor(&mut b, 20)]), new [Row(new [Cursor(&mut a, 1)])])
+    advance_all(&mut page)
+    io::println(f"{a} {b}")
+    mut links := new [new [&mut a, &mut b]]
+    for l in links[0] { *l += 1000 }
+    write_all(&mut links, (l) => { *l += 5000 })
+    io::println(f"{a} {b}")
+    0
+}

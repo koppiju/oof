@@ -3,7 +3,7 @@
 use super::Expect;
 use super::string_patterns::string_alternatives;
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{self, BindingMode, Coercion, ExprId, ExprKind, LocalKind, PatId, PatKind};
+use crate::datastructures::ir::hir::{self, BindingMode, Coercion, ExprId, ExprKind, LocalId, LocalKind, PatId, PatKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::sigs::VariantSig;
@@ -652,6 +652,24 @@ impl<'p> Checker<'p> {
         (BindingMode::Value, ty)
     }
 
+    /// The variables that the pattern `p` binds by value.
+    fn value_bindings(&self, p: PatId) -> Vec<LocalId> {
+        match &self.b.pat(p).kind {
+            PatKind::Binding { local, mode: BindingMode::Value } => vec![*local],
+            PatKind::Some(sub) | PatKind::Member { pat: sub, .. } => self.value_bindings(*sub),
+            PatKind::Variant { fields: subs, .. } | PatKind::Tuple(subs) | PatKind::Or(subs) => {
+                subs.iter().flat_map(|sub| self.value_bindings(*sub)).collect()
+            }
+            PatKind::Binding { mode: BindingMode::Link { .. }, .. }
+            | PatKind::Wild
+            | PatKind::Lit { .. }
+            | PatKind::Range { .. }
+            | PatKind::Bool(_)
+            | PatKind::None
+            | PatKind::Const(_) => Vec::new(),
+        }
+    }
+
     /// Whether a part matched in the context `cx` can be bound in place and written: it is reached through a
     /// mutable link that is not frozen, and it is not an element of a tuple outside of any payload (those are bound
     /// as ordinary links, see [`Self::binding_mode`]).
@@ -753,7 +771,11 @@ impl<'p> Checker<'p> {
             let mut bound = Vec::new();
             let pat = self.check_pat(&arm.pat, ty, &cx, &mut bound);
             let b = self.common.bool;
+            let outer = self.b.guard_bindings.len();
+            let bindings = self.value_bindings(pat);
+            self.b.guard_bindings.extend(bindings);
             let guard = arm.guard.as_ref().map(|g| self.check_coerce(g, b));
+            self.b.guard_bindings.truncate(outer);
             let guard = self.with_string_tests(guard);
             let body = self.check_expr(&arm.body, ex);
             self.b.pop_scope();

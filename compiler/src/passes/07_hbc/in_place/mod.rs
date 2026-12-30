@@ -691,7 +691,10 @@ fn holder_names(body: &Body, holders: &[Local]) -> Vec<String> {
         let name = match body.local(*h).name.as_ref().filter(|_| is_named(body, *h)) {
             Some(n) => format!("`{n}`"),
             None if *h == RETURN_PLACE => "the returned link".to_string(),
-            None => "a temporary".to_string(),
+            None => match body.loop_sequences.get(h) {
+                Some(sequence) => format!("the loop over `{sequence}`"),
+                None => "a temporary".to_string(),
+            },
         };
         if !names.contains(&name) {
             names.push(name);

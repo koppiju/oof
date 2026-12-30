@@ -1,26 +1,8 @@
-// What the body of a loop may change of the array it runs over: the array in a variable, in a field, of an object that is
-// replaced (also if a destructor changes other storage on the way), and the elements of an array inside an element.
+// What the body of a loop may change of the array it runs over: the array in a variable or in a field, and the elements of an
+// array inside an element.
 use std.io
 
-struct Mark(i64 id)
-struct Box([i64; 3] numbers, Mark mark)
 struct Part([i64; 3] numbers, i64 id)
-
-@tls mut [i64] seen = new [i64]
-
-impl Mark {
-    @implicit pub u0 drop(Self self) { seen.push(self.id) }
-}
-
-u0 replace_box() {
-    mut box := new Box([5, 6, 7], Mark(0))
-    mut round := 0i64
-    for n in box.numbers {
-        round += 10
-        box = new Box([15 + round, 16 + round, 17 + round], Mark(round))
-        io::println(f"object {n}")
-    }
-}
 
 u0 change_length() {
     mut a := new [1i64, 2, 3]
@@ -52,9 +34,7 @@ u0 change_elements() {
 }
 
 u8 main() {
-    replace_box()
     change_length()
     change_elements()
-    for id in seen { io::println(f"destroyed {id}") }
     0
 }

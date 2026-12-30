@@ -1,4 +1,4 @@
-//@ compile-fail: lifetime check L0003 always fails: overwriting `v` destroys its old value, but `a temporary` still links into it
+//@ compile-fail: lifetime check L0003 always fails: overwriting `v` destroys its old value, but the loop over `v[0].arr` still links into it
 // Must be rejected: a copying loop over an array in an element of a growable array that the body empties.
 use std.io
 struct P(*mut i64 o)

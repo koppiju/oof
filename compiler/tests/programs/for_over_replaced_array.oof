@@ -1,0 +1,12 @@
+//@ compile-fail: overwriting `g` destroys its old value, but the loop over `g[1]`
+// `for` over an array that a path leads to (`expr/control-flow.md#for`): the body replaces the array around it, on every path.
+use std.io
+
+u8 main() {
+    mut g := new [new [1i64, 2], new [3i64]]
+    for x in &g[1] {
+        io::println(f"{*x}")
+        g = new [new [9i64]]
+    }
+    0
+}

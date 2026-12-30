@@ -93,7 +93,7 @@ impl Hbc<'_, '_> {
             return;
         }
         let desc = |l| self.rel.tcx.place_desc(&body.locals, &Place::local(l));
-        let names: Vec<String> = live.iter().map(|h| format!("`{}`", desc(*h))).collect();
+        let names: Vec<String> = live.iter().map(|h| self.holder_name(body, *h)).collect();
         let (holders, link, is) = match names.len() {
             1 => (names[0].clone(), "links", "is"),
             _ => (names.join(", "), "link", "are"),
@@ -134,7 +134,9 @@ impl Hbc<'_, '_> {
             .iter()
             .flat_map(|h| explain::link_sites(body, r.site, *h).created)
             .find_map(|span| self.element_access(module, span));
+        let over = live.iter().find_map(|h| Some((*h, body.loop_sequences.get(h)?.as_str())));
         let hint = match access {
+            _ if let Some(l) = over => self.loop_hint(body, l, &after),
             Some(slice) if slice.contains("..") => format!(
                 "keep the bounds instead of the slice and take `{slice}` again where it is needed, copy the elements \
                  you need before {after}, or move {after} before the slice is taken"
