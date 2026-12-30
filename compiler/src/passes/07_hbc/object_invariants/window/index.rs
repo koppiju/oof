@@ -938,9 +938,9 @@ impl<'r> Exec<'_, 'r> {
                         return Err(Stop::Infeasible);
                     }
                 }
-                IxFact::Slice { bucket: b, slice, .. } => {
+                IxFact::View { bucket: b, view, .. } => {
                     let b = bucket(self, b);
-                    self.st.locals.insert(slice, V::Bucket(x, b));
+                    self.st.locals.insert(view, V::Bucket(x, b));
                 }
                 IxFact::Placed { bucket: b, place, value, .. } => {
                     let (b, key) = (self.local_scalar(b), self.local_scalar(value));
@@ -976,7 +976,7 @@ impl<'r> Exec<'_, 'r> {
         let index = match *fact {
             IxFact::Absent { index, .. }
             | IxFact::Len { index, .. }
-            | IxFact::Slice { index, .. }
+            | IxFact::View { index, .. }
             | IxFact::Placed { index, .. }
             | IxFact::Scanned { index, .. }
             | IxFact::Cleared { index, .. } => index as usize,
@@ -1063,9 +1063,9 @@ impl<'r> Exec<'_, 'r> {
                     b => ix.lens.iter().any(|(y, m)| Window::same_bucket(&self.st, *y, b) == Some(true) && self.st.nums.equal(*m, n) == Some(true)),
                 }
             }
-            IxFact::Slice { bucket, slice, .. } => {
+            IxFact::View { bucket, view, .. } => {
                 let b = bucket.map(|l| scalar(self, l));
-                match self.st.locals.get(&slice) {
+                match self.st.locals.get(&view) {
                     Some(V::Bucket(y, c)) => *y == x && Window::same_bucket(&self.st, *c, b) == Some(true),
                     _ => false,
                 }

@@ -1,0 +1,97 @@
+//@ panic: runtime check L0001 in Cache::drop_last failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE (a link that leads somewhere else after the first round): Before the loop, `bucket` is a link to the
+// bucket of the key, at the end of the body it is one to the bucket beside it: only one of the two ways to the loop
+// head keeps it.
+use std.io
+
+struct Entry(i64 key, i64 value, ?*mut Entry next, ?&mut Entry prev)
+struct Cache([[&mut Entry]] buckets, ?*mut Entry head, ?&mut Entry tail)
+
+impl Cache {
+    Self make() {
+        mut buckets := new [[&mut Entry]]
+        for _ in 0..4 { buckets.push(new [&mut Entry]) }
+        Cache(buckets, none, none)
+    }
+
+    usize .bucket_of(i64 key) { (key as usize) % this.buckets.len }
+
+    ?&mut Entry mut.lookup(i64 key) {
+        for e in this.buckets[this.bucket_of(key)] {
+            if e.key == key { return e }
+        }
+        none
+    }
+
+    u0 mut.attach_front(*mut Entry e) {
+        e.next = this.head
+        if some(h) = &mut e.next { h.prev = &mut *e } else { this.tail = &mut *e }
+        this.head = e
+    }
+
+    ?*mut Entry mut.detach(&mut Entry e) {
+        mut rest := e.next
+        if some(r) = &mut rest { r.prev = e.prev } else { this.tail = e.prev }
+        mut ?*mut Entry owner = none
+        if some(p) = e.prev {
+            owner = p.next
+            p.next = rest
+        } else {
+            owner = this.head
+            this.head = rest
+        }
+        e.prev = none
+        owner
+    }
+
+    u0 mut.put(i64 key) {
+        if some(_) = this.lookup(key) { return }
+        entry := new Entry(key, key * 10, none, none)
+        b := this.bucket_of(key)
+        this.buckets[b].push(&mut *entry)
+        this.attach_front(entry)
+    }
+
+    u0 mut.move_to_front(i64 key) {
+        e := this.lookup(key) else return
+        if some(owner) = this.detach(e) { this.attach_front(owner) }
+    }
+
+    ?&mut Entry mut.search(i64 key) {
+        b := this.bucket_of(key)
+        other := (b + 1) % this.buckets.len
+        mut bucket := &mut this.buckets[b]
+        n := bucket.len
+        mut i := 0usize
+        while i < n {
+            e := bucket[i]
+            if e.key == key { return e }
+            if i == 0 { bucket = &mut this.buckets[other] }
+            i += 1
+        }
+        none
+    }
+
+    // destroys the last entry unless the index has a link to it
+    u0 mut.drop_last() {
+        t := this.tail else return
+        key := t.key
+        if some(_) = this.search(key) { return }
+        discard this.detach(t)
+    }
+
+    i64 .indexed() {
+        mut s := 0i64
+        for b in 0..this.buckets.len { for i in 0..this.buckets[b].len { s +%= this.buckets[b][i].value } }
+        s
+    }
+}
+
+u8 main() {
+    mut c := Cache::make()
+    for k in [7i64, 11, 4, 8] { c.put(k) }
+    c.move_to_front(7)
+    c.drop_last()
+    io::println(f"{c.indexed()}")
+    0
+}

@@ -571,8 +571,8 @@ pub(crate) enum IxFact {
     Absent { obj: Local, index: u16, key: u32, value: Local, unless: Option<Local> },
     /// the local `len` holds the number of elements of the bucket
     Len { obj: Local, index: u16, bucket: Option<Local>, len: Local },
-    /// the local `slice` holds a read-only slice of the whole bucket
-    Slice { obj: Local, index: u16, bucket: Option<Local>, slice: Local },
+    /// the local `view` holds a read-only slice of the whole bucket, or a link to it
+    View { obj: Local, index: u16, bucket: Option<Local>, view: Local },
     /// the local `bucket` holds the bucket that the placement function `place` gives for the key in `value`
     Placed { obj: Local, index: u16, bucket: Local, place: DefId, value: Local },
     /// no element of the bucket at a position below the value of `counter` links to an object whose key field
@@ -601,7 +601,7 @@ impl IxFact {
         match *self {
             IxFact::Absent { obj, .. }
             | IxFact::Len { obj, .. }
-            | IxFact::Slice { obj, .. }
+            | IxFact::View { obj, .. }
             | IxFact::Placed { obj, .. }
             | IxFact::Scanned { obj, .. }
             | IxFact::Cleared { obj, .. }
@@ -618,7 +618,7 @@ impl IxFact {
         match *self {
             IxFact::Absent { obj, value, unless, .. } => [obj, value].into_iter().chain(unless).collect(),
             IxFact::Len { obj, bucket, len, .. } => [obj, len].into_iter().chain(bucket).collect(),
-            IxFact::Slice { obj, bucket, slice, .. } => [obj, slice].into_iter().chain(bucket).collect(),
+            IxFact::View { obj, bucket, view, .. } => [obj, view].into_iter().chain(bucket).collect(),
             IxFact::Placed { obj, bucket, value, .. } => vec![obj, bucket, value],
             IxFact::Scanned { obj, bucket, counter, value, .. } => [obj, counter, value].into_iter().chain(bucket).collect(),
             IxFact::Cleared { obj, counter, .. } => vec![obj, counter],

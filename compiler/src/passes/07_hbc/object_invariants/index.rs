@@ -2,18 +2,32 @@
 //! (`[[&mut T]] buckets`), through which a structure finds its objects by key. The links in them are no struct
 //! fields, so without more they make every link class into `T` "wild" ([`super::LinkClasses`]).
 //!
-//! This module finds the index fields the window check can follow completely ([`Indexes::of`]): every access to
-//! their storage in the program is one of a few forms (reading the length, reading an element, a read-only slice of
-//! a bucket, pushing a link, taking one out with `swap_remove`, replacing a bucket by an empty array, building the
-//! holder), every array of such links that is not the value of an index field is empty, and nothing else stores
+//! This module finds the index fields the window check can follow completely ([`Indexes::of`]): every access to their
+//! storage in the program is one of a few forms (reading the length, reading an element, a read-only slice of a bucket
+//! or a link to one, pushing a link, taking one out with `swap_remove`, replacing a bucket by an empty array, building
+//! the holder), every array of such links that is not the value of an index field is empty, and nothing else stores
 //! such arrays or slices of such links. For those fields the candidates of [`super::Candidate::ElemOwned`],
-//! [`super::Candidate::ElemPlaced`] and [`super::Candidate::ElemDistinct`] are generated, and the window check
-//! models their contents ([`super::state::Ix`]).
+//! [`super::Candidate::ElemPlaced`] and [`super::Candidate::ElemDistinct`] are generated, and the window check models
+//! their contents ([`super::state::Ix`]).
 //!
 //! A function may take a link to a bucket as a parameter (a *bucket parameter*, `&mut [&mut T] links`) if only the
 //! bodies call it and every call passes a link to a bucket of an index field; a growable array of links in a
 //! variable may hold links if it is only pushed to, read element by element and destroyed with its variable (a
 //! *bag*: the queue of a breadth-first search) — its links count as links held by a variable of the function.
+//!
+//! A local may hold a *view* of a bucket: a read-only slice of it, or a link to it (a `for` loop over `this.buckets[b]`
+//! holds one). Inside a window the state knows the bucket ([`super::state::V::Bucket`]). Across a loop head, a fact
+//! says it ([`super::IxFact::View`]): here the local `view` leads to the bucket whose number the local `bucket` holds,
+//! of the index of the object that `obj` denotes.
+//! - It is only a candidate, made for every loop that reads through a view that the body takes somewhere. The window
+//!   that starts at the head assumes it; every edge into the head, from before the loop or from its end, must show it
+//!   from the value that `view` has there, else it is dropped, and with it whatever was proven by it.
+//! - So it ends where `view`, `bucket` or `obj` may hold something else at an edge: one of them was assigned, or the
+//!   state does not know what it holds. That is so after a window has ended on the way (at a call, say), which forgets
+//!   `view`, and while a link to the variable may change it ([`super::window`], `Subject::Lost`).
+//! - It says nothing about what is in the bucket. The length and what a search has found are facts of their own, about
+//!   the bucket and not about the way to it: a write ends them whether it goes through the view, another link or the
+//!   field, as all of these are resolved to the same bucket.
 //!
 //! It also finds the *stable* functions: functions whose result depends only on their scalar arguments and on the
 //! outer lengths of index fields that never change after construction. A call of one is a term of its arguments
@@ -357,16 +371,18 @@ impl Indexes {
             return out;
         }
         let root = copy_roots(body);
-        let slices: FxHashMap<Local, (Local, usize, Option<Local>)> = body
+        // the locals that hold a slice of a bucket or a link to one (as a `for` loop over it does)
+        let views: FxHashMap<Local, (Local, usize, Option<Local>)> = body
             .blocks
             .iter()
             .flat_map(|bb| &bb.statements)
-            .filter_map(|st| match &st.kind {
-                StatementKind::Assign(dest, Rvalue::SliceOf { place, .. }) => {
-                    let (k, _) = reach(rel, &self.fields, body, place).filter(|(_, r)| *r == Reach::Bucket)?;
-                    Some((dest.whole_local()?, (place.local, k, bucket_local(place).map(&root))))
-                }
-                _ => None,
+            .filter_map(|st| {
+                let StatementKind::Assign(dest, rv) = &st.kind else { return None };
+                let (Rvalue::SliceOf { place, .. } | Rvalue::Link { place, .. }) = rv else { return None };
+                let (k, _) = reach(rel, &self.fields, body, place).filter(|(_, r)| *r == Reach::Bucket)?;
+                // (a link to the array of a flat index stands for the holder itself, see below)
+                let viewed = self.fields[k].nested || matches!(rv, Rvalue::SliceOf { .. });
+                viewed.then_some((dest.whole_local()?, (place.local, k, bucket_local(place).map(&root))))
             })
             .collect();
         for (h, _) in heads.iter().enumerate().filter(|(_, h)| **h) {
@@ -400,7 +416,7 @@ impl Indexes {
                             reads.insert((p.local, k, bucket_local(p).map(&root), None));
                         }
                         _ => {
-                            if let Some((obj, k, b)) = slices.get(&p.local) {
+                            if let Some((obj, k, b)) = views.get(&p.local) {
                                 reads.insert((*obj, *k, *b, Some(p.local)));
                             }
                             // an element of the bucket a link local points to (a bucket parameter): the local stands
@@ -422,7 +438,7 @@ impl Indexes {
                     }
                 }
             }
-            for &(obj, k, bucket, slice) in &reads {
+            for &(obj, k, bucket, view) in &reads {
                 let f = &self.fields[k];
                 let index = k as u16;
                 let bucket = if f.nested { bucket } else { None };
@@ -435,8 +451,8 @@ impl Indexes {
                         out.push((h, IxFact::Scanned { obj, index, bucket, counter, key, value }));
                     }
                 }
-                if let Some(slice) = slice {
-                    out.push((h, IxFact::Slice { obj, index, bucket, slice }));
+                if let Some(view) = view {
+                    out.push((h, IxFact::View { obj, index, bucket, view }));
                 }
                 for &(place, ..) in &f.placements {
                     for &(_, value) in keys.iter() {
@@ -1132,12 +1148,12 @@ impl Check<'_, '_> {
                         LocalKind::Dropped
                     }
                     Rvalue::SliceOf { mutable: false, place, .. } if self.reach(body, place).is_some_and(|(_, r)| r == Reach::Bucket) => LocalKind::Slice,
-                    Rvalue::Link { mutable: true, place } if self.reach(body, place).is_some_and(|(_, r)| r == Reach::Bucket) => LocalKind::Taken,
+                    Rvalue::Link { place, .. } if self.reach(body, place).is_some_and(|(_, r)| r == Reach::Bucket) => LocalKind::Taken,
                     // a link to the bucket a bucket parameter or a taken link points to
                     Rvalue::Use(Operand::Copy(p) | Operand::Move(p)) if p.whole_local().is_some_and(|q| kinds.get(&q) == Some(&LocalKind::Taken)) => {
                         LocalKind::Taken
                     }
-                    Rvalue::Link { mutable: true, place } if place.projection[..] == [Projection::Deref] && kinds.get(&place.local) == Some(&LocalKind::Taken) => {
+                    Rvalue::Link { place, .. } if place.projection[..] == [Projection::Deref] && kinds.get(&place.local) == Some(&LocalKind::Taken) => {
                         LocalKind::Taken
                     }
                     _ => {
@@ -1352,7 +1368,7 @@ impl Check<'_, '_> {
                     Some(_) => false,
                 },
                 Some((_, Reach::Through)) => matches!(rv, Rvalue::Link { .. }),
-                Some((_, Reach::Bucket)) => special_dest && matches!(rv, Rvalue::Link { mutable: true, .. }),
+                Some((_, Reach::Bucket)) => special_dest && matches!(rv, Rvalue::Link { .. }),
                 Some(_) => false,
             },
             Rvalue::IsSome(p) | Rvalue::Discriminant(p) => {
@@ -1441,7 +1457,7 @@ enum LocalKind {
     Dropped,
     /// a read-only slice of a bucket
     Slice,
-    /// a link to a bucket, which is passed to `swap_remove` or to a bucket parameter (a bucket parameter is one)
+    /// a link to a bucket: a `for` loop holds one, `swap_remove` and bucket parameters get one
     Taken,
     /// a flat array of links that are pushed into it, read and destroyed with the variable ([`Check::bags`])
     Bag,
