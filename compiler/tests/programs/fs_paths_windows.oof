@@ -23,7 +23,7 @@ u8 main() {
         io::println(
             f"[{text}] absolute {p.is_absolute()}, name [{p.file_name() else "-"}], parent [{p.parent() else "-"}]"
         )
-        io::println(f"    child [{p.join("q")}], below base [{("base" as Path).join(p)}]")
+        io::println(f"    child [{p.join("q")}], below base [{Path("base").join(p)}]")
     }
 
     0

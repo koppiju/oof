@@ -128,7 +128,7 @@ u0 trees(Path dir) !fs::FsErr | HeapErr {
     copied.remove_file()!
     io::println(f"hard link keeps the contents: {contents(hard)!}")
     hard.rename(copied)!
-    (&dir.join("x/dir_link") as Path).hard_link_to(deep) catch e { io::println(f"hard link to a directory: {e}") }
+    Path(&dir.join("x/dir_link")).hard_link_to(deep) catch e { io::println(f"hard link to a directory: {e}") }
     show_kinds("directory", deep)
     show_kinds("file", copied)
     show_kinds("missing", "/no/such/path")
@@ -150,7 +150,7 @@ u0 trees(Path dir) !fs::FsErr | HeapErr {
     f_name := deep.join("f")
     put(&f_name, "x")!
     file_in_way := dir.join("x/secret.txt/sub")
-    (&file_in_way as Path).create_dir_all() catch e {
+    Path(&file_in_way).create_dir_all() catch e {
         io::println(f"create_dir_all through a file: {e == fs::FsErr::NotDir || e == fs::FsErr::Exists}")
     }
 
@@ -185,16 +185,16 @@ u0 tree_with_links(Path dir) !fs::FsErr | HeapErr {
     put(&t.join("a.txt"), "a")!
     for i in 0..300 { put(&t.join(f"file{i}"), "x")! }
     put(&deep.join("bottom.txt"), "b")!
-    (&t.join("to_dir") as Path).symlink_to(outside)!
-    (&t.join("to_file") as Path).symlink_to(keep)!
-    (&t.join("sub/up") as Path).symlink_to("..")!
-    (&deep.join("dangling") as Path).symlink_to("no/such/target")!
+    Path(&t.join("to_dir")).symlink_to(outside)!
+    Path(&t.join("to_file")).symlink_to(keep)!
+    Path(&t.join("sub/up")).symlink_to("..")!
+    Path(&deep.join("dangling")).symlink_to("no/such/target")!
     rl_name := dir.join("root_link")
     Path root_link = &rl_name
     root_link.symlink_to(t)!
     root_link.remove_dir_all()!
     io::println(
-        f"root link removed alone: {!root_link.is_symlink()}, tree intact {(&deep.join("bottom.txt") as Path).is_file()}"
+        f"root link removed alone: {!root_link.is_symlink()}, tree intact {Path(&deep.join("bottom.txt")).is_file()}"
     )
     t.remove_dir_all()!
     io::println(
@@ -207,9 +207,9 @@ u0 tree_with_links(Path dir) !fs::FsErr | HeapErr {
 u0 listing(Path dir) !fs::FsErr {
     l_name := dir.join("listed")
     Path l = &l_name
-    (&l.join("sub") as Path).create_dir_all()!
+    Path(&l.join("sub")).create_dir_all()!
     put(&l.join("file"), "x")!
-    (&l.join("link") as Path).symlink_to("sub")!
+    Path(&l.join("link")).symlink_to("sub")!
     mut usize files = 0
     mut usize dirs = 0
     mut usize links = 0

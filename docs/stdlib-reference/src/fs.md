@@ -442,7 +442,7 @@ The name of a file or directory. The parts are separated by `/`. A path is relat
 [current directory](process.md#current_dir) unless it starts with `/`.
 
 A text converts to a `Path` by itself where one is expected: `Path p = "notes.txt"`, `File::open("notes.txt")`, or `&name`
-for a growable text. To call a method directly on a text, convert it with `as`: `("a/b" as Path).parent()`.
+for a growable text. Everywhere else, `Path(..)` makes one: `p := fs::Path("notes.txt")`, `fs::Path("a/b").parent()`.
 
 A `Path` is a view of the text it was made from, like a slice, and can only be used as long as that text exists.
 
@@ -467,7 +467,7 @@ u8 main() {
     io::println(p.file_name() else "")
     io::println(p.extension() else "")
     io::println(p.parent() else "")
-    io::println(("photos" as Path).join("dog.jpg"))
+    io::println(Path("photos").join("dog.jpg"))
     0
 }
 ```

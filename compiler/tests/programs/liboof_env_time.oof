@@ -12,7 +12,7 @@ u8 main() {
     io::println(f"arguments: {process::args().len} {process::arg_count()} {process::arg(1) == none}")
     io::println(f"unset variable: {process::env_var("OOF_SURELY_UNSET_VARIABLE") == none}")
     cwd := process::current_dir()
-    io::println(f"current directory is absolute: {(&cwd as Path).is_absolute()}")
+    io::println(f"current directory is absolute: {Path(&cwd).is_absolute()}")
     tried := process::try_current_dir() catch { return 1 }
     io::println(f"both forms agree: {tried == cwd}")
 

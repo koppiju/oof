@@ -241,7 +241,7 @@ pub char SEPARATOR = '/'
 /// `[char]`) convert to it implicitly, without a copy, and it converts back to `[]char`. A view: it lives as long as
 /// the text it was made from.
 ///
-///     Path p = "dir/file.txt"
+///     p := fs::Path("dir/file.txt")
 ///     io::println(p.parent() else "")
 @implicit pub ext []char as Path
 

@@ -43,19 +43,19 @@ u8 main() {
     u := u64::parse("18446744073709551615") catch { 0 }
     io::println(f"u64 max {u}")
     io::println(
-        f"{("a/b" as Path).join("c.txt")} {("a/" as Path).join("c")} {("a" as Path).join("/abs")} {("" as Path).join("c")}"
+        f"{Path("a/b").join("c.txt")} {Path("a/").join("c")} {Path("a").join("/abs")} {Path("").join("c")}"
     )
-    show(("dir/file.tar.gz" as Path).file_name())
-    show(("dir/sub/" as Path).file_name())
-    show(("/" as Path).file_name())
-    show(("a/b/c" as Path).parent())
-    show(("/a" as Path).parent())
-    show(("a" as Path).parent())
-    show(("" as Path).parent())
-    show(("dir/file.tar.gz" as Path).extension())
-    show(("dir/.profile" as Path).extension())
-    show(("noext" as Path).extension())
-    io::println(f"{("x" as Path).is_absolute()}")
+    show(Path("dir/file.tar.gz").file_name())
+    show(Path("dir/sub/").file_name())
+    show(Path("/").file_name())
+    show(Path("a/b/c").parent())
+    show(Path("/a").parent())
+    show(Path("a").parent())
+    show(Path("").parent())
+    show(Path("dir/file.tar.gz").extension())
+    show(Path("dir/.profile").extension())
+    show(Path("noext").extension())
+    io::println(f"{Path("x").is_absolute()}")
     io::println(f"{3 in [1, 2, 3]} {'z' in "abc"} {2.max(7)} {3.cmp(&5) == cmp::Ordering::Less}")
     mut [u8; 3] dst = [0; 3]
     n := dst.copy_from([7u8, 8, 9, 10][..])

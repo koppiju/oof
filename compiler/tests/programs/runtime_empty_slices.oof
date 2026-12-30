@@ -9,7 +9,7 @@ use std.io
 u8 main() {
     empty := new [char]
     if some(_) = process::env_var(empty) { io::println("a variable without a name") } else { io::println("no variable") }
-    if Err(_) = File::open(empty as Path) { io::println("no file") } else { io::println("a file without a name") }
+    if Err(_) = File::open(Path(empty)) { io::println("no file") } else { io::println("a file without a name") }
     mut text := new [char]
     text.push('a')
     s := f"{empty}{text}{empty}".to_str()
