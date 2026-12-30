@@ -79,7 +79,7 @@ The [optional rules](#optional-rules) to apply, or `["all"]`. By default, all of
 
 ### `ignore` {#ignore}
 
-Rules that are not applied: `ignore = ["attribute-lines"]` switches off one of the default rules, and `select = ["all"]` with
+Rules that are not applied: `ignore = ["struct-fields"]` switches off one of the default rules, and `select = ["all"]` with
 `ignore = ["blank-lines"]` applies all but one.
 
 ## Optional rules
@@ -136,4 +136,20 @@ default.
 pub u32 smaller(u32 a, u32 b) {
     if a < b { a } else { b }
 }
+```
+
+### `struct-fields` {#struct-fields}
+
+Puts every field of a struct on a line of its own if there is more than one. A `//` comment after a struct that was on one line
+moves to the line above it, unless the struct has attributes or a doc comment. This rule applies by default.
+
+```oof
+@copy
+struct Id(u32 number)
+
+@copy
+struct Point(
+    i32 x,
+    i32 y,
+)
 ```

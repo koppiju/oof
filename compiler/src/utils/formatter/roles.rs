@@ -14,6 +14,8 @@ pub enum Role {
     Item,
     /// the first token of a `use` after its attributes
     Use,
+    /// the `(` of a struct with more than one field
+    Fields,
 }
 
 /// The roles of the tokens of a module, collected in a walk over its syntax tree.
@@ -45,7 +47,14 @@ impl<'t> Outline<'t> {
     }
 
     fn items(&mut self, items: &[Item]) {
-        items.iter().for_each(|item| self.item(item));
+        let mut helper_attribute = None;
+        for item in items {
+            // the declaration of a helper attribute declares a struct as well, which is not written
+            if helper_attribute != Some(item.span) {
+                self.item(item);
+            }
+            helper_attribute = matches!(item.kind, ItemKind::Attr(_)).then_some(item.span);
+        }
     }
 
     fn item(&mut self, item: &Item) {
@@ -59,6 +68,11 @@ impl<'t> Outline<'t> {
         }
         self.roles[start] = Some(Role::Item);
         match &item.kind {
+            ItemKind::Struct(s) if s.fields.len() > 1 => {
+                let first = &s.fields[0];
+                let lo = first.attrs.first().map_or(first.span.lo, |a| a.span.lo);
+                self.mark(self.token_from(lo) - 1, Punct::LParen, Role::Fields);
+            }
             ItemKind::Trait(t) => self.items(&t.items),
             ItemKind::Impl(i) => self.items(&i.items),
             ItemKind::Extern(e) => self.items(&e.items),

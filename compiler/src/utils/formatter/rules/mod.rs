@@ -7,6 +7,7 @@ mod blank_lines;
 mod block_spacing;
 mod f_string_spacing;
 mod sort_uses;
+mod struct_fields;
 mod trailing_comma;
 
 use super::Config;
@@ -62,13 +63,14 @@ pub struct Rule {
 }
 
 /// Every rule, in the order they apply within a phase.
-pub static RULES: [Rule; 6] = [
+pub static RULES: [Rule; 7] = [
     trailing_comma::RULE,
     sort_uses::RULE,
     blank_lines::RULE,
     block_spacing::RULE,
     f_string_spacing::RULE,
     attribute_lines::RULE,
+    struct_fields::RULE,
 ];
 
 /// The rule named `name`.

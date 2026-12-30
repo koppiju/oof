@@ -171,3 +171,18 @@ fn attribute_lines_keeps_comments_in_place() {
     let expected = "/// Docs.\n@pure // why\n@nopanic /* and this */ @noalloc\n/* f */ u32 f() { 1 }\n// late\n@pure\n// g\nu32 g() { 1 }\n";
     assert_eq!(fmt_rule(src, "attribute-lines", &[]), expected);
 }
+
+/// One field per line; structs with one field, variants, calls and patterns stay.
+#[test]
+fn struct_fields_on_lines_of_their_own() {
+    let src = "struct A(u8 x)\npub struct Spec[T](@help(\"a, b\") u8 fill, /* z */ [u8; 2] zero, i32 prec: prec > 0) // spec\nenum E(R(u8 a, u8 b))\n";
+    let expected = "struct A(u8 x)\n// spec\npub struct Spec[T](\n    @help(\"a, b\") u8 fill,\n    /* z */ [u8; 2] zero,\n    i32 prec: prec > 0\n)\nenum E(R(u8 a, u8 b))\n";
+    assert_eq!(fmt_rule(src, "struct-fields", &[]), expected);
+    // the parameters of a helper attribute are fields of a struct that is not written
+    let attribute = "attr(field) for P a(char c, [char] d)\n";
+    assert_eq!(fmt_rule(attribute, "struct-fields", &[]), attribute);
+    // a comment moves above the struct, if nothing else belongs there
+    let src = "struct P(u8 x, u8 y) // p\n\n@copy\nstruct Q(u8 x, u8 y) // q\n";
+    let expected = "// p\nstruct P(\n    u8 x,\n    u8 y\n)\n\n@copy\nstruct Q(\n    u8 x,\n    u8 y\n) // q\n";
+    assert_eq!(fmt_rule(src, "struct-fields", &[]), expected);
+}

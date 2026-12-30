@@ -5,6 +5,7 @@
 use crate::passes::lexer::Punct;
 
 use super::doc::{Doc, is_closer, is_opener};
+use super::roles::Role;
 
 /// Applies the core layout passes.
 pub fn normalize(doc: &mut Doc) {
@@ -38,6 +39,41 @@ pub fn expand_blocks(doc: &mut Doc) {
             doc.start_line(close);
         }
     }
+}
+
+/// Moves the line comment after the statement or item that ends with the bracket pair opened at `open` to the line above
+/// it, if it stands on one line and the comment does not continue below it. An item with attributes or a doc comment,
+/// which belong right above it, keeps the comment after its end.
+pub fn move_comment_up(doc: &mut Doc, open: usize) {
+    let close = doc.partner(open).expect("a closed bracket");
+    let is_empty = close == open + 1;
+    let continues = doc.toks[close + 1].leading.first().is_some_and(|c| c.newlines_before == 1);
+    if is_empty || continues || !doc.toks[close].trailing.last().is_some_and(|c| c.is_line_comment()) {
+        return;
+    }
+    let mut start = open;
+    while start > 0 && !doc.toks[start].starts_line() && doc.parent(open) != Some(start - 1) {
+        let before = start - 1;
+        let is_group = doc.toks[before].punct().is_some_and(is_closer);
+        start = if is_group { doc.partner(before).expect("a closed bracket") } else { before };
+    }
+    let is_on_one_line = !(start + 1..=close).any(|i| doc.toks[i].starts_line());
+    let is_statement = doc.toks[start].role.is_none();
+    if !is_on_one_line || !(is_statement || is_bare_item(doc, start)) {
+        return;
+    }
+    let mut comments = std::mem::take(&mut doc.toks[close].trailing);
+    comments[0].newlines_before = if start == 0 { 0 } else { doc.toks[start].newlines.max(1) };
+    doc.toks[start].leading.append(&mut comments);
+    doc.toks[start].newlines = 1;
+}
+
+/// Whether an item without attributes and doc comments starts at `i`.
+fn is_bare_item(doc: &Doc, i: usize) -> bool {
+    let starts_item = |role: &Role| matches!(role, Role::Attribute | Role::Item | Role::Use);
+    let previous = doc.toks[..i].iter().rev().find_map(|t| t.role.filter(starts_item));
+    let has_docs = doc.toks[i].leading.iter().any(|c| c.text.starts_with("///") || c.text.starts_with("/**"));
+    doc.toks[i].role == Some(Role::Item) && previous != Some(Role::Attribute) && !has_docs
 }
 
 /// Removes blank lines right after an opening bracket and right before a closing one.

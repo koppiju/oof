@@ -19,8 +19,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   computed when the program starts. The same holds for the environment, files, the clock, addresses and free memory.
   **Breaking:** where a constant is needed (`@const`, array lengths, const parameters, `assert` between items) and in
   generators for `@impl(..)`, such a value is an error now, which names the call.
-- `poof fmt` puts the attributes of an item on the line above it, all on one line as long as they fit (rule
-  `attribute-lines`, on by default; `ignore = ["attribute-lines"]` in `[fmt]` of `poof.toml` switches it off).
+- `poof fmt` has two more rules, both on by default (`ignore = ["struct-fields"]` in `[fmt]` of `poof.toml` switches one
+  off). `attribute-lines` puts the attributes of an item on the line above it. `struct-fields` puts every field of a struct
+  with more than one field on a line of its own.
 - `poof fmt` keeps the spaces in types such as `sync *T`; it wrote `sync * T`.
 - The `poof.toml` of a new project (`poof new`, `poof init`) contains the most important settings with their default values
   and a short explanation, so that they can be changed in place.
