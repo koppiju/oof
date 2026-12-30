@@ -1,0 +1,28 @@
+//@ run
+// The binding of a `lock` block can be used before and after an arm that matches it, and inside of the arm as long as it
+// does not touch the matched value.
+use std.io
+
+struct Inventory([u32] items)
+struct Player(?Inventory inventory, u32 gold)
+
+u8 main() {
+    sync Player shared = Player(Inventory([1, 2]), 4)
+    lock shared as mut s {
+        s.gold += 1
+        if some(inventory) = &s.inventory { io::println(f"{inventory.items.len} {s.gold}") }
+        for i in 0..2 {
+            if some(inventory) = &mut s.inventory { inventory.items.push(i) }
+            s.gold += i
+        }
+        if some(inventory) = &s.inventory { io::println(f"{inventory.items.len} {s.gold}") }
+        // another field than the one the arm matches
+        if some(inventory) = &mut s.inventory {
+            inventory.items.push(s.gold)
+            s.gold += 1
+        }
+        s.inventory = none
+        io::println(f"{s.gold} {if some(_) = &s.inventory { 1 } else { 0 }}")
+    }
+    0
+}

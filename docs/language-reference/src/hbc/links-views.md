@@ -85,6 +85,10 @@ A conflicting access is a compile error if the compiler can show it definitely h
 a runtime check otherwise. Inside the block, accesses through the view need no checks, and the compiler may assume
 the place is not modified by other code — as if no other links to it existed.
 
+A `lock` block on `sync` storage holds the lock, but no view. So an arm inside of the block that matches a part of the
+bound name can conflict with the block itself: while the arm of `if some(x) = &mut v.slot` runs, writing `v.slot` or all
+of `v` is checked. Writing another field of `v` is not.
+
 ### Which accesses are checked
 
 *Since 0.0.6* (before, an access was checked against every view of the program on a root of a matching type). An

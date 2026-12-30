@@ -1,0 +1,16 @@
+//@ panic: access conflicts with a held view
+// Like `lock_binding_written_in_shared_arm_panics`, with an arm that may write, on an enum: the write would leave another
+// variant where `inventory` points.
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Number(u64 n), Empty)
+
+u8 main() {
+    sync Slot shared = Slot::Full(Inventory([1, 2, 3]))
+    lock shared as mut s {
+        if Slot::Full(inventory) = &mut s {
+            s = Slot::Number(7)
+            inventory.items.push(2)
+        }
+    }
+    0
+}
