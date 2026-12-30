@@ -336,7 +336,7 @@ impl<'p> Checker<'p> {
         self.call_fns(&path_str(path), fs, &known, &[], ex, span, origin)
     }
 
-    /// `T::f` for a type `T` (a type parameter, `Self`, or a non-generic struct or enum) and a function `f` of a
+    /// `T::f` for a type `T` (a type parameter, `Self`, a primitive type, or a non-generic struct or enum) and a function `f` of a
     /// trait usable for `T` (`docs/language-reference/src/expr/calls.md#associated-functions`): the trait member and the type.
     /// `Err` after reporting an ambiguity.
     fn type_path_trait_fn(&mut self, path: &ast::Path) -> Result<Option<(DefId, TyId)>, ()> {
@@ -352,7 +352,8 @@ impl<'p> Checker<'p> {
                     DefKind::Enum => Some(self.types.intern(TyKind::Enum { def: d, args: vec![] })),
                     _ => None,
                 },
-                _ => None,
+                Some(_) => None,
+                None => primitive(&ty_name.name).map(|kind| self.types.intern(kind)),
             }
         };
         let Some(ty) = ty else { return Ok(None) };
@@ -518,7 +519,7 @@ impl<'p> Checker<'p> {
     fn reports_unknown_module(&mut self, path: &ast::Path, span: Span) -> bool {
         let [first, .., _] = path.segments.as_slice() else { return false };
         let known = self.lookup_param(&first.name).is_some() || self.program.lookup(self.module, &first.name).is_some();
-        if first.name == "Self" || known {
+        if first.name == "Self" || known || primitive(&first.name).is_some() {
             return false;
         }
         let name = &first.name;

@@ -1,0 +1,38 @@
+//@ run
+// The associated functions of a trait are called with the name of a built-in type that implements it, like those of a
+// struct or of a type parameter: required and provided ones.
+use std.io
+
+trait Value {
+    Self parse_value([]char text) ![char]
+    [char] kind() { "value".copy() }
+}
+
+impl Value for u64 {
+    Self parse_value([]char text) ![char] { u64::parse(text) catch oof "must be a number" }
+}
+
+impl Value for u1 {
+    Self parse_value([]char text) ![char] { text == "yes" }
+    override [char] kind() { f"switch or {char::kind()}" }
+}
+
+impl Value for char {
+    Self parse_value([]char text) ![char] { text[0] }
+}
+
+trait Zero { Self zero() }
+impl Zero for f64 { Self zero() { 0.5 } }
+
+u8 main() {
+    n := u64::parse_value("12") catch { 0 }
+    io::println(f"{n + 1} {u64::kind()}")
+    discard u64::parse_value("x") catch e {
+        io::println(e)
+        0
+    }
+    io::println(f"{u1::parse_value("yes")!!} {u1::kind()} {char::parse_value("q")!!} {f64::zero()}")
+    // the functions of the library stay
+    io::println(f"{u64::parse("7")!!} {u8::MAX}")
+    0
+}

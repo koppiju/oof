@@ -1,0 +1,6 @@
+//@ compile-fail: cannot find function `u64::nope` in this scope
+// A function that a built-in type does not have: the name in front is a type, not a module that is missing.
+trait Value { Self value() }
+impl Value for u64 { Self value() { 1 } }
+
+u8 main() { u64::nope() as u8 }

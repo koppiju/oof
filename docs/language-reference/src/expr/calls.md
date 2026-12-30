@@ -207,8 +207,9 @@ u8 main() {
 ## Associated functions
 
 A function in an `impl` block that has no receiver belongs to the type. It is called with the name of the type:
-`Stack::empty()`, `u32::parse("17")`. If the name exists in several traits, write the name of the trait instead (see
-[Method resolution](../items/traits.md#method-resolution)).
+`Stack::empty()`, `u32::parse("17")`. This also works for a function that the type gets from a trait: with `impl Zero
+for u32`, `u32::zero()` calls the function of the trait. If the name exists in several traits, write the name of the
+trait instead (see [Method resolution](../items/traits.md#method-resolution)).
 
 ## Overload resolution
 
