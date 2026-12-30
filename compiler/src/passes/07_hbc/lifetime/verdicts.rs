@@ -539,8 +539,10 @@ impl Hbc<'_, '_> {
             return with_stores(d).note(why).hint(hint);
         }
         // the place the value was moved out of, without the unwrapping of an optional (`this.head` for the binding
-        // of `if some(head) = this.head`)
-        let moved = explain::moved_out_of(body, target).map(|(mut from, span)| {
+        // of `if some(head) = this.head`); a result of a call has no place to name
+        let named = |p: &Place| p.global.is_some() || body.local(p.local).shown_name().is_some();
+        let source = explain::moved_out_of(body, target).filter(|(from, _)| named(from));
+        let moved = source.map(|(mut from, span)| {
             let unwrapped = from.projection.last() == Some(&Projection::Payload);
             if unwrapped {
                 from.projection.pop();

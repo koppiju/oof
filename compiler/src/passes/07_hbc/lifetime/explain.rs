@@ -322,7 +322,7 @@ pub(crate) fn moved_from_variable(body: &Body, l: Local) -> Option<Local> {
     let mut cur = l;
     // every step goes to a different local, so the chain is at most as long as the number of locals
     for _ in 0..body.locals.len() {
-        if body.local(cur).name.is_some() {
+        if body.local(cur).written_name().is_some() {
             return Some(cur);
         }
         let mut sources = body.blocks.iter().flat_map(|bb| &bb.statements).filter_map(|st| match &st.kind {

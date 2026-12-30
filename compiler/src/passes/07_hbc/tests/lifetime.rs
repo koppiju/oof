@@ -60,6 +60,23 @@ fn partially_moved_local_with_local_link_is_proven() {
     assert!(o.all_proven("main", RtKind::LifetimeCheck));
 }
 
+/// The error that a `!!` in the scope handles is a value of the compiler, which a message about the end of the scope
+/// does not name.
+#[test]
+fn handled_errors_are_not_named_as_destroyed() {
+    let o = run("struct Failure([char] text)\n\
+         impl Fmt for Failure { u0 .fmt(&mut Formatter out) { out.write(this.text[..]) } }\n\
+         struct Db([char] path)\nstruct Holder(?&Db db)\n\
+         Db open() !Failure { Db(\"a\".copy()) }\n\
+         u8 main() {\n mut h := Holder(none)\n if true {\n db := open()!!\n h.db = some(&db)\n }\n\
+         if some(db) = h.db { discard db.path.len }\n 0\n }");
+    let [error] = o.hbc.diags.as_slice() else { panic!("one error: {:?}", o.hbc.diags) };
+    assert!(error.msg.contains("destroying `db` at the end of the scope"), "{}", error.msg);
+    let labels: Vec<&str> = error.labels.iter().map(|l| l.msg.as_str()).collect();
+    let all = labels.join("\n");
+    assert!(!all.contains("<error>") && !all.contains("temporary"), "{all}");
+}
+
 /// A link that ends at its last use (D124) holds nothing after it, even in a loop: storing a link to a variable of
 /// the loop body is fine while the link is not used in the next iteration, and an error if it is.
 #[test]

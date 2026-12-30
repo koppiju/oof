@@ -19,6 +19,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   ("cannot find function `Args::parse_or_exit`").
 - A function of a trait can be called with the name of a built-in type, `u64::parse_value(text)` with `impl ArgValue for u64`.
   Until now, the compiler looked for a module `u64`.
+- An error about a variable destroyed at the end of its scope no longer names `<error>`, a value that the compiler keeps
+  for a `!!` in the scope, or "a temporary" that the variable takes its value from.
 - Functions that run while the program is compiled, generators among them, can read all constants, not only integers and
   `char`s: texts (`[]char PREFIX = "get_"`), arrays and structs.
 - The editor shows the doc comment of a field or variant with an attribute in front, and of an item whose doc comment stands

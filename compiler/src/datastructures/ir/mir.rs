@@ -358,9 +358,15 @@ impl LocalDecl {
         LocalDecl { ty, mutable: true, sync: false, name: None, path: None, span, cond: None }
     }
 
-    /// How messages name the local: a variable by its name, a copied pointer by its path; `None` for other temporaries.
+    /// The name of the local as the program writes it: that of a variable, or the text of what the compiler's own
+    /// local holds (`b?`); `None` for temporaries and for the other locals of the compiler (`<error>`, `<arg>`).
+    pub fn written_name(&self) -> Option<&str> {
+        self.name.as_deref().filter(|n| !n.starts_with('<'))
+    }
+
+    /// How messages name the local: by its written name, a copied pointer by its path; `None` for other temporaries.
     pub fn shown_name(&self) -> Option<&str> {
-        self.name.as_deref().or(self.path.as_deref())
+        self.written_name().or(self.path.as_deref())
     }
 }
 

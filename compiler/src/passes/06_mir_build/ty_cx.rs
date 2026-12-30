@@ -804,7 +804,7 @@ impl<'a> TyCx<'a> {
     /// named link `l`.
     pub fn held_link(&self, temps: &Temporaries, t: Local) -> Option<String> {
         let body = temps.body();
-        let named = |p: &Place| p.global.is_some() || body.locals[p.local.0 as usize].name.is_some();
+        let named = |p: &Place| p.global.is_some() || body.locals[p.local.0 as usize].written_name().is_some();
         temps.assignments(t).find_map(|rv| match rv {
             Rvalue::Link { place, .. } | Rvalue::SliceOf { place, .. } => {
                 Some(format!("to {}", self.temp_place_ref(temps, place)))
@@ -825,7 +825,7 @@ impl<'a> TyCx<'a> {
             if let Rvalue::New(_) = rv {
                 new_object = new_object.or(Some(body.locals[cur.0 as usize].ty));
             }
-            let named = dest.global.is_some() || body.locals[dest.local.0 as usize].name.is_some();
+            let named = dest.global.is_some() || body.locals[dest.local.0 as usize].written_name().is_some();
             if named || dest.local == mir::RETURN_PLACE {
                 let at = self.place_desc(&body.locals, dest);
                 return Some(match new_object {

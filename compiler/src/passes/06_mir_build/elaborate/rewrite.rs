@@ -173,6 +173,14 @@ impl Rewriter<'_, '_, '_> {
         arrays.map(|a| Statement { kind: StatementKind::EmptyObligation(a.place.clone()), origin }).collect()
     }
 
+    /// How a lifetime check names the `places` that a scope destroys. The values that the compiler keeps itself (the
+    /// error that a `!!` handles) are left out next to those of the program: nothing in the source shows them.
+    fn destroyed_names(&self, places: &[Place]) -> Vec<String> {
+        let written = |p: &&Place| p.global.is_some() || self.locals[p.local.0 as usize].shown_name().is_some();
+        let names: Vec<String> = places.iter().filter(written).map(|p| self.place_ref(p)).collect();
+        if names.is_empty() { places.iter().map(|p| self.place_ref(p)).collect() } else { names }
+    }
+
     /// An elaborated destruction group of `members`, with a lifetime check if needed (`overwrite`: the place whose
     /// old value the group destroys). A destructor member destroys no storage and needs no check of its own.
     fn group_stmt(&mut self, members: Vec<Member>, origin: Origin, overwrite: Option<&Place>) -> Statement {
@@ -191,7 +199,7 @@ impl Rewriter<'_, '_, '_> {
                     (format!("lifetime check: overwriting {} destroys {old}", self.place_ref(p)), origin)
                 }
                 None => {
-                    let names: Vec<String> = places.iter().map(|p| self.place_ref(p)).collect();
+                    let names = self.destroyed_names(&places);
                     // the destruction happens at the end of the scope: at its closing brace
                     let at = Origin { span: origin.span.last_byte(), ..origin };
                     (format!("lifetime check: destroying {} at the end of the scope", names.join(", ")), at)
@@ -200,7 +208,7 @@ impl Rewriter<'_, '_, '_> {
             let id = self.sites.add(self.owner, RtKind::LifetimeCheck, site, desc);
             for l in places.iter().filter_map(Place::whole_local) {
                 let decl = &self.locals[l.0 as usize];
-                if let Some(name) = &decl.name {
+                if let Some(name) = decl.written_name() {
                     self.sites.add_related(id, decl.span, format!("`{name}` is declared here"));
                 }
             }
