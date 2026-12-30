@@ -24,7 +24,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   with more than one field on a line of its own. `block-lines` puts the bodies of `if`, `else`, loops and `lock` that are
   statements on lines of their own; values such as `x := if a { b } else { c }` stay. `short-functions` writes a function
   with a body on one line in braces as a block of several lines, or with `style = "arrow"` as `u32 f() => e` if it has a
-  value.
+  value. `block-spacing` also puts an empty line above and below functions, types and other items of several lines.
 - `poof fmt` keeps the spaces in types such as `sync *T`; it wrote `sync * T`.
 - The `poof.toml` of a new project (`poof new`, `poof init`) contains the most important settings with their default values
   and a short explanation, so that they can be changed in place.

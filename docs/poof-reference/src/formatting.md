@@ -101,7 +101,8 @@ to 3. Items that take only one line can stand together.
 
 ### `block-spacing` {#block-spacing}
 
-Puts a blank line between a block of several lines and the statement below it. This rule applies by default.
+Puts a blank line above and below every function, type and other item of several lines, and below every statement that ends with a
+block of several lines. Items on one line stay together, and so do a statement and the `if` below it. This rule applies by default.
 
 ```oof
 # use std.io

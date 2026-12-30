@@ -41,7 +41,7 @@ line-length = 120
 indent = 4
 select = [
     "trailing-comma",     # a comma after the last item of a list with one item per line
-    "block-spacing",      # a blank line after a block of several lines
+    "block-spacing",      # a blank line around functions, types and blocks of several lines
     "attribute-lines",    # the attributes of a function or type on the line above it
     "struct-fields",      # one field per line, if a struct has more than one
     "block-lines",        # the bodies of `if`, loops and `lock` on lines of their own

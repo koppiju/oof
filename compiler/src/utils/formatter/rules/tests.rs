@@ -127,12 +127,58 @@ fn f_string_spacing_of_formats() {
     assert_eq!(spaced, src.replace("{n}", "{ n }"));
 }
 
+/// `src` with the rule `block-spacing`; formatting again changes nothing.
+#[track_caller]
+fn spaced(src: &str) -> String {
+    let out = fmt_rule(src, "block-spacing", &[]);
+    assert_eq!(fmt_rule(&out, "block-spacing", &[]), out);
+    out
+}
+
+/// Items of several lines have a blank line on both sides, whichever comes first; items on one line stay together.
+#[test]
+fn block_spacing_between_items() {
+    let long = [
+        "u32 f(u1 b) {\n    1\n}\n",
+        "struct P(\n    u32 x,\n    u32 y,\n)\n",
+        "enum E(\n    A,\n    B,\n)\n",
+        "u32 X = f(\n    1,\n    2,\n)\n",
+        "u32 g(\n    u32 x,\n) => x\n",
+        "// c\n@pure\n// d\nu32 h() {\n    1\n}\n",
+    ];
+    for item in long {
+        for short in ["u32 a() => 1\n", "ext u64 as Meters\n", "// c\nu32 A = 1\n", "@pure\nu32 a() => 1\n"] {
+            assert_eq!(spaced(&format!("{short}{item}")), format!("{short}\n{item}"));
+            assert_eq!(spaced(&format!("{item}{short}")), format!("{item}\n{short}"));
+            assert_eq!(spaced(&format!("{short}{short}")), format!("{short}{short}"));
+        }
+        assert_eq!(spaced(&format!("{item}{item}")), format!("{item}\n{item}"));
+        assert_eq!(spaced(&format!("use std.io\n{item}use std.fs\n")), format!("use std.io\n\n{item}\nuse std.fs\n"));
+    }
+}
+
 /// An item starts with its attributes, also with those of several lines.
 #[test]
 fn blank_lines_before_attributes() {
     let src = "u8 f() {\n    0\n}\n@impl(\n    A,\n    B\n)\n@b\nstruct S(u32 x)\n";
     let expected = "u8 f() {\n    0\n}\n\n@impl(\n    A,\n    B\n)\n@b\nstruct S(u32 x)\n";
     assert_eq!(fmt_rule(src, "blank-lines", &[]), expected);
+}
+
+/// The same inside of an `impl`, without blank lines at its edges.
+#[test]
+fn block_spacing_between_methods() {
+    let src = "impl P {\n    u32 .a() => 1\n    // b\n    u32 .b() {\n        1\n    }\n    u32 .c() => 2\n    u32 .d() => 3\n    u32 .e() {\n        1\n    }\n}\nu32 X = 1\n";
+    let expected = "impl P {\n    u32 .a() => 1\n\n    // b\n    u32 .b() {\n        1\n    }\n\n    u32 .c() => 2\n    u32 .d() => 3\n\n    u32 .e() {\n        1\n    }\n}\n\nu32 X = 1\n";
+    assert_eq!(spaced(src), expected);
+}
+
+/// An item that only the line length (40 here) breaks counts as one of several lines, too.
+#[test]
+fn block_spacing_around_broken_lines() {
+    let src = "u32 A = 1\nu32 function(u32 first, u32 second, u32 third) => 1\nu32 B = 1\n";
+    let expected = "u32 A = 1\n\nu32 function(\n    u32 first,\n    u32 second,\n    u32 third\n) => 1\n\nu32 B = 1\n";
+    assert_eq!(spaced(src), expected);
 }
 
 /// The owner's example (2026-12-23), and attributes on several lines.
@@ -331,4 +377,14 @@ fn block_lines_at_the_end_of_a_function() {
 fn block_lines_leaves_values() {
     let src = "u32 f(u32 a, u32 b) {\n    x := if a > b { a } else { b }\n    y := for i in 0..3 { i * i }\n    z := g() catch { return 1 }\n    h(if a > b { 1 } else { 2 })\n    unsafe { free(p) }\n    match a { 1 => { b() }, _ => {} }\n    k((v) => { if v { 1 } else { 2 } })\n    if x > y { x } else { z }\n}\n";
     assert_eq!(fmt_rule(src, "block-lines", &[]), src);
+}
+
+/// All rules together on the owner's examples.
+#[test]
+fn default_rules_together() {
+    let src = "@pure Layout layout(usize width, usize len, Spec spec) {\n    if width <= len { return Layout(0, 0, 0, spec.fill) }\n    pad := width - len\n    Layout(pad, 0, 0, spec.fill)\n}\nstruct Spec(u8 fill, u8 align)\nSpec default_spec() { Spec(32, 0) }\n";
+    let expected = "@pure\nLayout layout(usize width, usize len, Spec spec) {\n    if width <= len {\n        return Layout(0, 0, 0, spec.fill)\n    }\n\n    pad := width - len\n    Layout(pad, 0, 0, spec.fill)\n}\n\nstruct Spec(\n    u8 fill,\n    u8 align,\n)\n\nSpec default_spec() {\n    Spec(32, 0)\n}\n";
+    let out = format(src, &Config::default()).unwrap();
+    assert_eq!(out, expected);
+    assert_eq!(format(&out, &Config::default()).unwrap(), out);
 }
