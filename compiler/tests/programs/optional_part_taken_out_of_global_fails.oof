@@ -1,0 +1,18 @@
+//@ compile-fail: is a global variable
+// A part of a global optional cannot be taken, like the whole value.
+use std.io
+
+struct Item(i64 id)
+struct Two(*Item a, *Item b)
+struct Holder(?Two two)
+
+@tls
+mut ?Two two = none
+
+u8 main() {
+    if some(_) = &two {
+        a := (two?!).a
+        io::println(f"{a.id}")
+    }
+    0
+}

@@ -36,6 +36,9 @@ are still initialized are destroyed, and the allocation itself is freed. Freeing
 [lifetime check](../hbc/lifetime.md) like any destruction: a link into the allocation that is still alive at that
 point is an error (see [Destruction](../hbc/destruction.md#partially-moved-objects)).
 
+A part of the payload of an **optional** cannot move out on its own either: `x := (o?!).f` takes the whole payload out
+first and leaves `o` as `none`. The parts that do not move are destroyed at the end of the statement.
+
 Moving out of the target of an **optional owner** (`T x = *o?!`, `a, b := *o?!`, `x := (*o?!).f`) takes the owner out
 of the optional first, which leaves `o` holding `none` (wherever `o` is: a variable, a field, the target of another
 owner, or a place reached through a mutable link, where taking an optional is allowed). The move then works as for a

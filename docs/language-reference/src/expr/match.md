@@ -126,7 +126,8 @@ The scrutinee is a place context: it is inspected where it is stored, without be
 selected — that is, after its guard has succeeded:
 
 - If the scrutinee is a place of type `E` (or `?T`), a binding receives the matched part by transfer: copy types are
-  copied; move types are moved out. Moving out of an optional place leaves it `none`; moving out of an enum place
+  copied; move types are moved out. Moving out of an optional place leaves it `none`, also if only a part of its
+  payload is bound by value, as in `some((a, _))` (the other parts are destroyed when the arm ends); moving out of an enum place
   leaves it moved-out (as a whole), and the payload fields of the matched variant that are not moved out are
   destroyed when the bindings are established. If no binding moves, the scrutinee is unchanged (except for the
   unpacking of a variant without payload and of a linear enum, see below). A payload can be

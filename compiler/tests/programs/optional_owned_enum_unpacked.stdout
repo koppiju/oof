@@ -1,0 +1,6 @@
+both 1 2
+drop 2
+drop 1
+none: true
+no
+none: false

@@ -1,0 +1,20 @@
+drop 2
+took 1, none: true
+drop 1
+drop 3
+took 4, none: true
+drop 4
+took 6, none: true
+drop 6
+drop 5
+empty
+took 7 8, none: true
+drop 8
+drop 7
+took 9
+drop 9
+drop 10
+none: true
+drop 12
+took 11, none: true
+drop 11

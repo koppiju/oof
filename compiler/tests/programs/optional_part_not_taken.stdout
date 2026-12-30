@@ -1,0 +1,22 @@
+n 10, some: true
+drop 1
+drop 2
+link 3
+some: true
+drop 3
+drop 4
+n 50
+matches
+link 50
+some: true
+drop 5
+n 60, some: true
+drop 6
+drop 7
+some: true
+some: true
+drop 8
+drop 9
+only one
+some: true
+drop 10

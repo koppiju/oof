@@ -294,9 +294,6 @@ pub(crate) struct Builder<'a, 'b> {
     /// the results (of type `Result`) of the calls whose handler is being lowered, innermost last: the place of
     /// `CallValue` is the payload of the last one
     call_results: Vec<Local>,
-    /// the temporaries holding a result that error handling tests and then consumes, by moving the one field of its
-    /// variant (`Ok` or `Err`) out of it or by ending it: moves out of their payloads are not partial moves
-    split_results: std::collections::BTreeSet<Local>,
     /// while the condition of an `assume` is lowered: the tests of the memory predicates in it, which become part of
     /// the assumption's check once its site exists
     assumed_tests: Option<Vec<InstrId>>,
@@ -353,7 +350,6 @@ pub(crate) fn lower_body(
         unit_sink: RETURN_PLACE,
         ret_value: Place::local(RETURN_PLACE),
         call_results: Vec::new(),
-        split_results: Default::default(),
         assumed_tests: None,
         errors: Vec::new(),
         linked_mutably: None,

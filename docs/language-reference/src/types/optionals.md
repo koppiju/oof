@@ -42,6 +42,17 @@ mut ?*Node next = some(new Node(..))
 ?*Node taken = next           // next is none now, not uninitialized
 ```
 
+Moving out only a part of the payload (`x := (o?!).f`, `if some((a, _)) = o`) takes the whole payload: the place is `none`
+afterwards, and the other parts are destroyed at the end of the statement or the arm. If the part is an optional itself,
+only this part becomes `none`, and the value around it stays where it is. There is one exception: if the way to the part
+leads through a `*mut T` owner in the optional, the owner is taken out, and the outer optional becomes `none` too. For a
+variable `*mut Node s`, `n := (*s.next?!).next` takes the next node out of `s` and destroys what is left of it. If `s` is a
+`*Node`, whose parts are read-only, `s.next` keeps its value.
+
+An optional variable doesn't have to be `mut` for this: taking a value is a move, not an assignment. Copying a part or
+linking to it takes nothing, and neither does a pattern that doesn't match or whose guard is false. It is an error to
+take a value, or a part of it, through a `&` link or out of a global variable.
+
 This makes optional fields the natural way to take ownership out of an object that is only reachable through a link.
 
 ## Optional owners and links

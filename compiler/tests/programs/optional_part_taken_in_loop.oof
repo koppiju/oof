@@ -1,0 +1,10 @@
+// Parts bound out of a popped payload are moved once: the other part is destroyed with the arm.
+use std.io
+
+u8 main() {
+    mut [([char], u32)] words = [("one".copy(), 1), ("two".copy(), 2)]
+    while some((word, n)) = words.pop() { io::println(f"{word} {n}") }
+    words.push(("three".copy(), 3))
+    if some((word, _)) = words.pop() { io::println(word) }
+    0
+}
