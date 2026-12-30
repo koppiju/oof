@@ -1,0 +1,20 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// A count of bits is at most the width of the type, so sums of a few of them need no overflow check.
+use std.io
+
+/// The most bits that are set in the values, and how many are set in all of them.
+(u32, u32) bits([u64; 4] xs) {
+    mut most := 0u32
+    mut all := 0u32
+    for x in xs {
+        most = most.max(x.count_ones())
+        all += x.count_ones()
+    }
+    (most, all)
+}
+
+u8 main() {
+    io::println(f"{bits([0, 1, 255, u64::MAX])}")
+    0
+}

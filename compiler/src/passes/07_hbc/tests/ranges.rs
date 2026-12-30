@@ -663,3 +663,15 @@ fn ranges_of_elements_returned_by_callees() {
     assert!(o.all_unchecked("f"));
     assert_eq!(o.checked("g"), vec![Mul]);
 }
+
+/// The counts of bits are at most the width of the type.
+#[test]
+fn counts_of_bits() {
+    let count = |of: &str| format!("u8 f(u8 x, u64 y, i8 z) {{ ({of}) as u8 + 191 }}");
+    for method in ["count_ones", "count_zeros", "leading_zeros", "leading_ones", "trailing_zeros", "trailing_ones"] {
+        assert!(proven(&count(&format!("y.{method}()"))));
+        assert!(proven(&count(&format!("z.{method}()"))));
+        assert_eq!(checked(&count(&format!("y.{method}()")).replace("+ 191", "+ 192")), vec![Add]);
+    }
+    assert_eq!(checked("u8 f(u8 x) { x.count_ones() as u8 + 248 }"), vec![Add]);
+}

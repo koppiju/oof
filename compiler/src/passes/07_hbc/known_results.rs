@@ -16,6 +16,8 @@
 //! arguments: a call of them changes nothing the facts of the caller are about.
 
 use super::types::TypeRel;
+use crate::datastructures::cix::CixOp;
+use crate::datastructures::ir::hir::Intrinsic;
 use crate::datastructures::ir::mir::Callee;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::TyKind;
@@ -47,6 +49,15 @@ pub(crate) fn known_result(rel: &TypeRel, callee: &Callee) -> Option<KnownResult
         ("std.num", "saturating_pow") => Some(KnownResult::SaturatingPow),
         _ => None,
     }
+}
+
+/// Whether the call is an intrinsic that counts bits of its argument (`cix.bits`: `popcount`, `leading_zeros`,
+/// `trailing_zeros`): the result, of the type of the argument, is at least 0 and at most the width of that type, which
+/// both counts of zeros are for the argument 0. The width fits the type (8 in an `i8`). What the methods of integers
+/// return that are made from them (`x.count_ones()`, `x.leading_ones()`) follows by the summaries of their bodies.
+pub(crate) fn counts_bits(callee: &Callee) -> bool {
+    let Callee::Intrinsic { kind: Intrinsic::Cix(call), .. } = callee else { return false };
+    matches!(call.op, CixOp::Popcount | CixOp::LeadingZeros | CixOp::TrailingZeros)
 }
 
 /// The module and name of the generic standard-library function that `f` is an instance of, if it returns a

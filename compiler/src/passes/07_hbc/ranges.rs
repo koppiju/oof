@@ -11,7 +11,8 @@
 //! divisors, masks, right shifts, the lengths
 //! of arrays (constant) and of other sequences (at most `isize::MAX` for elements that occupy memory:
 //! [`super::length_bound`]), the elements of constant arrays and of the slices of them ([`super::elements`]), the
-//! ranges of the values functions return and of the values of fields ([`Summaries`]),
+//! ranges of the values functions return and of the values of fields ([`Summaries`]), the width of a type for a count of
+//! its bits ([`super::known_results::counts_bits`]),
 //! the results of the compiler-known functions `max`, `min`, `clamp` and `saturating_pow`
 //! ([`super::known_results`]), and from branches. Characters are bytes: a `char` has the interval of a `u8`
 //! (`c <= 'Z'` bounds `c as u8 + 32`; no arithmetic is defined on `char` itself).
@@ -87,7 +88,7 @@ use self::unstored::Unstored;
 use self::views::{ClosedFunctions, PassedViews, ViewParam, ViewPart};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
 use super::elements::{self, ElementResults, Elements};
-use super::known_results::{KnownResult, known_result};
+use super::known_results::{KnownResult, counts_bits, known_result};
 use super::local_map::LocalMap;
 use super::types::TypeRel;
 use super::view_lengths::ViewLengths;
@@ -921,8 +922,12 @@ impl<'r> Ranges<'r> {
     }
 
     /// The interval of the values a call of `callee` with the arguments `args` returns, if more is known than its
-    /// return type: its result range summary, met with the element range of the argument it returns an element of.
-    fn returned(&self, callee: &Callee, args: &[Operand]) -> Option<Interval> {
+    /// return type `int`: its result range summary, met with the element range of the argument it returns an element of;
+    /// for the operations that count the bits of a value of that type, `0..=bits`.
+    fn returned(&self, callee: &Callee, args: &[Operand], int: IntTy) -> Option<Interval> {
+        if counts_bits(callee) {
+            return Interval::new(0, int.bits().into());
+        }
         let Callee::Fn(f) = callee else { return None };
         let summary = self.summaries.returned(*f);
         let element = self.summaries.element_result(*f).and_then(|k| self.elements.of_argument(args.get(k)?));
@@ -937,15 +942,15 @@ impl<'r> Ranges<'r> {
         let TerminatorKind::Call { callee, args, destination, .. } = &self.body.blocks[b].terminator.kind else { return };
         let Some(d) = destination.whole_local() else { return };
         if let Some(int) = self.payloads[d.0 as usize] {
-            return Self::assign(s, d, int, self.returned(callee, args));
+            return Self::assign(s, d, int, self.returned(callee, args, int));
         }
         let Some(int) = self.tracked[d.0 as usize] else { return Self::forget(s, d) };
-        let Some(known) = known_result(self.rel, callee) else { return Self::assign(s, d, int, self.returned(callee, args)) };
+        let Some(known) = known_result(self.rel, callee) else { return Self::assign(s, d, int, self.returned(callee, args, int)) };
         // (from the arguments before the assignment, which may be to one of them: `n = n.max(1)`)
         let arguments: Vec<Option<(Interval, Option<Local>)>> = args.iter().map(|a| self.argument(s, b, a)).collect();
         let arg = |i: usize| arguments.get(i).copied().flatten();
         let range = known_range(known, &arg, int);
-        let range = self.returned(callee, args).map_or(Some(range), |r| r.meet(range));
+        let range = self.returned(callee, args, int).map_or(Some(range), |r| r.meet(range));
         Self::assign(s, d, int, range);
         let others = |i: usize| arg(i).and_then(|(_, l)| l).filter(|l| *l != d);
         match known {
@@ -1252,7 +1257,7 @@ impl<'r> Ranges<'r> {
             match (&bb.terminator.kind, returns) {
                 (TerminatorKind::Call { callee, args, destination, .. }, _) => {
                     if let Some((field, int)) = int_field(self.rel, self.body, destination) {
-                        record_store(&mut summary.stores, field, in_type(self.returned(callee, args), int));
+                        record_store(&mut summary.stores, field, in_type(self.returned(callee, args, int), int));
                     }
                 }
                 (TerminatorKind::Return, Some(int)) => {
