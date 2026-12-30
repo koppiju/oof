@@ -25,7 +25,7 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--insert-percent P` | percentage of programs with scenarios of insert functions and constructors (default 30; e.g. 100 for a campaign on them) |
 | `--lend-percent P` | percentage of programs with lending scenarios: links lent by match arms and `lock` blocks to helpers (default 20) |
 | `--mirror-percent P` | percentage of programs with mirror scenarios: doubly linked lists, parent links, pairs of links (default 30) |
-| `--payload-percent P` | percentage of programs with scenarios of links into enum payloads that leave their match arm (default 20) |
+| `--payload-percent P` | percentage of programs with scenarios of links into enum payloads that leave their match arm, and of takes of an optional's value inside a shared arm on it (default 20) |
 | `--destructor-percent P` | percentage of programs with destructor scenarios: explicit and error-path destructors, generic wrappers (default 20) |
 | `--thread-local-percent P` | percentage of programs with thread-local scenarios: links and slices into the storage of `@tls` globals, held over calls and recursion that grow it (default 20) |
 | `--structure-percent P` | percentage of programs with structure scenarios: random operations on an intrusive doubly linked list and a search tree with parent links (default 20; e.g. 100 for a campaign on them) |

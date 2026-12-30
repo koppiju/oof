@@ -1,0 +1,21 @@
+//@ run
+//@ panic: access conflicts with a held view
+// Taking the value of an optional inside a shared arm on it is a write: a `match &o` arm that passes the optional by
+// value fails its access check instead of leaving the binding `q` pointing to moved-out objects.
+use std.io
+struct P(*mut i64 o)
+struct Pair(P a, P b)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+u0 eat(?Pair _o) {}
+Pair mkp() { Pair(P(new 7), P(new 8)) }
+u8 main() {
+    ?Pair o = some(mkp())
+    match &o {
+        some(q) => {
+            eat(o)
+            show1(&q.b)
+        }
+        none => {}
+    }
+    0
+}

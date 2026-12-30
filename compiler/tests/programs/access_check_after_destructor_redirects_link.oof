@@ -1,0 +1,31 @@
+//@ run
+//@ panic: access conflicts with a held view
+// A destructor redirects a link between two accesses through it: `b.g = none` destroys a `G`, whose destructor points
+// `h.l` from `o1` to `o2`, which the shared arm has matched. The first `*h.l = none` writes `o1` and passes; the
+// second writes `o2` and must be checked again, so a destruction that may run a destructor ends what earlier checks
+// proved.
+use std.io
+struct P(*mut i64 o)
+struct Pair(P a, P b)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+Pair mkp() { Pair(P(new 7), P(new 8)) }
+struct H(&mut ?Pair l)
+struct G(&mut H h, &mut ?Pair to)
+impl G {
+    @implicit pub u0 drop(Self self) { self.h.l = self.to }
+}
+struct Box2(?*mut G g, ?Pair other)
+u8 main() {
+    mut ?Pair o1 = some(mkp())
+    mut ?Pair o2 = some(mkp())
+    mut h := H(&mut o1)
+    mut b := Box2(none, none)
+    b.g = some(new G(&mut h, &mut o2))
+    if some(q) = &o2 {
+        *h.l = none
+        b.g = none
+        *h.l = none
+        show1(&q.b)
+    }
+    0
+}

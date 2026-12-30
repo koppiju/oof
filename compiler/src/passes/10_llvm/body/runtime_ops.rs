@@ -76,7 +76,7 @@ impl Ll<'_, '_> {
                 let (root, atomic) = self.root_and_atomic(f, place)?;
                 self.rt(&mut f.b, "oofrt_exit_view", &[root, Value::bool(*mutable), Value::bool(atomic)]);
             }
-            RtOpKind::CheckAccess { place, write, lent } => self.check_access(f, place, *write, lent, &site)?,
+            RtOpKind::CheckAccess { place, write, lent, .. } => self.check_access(f, place, *write, lent, &site)?,
             RtOpKind::CheckNoLocksHeld => {
                 self.rt(&mut f.b, "oofrt_check_no_locks", &[site]);
             }

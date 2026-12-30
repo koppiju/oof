@@ -18,9 +18,10 @@
 //!   a task holds a view on the subtree could otherwise be used to reach the subtree later without passing the
 //!   owning root.
 //!
-//! Intrinsics that modify the place they are given a link to (`push`, `pop`, `replace`, `swap`) write it.
-//! Moving a value out of a place writes it (it is left moved-out; an optional is left `none`, so moving out its
-//! payload writes the whole optional), and so do setting an optional to `none` and destroying a place.
+//! Intrinsics that modify the place they are given a link to (`push`, `pop`, `replace`, `swap`) write it. Moving out
+//! of a place writes it too, and so does setting it to `none`, which ends every move out of an optional (taking its
+//! value in a match, `else`, `?!`, a consuming `for`, an unpacking or a move call): a shared view on the optional
+//! conflicts with that like with `o = none`.
 //!
 //! [`HeldTypes`]: super::HeldTypes
 //! [`HeldTypes::all`]: super::HeldTypes::all
@@ -38,30 +39,54 @@ use crate::passes::mir_build::PTy;
 use crate::passes::mir_build::cfg::successors;
 use crate::passes::mir_build::open_views::{OpenView, step_views};
 
-/// The places an assignment's rvalue accesses, for access checks, each with whether the access writes: an operand
-/// that moves out of a place writes it (it is left moved-out), any other one reads it.
-fn operand_accesses(rv: &Rvalue) -> Vec<(Place, bool)> {
+/// How a place is accessed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Access {
+    Read,
+    Write,
+    /// a move out of the place, which writes it: it is left moved-out or, for an optional, `none`
+    MoveOut,
+}
+
+impl Access {
+    fn of(write: bool) -> Access {
+        if write { Access::Write } else { Access::Read }
+    }
+
+    fn writes(self) -> bool {
+        match self {
+            Access::Read => false,
+            Access::Write | Access::MoveOut => true,
+        }
+    }
+}
+
+/// The places an assignment's rvalue accesses, for access checks: an operand that moves out of a place writes it,
+/// any other one reads it.
+fn operand_accesses(rv: &Rvalue) -> Vec<(Place, Access)> {
     let ops: Vec<&Operand> = match rv {
         Rvalue::Use(o) | Rvalue::Unary(_, o) | Rvalue::Cast(o, _) | Rvalue::Some(o) | Rvalue::New(o) | Rvalue::Repeat(o, _) => {
             vec![o]
         }
         Rvalue::Binary(_, a, b) | Rvalue::UncheckedBinary(_, a, b) | Rvalue::Overflows(_, a, b) => vec![a, b],
         Rvalue::Aggregate(_, ops) => ops.iter().collect(),
-        Rvalue::Len(p) | Rvalue::IsSome(p) | Rvalue::Discriminant(p) => return vec![(p.clone(), false)],
+        Rvalue::Len(p) | Rvalue::IsSome(p) | Rvalue::Discriminant(p) => return vec![(p.clone(), Access::Read)],
         _ => return vec![],
     };
     ops.into_iter().filter_map(operand_access).collect()
 }
 
-/// The place an operand accesses, and whether it writes it. Moving out the payload of an optional moves out the
-/// whole optional: it is left `none`, so the access is a write of the whole.
-fn operand_access(o: &Operand) -> Option<(Place, bool)> {
+/// The place an operand accesses, and how. Moving out the payload of an optional (or a result) moves out the whole
+/// value: it is left `none` (or used up), so the access is to the whole.
+fn operand_access(o: &Operand) -> Option<(Place, Access)> {
     match o {
         Operand::Move(p) => match p.projection.split_last() {
-            Some((Projection::Payload, whole)) => Some((Place { projection: whole.to_vec(), ..p.clone() }, true)),
-            _ => Some((p.clone(), true)),
+            Some((Projection::Payload, whole)) => {
+                Some((Place { projection: whole.to_vec(), ..p.clone() }, Access::MoveOut))
+            }
+            _ => Some((p.clone(), Access::MoveOut)),
         },
-        Operand::Copy(p) => Some((p.clone(), false)),
+        Operand::Copy(p) => Some((p.clone(), Access::Read)),
         Operand::Const(_) => None,
     }
 }
@@ -285,22 +310,28 @@ impl Builder<'_, '_> {
     }
 
     /// The access check of `p` at `origin`, if one is needed.
-    fn access_check(&mut self, p: Place, write: bool, viewed: bool, origin: Origin) -> Option<Statement> {
+    fn access_check(&mut self, p: Place, how: Access, viewed: bool, origin: Origin) -> Option<Statement> {
+        let write = how.writes();
         if !self.needs_access_check(&p, viewed) {
             return None;
         }
         self.origin = origin;
-        let what = if write { "write to" } else { "read of" };
+        let what = match how {
+            Access::Read => "read of",
+            Access::Write => "write to",
+            Access::MoveOut => "move out of",
+        };
         let id = self.site_on(RtKind::AccessCheck, &format!("access check: {what} {{}} while a view may be held"), &p);
-        Some(Statement { kind: StatementKind::Rt(RtOp { id, kind: RtOpKind::CheckAccess { place: p, write, lent: Lent::No }, test: None }), origin })
+        let kind = RtOpKind::CheckAccess { place: p, write, moves: how == Access::MoveOut, lent: Lent::No };
+        Some(Statement { kind: StatementKind::Rt(RtOp { id, kind, test: None }), origin })
     }
 
     /// The checks of an access to `p`: of its root and of its owning root (see the module documentation).
-    fn access_checks_of(&mut self, p: &Place, write: bool, viewed: bool, origin: Origin, out: &mut Vec<Statement>) {
+    fn access_checks_of(&mut self, p: &Place, how: Access, viewed: bool, origin: Origin, out: &mut Vec<Statement>) {
         if let Some(q) = self.owning_root(p) {
-            out.extend(self.access_check(q, write, viewed, origin));
+            out.extend(self.access_check(q, how, viewed, origin));
         }
-        out.extend(self.access_check(p.clone(), write, viewed, origin));
+        out.extend(self.access_check(p.clone(), how, viewed, origin));
     }
 
     /// Whether creating a link to `p` counts as an access: `p` lies in a root (or the subtree of a root) of a type
@@ -349,24 +380,27 @@ impl Builder<'_, '_> {
         })
     }
 
-    /// The places a statement accesses, each with whether it writes: for an assignment its operands (reads, or moves
-    /// out), then the destination, then the place a link is created to; the place a statement sets to `none` (the
-    /// second half of taking an optional's value) or destroys.
-    fn statement_accesses(&self, kind: &StatementKind) -> Vec<(Place, bool)> {
+    /// The places a statement accesses, each with how: for an assignment the operands (reads, or moves out), then the
+    /// destination, then the place a link is created to; the place a statement sets to `none` (the second half of
+    /// taking an optional's value: every move out of an optional ends so) or destroys.
+    fn statement_accesses(&self, kind: &StatementKind) -> Vec<(Place, Access)> {
         match kind {
             StatementKind::Assign(dest, rv) => {
                 let mut accesses = operand_accesses(rv);
-                accesses.push((dest.clone(), true));
+                accesses.push((dest.clone(), Access::Write));
                 if let Rvalue::Link { mutable, place } | Rvalue::SliceOf { mutable, place, .. } = rv
                     && self.link_is_access(place)
                 {
-                    accesses.push((place.clone(), *mutable));
+                    accesses.push((place.clone(), Access::of(*mutable)));
                 }
                 accesses
             }
-            StatementKind::SetNone(p) | StatementKind::Drop(p) => vec![(p.clone(), true)],
-            // The destruction of variables at the end of their scope conflicts with no view: views are lexical, so
-            // every arm on a variable has ended before its scope ends.
+            StatementKind::SetNone(p) | StatementKind::Drop(p) => vec![(p.clone(), Access::Write)],
+            // The destruction of variables at the end of their scope (`scopes.rs`) conflicts with no view: views are
+            // lexical, so every arm and `lock` block on a variable has ended before its scope ends; a task that
+            // could still use it (a future outliving the variable it links to) and moving an owner whose target is
+            // locked are compile errors; and heap storage that a callee destroys while a view is held on it fails
+            // the callee's lifetime check (`L`).
             StatementKind::DestroyGroup { .. } => Vec::new(),
             // (no place of the program is accessed: storage markers, and statements that later passes insert)
             StatementKind::StorageLive(_)
@@ -393,10 +427,10 @@ impl Builder<'_, '_> {
             // store does not happen)
             let mut freed: Option<Place> = None;
             for s in std::mem::take(&mut bb.statements) {
-                for (p, write) in self.statement_accesses(&s.kind) {
+                for (p, how) in self.statement_accesses(&s.kind) {
                     let overwrite = matches!(&s.kind, StatementKind::Assign(dest, _) if *dest == p);
                     if !(overwrite && freed.as_ref() == Some(&p)) {
-                        self.access_checks_of(&p, write, !open.is_empty(), s.origin, &mut stmts);
+                        self.access_checks_of(&p, how, !open.is_empty(), s.origin, &mut stmts);
                     }
                 }
                 freed = match &s.kind {
@@ -410,11 +444,11 @@ impl Builder<'_, '_> {
             if let TerminatorKind::Call { callee, args, .. } = &bb.terminator.kind {
                 let places: Vec<Place> = args.iter().filter_map(|a| a.place()).cloned().collect();
                 let origin = bb.terminator.origin;
-                for (p, write) in args.iter().filter_map(operand_access) {
-                    self.access_checks_of(&p, write, !open.is_empty(), origin, &mut stmts);
+                for (p, how) in args.iter().filter_map(operand_access) {
+                    self.access_checks_of(&p, how, !open.is_empty(), origin, &mut stmts);
                 }
                 for p in call_writes(callee, &places) {
-                    self.access_checks_of(&p, true, !open.is_empty(), origin, &mut stmts);
+                    self.access_checks_of(&p, Access::Write, !open.is_empty(), origin, &mut stmts);
                 }
             }
             bb.statements = stmts;

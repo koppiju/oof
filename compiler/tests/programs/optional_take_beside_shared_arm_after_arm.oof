@@ -1,0 +1,15 @@
+//@ run
+// Accepted: the optional is taken after the shared arm on it has ended.
+use std.io
+struct P(*mut i64 o)
+struct Pair(P a, P b)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+u0 eat(?Pair _o) {}
+Pair mkp() { Pair(P(new 7), P(new 8)) }
+u8 main() {
+    ?Pair o = some(mkp())
+    if some(q) = &o { show1(&q.b) }
+    eat(o)
+    io::println(f"{o == none}")
+    0
+}

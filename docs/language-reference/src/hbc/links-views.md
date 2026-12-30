@@ -27,6 +27,10 @@ and their bindings, until the end of their block (see [How long a link lives](li
 Every read or write of a place is an **access**. Conceptually, an access acquires a *view* of the storage root
 containing the place — shared for a read, exclusive for a write — performs the operation and releases the view.
 
+Moving a value out of a place writes the place: it is left moved-out, or `none` for an optional. So taking the value of
+an optional (`x := o`, `f(o)`, `if some(v) = o`, `o else d`, `o?!`, `a, b := o?!`) conflicts with a view on `o`
+exactly like `o = none` does.
+
 Built-in operations — loading or storing a value, copying an aggregate, comparing, `+=` and the other compound
 assignments — do not execute user code while they hold their view. Their views are **instantaneous**. For compound
 assignments the right-hand side is evaluated before the destination is accessed:

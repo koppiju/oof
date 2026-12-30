@@ -147,3 +147,17 @@ fn a_bounds_check_before_a_loop_subsumes_the_checks_in_it() {
                  u8 main() { 0 }");
     assert_eq!(o.subsumed("f"), [(1, 0), (2, 0)]);
 }
+
+/// A move out of a place changes nothing a root resolves to: the check of an optional's value moved out subsumes the
+/// check of setting it to `none`. (The write of an assignment whose old value is destroyed without a destructor right
+/// before it gets no check of its own in the first place, see `lower/access.rs`, so `f` has nothing to subsume.)
+#[test]
+fn the_check_of_a_move_out_subsumes_the_write_that_ends_it() {
+    let items = "struct C(*mut i64 p)\nu0 f(&mut C c) { c.p = new 2 }\n\
+                 u0 g(&mut ?C o) { if some(q) = &*o { { ?C t = *o } } }\n";
+    let main = "u8 main() { mut x := new C(new 0)\n mut y := new C(new 1)\n mut ?C a = some(C(new 3))\n \
+                lock *x as mut v { f(&mut *y) }\n g(&mut a)\n 0 }";
+    let o = run(&format!("{items}{main}"));
+    assert!(o.subsumed("f").is_empty(), "{:?}", o.subsumed("f"));
+    assert_eq!(o.subsumed("g"), [(2, 1)]);
+}

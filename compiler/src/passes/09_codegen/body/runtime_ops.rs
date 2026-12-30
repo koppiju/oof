@@ -174,11 +174,11 @@ impl Cx<'_> {
                 let (root, atomic) = self.root_and_atomic(f, place);
                 format!("oofrt_exit_view({root}, {mutable}, {atomic}); /* {site} */")
             }
-            RtOpKind::CheckAccess { place, write, lent: Lent::No } => {
+            RtOpKind::CheckAccess { place, write, lent: Lent::No, .. } => {
                 let (root, atomic) = self.root_and_atomic(f, place);
                 format!("oofrt_check_access({root}, {write}, {atomic}, &{site});")
             }
-            RtOpKind::CheckAccess { place, write, lent } => {
+            RtOpKind::CheckAccess { place, write, lent, .. } => {
                 let (root, atomic) = self.root_and_atomic(f, place);
                 format!("oofrt_check_access_lent({root}, {write}, {}, {atomic}, &{site});", lent_expr(lent))
             }

@@ -208,7 +208,10 @@ fn rt(op: &RtOp, ty: &dyn Fn(TyId) -> String) -> String {
         RtOpKind::CheckBufferUnlinked { buffer } => format!("check_buffer_unlinked({})", place(buffer)),
         RtOpKind::EnterView { place: p, mutable, .. } => format!("enter_view({}, mut={mutable})", place(p)),
         RtOpKind::ExitView { place: p, mutable } => format!("exit_view({}, mut={mutable})", place(p)),
-        RtOpKind::CheckAccess { place: p, write, lent } => format!("check_access({}, write={write}{})", place(p), lent_suffix(lent)),
+        RtOpKind::CheckAccess { place: p, write, moves, lent } => {
+            let moves = if *moves { ", moves" } else { "" };
+            format!("check_access({}, write={write}{moves}{})", place(p), lent_suffix(lent))
+        }
         RtOpKind::SetParent { owner, parent_place } => format!(
             "set_parent({}, {})",
             place(owner),

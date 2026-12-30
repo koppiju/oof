@@ -1,0 +1,18 @@
+//@ run
+// Accepted: inside a shared arm on one optional, another optional of the same type is taken.
+use std.io
+struct P(*mut i64 o)
+struct Pair(P a, P b)
+u0 show1(&P p) { io::println(f"{*p.o}") }
+u0 eat(?Pair _o) {}
+Pair mkp() { Pair(P(new 7), P(new 8)) }
+u8 main() {
+    ?Pair o = some(mkp())
+    ?Pair other = some(mkp())
+    if some(q) = &o {
+        eat(other)
+        show1(&q.b)
+    }
+    io::println(f"{other == none}")
+    0
+}
