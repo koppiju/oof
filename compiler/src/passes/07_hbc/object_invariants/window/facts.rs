@@ -4,22 +4,21 @@
 use super::*;
 
 impl<'r> Exec<'_, 'r> {
-    /// The object the local denotes for a fact about ownership: the struct value it holds, or the target of the
-    /// pointer it holds (`None` if the pointer is `none`). `Err(Stop::Infeasible)` is not used: a local whose value is
-    /// not followed gives `Ok(Err(()))`.
-    pub(super) fn denoted(&mut self, l: Local) -> Res<Result<Option<Sym>, ()>> {
+    /// The object the local denotes for a fact: the struct value it holds, or the target of the pointer it holds
+    /// ([`Subject::Nothing`] if the pointer is `none`). A local whose value is not followed is [`Subject::Lost`].
+    pub(super) fn denoted(&mut self, l: Local) -> Res<Subject<Sym>> {
         let rel = self.w.rel;
         let ty = self.w.body.locals[l.0 as usize].ty;
         let slot = Slot::Local(l);
         if matches!(rel.kind(ty), TyKind::Struct { .. }) {
-            return Ok(Ok(Some(self.object_at(Loc::Slot(slot), ty)?)));
+            return Ok(Subject::Known(self.object_at(Loc::Slot(slot), ty)?));
         }
-        let Some(target) = pointee(rel, ty) else { return Ok(Err(())) };
+        let Some(target) = pointee(rel, ty) else { return Ok(Subject::Lost) };
         Ok(match self.st.get(slot) {
-            Some(V::Ptr(p)) => Ok(Some(p)),
-            Some(V::None) => Ok(None),
-            Some(V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => Err(()),
-            _ if self.st.rare.lost.contains(&slot) => Err(()),
+            Some(V::Ptr(p)) => Subject::Known(p),
+            Some(V::None) => Subject::Nothing,
+            Some(V::Agg(_) | V::Bool(_) | V::Num(_) | V::At(_) | V::Buf(_) | V::Elem(_)) => Subject::Lost,
+            _ if self.st.rare.lost.contains(&slot) => Subject::Lost,
             _ => return self.split_pointer(slot, target, is_optional(rel, ty)),
         })
     }
@@ -31,7 +30,7 @@ impl<'r> Exec<'_, 'r> {
             if !self.st.holding.contains(&l) {
                 continue;
             }
-            if let Ok(Some(o)) = self.denoted(l)?
+            if let Subject::Known(o) = self.denoted(l)?
                 && !self.st.refine(self.w.inv, Slot::Field(o, g), V::None)
             {
                 return Err(Stop::Infeasible);
@@ -43,9 +42,9 @@ impl<'r> Exec<'_, 'r> {
                 continue;
             }
             match self.denoted(l)? {
-                Ok(Some(o)) => self.st.obj_mut(o).transit = true,
-                Ok(None) => {}
-                Err(()) => {
+                Subject::Known(o) => self.st.obj_mut(o).transit = true,
+                Subject::Nothing => {}
+                Subject::Lost => {
                     let ty = self.w.body.locals[l.0 as usize].ty;
                     let passed = self.w.inv.detached.iter().filter(|s| super::super::holds_plainly(self.w.rel, ty, **s));
                     self.st.rare.unseen_free.extend(passed.copied());
@@ -59,7 +58,7 @@ impl<'r> Exec<'_, 'r> {
             if !self.st.holding.contains(&r.below) || emptied == Some(r.below) || emptied == Some(r.holder) {
                 continue;
             }
-            let (Ok(Some(below)), Ok(Some(above))) = (self.denoted(r.below)?, self.denoted(r.holder)?) else { continue };
+            let (Subject::Known(below), Subject::Known(above)) = (self.denoted(r.below)?, self.denoted(r.holder)?) else { continue };
             if below != above {
                 let fact = Within { below, above, holder: above };
                 self.st.rare.within.push(fact);
@@ -97,18 +96,18 @@ impl<'r> Exec<'_, 'r> {
                 return Ok(None);
             }
             match self.denoted(guard)? {
-                Ok(None) => {}
-                _ => return Ok(None),
+                Subject::Nothing => {}
+                Subject::Known(_) | Subject::Lost => return Ok(None),
             }
         }
         if !holding(&self.st, r.obj) || !holding(&self.st, r.value) {
             return Ok(None);
         }
-        let Ok(Some(o)) = self.denoted(r.obj)? else { return Ok(None) };
+        let Subject::Known(o) = self.denoted(r.obj)? else { return Ok(None) };
         Ok(match self.denoted(r.value)? {
-            Ok(Some(p)) => Some((Slot::Field(o, r.field), V::Ptr(p))),
-            Ok(None) => Some((Slot::Field(o, r.field), V::None)),
-            Err(()) => None,
+            Subject::Known(p) => Some((Slot::Field(o, r.field), V::Ptr(p))),
+            Subject::Nothing => Some((Slot::Field(o, r.field), V::None)),
+            Subject::Lost => None,
         })
     }
 
@@ -120,14 +119,14 @@ impl<'r> Exec<'_, 'r> {
             // it claims nothing: its guard is not `none`, or its object is
             let unguarded = match r.guard {
                 Some(g) if self.st.holding.contains(&g) && Some(g) != self.emptied => {
-                    matches!(self.denoted(g)?, Ok(Some(_)))
+                    matches!(self.denoted(g)?, Subject::Known(_))
                 }
                 _ => false,
             };
             let no_object = r.guard.is_none()
                 && self.st.holding.contains(&r.obj)
                 && Some(r.obj) != self.emptied
-                && matches!(self.denoted(r.obj)?, Ok(None));
+                && self.denoted(r.obj)? == Subject::Nothing;
             if unguarded || no_object {
                 continue;
             }
@@ -158,14 +157,14 @@ impl<'r> Exec<'_, 'r> {
         if !self.st.holding.contains(&view.obj) || !self.st.holding.contains(&view.value) {
             return Ok(false);
         }
-        let Ok(Some(x)) = self.denoted(view.obj)? else { return Ok(false) };
+        let Subject::Known(x) = self.denoted(view.obj)? else { return Ok(false) };
         if self.st.get(Slot::Field(x, view.field)) != Some(V::None) {
             return Ok(false);
         }
         let v = match self.denoted(view.value)? {
-            Ok(Some(p)) => V::Ptr(p),
-            Ok(None) => V::None,
-            Err(()) => return Ok(false),
+            Subject::Known(p) => V::Ptr(p),
+            Subject::Nothing => V::None,
+            Subject::Lost => return Ok(false),
         };
         self.st.set(Slot::Field(x, view.field), v);
         self.st.holding.remove(&view.value);
@@ -180,11 +179,8 @@ impl<'r> Exec<'_, 'r> {
         if !self.st.holding.contains(&l) {
             return Ok(true);
         }
-        Ok(match self.denoted(l)? {
-            Ok(None) => true,
-            Ok(Some(o)) => self.st.val(o, g) == Some(V::None),
-            Err(()) => false,
-        })
+        let object = self.denoted(l)?;
+        Ok(object.shows(|o| self.st.val(o, g) == Some(V::None)))
     }
 
     /// The facts among `facts` that the state does not show to hold.
@@ -197,17 +193,17 @@ impl<'r> Exec<'_, 'r> {
                 continue;
             }
             let holds = match self.denoted(r.below)? {
-                Ok(None) => true,
-                Ok(Some(_)) if emptied == Some(r.holder) => false,
-                Ok(Some(p)) => match self.denoted(r.holder)? {
-                    Ok(Some(x)) => {
+                Subject::Nothing => true,
+                Subject::Known(_) if emptied == Some(r.holder) => false,
+                Subject::Known(p) => match self.denoted(r.holder)? {
+                    Subject::Known(x) => {
                         self.sharpen();
                         let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
                         self.st.owned_by(&owner, p, x)
                     }
-                    _ => false,
+                    Subject::Nothing | Subject::Lost => false,
                 },
-                Err(()) => false,
+                Subject::Lost => false,
             };
             if !holds {
                 failed.push(*r);
@@ -220,7 +216,7 @@ impl<'r> Exec<'_, 'r> {
     /// now: the variable that holds the struct, or another local with the same pointer that the call does not
     /// consume and to which no link exists.
     pub(super) fn stable(&mut self, arg: Local, args: &[Operand]) -> Option<Local> {
-        let Ok(Ok(Some(x))) = self.denoted(arg) else { return None };
+        let Ok(Subject::Known(x)) = self.denoted(arg) else { return None };
         let moved = |l: Local| args.iter().any(|o| matches!(o, Operand::Move(p) if p.whole_local() == Some(l)));
         let fits = |l: &Local| !moved(*l) && !self.st.rare.linked.contains(l) && self.st.holding.contains(l);
         let home = self.st.objs[x].home.filter(|l| self.st.locals.get(l) == Some(&V::Agg(x)));

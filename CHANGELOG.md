@@ -113,6 +113,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Loops that compare the square, a multiple or a sum of their counter are proven to end, for example
   `while d * d <= n { d += 1 }`, and so are loops whose limit is a part of a fixed value (`while d <= n / d`).
 - Where a loop is not proven to end, editors and diagnostics mark only its head (`while i < n`), not its whole body.
+- A use after free in safe code is fixed: a loop that searches an index or an array of owners through a variable
+  (`mut h := a`) could make the variable lead to another object (`h = other`) while a link to the variable was still in
+  use. The compiler then believed the result of the search of the other object, and an entry could be destroyed although
+  an index still linked to it. The check before the destruction stays now.
 - A use after free in safe code is fixed, also in strict mode: a destructor that takes a part out of its value and destroys it,
   itself or in a function it passes the part to, had no lifetime check there, although an object above the destroyed value
   could still link to the part (`v.b = some(&*v.t.part)`, then `v` is destroyed). A destructor that ran later and followed the link

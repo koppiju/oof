@@ -274,8 +274,12 @@ impl<'r> Exec<'_, 'r> {
         Err(Stop::Fork(states.into_iter().filter_map(|(ok, s)| ok.then_some(s)).collect()))
     }
 
-    /// The scalar in the local (named now if it was not).
+    /// The scalar in the local (named now if it was not). A lost local may change without the state seeing it: it gets a
+    /// scalar that nothing else is known about, each time.
     pub(super) fn local_scalar(&mut self, l: Local) -> u32 {
+        if self.st.rare.lost.contains(&Slot::Local(l)) {
+            return self.st.nums.fresh();
+        }
         match self.st.locals.get(&l) {
             Some(V::Num(n)) => *n,
             _ => {
@@ -298,7 +302,7 @@ impl<'r> Exec<'_, 'r> {
             if !names(&self.st, a) || !names(&self.st, b) {
                 continue;
             }
-            if let Ok(Some(o)) = self.denoted(a)? {
+            if let Subject::Known(o) = self.denoted(a)? {
                 match self.st.locals.get(&b) {
                     None => {
                         self.st.locals.insert(b, V::Ptr(o));
@@ -320,7 +324,7 @@ impl<'r> Exec<'_, 'r> {
                 let names = |st: &State, l: Local| st.holding.contains(&l) || self.w.link_parameter(l);
                 if names(&self.st, l)
                     && names(&self.st, k)
-                    && let (Ok(Some(o)), Ok(Some(p))) = (self.denoted(l)?, self.denoted(k)?)
+                    && let (Subject::Known(o), Subject::Known(p)) = (self.denoted(l)?, self.denoted(k)?)
                     && !self.st.refine(inv, Slot::Field(o, g), V::Ptr(p))
                 {
                     return Err(Stop::Infeasible);
@@ -333,13 +337,13 @@ impl<'r> Exec<'_, 'r> {
                 continue;
             }
             let o = match self.denoted(l)? {
-                Ok(Some(o)) => o,
+                Subject::Known(o) => o,
                 // (the local denoted an object before the call)
-                Ok(None) => match fact {
+                Subject::Nothing => match fact {
                     Carried::KeyIs(..) | Carried::LinkedFrom(..) => continue,
                     _ => return Err(Stop::Infeasible),
                 },
-                Err(()) => continue,
+                Subject::Lost => continue,
             };
             match fact {
                 Carried::FieldNone(_, g) => {
@@ -384,7 +388,7 @@ impl<'r> Exec<'_, 'r> {
                     let mut known = true;
                     for y in locals {
                         match self.denoted(y)? {
-                            Ok(Some(linked)) if names(&self.st, y) => linking.push(linked),
+                            Subject::Known(linked) if names(&self.st, y) => linking.push(linked),
                             _ => known = false,
                         }
                     }
@@ -405,12 +409,12 @@ impl<'r> Exec<'_, 'r> {
             return Ok(true);
         }
         Ok(match self.denoted(RETURN_PLACE)? {
-            Ok(None) => true,
-            Ok(Some(o)) => match (self.st.val(o, g), self.st.locals.get(&key)) {
+            Subject::Nothing => true,
+            Subject::Known(o) => match (self.st.val(o, g), self.st.locals.get(&key)) {
                 (Some(V::Num(m)), Some(V::Num(n))) => self.st.nums.equal(m, *n) == Some(true),
                 _ => false,
             },
-            Err(()) => false,
+            Subject::Lost => false,
         })
     }
 
@@ -426,9 +430,9 @@ impl<'r> Exec<'_, 'r> {
             return Ok(true);
         }
         let p = match self.denoted(RETURN_PLACE)? {
-            Ok(None) => return Ok(true),
-            Ok(Some(p)) => p,
-            Err(()) => return Ok(false),
+            Subject::Nothing => return Ok(true),
+            Subject::Known(p) => p,
+            Subject::Lost => return Ok(false),
         };
         // (the parameter is dead at the return, but what it pointed to is still known)
         let Some(V::Ptr(h) | V::Agg(h)) = self.st.locals.get(&holder).copied() else { return Ok(false) };

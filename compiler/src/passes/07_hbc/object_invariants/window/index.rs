@@ -914,13 +914,13 @@ impl<'r> Exec<'_, 'r> {
                 Some(false) => return Err(Stop::Infeasible),
                 None => {}
             }
-            let Some(x) = self.fact_ix(&fact)? else { continue };
+            let Some(x) = self.fact_ix(&fact)?.into_assume() else { continue };
             let nested = self.w.index_field(self.st.ixs[x].field).nested;
             let bucket = |e: &mut Self, l: Option<Local>| l.map(|l| e.local_scalar(l));
             match fact {
                 IxFact::Absent { key, value, unless, .. } => {
                     if let Some(u) = unless
-                        && !matches!(self.denoted(u)?, Ok(None))
+                        && self.denoted(u)? != Subject::Nothing
                     {
                         continue;
                     }
@@ -970,8 +970,9 @@ impl<'r> Exec<'_, 'r> {
         Ok(())
     }
 
-    /// The index a fact speaks about: that of the object its `obj` local denotes. `None` if it denotes none.
-    fn fact_ix(&mut self, fact: &IxFact) -> Res<Option<usize>> {
+    /// The index a fact speaks about: that of the object its `obj` local denotes. The fact claims nothing if the local
+    /// is `none`, or links to a bucket of another index.
+    fn fact_ix(&mut self, fact: &IxFact) -> Res<Subject<usize>> {
         let index = match *fact {
             IxFact::Absent { index, .. }
             | IxFact::Len { index, .. }
@@ -979,7 +980,9 @@ impl<'r> Exec<'_, 'r> {
             | IxFact::Placed { index, .. }
             | IxFact::Scanned { index, .. }
             | IxFact::Cleared { index, .. } => index as usize,
-            IxFact::Empty { .. } | IxFact::KeyIs { .. } | IxFact::ArrLen { .. } | IxFact::ArrScanned { .. } | IxFact::ArrAt { .. } => return Ok(None),
+            IxFact::Empty { .. } | IxFact::KeyIs { .. } | IxFact::ArrLen { .. } | IxFact::ArrScanned { .. } | IxFact::ArrAt { .. } => {
+                unreachable!("a fact about an array or a single object")
+            }
         };
         // (a fact about the bucket a link local points to: of a flat index, the local stands for the holder)
         let obj = fact.obj();
@@ -987,19 +990,24 @@ impl<'r> Exec<'_, 'r> {
             let slot = Slot::Local(obj);
             return Ok(match self.st.get(slot) {
                 Some(V::At(Slot::Field(o, i))) if self.w.inv.indexes.of_field(FieldRef { strukt: self.st.objs[o].ty, field: i }) == Some(index) => {
-                    Some(self.ix_at(o, i))
+                    Subject::Known(self.ix_at(o, i))
                 }
-                Some(V::At(_) | V::Bucket(..)) => None,
-                _ if self.st.rare.lost.contains(&slot) => None,
+                Some(V::At(Slot::Field(..)) | V::Bucket(..)) => Subject::Nothing,
+                Some(V::At(Slot::Local(_))) => Subject::Lost,
+                _ if self.st.rare.lost.contains(&slot) => Subject::Lost,
                 _ => return self.split_bucket(slot, target),
             });
         }
-        let Ok(Some(o)) = self.denoted(obj)? else { return Ok(None) };
+        let o = match self.denoted(obj)? {
+            Subject::Known(o) => o,
+            Subject::Nothing => return Ok(Subject::Nothing),
+            Subject::Lost => return Ok(Subject::Lost),
+        };
         let f = self.w.inv.indexes.fields[index].field;
         if self.st.objs[o].ty != f.strukt {
-            return Ok(None);
+            return Ok(Subject::Nothing);
         }
-        Ok(Some(self.ix_at(o, f.field)))
+        Ok(Subject::Known(self.ix_at(o, f.field)))
     }
 
     /// Whether the local holds a value a fact can speak about: it holds one, or it is a parameter (a dead link
@@ -1022,12 +1030,16 @@ impl<'r> Exec<'_, 'r> {
         Ok(failed)
     }
 
-    /// Whether the state shows the fact.
+    /// Whether the state shows the fact: of a lost holder, it shows nothing ([`Subject::Lost`]).
     fn holds_ix(&mut self, fact: &IxFact) -> Res<bool> {
         if let Some(holds) = self.holds_keyed(fact)? {
             return Ok(holds);
         }
-        let Some(x) = self.fact_ix(fact)? else { return Ok(true) };
+        let x = match self.fact_ix(fact)? {
+            Subject::Known(x) => x,
+            Subject::Nothing => return Ok(true),
+            Subject::Lost => return Ok(false),
+        };
         if self.st.ixs[x].tainted {
             return Ok(false);
         }
@@ -1036,7 +1048,7 @@ impl<'r> Exec<'_, 'r> {
         Ok(match *fact {
             IxFact::Absent { key, value, unless, .. } => {
                 let found = match unless {
-                    Some(u) => matches!(self.denoted(u)?, Ok(Some(_))),
+                    Some(u) => matches!(self.denoted(u)?, Subject::Known(_)),
                     None => false,
                 };
                 let n = scalar(self, value);

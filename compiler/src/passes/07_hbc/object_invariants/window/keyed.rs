@@ -354,7 +354,7 @@ impl<'r> Exec<'_, 'r> {
         if !Self::is_keyed(fact) {
             return Ok(None);
         }
-        let Ok(Some(o)) = self.denoted(fact.obj())? else { return Ok(Some(true)) };
+        let Some(o) = self.denoted(fact.obj())?.into_assume() else { return Ok(Some(true)) };
         Ok(Some(match *fact {
             IxFact::KeyIs { key, value, .. } => {
                 if !self.w.inv.indexes.keys_of(self.st.objs[o].ty).contains(&key) {
@@ -373,19 +373,19 @@ impl<'r> Exec<'_, 'r> {
                 self.st.nums.equate(n, zero)
             }
             IxFact::ArrLen { array, len, .. } => {
-                let Some(k) = self.fact_array(o, array) else { return Ok(Some(true)) };
+                let Some(k) = self.fact_array(o, array).into_assume() else { return Ok(Some(true)) };
                 let (m, n) = (self.buf_len(k), self.local_scalar(len));
                 self.st.nums.equate(m, n)
             }
             IxFact::ArrScanned { array, counter, key, value, .. } => {
-                let Some(k) = self.fact_array(o, array) else { return Ok(Some(true)) };
+                let Some(k) = self.fact_array(o, array).into_assume() else { return Ok(Some(true)) };
                 let (c, n) = (self.local_scalar(counter), self.local_scalar(value));
                 self.st.bufs[k].scanned.push((c, key, n));
                 true
             }
             IxFact::ArrAt { array, pos, elem, .. } => {
-                let Some(k) = self.fact_array(o, array) else { return Ok(Some(true)) };
-                let Ok(Some(e)) = self.denoted(elem)? else { return Ok(Some(true)) };
+                let Some(k) = self.fact_array(o, array).into_assume() else { return Ok(Some(true)) };
+                let Some(e) = self.denoted(elem)?.into_assume() else { return Ok(Some(true)) };
                 let p = self.local_scalar(pos);
                 let st = &mut self.st;
                 // (an element now; at the start of the window too, if nothing has run in it yet)
@@ -407,7 +407,11 @@ impl<'r> Exec<'_, 'r> {
         if !Self::is_keyed(fact) {
             return Ok(None);
         }
-        let Ok(Some(o)) = self.denoted(fact.obj())? else { return Ok(Some(true)) };
+        let o = match self.denoted(fact.obj())? {
+            Subject::Known(o) => o,
+            Subject::Nothing => return Ok(Some(true)),
+            Subject::Lost => return Ok(Some(false)),
+        };
         Ok(Some(match *fact {
             IxFact::KeyIs { key, value, .. } => {
                 let v = self.local_scalar(value);
@@ -422,24 +426,25 @@ impl<'r> Exec<'_, 'r> {
                 Window::known_empty(&self.st, &self.st.ixs[x])
             }
             IxFact::ArrLen { array, len, .. } => {
-                let Some(k) = self.fact_array(o, array) else { return Ok(Some(true)) };
                 let n = self.local_scalar(len);
-                let buf = &self.st.bufs[k];
-                let known = buf.len.is_some_and(|m| self.st.nums.equal(m, n) == Some(true));
-                let counted = buf.complete() && self.st.nums.is(n, buf.now.len() as u128);
-                known || counted
+                self.fact_array(o, array).shows(|k| {
+                    let buf = &self.st.bufs[k];
+                    let known = buf.len.is_some_and(|m| self.st.nums.equal(m, n) == Some(true));
+                    let counted = buf.complete() && self.st.nums.is(n, buf.now.len() as u128);
+                    known || counted
+                })
             }
             IxFact::ArrScanned { array, counter, key, value, .. } => {
-                let Some(k) = self.fact_array(o, array) else { return Ok(Some(true)) };
                 let (c, n) = (self.local_scalar(counter), self.local_scalar(value));
-                self.arr_scanned(k, c, key, n)
+                self.fact_array(o, array).shows(|k| self.arr_scanned(k, c, key, n))
             }
             IxFact::ArrAt { array, pos, elem, .. } => {
-                let Some(k) = self.fact_array(o, array) else { return Ok(Some(true)) };
-                let Ok(Some(e)) = self.denoted(elem)? else { return Ok(Some(false)) };
+                let Subject::Known(e) = self.denoted(elem)? else { return Ok(Some(false)) };
                 let p = self.local_scalar(pos);
-                let buf = &self.st.bufs[k];
-                buf.reads.iter().any(|(q, x)| *x == e && self.st.nums.equal(*q, p) == Some(true)) && buf.now.contains(&e)
+                self.fact_array(o, array).shows(|k| {
+                    let buf = &self.st.bufs[k];
+                    buf.reads.iter().any(|(q, x)| *x == e && self.st.nums.equal(*q, p) == Some(true)) && buf.now.contains(&e)
+                })
             }
             _ => unreachable!("checked above"),
         }))
@@ -450,14 +455,18 @@ impl<'r> Exec<'_, 'r> {
         matches!(fact, IxFact::KeyIs { .. } | IxFact::Empty { .. } | IxFact::ArrLen { .. } | IxFact::ArrScanned { .. } | IxFact::ArrAt { .. })
     }
 
-    /// The array a fact about the array field `array` of `o` speaks about (`None`: `o` has no such field, or the
-    /// state does not follow it).
-    fn fact_array(&mut self, o: Sym, array: u16) -> Option<usize> {
-        let f = self.w.inv.indexes.arrays.get(array as usize)?.field;
+    /// The array a fact about the array field `array` of `o` speaks about: nothing if `o` has no such field, lost if the
+    /// state does not follow the array.
+    fn fact_array(&mut self, o: Sym, array: u16) -> Subject<usize> {
+        let Some(of) = self.w.inv.indexes.arrays.get(array as usize) else { return Subject::Nothing };
+        let f = of.field;
         if self.st.objs[o].ty != f.strukt {
-            return None;
+            return Subject::Nothing;
         }
-        self.array_of(o, f.field)
+        match self.array_of(o, f.field) {
+            Some(k) => Subject::Known(k),
+            None => Subject::Lost,
+        }
     }
 
     /// Whether no element of the array `k` at a position below `c` owns an object with the key `n` in field `key`:

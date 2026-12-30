@@ -19,8 +19,9 @@
 //!
 //! This module holds the walk over the paths of a body ([`Window::run`]), the sync points and the execution of
 //! statements and operands; [`places`] where a place lies and the case splits, [`overlap`] when two names may denote
-//! overlapping storage, [`facts`] the facts about locals and the views of loop heads, [`broken`] the check at the
-//! end of a window, [`feasible`] the pruning of impossible states, [`destroy`] the destruction checks.
+//! overlapping storage, [`facts`] the facts about locals and the views of loop heads, [`subject`] what a fact speaks
+//! about (and why a lost variable ends it), [`broken`] the check at the end of a window, [`feasible`] the pruning of
+//! impossible states, [`destroy`] the destruction checks.
 
 mod above;
 mod answer;
@@ -40,6 +41,7 @@ mod overlap;
 mod ownership;
 mod places;
 mod seen;
+mod subject;
 mod swap;
 mod unowned;
 
@@ -53,6 +55,7 @@ use super::{
 };
 use before::{Before, Name};
 use index::Part;
+use subject::Subject;
 use crate::datastructures::ir::ast::{BinOp, UnOp};
 use crate::datastructures::ir::mir::{
     AggregateKind, Body, Callee, Const, InstrId, Local, Operand, PartialMember, Place, RETURN_PLACE, RtOp, RtOpKind, Projection, Rvalue, StatementKind, TerminatorKind,
