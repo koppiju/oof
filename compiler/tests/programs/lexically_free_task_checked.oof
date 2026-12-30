@@ -15,10 +15,11 @@ u0 trust(&mut K k) {
     mut C d = C(0)
     inner(&mut d)
 }
-// a task reads the struct while a lent call and a fresh call run: the task's view still counts for other links
+// a task reads the struct while a lent call and a fresh call run: the task's view still counts for other links, until
+// the join, however far the task has come (it prints nothing, so that the output does not depend on that)
 u0 read(&K k) { mut i64 s = 0
  for _ in 0..100000 { s += k.other.n }
- io::println(f"{s}") }
+ if s == 0 { io::println("no element read") } }
 &mut C other(&mut K k) { &mut k.other }
 u8 main() { mut k := K(some(C(1)), C(2))
  trust(&mut k)
