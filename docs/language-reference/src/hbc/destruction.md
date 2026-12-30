@@ -149,8 +149,9 @@ called explicitly have none of these limits.
 
 Taking `self` apart removes the value from the group while other destructors still run. They must not see the emptied
 value through a link. So this is a compile error if a link to a value of this type may be stored where a destructor can
-read it: in a field, in a global, in a variable with a destructor, or by a function that keeps it. Links in ordinary
-variables and in method calls are fine:
+read it: in a field, in a global, in a variable with a destructor, or by a function that keeps it. It is also an error if a
+task links to such a value through something that it shares with other tasks, such as a global. Links in ordinary
+variables and in method calls are fine, also in a task that owns the value:
 
 ```oof,error
 struct Buffer(*mut u32 data, usize len)
@@ -224,7 +225,10 @@ a check if a walk could skip or repeat a destruction there: the storage holds va
 owning raw pointers. The operations are a move out of the place, a store into it, its destruction, and `push`, `pop`, `replace`,
 `swap` or `reserve` on it (`clear`, `insert` and `remove` use these). For a growable array the check covers its
 elements too. If the container is given by a link, the check looks at the storage the link points to when the
-operation runs, no matter how the link was taken. The check panics if the storage is frozen, and the message names the destruction that walks it:
+operation runs, no matter how the link was taken. The check panics if the storage is frozen, and the message names the destruction that walks it.
+`mem::take`, `mem::destroy`, `mem::destroy_all` and `mem::put` have no frozen check: code with raw memory guarantees itself that
+[nothing else destroys the value](../unsafe.md#values-in-raw-memory).
+
 
 ```oof,panic
 struct Node(i32 id, [*mut Node] kids, ?&mut [*mut Node] up)

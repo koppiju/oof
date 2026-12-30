@@ -7,7 +7,10 @@
 //!   local runs that destructor, which may read the link;
 //! - in the result of a global's initializer;
 //! - in an argument of a call that may do one of these with it (an unknown callee, a function without a body, a
-//!   context start, an intrinsic that writes storage) — or of a function whose summary says it may.
+//!   context start, an intrinsic that writes storage) — or of a function whose summary says it may;
+//!   the link by which a context start passes a local is judged like the argument of a call of the task's function,
+//!   since the task is joined while the local lives (`contexts/structured.rs`), but not the links stored in the local;
+//! - in the result of a context.
 //!
 //! Links kept only in locals of other types (link variables, temporaries, method receivers, optionals and plain
 //! structs of links), passed to parameters the callee never stores, and returned to a caller that does not store them
@@ -264,7 +267,34 @@ impl Flow<'_, '_, '_> {
                 all.extend(self.operand(f));
                 self.store_all(all)
             }
-            Callee::Spawn(_) => self.store_all(all),
+            // the result of the task is a value in the future, which any code may take out
+            Callee::Spawn(spawn) => {
+                let summary = self.prog.by_def.get(&spawn.func).map(|b| &self.prog.summaries[*b]);
+                let kept = |i: usize| {
+                    let by_link = spawn.args.get(i).is_some_and(|a| a.mode.by_link());
+                    let keeps = |of: &[bool]| of.get(i).copied().unwrap_or(true);
+                    !by_link || summary.is_none_or(|s| keeps(&s.stores) || keeps(&s.returns))
+                };
+                let mut labels: Labels = summary.into_iter().flat_map(|s| &s.returned).map(|i| Label::Made(*i)).collect();
+                for (i, given) in given.into_iter().enumerate() {
+                    let kept = kept(i);
+                    labels.extend(given.into_iter().filter(|label| kept || !self.passes_local(*label, &args[i])));
+                }
+                self.store_all(labels)
+            }
+        }
+    }
+
+    /// Whether `label` is the link to a local that was made to be the argument `arg` of a context start.
+    fn passes_local(&self, label: Label, arg: &Operand) -> bool {
+        let Label::Made(i) = label else { return false };
+        let (b, bb, s) = self.prog.creations[i];
+        let body = self.prog.bodies[b];
+        match &body.blocks[bb].statements[s].kind {
+            StatementKind::Assign(dest, rv) if body.owner == self.body.owner => {
+                arg.place() == Some(dest) && rv.linked_place().is_some_and(|p| p.whole_local().is_some())
+            }
+            _ => false,
         }
     }
 

@@ -1,0 +1,33 @@
+//@ compile-fail: the destructor of `Pair` cannot unpack `self`: values of `Pair` may be linked
+// The task stores the link to a local of the function around it where its own destructors can read it.
+use std.io
+use std.thread
+
+struct Pair(*u32 a, *u32 b)
+
+impl Pair {
+    @implicit
+    pub u0 drop(Self self) {
+        a, b := self
+        io::println(*a + *b)
+    }
+
+    u32 .sum() { *this.a + *this.b }
+}
+
+struct Watcher(&Pair pair)
+
+impl Watcher {
+    @implicit
+    pub u0 drop(Self self) { io::println(self.pair.sum()) }
+}
+
+u8 main() {
+    pair := Pair(new 1, new 2)
+    f := thread::spawn {
+        w := new Watcher(&pair)
+        w.pair.sum()
+    }
+    io::println(f->join())
+    0
+}

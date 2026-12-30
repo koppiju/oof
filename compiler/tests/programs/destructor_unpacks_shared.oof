@@ -1,0 +1,33 @@
+//@ compile-fail: the destructor of `Pair` cannot unpack `self`: values of `Pair` may be linked
+// A task looks into a value that another one may destroy at the same time: it is reached through a global.
+use std.io
+use std.thread
+
+struct Pair(*u32 a, *u32 b)
+
+impl Pair {
+    @implicit
+    pub u0 drop(Self self) {
+        a, b := self
+        io::println(*a + *b)
+    }
+
+    u32 .sum() { *this.a + *this.b }
+}
+
+sync ?Pair shared = none
+
+u32 look() {
+    lock shared as s {
+        if some(p) = &s { return p.sum() }
+    }
+    0
+}
+
+u8 main() {
+    lock shared as mut s { s = some(Pair(new 1, new 2)) }
+    f := thread::spawn { look() }
+    lock shared as mut s { s = none }
+    io::println(f->join())
+    0
+}

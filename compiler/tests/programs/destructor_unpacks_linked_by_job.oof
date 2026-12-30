@@ -1,0 +1,27 @@
+//@ compile-fail: the destructor of `Pair` cannot unpack `self`: values of `Pair` may be linked
+// The local that the task uses holds a link to another value, which can be destroyed while the task runs.
+use std.io
+use std.thread
+
+struct Pair(*u32 a, *u32 b)
+
+impl Pair {
+    @implicit
+    pub u0 drop(Self self) {
+        a, b := self
+        io::println(*a + *b)
+    }
+
+    u32 .sum() { *this.a + *this.b }
+}
+
+struct Job(&Pair pair)
+
+u8 main() {
+    pair := Pair(new 1, new 2)
+    job := Job(&pair)
+    f := thread::spawn { job.pair.sum() }
+    discard pair
+    io::println(f->join())
+    0
+}

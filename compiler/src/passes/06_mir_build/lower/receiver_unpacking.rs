@@ -16,8 +16,10 @@
 //! - its link may be **stored** where code other than the frame holding it can read it: in a field or element
 //!   reached through a dereference, in a global, in a local whose type runs a destructor, or in an argument of a
 //!   call that may do so ([`stored_link_creations`], with summaries per function); or
-//! - it lies in **destruction code**: a destructor, a function lifted from a `context` block, or a function they may
-//!   call ([`destruction_code`]).
+//! - it lies in **destruction code**: a destructor, or a function that a destructor may call; or
+//! - it lies in **task code** (a function lifted from a `context` block, or one that it may call), and the way from the
+//!   task to the place leads through a global, a `sync` variable, a raw pointer, or through an owner that is itself
+//!   behind a link ([`reaches_shared_owner`]).
 //!
 //! Method receivers, link variables, arguments of functions that do not keep them, links returned to such places and
 //! plain structs holding links in ordinary code do not count.
@@ -26,8 +28,8 @@
 //!
 //! The emptied value `w` is observed only if code running during phase 1 of its destruction (after the unpacking,
 //! before the group is freed) reads its storage. That code is the destructors of the group and what they call, or —
-//! concurrently — a context; all of it is destruction code. It reaches `w` through a link: the group is a part of the
-//! ownership forest, the members that own `w` ran their destructors before it (each object before the objects it
+//! concurrently — a context. First the destructors, whose code is destruction code. It reaches `w` through a link: the
+//! group is a part of the ownership forest, the members that own `w` ran their destructors before it (each object before the objects it
 //! owns), and the children of `w` were taken out by the unpacking, so a destructor that runs later reaches `w` only
 //! through a link (or through a global, below). Either that link is created by destruction code — then it counts —
 //! or destruction code obtained it from elsewhere. Destruction code starts from nothing but its receiver (a copy of
@@ -42,6 +44,26 @@
 //! frames cannot be read by destruction code at all, and a link of such a frame into `w` still alive when `w` is
 //! destroyed fails `w`'s lifetime check as before.
 //!
+//! Now a task that runs while another thread destroys `w`. What the task owns alone — its variables, and what these own
+//! — is destroyed by the task itself, one step after the other: `w` is not among it, or else the destruction is the
+//! task's own and the argument above applies. So the task reaches `w` through something it was given from outside: an
+//! argument of its start, a global, a `sync` variable or a value read from storage behind one of these. Consider the
+//! last link `l` on the way to `w`, which leads into the storage of `w` (its target overlaps `T`), and suppose that the
+//! task made it, at a place `p`:
+//!
+//! - the way to `p` starts at a variable of the task and passes only owners: then the task owns `w`, contradiction;
+//! - it passes a link `k`, and after `k` no owner: `k` leads into the same storage root as `l`, so its target overlaps
+//!   `T` as well, and the argument continues with `k` in place of `l` (`k` is older than `l`, so this ends);
+//! - it passes an owner after a link, a raw pointer, a global or a `sync` variable: then the creation of `l` counts.
+//!
+//! If the task did not make the last link, it obtained it. Either the link was read from storage outside of the task or
+//! moved into it, or it is stored in a local that the context start passes by link: then it is stored and counts. Or it
+//! is the link by which the start passes the local. The function around it joins the task while the local lives
+//! (`contexts/structured.rs`), and until then the task's view keeps it from writing the local. So the local and the
+//! values inside of it are destroyed after the task has ended, and the task's own destructors get such a link only if
+//! the task's function stores it, which counts. The other way round, a link into a value of the task leaves
+//! it only through such storage or through its result, which counts as stored, too.
+//!
 //! Raw pointers are outside the rule (an `unsafe` cast of a link into a raw pointer is not followed). A place read
 //! directly through a global's owners in destruction code, without a link, is not covered either: it was not before
 //! the refinement, and ordinary methods reach such a value through a receiver link, which counts.
@@ -53,7 +75,7 @@ use crate::datastructures::ir::mir::{
 };
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
-use crate::datastructures::types::ty::TyId;
+use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::{PTy, TyCx};
 use crate::utils::diag::Diag;
 
@@ -103,9 +125,11 @@ pub(crate) fn unpacked_linked_receivers<'b>(
         return Vec::new();
     }
     let into_any = |body: &Body, place: &Place| unpackings.iter().any(|u| may_link_into(tcx, u.ty, body, place));
+    let code = CallGraph::of(&bodies);
     let counted = Counted {
         stored: stored_link_creations(tcx, &bodies, &into_any),
-        in_destructions: destruction_code(tcx, &bodies),
+        in_destructions: code.reached_from(code.destructors(tcx, &bodies)),
+        in_tasks: code.reached_from(code.tasks.clone()),
     };
     let mut out = Vec::new();
     for u in &unpackings {
@@ -115,20 +139,15 @@ pub(crate) fn unpacked_linked_receivers<'b>(
         let name = &tcx.program.def(u.def).name;
         let target = tcx.ty_str(link.target);
         let msg = format!("the destructor of `{name}` cannot unpack `self`: values of `{name}` may be linked");
-        let label = if link.stored {
-            format!("a link into a `{target}` is created here, and it may be stored where a destructor can read it")
-        } else {
-            format!("a link into a `{target}` is created here, in code that may run during a destruction")
-        };
         let d = Diag::error(u.module, u.at, msg)
-            .label(modules[link.body], link.span, label)
+            .label(modules[link.body], link.span, link.reason.label(&target))
             .note(
                 "the other destructors of the same destruction run while this one does and may follow such a link, \
                  but unpacking takes the destroyed value apart",
             )
             .hint(format!(
                 "keep links into values of `{name}` out of fields, globals and values with destructors, and do not \
-                 create them in code that destructors or spawned tasks run; otherwise use `self` in place and take its \
+                 create them in code that destructors run; otherwise use `self` in place and take its \
                  optional fields (`if some(x) = self.f {{ .. }}`), or make the destructor explicit (remove \
                  `@implicit`): then values of `{name}` are consumed by calling it"
             ));
@@ -144,16 +163,41 @@ struct CountedLink {
     span: Span,
     /// the type of its target
     target: TyId,
-    /// it counts because its link may be stored (otherwise: because it may be created during a destruction)
-    stored: bool,
+    /// why it counts
+    reason: Reason,
+}
+
+/// Why the rule counts a link creation.
+#[derive(Debug, Clone, Copy)]
+enum Reason {
+    /// its link may be stored where a destructor can read it
+    Stored,
+    /// it lies in code that destructors run
+    InDestruction,
+    /// a task may reach a value that another one destroys
+    InTask,
+}
+
+impl Reason {
+    /// The label of the link creation, which makes a link into a `target`.
+    fn label(self, target: &str) -> String {
+        let why = match self {
+            Reason::Stored => ", and it may be stored where a destructor can read it",
+            Reason::InDestruction => ", in code that may run during a destruction",
+            Reason::InTask => " by a task, in a value that another task may destroy at the same time",
+        };
+        format!("a link into a `{target}` is created here{why}")
+    }
 }
 
 /// The link creations the rule counts (see the module documentation).
 struct Counted {
     /// the creations whose link may be stored (of those into storage that may hold a value of an unpacking type)
     stored: HashSet<Creation>,
-    /// per body: it may run during a destruction
+    /// per body: destructors may run it
     in_destructions: Vec<bool>,
+    /// per body: a task may run it
+    in_tasks: Vec<bool>,
 }
 
 impl Counted {
@@ -168,68 +212,126 @@ impl Counted {
                     let Some(place) = rv.linked_place() else {
                         continue;
                     };
-                    let stored = self.stored.contains(&(b, bb, s));
-                    if (stored || self.in_destructions[b]) && may_link_into(tcx, ty, body, place) {
+                    let Some(reason) = self.reason(tcx, (b, bb, s), body, place) else {
+                        continue;
+                    };
+                    if may_link_into(tcx, ty, body, place) {
                         let target = tcx.place_ty_id(&body.locals, place)?;
-                        return Some(CountedLink { body: b, span: st.origin.span, target, stored });
+                        return Some(CountedLink { body: b, span: st.origin.span, target, reason });
                     }
                 }
             }
         }
         None
     }
+
+    /// Why the rule counts the link creation `creation`, which makes a link into `place` of `body`.
+    fn reason(&self, tcx: &TyCx, creation: Creation, body: &Body, place: &Place) -> Option<Reason> {
+        if self.stored.contains(&creation) {
+            Some(Reason::Stored)
+        } else if self.in_destructions[creation.0] {
+            Some(Reason::InDestruction)
+        } else if self.in_tasks[creation.0] && reaches_shared_owner(tcx, body, place) {
+            Some(Reason::InTask)
+        } else {
+            None
+        }
+    }
 }
 
-/// Per body: whether it may run during a destruction, or while one runs on another thread: the destructors, the
-/// functions lifted from `context` blocks, and every function they may call (an indirect call may call every function
-/// whose address is taken).
-fn destruction_code(tcx: &TyCx, bodies: &[&Body]) -> Vec<bool> {
-    let by_def: HashMap<DefId, usize> = bodies.iter().enumerate().map(|(b, body)| (body.owner, b)).collect();
-    let mut addressed = Vec::new();
-    let mut work: Vec<usize> =
-        (0..bodies.len()).filter(|b| tcx.destructor_owners().destructor_owner(bodies[*b].owner).is_some()).collect();
-    for body in bodies {
-        let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
-        let mut operands: Vec<&Operand> = statements
-            .filter_map(|st| match &st.kind {
-                StatementKind::Assign(_, rv) => Some(rv.operands()),
-                _ => None,
-            })
-            .flatten()
-            .collect();
-        for bb in &body.blocks {
-            if let TerminatorKind::Call { callee, args, .. } = &bb.terminator.kind {
+/// Whether the way to `place` leads through something that other tasks may reach and destroy a part of: a global, a
+/// `sync` variable, a raw pointer, or an owner behind a link. A place directly behind a link is judged by that link (see
+/// the module documentation, "Soundness").
+fn reaches_shared_owner(tcx: &TyCx, body: &Body, place: &Place) -> bool {
+    if place.global.is_some() || body.local(place.local).sync {
+        return true;
+    }
+    let place = tcx.explicit_derefs(&body.locals, place);
+    let mut t = PTy::Ty(tcx.base_ty(&body.locals, &place));
+    let mut behind_link = false;
+    for proj in &place.projection {
+        // (other steps lead to a part of the value, or to an element of an array or slice dereferenced before)
+        if let (PTy::Ty(pointer), Projection::Deref) = (&t, proj) {
+            match tcx.kind(*pointer) {
+                TyKind::Link { .. } | TyKind::Slice { .. } => behind_link = true,
+                TyKind::Owner { .. } | TyKind::Buffer(_) if !behind_link => {}
+                _ => return true,
+            }
+        }
+        t = tcx.project_ty(t, proj);
+    }
+    false
+}
+
+/// Which functions the functions of the program may call. A call through a pointer may call every function whose address
+/// is taken.
+struct CallGraph {
+    /// per body: the bodies it calls
+    calls: Vec<Vec<usize>>,
+    /// per body: whether it calls through a pointer
+    indirect: Vec<bool>,
+    /// the bodies whose address is taken
+    addressed: Vec<usize>,
+    /// the bodies lifted from `context` blocks
+    tasks: Vec<usize>,
+}
+
+impl CallGraph {
+    fn of(bodies: &[&Body]) -> CallGraph {
+        let by_def: HashMap<DefId, usize> = bodies.iter().enumerate().map(|(b, body)| (body.owner, b)).collect();
+        let n = bodies.len();
+        let mut graph =
+            CallGraph { calls: vec![Vec::new(); n], indirect: vec![false; n], addressed: Vec::new(), tasks: Vec::new() };
+        for (b, body) in bodies.iter().enumerate() {
+            let mut operands: Vec<&Operand> = Vec::new();
+            for bb in &body.blocks {
+                for st in &bb.statements {
+                    if let StatementKind::Assign(_, rv) = &st.kind {
+                        operands.extend(rv.operands());
+                    }
+                }
+                let TerminatorKind::Call { callee, args, .. } = &bb.terminator.kind else { continue };
                 operands.extend(args);
                 match callee {
-                    Callee::Indirect(f) => operands.push(f),
-                    Callee::Spawn(spawn) => work.extend(by_def.get(&spawn.func)),
-                    _ => {}
+                    Callee::Fn(def) => graph.calls[b].extend(by_def.get(def)),
+                    Callee::Indirect(f) => {
+                        operands.push(f);
+                        graph.indirect[b] = true;
+                    }
+                    Callee::Spawn(spawn) => {
+                        graph.calls[b].extend(by_def.get(&spawn.func));
+                        graph.tasks.extend(by_def.get(&spawn.func));
+                    }
+                    Callee::Intrinsic { .. } => {}
+                }
+            }
+            graph.addressed.extend(operands.into_iter().filter_map(|o| match o {
+                Operand::Const(Const::Fn(def)) => by_def.get(def).copied(),
+                _ => None,
+            }));
+        }
+        graph
+    }
+
+    /// The destructors among `bodies`.
+    fn destructors(&self, tcx: &TyCx, bodies: &[&Body]) -> Vec<usize> {
+        let owners = tcx.destructor_owners();
+        (0..bodies.len()).filter(|b| owners.destructor_owner(bodies[*b].owner).is_some()).collect()
+    }
+
+    /// Per body: whether it is one of `work` or may be called from there.
+    fn reached_from(&self, mut work: Vec<usize>) -> Vec<bool> {
+        let mut reached = vec![false; self.calls.len()];
+        while let Some(b) = work.pop() {
+            if !std::mem::replace(&mut reached[b], true) {
+                work.extend(&self.calls[b]);
+                if self.indirect[b] {
+                    work.extend(&self.addressed);
                 }
             }
         }
-        addressed.extend(operands.into_iter().filter_map(|o| match o {
-            Operand::Const(Const::Fn(def)) => by_def.get(def).copied(),
-            _ => None,
-        }));
+        reached
     }
-    let mut reached = vec![false; bodies.len()];
-    while let Some(b) = work.pop() {
-        if std::mem::replace(&mut reached[b], true) {
-            continue;
-        }
-        for bb in &bodies[b].blocks {
-            let TerminatorKind::Call { callee, .. } = &bb.terminator.kind else {
-                continue;
-            };
-            match callee {
-                Callee::Fn(def) => work.extend(by_def.get(def)),
-                Callee::Spawn(spawn) => work.extend(by_def.get(&spawn.func)),
-                Callee::Indirect(_) => work.extend(addressed.iter().copied()),
-                Callee::Intrinsic { .. } => {}
-            }
-        }
-    }
-    reached
 }
 
 /// The span of the unpacking of the receiver in a destructor body, if it unpacks it (`t = move self` into an unpacked

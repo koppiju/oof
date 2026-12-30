@@ -1,0 +1,82 @@
+//@ run
+//@ metadata: table
+// A destructor that takes `self` apart, for values that tasks use: each task owns its vectors, so nobody else can look into
+// one while it is destroyed.
+use sal.heap
+use std.io
+use std.mem
+use std.thread
+
+struct Vector[T](#own T data, usize len, usize cap)
+
+impl Vector[T] {
+    pub Self empty() { Self(unsafe heap::alloc[T](2)!!, 0, 2) }
+
+    pub u0 mut.push(T value) {
+        if this.len == this.cap {
+            this.cap = this.cap * 2
+            unsafe heap::realloc(&mut this.data, this.cap)!!
+        }
+        unsafe mem::put(this.data + this.len, value)
+        this.len += 1
+    }
+
+    pub ?T mut.pop() {
+        if this.len == 0 { return none }
+        this.len -= 1
+        some(unsafe mem::take(this.data + this.len))
+    }
+
+    pub ?&T .get(usize i) {
+        if i >= this.len { return none }
+        some(unsafe &*(this.data + i))
+    }
+
+    @implicit
+    pub u0 drop(Self self) {
+        data, len, .. := self
+        unsafe mem::destroy_all(data, len)
+        unsafe heap::dealloc(data)
+    }
+}
+
+u64 work(u64 seed) {
+    mut sum := 0u64
+    for r in 0..20u64 {
+        mut v := Vector[[u64]]::empty()
+        for i in 0..50u64 { v.push(new [i, seed, r]) }
+        if some(x) = v.get(7) { sum += x[0] + x[1] }
+        while v.len > 20 { discard v.pop() }
+    }
+    sum
+}
+
+/// A task that uses a local by link is joined while the local lives.
+u0 shared() {
+    mut names := Vector[*u32]::empty()
+    for i in 0..3u32 { names.push(new (i + 10)) }
+    f := thread::spawn { **names.get(1)?! }
+    io::println(f->join())
+}
+
+/// The task that owns the vector passes it to another one.
+u0 nested() {
+    f := thread::spawn {
+        mut names := Vector[*u32]::empty()
+        names.push(new 5)
+        g := thread::spawn { **names.get(0)?! }
+        g->join()
+    }
+    io::println(f->join())
+}
+
+u8 main() {
+    mut futures := new [Future[u64]]
+    for seed in 0..4u64 { futures.push(thread::spawn { work(seed) }) }
+    mut sum := 0u64
+    for f in futures { sum += f->join() }
+    io::println(sum)
+    shared()
+    nested()
+    0
+}
