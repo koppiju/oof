@@ -389,12 +389,13 @@ impl<'p> Checker<'p> {
         self.handled(fc, handler, span, origin)
     }
 
-    /// The handler of `call!` whose error of type `error_ty` converts to the function's error type by one visible
-    /// `@implicit` constructor (D224, D228: `FsErr` → `AppError` by `AppError::init(FsErr e)`); `None` if the types
-    /// fit without one, or none converts (then `check_may_fail` reports why).
+    /// The handler of `call!` whose error of type `error_ty` converts to the error type of the function or lambda by a
+    /// built-in conversion or one visible `@implicit` constructor (D224, D228: `FsErr` → `AppError` by
+    /// `AppError::init(FsErr e)`); `None` if the types fit without one, or none converts (then `check_may_fail`
+    /// reports why).
     pub(super) fn forward_conversion(&mut self, error_ty: TyId, span: Span, origin: ast::NodeId) -> Option<Handler> {
         let own = self.b.error_ty?;
-        if self.b.context_depth > 0 || self.b.lambda.is_some() || self.error_fits(error_ty, own) {
+        if self.b.context_depth > 0 || self.error_fits(error_ty, own) {
             return None;
         }
         self.b.push_scope();

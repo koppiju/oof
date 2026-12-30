@@ -1,0 +1,33 @@
+//@ run
+// `f()!` in a lambda converts the error to the error type that the lambda is expected to have, as in a function: also to
+// a set in which an error carries a value.
+use std.io
+
+@copy
+enum Plain(Bad, Worse)
+@copy
+enum Coded(Code(i64 value), Other)
+
+i64 plain(i64 n) !Plain { if n > 0 { oof::Bad } else { 42 } }
+i64 coded(i64 n) !Coded { if n > 0 { oof::Code(n) } else { 42 } }
+
+i64 show(fn i64 (i64) !Plain | Coded f, i64 n) {
+    f(n) catch e {
+        match e {
+            Plain::Bad => 1,
+            Plain::Worse => 2,
+            Coded::Code(v) => v,
+            Coded::Other => 3,
+        }
+    }
+}
+
+u8 main() {
+    io::println(f"{show((n) => plain(n)!, 0)} {show((n) => plain(n)!, 1)} {show((n) => coded(n)!, 7)}")
+    block := show((n) => { v := plain(n)!; v + 1 }, 1)
+    returned := show((n) => { return coded(n)! }, 8)
+    thrown := show((n) => { if n > 5 { oof Coded::Code(n) }; oof Plain::Worse }, 5)
+    nested := show((n) => show((m) => plain(m + 1)!, n) + plain(n)!, 0)
+    io::println(f"{block} {returned} {thrown} {nested}")
+    0
+}
