@@ -231,8 +231,8 @@ struct SpareFlow<'a, 'r> {
     linked: FxHashSet<Local>,
 }
 
-/// The locals of `body` whose address (or that of a part of them) it takes; only a write to the local itself changes any
-/// other one.
+/// The locals of `body` whose address (or that of a part of them) it takes; only a write to the local itself changes
+/// any other one.
 fn linked_locals(body: &Body) -> FxHashSet<Local> {
     let statements = body.blocks.iter().flat_map(|bb| &bb.statements);
     let linked = statements.filter_map(|st| match &st.kind {
@@ -367,8 +367,9 @@ impl SpareFlow<'_, '_> {
         }
     }
 
-    /// Whether a write to `p` may replace the growable array at `buffer` (or change its storage). A place is in the
-    /// frame of its local if it is reached by fields and payloads only; a dereference or an element may lead anywhere.
+    /// Whether a write to `p` may replace the growable array at `buffer` (or change its storage), or make the place
+    /// name another one, as a write to `k` does with `arrays[k]`. A place is in the frame of its local if it is reached
+    /// by fields and payloads only; a dereference or an element may lead anywhere.
     fn may_replace(&self, p: &Place, buffer: &Place) -> bool {
         let in_frame = |q: &Place| {
             q.global.is_none()
@@ -376,7 +377,7 @@ impl SpareFlow<'_, '_> {
                     .iter()
                     .all(|x| matches!(x, Projection::Field(_) | Projection::Payload | Projection::Downcast(_)))
         };
-        if !in_frame(p) || p.local == buffer.local && buffer.global.is_none() {
+        if !in_frame(p) || buffer.uses_local(p.local) {
             return true;
         }
         if in_frame(buffer) {
@@ -453,6 +454,27 @@ mod tests {
             }
         };
         assert_eq!(reserved_after(|body| values(body, no_step)), 0);
+    }
+
+    #[test]
+    fn a_place_with_another_index_is_another_array() {
+        let indexed = |body: &mut Body| {
+            let steps = |st: &StatementKind| match st {
+                StatementKind::Assign(p, Rvalue::UncheckedBinary(BinOp::Add, ..)) => p.whole_local(),
+                _ => None,
+            };
+            let counter = body.blocks.iter().flat_map(|bb| &bb.statements).find_map(|st| steps(&st.kind));
+            let index = Projection::Index(counter.expect("the counter of the loop"));
+            for bb in &mut body.blocks {
+                if (calls(&bb.terminator.kind, Intrinsic::Reserve) || calls(&bb.terminator.kind, Intrinsic::Push))
+                    && let TerminatorKind::Call { args, .. } = &mut bb.terminator.kind
+                    && let Operand::Copy(array) | Operand::Move(array) = &mut args[0]
+                {
+                    array.projection.push(index.clone());
+                }
+            }
+        };
+        assert_eq!(reserved_after(indexed), 0);
     }
 
     #[test]

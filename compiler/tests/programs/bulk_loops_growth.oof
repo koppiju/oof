@@ -1,0 +1,66 @@
+//@ run
+// A loop of pushes that is made in one step (`bulk_loops`) grows the array once. The program must not notice: the
+// capacity is the one that the single pushes reach, and elements that are read from the array itself are read before
+// their storage is freed.
+
+use std.io
+
+@copy
+struct P(u64 a, u32 b, f64 c)
+
+// the capacity, which is the third word of a growable array
+usize capacity[T](&[T] v) { unsafe *(v as #[T] as #usize)[2] }
+
+// `extra` pushes onto an array of `len` elements with room for `room` more: the capacity after each way to push them
+[usize] capacities[T: Copy](T x, usize len, usize room, usize extra) {
+    items := for _ in 0..extra => x
+    mut out := new [usize]
+    for way in 0..4 {
+        mut v := new [T]
+        for _ in 0..len { v.push(x) }
+        v.try_reserve(room)!!
+        match way {
+            0 => { for item in items { v.push(item) } }
+            1 => { for _ in 0..extra { v.push(x) } }
+            2 => { v.append(items) }
+            _ => { v.try_append(items)!! }
+        }
+        out.push(capacity(&v))
+    }
+    out
+}
+
+u0 push_from(&mut [u32] v, #u32 from, usize n) {
+    for i in 0..n { v.push(unsafe *from[i]) }
+}
+
+u0 push_four(&mut [u64] v, #[u64; 4] from) {
+    for i in 0..4 { v.push(unsafe (*from)[i]) }
+}
+
+u8 main() {
+    for extra in [1usize, 2, 3, 4, 5, 7, 8, 9, 16, 17, 33, 100] {
+        fresh := for _ in 0..extra => 'x'
+        copied := fresh.copy()
+        collected := for c in fresh => c as u8
+        io::println(f"{extra}: {capacity(&fresh)} {capacity(&copied)} {capacity(&collected)}")
+        for len in [0usize, 1, 4, 5] {
+            for room in [0usize, 5, 50] {
+                io::println(f"  {len} {room} {capacities(7u32, len, room, extra)} {capacities(P(1, 2, 3.0), len, room, extra)}")
+            }
+        }
+    }
+
+    literal := new [7u8; 9]
+    io::println(f"{literal.len} {capacity(&literal)}")
+
+    // the storage read from is freed by the growth after the last element that the loop reads from it
+    mut full := new [11u32, 22, 33]
+    full.push(44)
+    push_from(&mut full, &full[0] as #u32, 1)
+    io::println(f"{full} {capacity(&full)}")
+    mut words := new [1u64, 2, 3, 4, 5]
+    push_four(&mut words, &words[1] as #u64 as #[u64; 4])
+    io::println(f"{words} {capacity(&words)}")
+    0
+}

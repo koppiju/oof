@@ -308,7 +308,13 @@ impl Ll<'_, '_> {
 
     /// Makes room for `extra` more elements in the growable array of type `buffer` whose handle is at `buf`, and
     /// returns its length. The runtime is only called where the storage has to grow.
-    pub(crate) fn make_room(&mut self, f: &mut FnLl, (buf, buffer): (&Value, TyId), extra: &Value, growth: &Growth) -> Value {
+    pub(crate) fn make_room(
+        &mut self,
+        f: &mut FnLl,
+        (buf, buffer): (&Value, TyId),
+        extra: &Value,
+        growth: &Growth,
+    ) -> Value {
         let len = self.load_member(f, buf, buffer, "len", Scalar::I64);
         let cap = self.load_member(f, buf, buffer, "cap", Scalar::I64);
         let room = f.b.value(Scalar::I64, format!("sub i64 {}, {}", cap.text, len.text));

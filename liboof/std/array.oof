@@ -8,9 +8,10 @@
 // function that is passed, so a `@pure` function may use them with a pure one.
 //
 // Copying, filling and appending mean exactly the element-wise assignments they are described by (`dst[i] = src[i]`,
-// `out.push(x)`), including the link counts of elements that are links; the C compiler turns the loops over plain data
-// into `memcpy`/`memset`. An operation on slices of different lengths works on the common prefix and says how many
-// elements it touched. Comparing slices needs no function: `a == b` and `a < b` compare element by element (D167).
+// `out.push(x)`), including the link counts of elements that are links; the compiler makes a loop over plain data in one
+// step, with `memcpy` or `memset` (`docs/stdlib-reference/src/array.md#copying-and-filling`). An operation on slices of
+// different lengths works on the common prefix and says how many elements it touched. Comparing slices needs no
+// function: `a == b` and `a < b` compare element by element (D167).
 //
 // Nothing fails, apart from the `try_` forms. `to_array`, `map`, `filter`, `reduce` (clones), `sort_by` (the keys) and
 // the methods that grow an array allocate. Growing panics when no memory is left (`push`, `append`); `try_push`,
@@ -410,10 +411,9 @@ impl []mut T: Copy {
     /// Copies `src[i]` to `this[i]` for every index of the shorter slice; returns the number of elements copied. The
     /// slices cannot overlap: a `[]mut T` excludes every other link to its elements.
     pub usize mut.copy_from([]T src) ensure copy_from <= this.len && copy_from <= src.len {
-        for i in 0..this.len ensure i <= src.len {
-            if i < src.len { this[i] = src[i] } else { return i }
-        }
-        this.len
+        n := if this.len < src.len { this.len } else { src.len }
+        for i in 0..n ensure n <= src.len { this[i] = src[i] }
+        n
     }
 
     /// Sets every element to `value`.

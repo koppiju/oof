@@ -33,6 +33,7 @@ mod abi;
 mod body;
 mod bridge;
 pub mod build;
+mod bulk_loops;
 mod calls;
 mod debug;
 pub(crate) mod ir;

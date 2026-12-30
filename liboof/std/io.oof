@@ -82,7 +82,7 @@ pub trait Read {
             n := this.read(&mut buf)!
             if n == 0 || n > buf.len { return }
             if n <= buf.len {
-                for &b in buf[..n] { out.push(*b as char) }
+                for b in buf[..n] { out.push(b as char) }
             }
         }
     }

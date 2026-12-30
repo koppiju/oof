@@ -2043,9 +2043,30 @@ static void *oofrt_realloc(void *payload, size_t old_size, size_t size, size_t a
 
 const oofrt_buffer oofrt_empty_buffer = {0};
 
-/* Gives the array `buf` room for `extra` more elements, growing its storage to at least double the capacity. Returns
- * false if that is more than PTRDIFF_MAX bytes (or elements), or, when `fallible`, if no memory is left; `buf` is
- * unchanged then. Panics instead when not `fallible`. The relocation check runs before the storage moves. */
+/* The capacity that a full array of capacity `cap` grows to for one more element; none has more than `limit`. */
+static uint64_t oofrt_next_cap(uint64_t cap, uint64_t limit) {
+    if (cap == 0) {
+        return limit < 4 ? limit : 4;
+    }
+    return cap > limit / 2 ? limit : cap * 2;
+}
+
+/* The relocation check of the array `buf`: panics if links reach its storage, which is about to move. No `site`: the
+ * check was proven statically. */
+static void oofrt_check_relocation(const oofrt_buffer *buf, unsigned header_words, const oofrt_site *site) {
+    if (site && buf->data && header_words) {
+        oofrt_check_unlinked_atomic(oofrt_header_at(buf->data, header_words), site);
+    }
+}
+
+/* Gives the array `buf` room for `extra` more elements. Returns false if that is more than PTRDIFF_MAX bytes (or
+ * elements), or, when `fallible`, if no memory is left; `buf` is unchanged then. Panics instead when not `fallible`.
+ * The relocation check runs before the storage moves.
+ *
+ * The capacity tells which later push relocates the elements, so a program can observe it (a link into the array fails
+ * that push's check). Not `fallible`, it is the one that `extra` single pushes reach: the compiler makes the pushes of
+ * a loop at once, which must not change the program. The `fallible` growth is one that the program asked for: it at
+ * least doubles the capacity and has room for `extra` elements. For one element, both are the same. */
 static bool oofrt_buffer_grow(oofrt_buffer *buf, uint64_t extra, size_t elem_size, size_t elem_align,
                               unsigned header_words, oofrt_header *storage_owner, const oofrt_site *site,
                               bool fallible) {
@@ -2057,17 +2078,21 @@ static bool oofrt_buffer_grow(oofrt_buffer *buf, uint64_t extra, size_t elem_siz
     uint64_t limit = (uint64_t)PTRDIFF_MAX / (elem_size ? elem_size : 1);
     if (extra > limit - buf->len) {
         if (!fallible) {
+            /* the first of the single pushes would relocate the elements, long before one finds no memory */
+            oofrt_check_relocation(buf, header_words, site);
             oofrt_check_oom(NULL);
         }
         return false;
     }
     uint64_t need = buf->len + extra;
-    uint64_t cap = buf->cap ? (buf->cap > limit / 2 ? limit : buf->cap * 2) : 4;
-    cap = cap < need ? need : cap > limit ? limit : cap;
-    oofrt_header *old = buf->data && header_words ? oofrt_header_at(buf->data, header_words) : NULL;
-    if (old && site) { /* no site: the relocation check was proven statically */
-        oofrt_check_unlinked_atomic(old, site);
+    uint64_t cap = oofrt_next_cap(buf->cap, limit);
+    if (fallible) {
+        cap = cap < need ? need : cap;
     }
+    while (cap < need) { /* ends: `need` is at most `limit`, which the capacity reaches */
+        cap = oofrt_next_cap(cap, limit);
+    }
+    oofrt_check_relocation(buf, header_words, site);
     /* no link reaches the storage, so it may move. Elements beyond the length stay uninitialized: after a push they
        are written before being read. */
     void *data = oofrt_realloc(buf->data, buf->cap * elem_size, cap * elem_size, elem_align, header_words, fallible);

@@ -83,7 +83,7 @@ impl Ll<'_, '_> {
 pub(crate) type Md = String;
 
 /// The metadata of the module's debug information, numbered from [`FIRST_NODE`] (the module's other metadata,
-/// the branch weights, has lower numbers).
+/// the branch weights and the hints for loops, has lower numbers).
 #[derive(Debug, Default)]
 pub(crate) struct DebugInfo {
     /// the nodes, `!N = ...` for `N = FIRST_NODE + index`

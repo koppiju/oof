@@ -1,0 +1,14 @@
+//@ panic: runtime check R0002
+// So many pushes in one loop that no memory could hold them: the loop is made in one step, and yet the program ends
+// where the first relocating push finds the link `s`, not without memory (the count is computed, so that it is unknown).
+use std.io
+
+u8 main() {
+    mut v := new [u32]
+    v.push(3)
+    s := v[..]
+    n := s.len *% 18446744073709551615
+    for _ in 0..n { v.push(1) }
+    if v.len == 5 { io::println(f"{s.len}") }
+    0
+}

@@ -185,6 +185,35 @@ u8 main() {
 0
 ```
 
+These methods are loops over the elements. If the elements are plain data (numbers, `u1`, `char`, and structs, enums,
+optionals and arrays of them), the compiler replaces the loop by one copy of the whole memory block (`memcpy`), or by a
+loop that only writes the value (`memset` where all bytes are equal). It does the same for such loops in your own code:
+
+```oof
+use std.io
+
+[u32] copied([]u32 from) { for x in from => x }
+
+u0 add_all(&mut [u32] to, []u32 from) { for x in from { to.push(x) } }
+
+u0 clear([]mut u32 a) { for i in 0..a.len { a[i] = 0 } }
+
+u8 main() {
+    mut a := copied([1, 2])
+    add_all(&mut a, [3])
+    clear(a[1..])
+    io::println(f"{a}")
+    0
+}
+```
+
+```text
+[1, 0, 0]
+```
+
+The loop may do nothing else in an iteration, and the compiler must have proven its checks. A build with debug information
+(`-g`) keeps the loops, so that a debugger can step through them.
+
 ### `to_array` {#to_array}
 
 ```oof,item

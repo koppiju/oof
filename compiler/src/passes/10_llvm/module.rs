@@ -166,8 +166,11 @@ impl Module {
             out.push('\n');
             out.push_str(&f.text);
         }
-        // the weights of the branches to panics: they are cold
+        // the weights of the branches to panics and to the growth of an array: they are cold
         out.push_str("\n!0 = !{!\"branch_weights\", i32 1, i32 2000}\n");
+        // what the loops that repeat a value ask for (`body/bulk.rs`): `-O1` vectorizes no others (1 and 2 belong to the
+        // debug information)
+        out.push_str("!3 = distinct !{!3, !4}\n!4 = !{!\"llvm.loop.vectorize.enable\", i1 true}\n");
         out
     }
 }

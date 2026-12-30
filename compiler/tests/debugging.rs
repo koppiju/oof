@@ -125,7 +125,8 @@ fn the_variables_have_their_names_and_oof_types() {
 
 #[test]
 fn debug_information_changes_neither_the_program_nor_the_report() {
-    let programs = ["ownership_parents", "catch_else_chains", "user_interp", "dlist"];
+    let programs =
+        ["ownership_parents", "catch_else_chains", "user_interp", "dlist", "bulk_loops", "bulk_loops_growth"];
     for program in programs {
         let source = format!("tests/programs/{program}.oof");
         let run = |flags: &[&str], suffix: &str| {

@@ -1,16 +1,18 @@
 //! The IR of MIR bodies: one function per body, one block per basic block.
 //!
 //! Every local with a value has stack storage (an `alloca`); a local that is the storage root of a linked place
-//! (`Cx::headered_locals` decides which) is stored as a root with its metadata ([`frame_storage`]). Every place is translated into its address together with the storage root it lies in
-//! (`places.rs`).
+//! (`Cx::headered_locals` decides which) is stored as a root with its metadata ([`frame_storage`]). Every place is
+//! translated into its address together with the storage root it lies in (`places.rs`).
 //!
 //! **Files** (sub-modules in `body/`, each an `impl Ll` block): `places` (addresses and storage roots), `operands`
 //! (operands, constants, optional values), `statements` (what goes around assignments, drops), `rvalues`
-//! (assignments), `arith` (checked arithmetic, comparisons, casts), `runtime_ops` (runtime operations, destruction
-//! groups), `terminators` (control flow, calls), `intrinsics` (printing, growable arrays, `cix`, ...),
-//! `concurrency` (context starts, joins, locks), `frames` (variables stored as roots, the stack check).
+//! (assignments), `arith` (checked arithmetic, comparisons, casts), `bulk` (loops that copy or repeat elements),
+//! `runtime_ops` (runtime operations, destruction groups), `terminators` (control flow, calls),
+//! `intrinsics` (printing, growable arrays, `cix`, ...), `concurrency` (context starts, joins, locks), `frames`
+//! (variables stored as roots, the stack check).
 
 mod arith;
+mod bulk;
 mod concurrency;
 mod frames;
 mod intrinsics;
@@ -25,11 +27,12 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt::Write as _;
 
 use super::abi::FnAbi;
+use super::bulk_loops::{BulkLoop, bulk_loops};
 use super::ir::{FnBuilder, Scalar, Value, global};
 use super::layout::Repr;
 use super::{Gen, Ll};
 use crate::datastructures::ir::mir::{
-    BasicBlock, Body, Callee, Local, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+    BasicBlock, BlockId, Body, Callee, Local, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::ModuleId;
 use crate::datastructures::types::ty::TyKind;
@@ -57,6 +60,8 @@ pub(crate) struct FnLl<'b> {
     /// the locals whose address the body takes ([`addressed_locals`]): a call cannot write its result into one
     /// directly
     pub(crate) addressed: HashSet<Local>,
+    /// the loops whose iterations are made at once where they are entered, by their headers
+    pub(crate) bulk_loops: HashMap<BlockId, BulkLoop>,
     /// the site of the last relocation check, which `push` reports when it grows the array
     pub(crate) last_r_site: Option<String>,
     /// the storage of the pin state of each pinned window (`hbc::pins`)
@@ -91,6 +96,10 @@ impl Ll<'_, '_> {
             self.define_adapter(body, &abi);
         }
         let module = items::def_module(self.cx.program, body.owner);
+        let addressed = addressed_locals(body);
+        // in a debugger, a loop is executed step by step
+        let bulk_loops =
+            if self.debug.is_some() { HashMap::new() } else { bulk_loops(&self.cx.tcx(), body, &addressed) };
         let mut f = FnLl {
             body,
             module,
@@ -100,7 +109,8 @@ impl Ll<'_, '_> {
             lending: HashMap::new(),
             destructor: None,
             ret_addr: None,
-            addressed: addressed_locals(body),
+            addressed,
+            bulk_loops,
             last_r_site: None,
             pins: Vec::new(),
             cells: HashMap::new(),
@@ -278,7 +288,7 @@ pub(crate) const PIN_STATE_BYTES: u64 = 64;
 /// The locals of `body` whose address it takes: by a link, a raw address or a slice of (part of) the local, or by
 /// passing it to an intrinsic or a spawned context, which may keep the address. The others are reached only through
 /// their own name, so a call may write its aggregate result straight into one (`terminators::call`).
-fn addressed_locals(body: &Body) -> HashSet<Local> {
+pub(super) fn addressed_locals(body: &Body) -> HashSet<Local> {
     let mut out = HashSet::new();
     let mut add = |place: &Place| {
         if place.global.is_none() {

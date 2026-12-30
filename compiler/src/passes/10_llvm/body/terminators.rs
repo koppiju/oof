@@ -18,7 +18,10 @@ impl Ll<'_, '_> {
         let term = &block.terminator;
         let origin = term.origin;
         match &term.kind {
-            TerminatorKind::Goto(b) => f.b.br(&format!("bb{}", b.0)),
+            TerminatorKind::Goto(b) => {
+                self.enter_bulk_loop(f, *b)?;
+                f.b.br(&format!("bb{}", b.0));
+            }
             TerminatorKind::If { cond, then, else_ } => {
                 let c = self.operand(f, cond, Some(self.cx.typed.common.bool))?.scalar()?;
                 let c = convert(&mut f.b, &c, false, Scalar::I1);

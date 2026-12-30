@@ -10,6 +10,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 
 - The `poof.toml` of a new project (`poof new`, `poof init`) contains the most important settings with their default values
   and a short explanation, so that they can be changed in place.
+- Copying, appending and filling plain data is much faster: `copy`, `to_array`, `concat`, `append`, `try_append`,
+  `copy_from`, `fill`, `new [x; n]` and loops of your own such as `for x in s => x`, `for x in s { v.push(x) }` and
+  `for i in 0..a.len { a[i] = x }` run at the speed of `memcpy` and `memset`. A `push` that finds room no longer calls
+  the runtime.
 - The values of enum variants take helper attributes, like the fields of a struct: `Add(@arg(help = "the file") [char] path)`.
   Their generator already saw them as fields, but the compiler rejected the attribute with "`@arg` is not a capability of
   function types".
