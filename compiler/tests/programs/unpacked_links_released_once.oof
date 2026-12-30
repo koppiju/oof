@@ -1,0 +1,71 @@
+//@ run
+// A `match` that binds a payload by value, a statement that unpacks a struct, and a loop over the elements of an array
+// move the links out of the value, also if they leave parts of it behind. Each link ends once, so the object can be
+// replaced afterwards.
+use std.io
+
+struct Point(i64 x)
+struct Held(&Point link)
+struct Pair(Held first, Held second)
+enum Part(One(Held held), Both(Held held, &Point other), Empty)
+struct Owner(*mut Point point)
+
+u0 replace(&mut Owner owner) { owner.point = new Point(2) }
+
+i64 matched(Part part) {
+    match part {
+        Part::One(held) => held.link.x,
+        Part::Both(held, _) => held.link.x,
+        Part::Empty => 0
+    }
+}
+
+i64 unpacked(Pair pair) {
+    first, second := pair
+    first.link.x + second.link.x
+}
+
+[Held; 3] three(&Point point) { [Held(point), Held(point), Held(point)] }
+
+i64 consumed(Held held) { held.link.x }
+
+i64 second_of_growable(&Point point) {
+    [Held] many = [Held(point), Held(point)]
+    many[1].link.x
+}
+
+i64 first_of([Held; 3] all, i64 least) {
+    for held in all {
+        if held.link.x >= least { return consumed(held) }
+    }
+    0
+}
+
+i64 sum_of([Held; 3] all, usize most) {
+    mut i64 sum = 0
+    mut usize seen = 0
+    for held in all {
+        if seen == most { break }
+        seen += 1
+        sum += consumed(held)
+    }
+    sum
+}
+
+u8 main() {
+    mut owner := Owner(new Point(7))
+    io::println(f"{matched(Part::One(Held(&*owner.point)))}")
+    replace(&mut owner)
+    io::println(f"{matched(Part::Both(Held(&*owner.point), &*owner.point))} {matched(Part::Empty)}")
+    replace(&mut owner)
+    io::println(f"{unpacked(Pair(Held(&*owner.point), Held(&*owner.point)))}")
+    replace(&mut owner)
+    if Part::One(held) = Part::One(Held(&*owner.point)) { io::println(f"{held.link.x}") }
+    replace(&mut owner)
+    io::println(f"{first_of(three(&*owner.point), 1)} {first_of(three(&*owner.point), 100)}")
+    io::println(f"{sum_of(three(&*owner.point), 1)} {sum_of(three(&*owner.point), 9)}")
+    replace(&mut owner)
+    io::println(f"{second_of_growable(&*owner.point)}")
+    replace(&mut owner)
+    0
+}
