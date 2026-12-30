@@ -1,0 +1,20 @@
+//@ run
+// An optional known to be `none` is tested again after a call that fills it as an element of the array it was given.
+use std.io
+struct N(usize v, ?*mut N next)
+struct S([N] a)
+S change(mut S s) {
+    s.a[0].next = some(new N(2, none))
+    s
+}
+usize f(mut S s) {
+    p := &mut s.a[0]
+    p.next = none
+    t := change(s)
+    if some(n) = &p.next { return n.v + t.a.len }
+    0
+}
+u8 main() {
+    io::println(f"{f(S([N(1, none)]))}")
+    0
+}

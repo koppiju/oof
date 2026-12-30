@@ -1,0 +1,21 @@
+//@ panic: runtime check C0001 in f failed: the precondition `(*p) < 3` of `small` does not hold
+// A condition on an element, known by a test through a link, is not known any more after a call that writes the element.
+use std.io
+struct S([usize] a)
+S change(mut S s) {
+    s.a[0] = 9
+    s
+}
+usize small(usize n: n < 3) { n }
+usize f(S s) {
+    p := &s.a[0]
+    if *p < 3 {
+        t := change(s)
+        return small(*p) + t.a.len
+    }
+    0
+}
+u8 main() {
+    io::println(f"{f(S([1]))}")
+    0
+}

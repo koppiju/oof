@@ -1,0 +1,14 @@
+//@ panic: runtime check B0004 in main failed: index 2 out of range for length 1
+// A callee swaps two arrays behind links: the length known of one of them ends.
+use std.io
+u0 exchange(&mut [usize] a, &mut [usize] b) { swap(a, b) }
+u8 main() {
+    mut [[usize]] v = [[1, 2, 3]]
+    mut [[usize]] w = [[7]]
+    l := &mut v[0]
+    if l.len > 2 {
+        exchange(&mut v[0], &mut w[0])
+        io::println(f"{(*l)[2]}")
+    }
+    0
+}

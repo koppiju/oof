@@ -331,6 +331,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   as in functions.
 - The metadata of a file tell its owner and group: `m := path.metadata()!!` has the numbers `m.uid` and `m.gid`, and
   `m.owner()` and `m.group()` give the names, or `none` if the system knows none.
+- Fewer bounds checks after calls: a function that uses `swap` or `replace` counts only as one that writes what it is given
+  links to. Before, its callers forgot all they knew about lengths and values.
 - Reads of memory as a value of another type in safe code are fixed. With an `@implicit` constructor in `impl List[u8]`, a
   value converted to a `List[Item]` was a `List[u8]`; the same happened with constructors and variants called through an
   `ext` type (`ext List[Item] as Items`), and where the type argument was that of a literal, `Two(List(5), 7u32)`. Only

@@ -18,9 +18,9 @@
 //!   pointers or slices may *redirect* a place of the caller that is reached through one of their types
 //!   (`redirects`); a write through a raw pointer also has the effect of foreign code (below);
 //! - a call adds the summary of its callee (and of the destructors a destruction runs); a call through a function
-//!   pointer, a context start, a wait for a context, an intrinsic that moves values behind links (`swap`,
-//!   `replace`, the `cix` intrinsics that access memory) or a function without a body that is not foreign makes the
-//!   summary unknown; a pure `cix` operation (arithmetic, `sqrt`, `max`, ..) changes nothing;
+//!   pointer, a context start, a wait for a context, a `cix` intrinsic that accesses memory or a function without a
+//!   body that is not foreign makes the summary unknown; `swap` and `replace` write the targets of the links they are
+//!   given, like assignments through them; a pure `cix` operation (arithmetic, `sqrt`, `max`, ..) changes nothing;
 //! - printing changes nothing either: it reads the values of its holes (numbers, `u1`, `char`, `[]char`; the `fmt`
 //!   method of another type is a call of its own) and writes only to the console or to the runtime's text behind the
 //!   sink of a `Formatter`, memory that no place of the program names (the program reads it through foreign
@@ -55,8 +55,10 @@
 //! *Soundness.* A length of a caller's array changes only by a `push`/`pop` on it, by a write of a value containing it
 //! (the handle), or by a write that makes a place of the caller name another array; the callee and everything it runs
 //! see the caller's arrays only through dereferences (the caller's locals are reachable only through links) or in the
-//! elements of growable arrays that came to them by value ([`super::element_origins`]), so each such operation is one
-//! of the cases above, at the type of the array (an array of another type is another array). A
+//! elements of growable arrays that came to them by value ([`super::element_origins`]): moving an owner does not move
+//! what it owns, so links of the caller into those elements stay valid, and a write to them by the new owner is one the
+//! caller sees. Each such operation is one of the cases above, at the type of the array (an array of another type is
+//! another array). A
 //! place of the caller names another array only if a pointer (link, owner, raw pointer) on its path, or a slice it
 //! indexes, is overwritten: a value of that type, which is in `redirects` (or its type is unknown, `redirects_any`).
 //! Types are those of the values written, except through raw pointers, whose target type a cast may have changed: such
@@ -256,19 +258,8 @@ pub(crate) fn effects_except(
     let mut out = Writes::default();
     for bb in &body.blocks {
         for st in &bb.statements {
-            let written: Vec<&Place> = match &st.kind {
-                StatementKind::Assign(dest, rv) => {
-                    let moved = rv.operands().into_iter().filter_map(|o| match o {
-                        Operand::Move(p) => Some(p),
-                        _ => None,
-                    });
-                    std::iter::once(dest).chain(moved).collect()
-                }
-                StatementKind::SetNone(p) => vec![p],
-                _ => destroyed_places(&st.kind).map(|(ps, _)| ps.iter().collect()).unwrap_or_default(),
-            };
             let reaches_caller = |p: &&Place| lengths.reachable_from_outside(p) && !skip(p);
-            for p in written.into_iter().filter(reaches_caller) {
+            for p in written_places(&st.kind).into_iter().filter(reaches_caller) {
                 written_through_link(rel, body, &lengths, foreign, p, &mut out)?;
             }
         }
@@ -291,6 +282,13 @@ pub(crate) fn effects_except(
                             out.types.insert(ty);
                             overwritten(rel, ty, &mut out);
                         }
+                    }
+                }
+            }
+            Callee::Intrinsic { kind: kind @ (Intrinsic::Swap | Intrinsic::Replace), .. } => {
+                for target in exchanged(kind, args)? {
+                    if !skip(&target) {
+                        written_through_link(rel, body, &lengths, foreign, &target, &mut out)?;
                     }
                 }
             }
@@ -393,6 +391,28 @@ fn writable_behind(rel: &TypeRel, ty: TyId, memory: &mut Vec<TyId>) {
             _ => work.extend(rel.tcx.children(t, false)),
         }
     }
+}
+
+/// The places a statement writes: assigns to, sets to `none`, moves out of or destroys.
+fn written_places(st: &StatementKind) -> Vec<&Place> {
+    match st {
+        StatementKind::Assign(dest, rv) => {
+            let moved = rv.operands().into_iter().filter_map(|o| match o {
+                Operand::Move(p) => Some(p),
+                Operand::Copy(_) | Operand::Const(_) => None,
+            });
+            std::iter::once(dest).chain(moved).collect()
+        }
+        StatementKind::SetNone(p) => vec![p],
+        _ => destroyed_places(st).map(|(ps, _)| ps.iter().collect()).unwrap_or_default(),
+    }
+}
+
+/// The places a `swap` or `replace` with the arguments `args` writes: the targets of both links, or of the one link
+/// `replace` is given. `None` if an argument is not a place.
+fn exchanged(kind: &Intrinsic, args: &[Operand]) -> Option<Vec<Place>> {
+    let links = if *kind == Intrinsic::Replace { args.get(..1)? } else { args };
+    links.iter().map(|link| Some(link.place()?.project(Projection::Deref))).collect()
 }
 
 /// The effect of writing (or moving out of, or destroying) the place `p`, which is reached through a link or in a

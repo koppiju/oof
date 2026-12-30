@@ -1,0 +1,12 @@
+//@ run
+// After a callee swaps two arrays, a link into an element of one leads into the other.
+use std.io
+u0 exchange(&mut [[usize]] a, &mut [[usize]] b) { swap(a, b) }
+u8 main() {
+    mut [[usize]] v = [[1, 2, 3]]
+    mut [[usize]] w = [[7]]
+    l := &mut v[0]
+    exchange(&mut v, &mut w)
+    io::println(f"{l.len} {v[0].len} {w[0].len}")
+    0
+}

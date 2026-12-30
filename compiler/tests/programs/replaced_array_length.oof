@@ -1,0 +1,13 @@
+//@ panic: runtime check B0001 in main failed: index 2 out of range for length 0
+// A callee replaces an array behind a link.
+use std.io
+u0 clear(&mut [usize] a) { _old := replace(a, []) }
+u8 main() {
+    mut [usize] v = [1, 2, 3]
+    l := &mut v
+    if l.len > 2 {
+        clear(l)
+        io::println(f"{(*l)[2]}")
+    }
+    0
+}

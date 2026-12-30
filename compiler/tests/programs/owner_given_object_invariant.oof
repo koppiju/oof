@@ -1,0 +1,22 @@
+//@ panic: runtime check L0001 in cut failed: the object is destroyed or relocated while links to it still exist
+// The callee frees the node that a link of the caller's element still leads to.
+use std.io
+struct Node(i64 value, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+struct S([List] a)
+S cut(mut S s) {
+    s.a[0].head = none
+    s
+}
+i64 f(mut S s) {
+    l := &mut s.a[0]
+    l.head = new Node(1, none, none)
+    l.tail = l.head
+    t := cut(s)
+    if some(n) = l.tail { return n.value + t.a.len as i64 }
+    0
+}
+u8 main() {
+    io::println(f"{f(S([List(none, none)]))}")
+    0
+}

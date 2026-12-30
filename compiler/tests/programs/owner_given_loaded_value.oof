@@ -1,0 +1,21 @@
+//@ run
+// A value read through a link is read again after a call that writes it as an element of the array it was given.
+use std.io
+struct S([usize] a)
+S change(mut S s) {
+    s.a[0] = 9
+    s
+}
+usize f(S s, [usize] v) {
+    p := &s.a[0]
+    if *p < v.len {
+        t := change(s)
+        if *p < v.len { return v[*p] + t.a.len }
+        return 100
+    }
+    0
+}
+u8 main() {
+    io::println(f"{f(S([1]), [1, 2, 3])}")
+    0
+}
