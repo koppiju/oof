@@ -94,13 +94,26 @@ impl Printer<'_> {
         } else if self.space_before(i) {
             self.out.push(' ');
         }
-        self.out.push_str(&tok.text);
         self.tok_lines.push(self.widths.len());
+        self.text(&tok.text);
         self.enter(i, tok);
         self.last = Last::Token(i);
         self.last_tok = Some(i);
         for c in &tok.trailing {
             self.trailing_comment(c);
+        }
+    }
+
+    /// Prints the text of a token. A text literal over several lines stays exactly as it is, its indentation included:
+    /// the lines belong to the text.
+    fn text(&mut self, text: &str) {
+        let mut lines = text.split('\n');
+        self.out.push_str(lines.next().unwrap_or_default());
+        for line in lines {
+            self.widths.push(self.out[self.line_start..].chars().count());
+            self.out.push('\n');
+            self.line_start = self.out.len();
+            self.out.push_str(line);
         }
     }
 

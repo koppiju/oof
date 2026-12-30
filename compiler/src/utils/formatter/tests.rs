@@ -23,6 +23,23 @@ fn indents_blocks_and_normalizes_spacing() {
 }
 
 #[test]
+fn texts_over_several_lines_stay_as_they_are() {
+    let src = "u8 main() {\nx := \"\"\"\n  a  \n\n    b(\n  \"\"\"\n   f( r#\"\"\"\n {\n \"\"\"#,1 )\n0\n}\n";
+    let expected =
+        "u8 main() {\n    x := \"\"\"\n  a  \n\n    b(\n  \"\"\"\n    f(r#\"\"\"\n {\n \"\"\"#, 1)\n    0\n}\n";
+    assert_eq!(fmt(src), expected);
+    // a block with such a text has several lines
+    assert_eq!(fmt("u8 f() { g(\"\"\"\n    a\n    \"\"\") }\n"), "u8 f() {\n    g(\"\"\"\n    a\n    \"\"\")\n}\n");
+    // long lines of the text do not break the call, long lines of code do; the holes keep their rule
+    let config = Config { line_length: 30, ..Config::default() };
+    let long = format!("u8 f() {{\n    g(1, f\"\"\"\n        {} {{x}}\n        \"\"\", 2)\n}}\n", "a".repeat(40));
+    assert_eq!(fmt_with(&long.replace("{x}", "{ x }"), &config), long);
+    let after = "u8 f() {\n    g(\"\"\"\n        \"\"\", h(aaaaaaaaaaaa, bbbbbbbbbb))\n}\n";
+    let broken = "u8 f() {\n    g(\"\"\"\n        \"\"\", h(\n        aaaaaaaaaaaa,\n        bbbbbbbbbb,\n    ))\n}\n";
+    assert_eq!(fmt_with(after, &config), broken);
+}
+
+#[test]
 fn prefix_operators_keep_no_space() {
     let src = "u8 f(&Self other, i32 a) {\n    x := -a * -1\n    y := !this.eq(*other) && &mut z != none\n    0\n}\n";
     assert_eq!(fmt(src), src);

@@ -48,6 +48,7 @@ It keeps the lines as you have written them wherever possible: comments and blan
 - **Blank lines**: at most one in a row, and none at the start or end of a block.
 - **Long lines** are broken: a list gets one item per line, and an expression in parentheses is broken before an operator. A line
   that cannot be broken, for example because of a long text, stays long.
+- **Texts over several lines** (`""" .. """`) stay exactly as they are, also if the code around them moves to another indentation.
 
 ## Settings
 

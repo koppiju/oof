@@ -32,7 +32,7 @@ pub fn expand_blocks(doc: &mut Doc) {
             continue;
         }
         let Some(close) = doc.partner(open).filter(|c| *c > open + 1) else { continue };
-        let multi_line = (open + 1..=close).any(|i| doc.toks[i].starts_line())
+        let multi_line = (open + 1..=close).any(|i| doc.toks[i].starts_line() || doc.toks[i].text.contains('\n'))
             || (open..close).any(|i| doc.toks[i].trailing.iter().any(|c| c.is_line_comment() || c.text.contains('\n')));
         if multi_line {
             for i in [open + 1, close] {
