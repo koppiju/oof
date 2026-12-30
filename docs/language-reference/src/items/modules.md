@@ -217,8 +217,9 @@ pub Pair[usize, usize] size(&Grid g) {
 3. A type parameter must be a new name and must occur in the type. A generic alias is always given all its arguments.
 4. An alias may use other aliases, but not itself, not even through others. A recursive type needs a struct or an
    enum.
-5. An alias of a struct or enum also gives access to its functions and variants: after `use Color as Hue`, there is
-   `Hue::Red`.
+5. An alias can stand wherever the name of its type can, also in calls, patterns and paths. After `use Color as Hue`
+   there is `Hue::Red`, after `use Pair[u32] as Two` the call `Two(1, 2)` makes a `Pair[u32]`, and after
+   `use u32 as Word` there is `Word::MAX`.
 6. Messages of the compiler show a type by the name of the alias if the module knows one.
 
 ## Re-exports

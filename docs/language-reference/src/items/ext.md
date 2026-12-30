@@ -41,6 +41,8 @@ ext_tail  = ext_entry
 ext_entry = { attribute } identifier [ "as" identifier ] ;
 ```
 
+A value of the new type is made by calling its name with a value of the original type: `Meters(100)`.
+
 ## Rules
 
 1. `ext T as Name` makes the type `Name` from any type `T`.
@@ -60,15 +62,15 @@ ext [T] as Stack[T]                              // Stack[u32], Stack[char], ..
 ext *mut Node as Handle                          // an owner of its own type
 
 impl Stack[T] {
-    pub Self empty() { (new [T]) as Self }
+    pub Self empty() { Self(new [T]) }
     pub u0 mut.put(T x) { this.push(x) }         // `push` of the growable array
 }
 
 u8 main() {
-    mut Stack[u32] s = Stack[u32]::empty()
+    mut s := Stack[u32]::empty()
     s.put(4)
     s.put(5)
-    Handle h = new Node(1) as Handle
+    h := Handle(new Node(1))
     h.value += 1
     io::println(f"{s.len} {s[1]} {h.value}")
     0
@@ -122,8 +124,8 @@ Whether a value of `N` can be converted to `S` and back depends on the attribute
 
 | Declaration | Conversion between `S` and `N` |
 |---|---|
-| `ext S as N` | with `as`, only in the module that declares `N` |
-| `@explicit ext S as N` | with `as`, everywhere |
+| `ext S as N` | with `N(x)` or `as`, only in the module that declares `N` |
+| `@explicit ext S as N` | with `N(x)` or `as`, everywhere |
 | `@implicit ext S as N` | by itself, wherever the other type is expected |
 
 An attribute on an entry in braces overrides the one before `ext`.
@@ -132,9 +134,9 @@ An attribute on an entry in braces overrides the one before `ext`.
 @explicit ext u64 as Meters
 
 pub u0 examples() {
-    Meters m = 5
+    m := Meters(5)
     u64 raw = m as u64                           // fine
-    Meters n = raw as Meters                     // fine
+    n := Meters(raw)                             // fine, the same as `raw as Meters`
     u64 bad = m                                  // error: write `m as u64`
     discard (n, bad)
 }
@@ -162,6 +164,37 @@ hello, Ada
 hello, Bob
 ```
 
+`N(x)` converts one value `x` of the type `S`:
+
+```oof
+use std.io
+use std.fs
+
+@explicit ext u64 as Meters
+@explicit ext [T] as Stack[T]
+
+Meters LAP = Meters(400)
+
+u8 main() {
+    [u32] numbers = [1, 2, 3]
+    s := Stack(numbers)                      // a `Stack[u32]`
+    io::println(f"{LAP as u64} {s.len} {fs::Path("photos").join("dog.jpg")}")
+    0
+}
+```
+
+```text
+400 3 photos/dog.jpg
+```
+
+- The argument is checked like that of a function with a parameter of the type `S`: a literal takes this type, and a
+  `[char]` converts to a `[]char`.
+- The type arguments of a generic type are inferred, or written as in `Stack[u32](..)`.
+- If `S` is a struct or an enum, `N(..)` takes the arguments of the constructors of `S` instead: after
+  `ext src.shapes::Point as Dot`, `Dot(1, 2)` makes a point. Convert a value of `S` with `p as Dot`.
+
+For all conversions:
+
 - A conversion does not change the value and costs nothing. If the type is not a copy type, the value is moved.
 - Only values are converted, not links: a `&N` is not a `&S`. Convert the value first and link to the result.
 
@@ -172,7 +205,7 @@ the functions that the module offers. The file `length.oof`:
 pub ext u64 as Meters
 
 impl Meters {
-    pub Self kilometers(u64 n) { (n * 1000) as Meters }
+    pub Self kilometers(u64 n) { Meters(n * 1000) }
     pub u64 .count() { *this as u64 }
 }
 ```
