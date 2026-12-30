@@ -62,7 +62,7 @@ programs, only a part of the calls is examined, to limit the time.
 of a proof with the memory, not only its result.
 
 The test `tests/interpreter.rs` runs the programs `object_invariants_*`, `ownership_*`, `owning_index_*` and `lru_*` in this
-mode, and the programs with which wrong proofs were found (`fuzz/findings/*_wrong-proof.oof`).
+mode, and the programs with which wrong proofs were found (`tools/fuzz/soundness/findings/*_wrong-proof.oof`).
 
 ## ThreadSanitizer
 

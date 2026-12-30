@@ -128,7 +128,7 @@ struct Cli {
     /// directory for temporary files (default: target/oof-fuzz)
     #[arg(long, global = true)]
     work_dir: Option<PathBuf>,
-    /// directory for saved findings (default: fuzz/findings)
+    /// directory for saved findings (default: tools/fuzz/soundness/findings)
     #[arg(long, global = true)]
     findings: Option<PathBuf>,
 }

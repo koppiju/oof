@@ -215,10 +215,10 @@ fn normalize_diagnostic(d: &str) -> String {
 
 /// The default work directory: `target/oof-fuzz` of the workspace.
 pub fn default_work_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/oof-fuzz")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../compiler/target/oof-fuzz")
 }
 
-/// The default findings directory: `fuzz/findings`.
+/// The default findings directory: `tools/fuzz/soundness/findings`.
 pub fn default_findings_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("findings")
 }

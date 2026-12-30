@@ -47,13 +47,13 @@ cargo run -p oof-fuzz --release -- --seed 1 --count 2000 --jobs 16
 | `--reduce-budget N` | candidates tried per minimization (default 600) |
 | `--timeout-ms T` | timeout of one run of a compiled program (default 10000) |
 | `--work-dir D` | temporary files (default `target/oof-fuzz`) |
-| `--findings D` | where findings are saved (default `fuzz/findings`) |
+| `--findings D` | where findings are saved (default `tools/fuzz/soundness/findings`) |
 
 Subcommands for working with single programs:
 
 ```sh
 cargo run -p oof-fuzz --release -- gen 1234                  # print the program of seed 1234
-cargo run -p oof-fuzz --release -- check fuzz/findings/001_x.oof   # outcomes in all configurations + verdict
+cargo run -p oof-fuzz --release -- check ../tools/fuzz/soundness/findings/001_x.oof   # outcomes in all configurations + verdict
 cargo run -p oof-fuzz --release -- reduce some_program.oof   # minimize a violating program and save it
 ```
 

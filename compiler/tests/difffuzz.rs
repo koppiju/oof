@@ -1,4 +1,4 @@
-//! Smoke tests of the differential fuzzer in `tools/fuzz`, so that its generators do not rot as the language changes.
+//! Smoke tests of the differential fuzzer in `tools/fuzz/differential`, so that its generators do not rot as the language changes.
 
 mod common;
 
@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::process::Output;
 
 fn tool_dir() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/fuzz")
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../tools/fuzz/differential")
 }
 
 /// Runs `python3` with `args` in the tool's directory, or returns `None` if there is no `python3`.

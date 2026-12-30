@@ -4,7 +4,9 @@ version = "0.0.9-preview"
 edition = "2024"
 license = "Apache-2.0 WITH LLVM-exception"
 description = "Soundness fuzzer for hybrid borrow checking: random programs, differential and sanitizer oracles, reducer"
+# a member of the workspace of the compiler (compiler/Cargo.toml)
+workspace = "../../../compiler"
 
 [dependencies]
-oof = { path = ".." }
+oof = { path = "../../../compiler" }
 clap = { version = "4.5.39", features = ["derive"] }

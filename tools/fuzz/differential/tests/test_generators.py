@@ -1,5 +1,5 @@
 """Unit tests of the generators and the reducer (no compiler needed): `python3 -m unittest discover -s tests`
-from `tools/fuzz`."""
+from `tools/fuzz/differential`."""
 import re
 import unittest
 

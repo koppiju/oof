@@ -279,11 +279,11 @@ fn wrong_proof(path: &Path, e: &Expected) -> Option<String> {
     }
 }
 
-/// The findings of the fuzzer that were wrong proofs (`fuzz/findings/*_wrong-proof.oof`), as programs without
+/// The findings of the fuzzer that were wrong proofs (`tools/fuzz/soundness/findings/*_wrong-proof.oof`), as programs without
 /// directives.
 fn wrong_proof_findings(root: &Path) -> Vec<(String, PathBuf, Expected)> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("fuzz/findings"))
-        .expect("fuzz/findings")
+    let mut files: Vec<PathBuf> = std::fs::read_dir(root.join("../tools/fuzz/soundness/findings"))
+        .expect("the findings of the fuzzer")
         .filter_map(|e| e.ok().map(|e| e.path()))
         .filter(|p| p.file_stem().is_some_and(|s| s.to_string_lossy().ends_with("_wrong-proof")))
         .collect();
