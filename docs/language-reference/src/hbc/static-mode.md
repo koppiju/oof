@@ -137,6 +137,12 @@ An entry belongs to the item that contains the instrumented operation, as in the
   written in the static region. A program is free of checks once every function in it is static, which `--static`
   requires.
 - Functions the language implements (`*Tree::clone`, `i32::cmp`) are static only under `--static`.
+- *Planned* (D-2026-12-17e): the standard library (`std`, `sal`, `cix`) is compiled in `@static(all)` mode, so that
+  no runtime check of any category remains in its code and a program's checks are all in its own code. The compiler
+  can enforce this already, and the library's own tests do, but some instances of generic library functions still
+  keep checks (an overflow in `Range[i32]::len`, the size computation of `cix.mem::copy`), so the rule is not yet
+  in force for programs. A stack check of a recursion that passes through the program's functions (a callback that
+  calls back into the library) belongs to the program and is required only where the program requests `stack`.
 
 Static mode applies to the result of the static analysis. With `--hbc=full` (no static elimination, every operation
 stays) it is not enforced.

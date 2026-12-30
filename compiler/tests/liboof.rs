@@ -2,7 +2,8 @@
 //!
 //! - every library module is proven entirely static: programs that use all of them get no instrumentation report
 //!   entry located in a library file (owner requirement; `--report=all`, so `lock` blocks and `assume` count too),
-//!   and no library function keeps an operation that may panic (checked arithmetic or negation, an unwrap);
+//!   and no library function keeps an operation that may panic (checked arithmetic or negation, an unwrap); their
+//!   builds compile the library in `@static(all)` mode (D-2026-12-17e), which the compiler checks;
 //! - the parts that need the process environment (command-line arguments, environment variables, standard input)
 //!   behave as documented; `tests/programs/liboof_*.oof` cover the rest;
 //! - every public item has a doc comment, which the language server shows on hover.
@@ -13,7 +14,9 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-use oof::datastructures::instrumentation::{EntryKind, Report};
+use oof::datastructures::instrumentation::{
+    EntryKind, Report, StaticCategories, StaticCategory, StaticDecl, StaticMode, StaticOrigin,
+};
 use oof::datastructures::ir::ast::{BinOp, UnOp};
 use oof::datastructures::ir::mir::{Body, Const, Operand, Rvalue, StatementKind, TerminatorKind};
 use oof::datastructures::span::Span;
@@ -21,6 +24,7 @@ use oof::datastructures::symbols::{Symbol, SymbolKind, SymbolTable};
 use oof::datastructures::types::ty::TyKind;
 use oof::driver::{Checked, Options, check, compile, front_end};
 use oof::passes::mir_build;
+use oof::passes::report::static_mode::Requirements;
 use oof::datastructures::library::{LibraryFns, PreludeModules};
 use oof::passes::resolver::{DiskSources, Layer, Library};
 use oof::passes::type_checker::{SymbolDocs, lint_modules};
@@ -71,9 +75,10 @@ fn library_violations(file: &Path, report: &Report) -> Vec<String> {
 }
 
 /// The options of the builds that check the library: every function of the loaded library modules is compiled,
-/// not only those the program reaches, and the report lists the explicit operations too.
+/// not only those the program reaches, in `@static(all)` mode (D-2026-12-17e), and the report lists the explicit
+/// operations too.
 fn library_options() -> Options {
-    Options { report_explicit: true, library: LibraryFns::All, ..Options::default() }
+    Options { report_explicit: true, library: LibraryFns::All, static_library: true, ..Options::default() }
 }
 
 #[test]
@@ -101,6 +106,30 @@ fn the_library_needs_no_runtime_checks() {
         .filter(|m| Layer::of_module(m) != Some(Layer::Cix))
         .collect();
     assert!(missing.is_empty(), "library modules no test program uses: {missing:?}");
+}
+
+/// D-2026-12-17e: with the rule for the library, its functions are compiled in `@static(all)` mode, whatever the
+/// program requests: every category of checks is an error in them (the builds of [`library_options`] apply the rule
+/// to all of them), and none in the program's own. Without the rule, nothing is required of either.
+#[test]
+fn the_library_rule_requires_static_mode_for_every_category() {
+    let file = library_programs().into_iter().next().expect("a library program");
+    let front = front_end(&file, &Default::default(), &DiskSources, LibraryFns::All, PreludeModules::Used);
+    let typed = front.typed.as_ref().expect("type-checked");
+    let off = (StaticMode::Off, StaticCategories::default());
+    let requirements = Requirements::new(&front.program, typed, off, true);
+    let in_library = |library: bool| {
+        typed.fns.keys().copied().find(|f| front.program.module(front.program.def(*f).module).is_library() == library)
+    };
+    let std_fn = requirements.of(in_library(true).expect("a library function"));
+    assert_eq!(std_fn.mode, StaticMode::Checks);
+    for category in StaticCategory::ALL {
+        assert_eq!(std_fn.category(category), Some(StaticOrigin::Library), "{category:?}");
+    }
+    let own = in_library(false).expect("a function of the program");
+    assert_eq!(requirements.of(own), StaticDecl::default());
+    let without_rule = Requirements::new(&front.program, typed, off, false);
+    assert_eq!(without_rule.of(in_library(true).expect("a library function")), StaticDecl::default());
 }
 
 /// No library function reached by the test programs keeps an operation that may panic: integer arithmetic whose

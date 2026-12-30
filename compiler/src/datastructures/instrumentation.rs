@@ -251,6 +251,8 @@ pub enum StaticOrigin {
     Attribute(ModuleId, Span),
     /// a flag for the whole program (`--static`, `--strict`, `--static=<categories>`)
     Program,
+    /// the rule that the standard library (`std`, `sal`, `cix`) is compiled in `@static(all)` mode
+    Library,
 }
 
 /// The static mode of an item and the categories requested for it, each with where it is requested (none for the
