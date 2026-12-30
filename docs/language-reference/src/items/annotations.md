@@ -203,5 +203,5 @@ The compiler runs a generator once for every `@impl` that asks for it:
 
 In an editor, the generated code is shown when the pointer rests on the trait in `@impl(..)`.
 
-A larger example is in the repository of the compiler, in `compiler/examples/args`: a parser for command lines that is
-generated from a struct.
+A larger example is `argparse` in the library collection `estd`: a parser for command lines that is generated from a
+struct.

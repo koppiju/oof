@@ -19,11 +19,6 @@ serde_json = "1.0.151"
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 z3 = "=0.25.0"
 
-# (test: its tests run with `cargo test`, unlike those of other examples)
-[[example]]
-name = "book_code"
-test = true
-
 [build-dependencies]
 pkg-config = "=0.3.32"
 
@@ -41,8 +36,8 @@ bundled-z3 = ["z3/vendored"]
 [profile.release]
 overflow-checks = true
 
-# The compiler is the root package; `tools/` holds the soundness fuzzer for hybrid borrow checking and the build tool
-# `poof`. Plain `cargo test` and `cargo build` in this directory only touch the root package
+# The compiler is the root package; `tools/` holds the soundness fuzzer for hybrid borrow checking, the build tool
+# `poof` and `book-code`, which collects the hovers of the book examples for the website. Plain `cargo test` and `cargo build` in this directory only touch the root package
 # (`--workspace` builds and tests all of them).
 [workspace]
-members = [".", "../tools/fuzz/soundness", "../tools/poof"]
+members = [".", "../tools/book-code", "../tools/fuzz/soundness", "../tools/poof"]

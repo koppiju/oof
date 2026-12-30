@@ -1,4 +1,4 @@
-//! The examples in the books (`docs/*-reference`). `tests/books.rs` compiles and runs them; `examples/book_code/`
+//! The examples in the books (`docs/*-reference`). `tests/books.rs` compiles and runs them; `tools/book-code`
 //! collects what the language server says about them for the website.
 //!
 //! An example is a fenced code block marked `oof`. It is one module: a line that starts with `# ` belongs to the

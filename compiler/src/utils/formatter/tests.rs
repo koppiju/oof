@@ -229,7 +229,7 @@ fn check_configurations(src: &str, origin: &std::path::Path) -> bool {
     true
 }
 
-/// Every source file of the repository (the library, the test programs, the examples) keeps its meaning and its
+/// Every source file of the repository (the library, the test programs, the findings of the fuzzer) keeps its meaning and its
 /// comments and is a fixpoint after one round, except the few that test syntax errors.
 #[test]
 fn sources_keep_their_meaning_and_format_idempotently() {

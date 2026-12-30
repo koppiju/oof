@@ -38,11 +38,11 @@ use oof::passes::resolver::{DiskSources, Layer, Library};
 use oof::passes::type_checker::{SymbolDocs, lint_modules};
 use oof::utils::diag::plain;
 
-/// The programs that exercise the library: the module tests and the examples.
+/// The programs that exercise the library: the module tests and the small command-line programs.
 fn library_programs() -> Vec<PathBuf> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR"));
     let mut files = Vec::new();
-    for (dir, prefix) in [("tests/programs", "liboof_"), ("examples/liboof", "")] {
+    for (dir, prefix) in [("tests/programs", "liboof_"), ("tests/commands", "")] {
         let entries = std::fs::read_dir(root.join(dir)).unwrap_or_else(|e| panic!("{dir}: {e}"));
         files.extend(entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| {
             let name = p.file_name().unwrap().to_string_lossy().into_owned();
@@ -486,24 +486,24 @@ fn build_program(name: &str, source: &str) -> PathBuf {
     exe
 }
 
-/// Builds the example `name` of the directory `examples/<group>` into the test directory and returns the executable.
-fn build_example(group: &str, name: &str) -> PathBuf {
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("examples").join(group).join(format!("{name}.oof"));
-    // tests that build the same example run at the same time: each build gets a directory of its own
+/// Builds the program `tests/commands/<name>.oof` into the test directory and returns the executable.
+fn build_command(name: &str) -> PathBuf {
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/commands").join(format!("{name}.oof"));
+    // tests that build the same program run at the same time: each build gets a directory of its own
     static BUILDS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
     let n = BUILDS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let dir = common::target_tmp().join(format!("example-build-{n}"));
+    let dir = common::target_tmp().join(format!("command-build-{n}"));
     std::fs::create_dir_all(&dir).unwrap();
-    let exe = dir.join(format!("{group}-{name}"));
+    let exe = dir.join(src.file_stem().unwrap());
     compile(&src, Some(&exe), Options::default()).unwrap_or_else(|e| panic!("{name}: {}", e.join("\n")));
     exe
 }
 
-/// D239: the command-line parser of `examples/args` is generated at compile time from the declaration of `Opts` and
+/// D239: the command-line parser of `tests/commands/args` is generated at compile time from the declaration of `Opts` and
 /// its `@arg(..)` attributes: flags, values with defaults, required options, numbers, `--help` and the errors.
 #[test]
 fn a_generated_argument_parser_reads_the_command_line() {
-    let exe = build_example("args", "greet");
+    let exe = build_command("args/greet");
     let run = |args: &[&str]| {
         let out = common::command(&exe).args(args).output().unwrap();
         let text = format!("{}{}", String::from_utf8_lossy(&out.stdout), String::from_utf8_lossy(&out.stderr));
@@ -523,7 +523,7 @@ fn a_generated_argument_parser_reads_the_command_line() {
 
 #[test]
 fn programs_see_their_arguments_and_environment() {
-    let exe = build_example("liboof", "env");
+    let exe = build_command("env");
     let out = common::command(&exe).args(["one", "two words"]).env("HOME", "/somewhere").output().unwrap();
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(out.status.success(), "{stdout}{}", String::from_utf8_lossy(&out.stderr));
@@ -538,7 +538,7 @@ fn programs_see_their_arguments_and_environment() {
 
 #[test]
 fn cat_copies_standard_input_and_files() {
-    let exe = build_example("liboof", "cat");
+    let exe = build_command("cat");
     let mut child = common::command(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     common::write_input(&mut child, b"line one\nline two\n").unwrap();
     let out = child.wait_with_output().unwrap();
@@ -565,10 +565,10 @@ fn emits((_, ir): &(String, String), name: &str) -> bool {
 
 #[test]
 fn programs_without_arguments_keep_a_plain_main() {
-    let code = generated_code(&build_example("liboof", "timing"));
+    let code = generated_code(&build_command("timing"));
     assert!(code.0.contains("int main(void) {\n    oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_globals();"), "no setup before `main`");
     assert!(!emits(&code, "env::receive_args"), "the entry hook of `sal.env` is not emitted");
-    let code = generated_code(&build_example("liboof", "env"));
+    let code = generated_code(&build_command("env"));
     // the entry hook of `sal.env` receives the arguments before anything else runs
     let main = &code.0[code.0.find("int main(int argc, char **argv) {").expect("main receives the arguments")..];
     let first = main.lines().nth(1).unwrap_or_default().trim();
@@ -578,7 +578,7 @@ fn programs_without_arguments_keep_a_plain_main() {
 
 #[test]
 fn wc_counts_lines_words_and_bytes() {
-    let exe = build_example("liboof", "wc");
+    let exe = build_command("wc");
     let file = common::target_tmp().join("liboof-wc-input.txt");
     std::fs::write(&file, "one two\nthree\n\nfour five six\n").unwrap();
     let out = common::command(&exe).arg(&file).output().unwrap();
@@ -587,7 +587,7 @@ fn wc_counts_lines_words_and_bytes() {
 
 #[test]
 fn read_line_reads_one_line_at_a_time() {
-    let exe = build_example("liboof", "greet");
+    let exe = build_command("greet");
     let mut child = common::command(&exe).stdin(Stdio::piped()).stdout(Stdio::piped()).spawn().unwrap();
     common::write_input(&mut child, b"Ada\r\n\nBob\nlast without newline").unwrap();
     let out = child.wait_with_output().unwrap();

@@ -36,12 +36,13 @@ extension from the source tree.
 | `compiler/src/runtime` | the C runtime library `oofrt` |
 | `compiler/src/lsp` | the language server (`oofc lsp`) |
 | `compiler/src/utils` | diagnostics (`diag/`: plain and pretty rendering), item paths and locations |
-| `compiler/tests` | tests; `tests/programs` contains end-to-end programs |
+| `compiler/tests` | tests; `tests/programs` contains end-to-end programs, `tests/commands` programs that tests run with arguments and input |
 | `docs/language-reference` | the language reference (mdBook) |
 | `docs/compiler-reference` | the compiler reference (mdBook) |
 | `docs/stdlib-reference` | the standard library reference (mdBook) |
 | `docs/poof-reference` | the reference of the build tool `poof` (mdBook) |
 | `tools/poof` | the build tool `poof` (see the poof reference) |
+| `tools/book-code` | collects hovers and errors of the book examples for the website |
 | `tools/fuzz/soundness` | soundness fuzzer for hybrid borrow checking (`cargo run -p oof-fuzz`) |
 | `tools/fuzz/differential` | differential fuzzer: compares optimized programs with fully checked ones |
 | `tools/benches` | generator of large programs, for measuring compile time |

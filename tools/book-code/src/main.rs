@@ -1,7 +1,7 @@
 //! Collects what the language server says about the examples in a book, for the website: its hovers and diagnostics,
 //! as VS Code shows them. The pages of the site have these data, so no reader needs the compiler for them.
 //!
-//! `cargo run --release --example book_code -- <docs directory> <book> <output file>`
+//! `cargo run --release -p book-code -- <docs directory> <book> <output file>`
 //!
 //! The output is a JSON object. `texts` are the hover texts (Markdown) that several pages use, and `pages` has an entry
 //! per page with something to explain: `texts`, those of this page alone (their indices continue those of the common
@@ -43,13 +43,13 @@ use server::Server;
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let [docs, book, out] = args.as_slice() else {
-        eprintln!("usage: book_code <docs directory> <book> <output file>");
+        eprintln!("usage: book-code <docs directory> <book> <output file>");
         return ExitCode::from(2);
     };
     match collect(Path::new(docs), book).and_then(|data| Ok(std::fs::write(out, data.to_string())?)) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
-            eprintln!("book_code: {e}");
+            eprintln!("book-code: {e}");
             ExitCode::FAILURE
         }
     }

@@ -1,0 +1,12 @@
+[package]
+name = "book-code"
+version = "0.0.9-preview"
+edition = "2024"
+license = "Apache-2.0 WITH LLVM-exception"
+description = "Collects what the language server says about the examples of the books, for the website"
+# a member of the workspace of the compiler (compiler/Cargo.toml)
+workspace = "../../compiler"
+
+[dependencies]
+oof = { path = "../../compiler" }
+serde_json = "1.0.151"

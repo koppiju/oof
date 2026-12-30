@@ -31,7 +31,7 @@ belong to the tested program, but not to the page. Examples that must fail say s
 words. `OOF_BOOK_PAGE=concurrency` tests only the pages whose path contains `concurrency`.
 
 The website shows what the language server says about these examples: hovers, errors and the checks at run time.
-`cargo run --release --example book_code -- ../docs language-reference out.json` collects it for a book.
+`cargo run --release -p book-code -- ../docs language-reference out.json` collects it for a book.
 
 ## Testing the static proofs (`--assert-proofs`)
 
