@@ -1,0 +1,14 @@
+//@ compile-fail: this value cannot be computed at compile time
+// An argument of a const parameter that cannot be computed is one error, where it is written: the lengths of the
+// arrays that depend on it are not reported as well.
+struct Ring[usize N]([u8; N] slots, [u8; N + 1] marks)
+
+usize forever(usize n) {
+    mut i := n
+    while i > 0 { i += 1 }
+    i
+}
+
+u0 hold(Ring[forever(1)] ring) {}
+
+u8 main() { 0 }

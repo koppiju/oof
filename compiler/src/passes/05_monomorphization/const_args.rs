@@ -161,14 +161,18 @@ impl Mono<'_> {
     }
 
     /// The length `len` of an array type in an instance: a generic length that substitution did not make a number
-    /// is negative, too large for a `usize` or undefined (reported) and becomes 0. A length that still names
-    /// parameters stays.
+    /// is negative, too large for a `usize`, undefined or the result of an error (reported) and becomes 0. A length
+    /// that still names parameters stays.
     pub(super) fn concrete_len(&mut self, len: ArrayLen) -> ArrayLen {
         const AT_LEAST_ZERO: &str = "bound the const parameters so that every length is 0 or more, e.g. `usize N: N > 0` \
                                      for a length `N - 1`";
         let ArrayLen::Generic(l) = len else { return len };
         if self.typed.types.has_params(l) {
             return len;
+        }
+        // an argument of the instance could not be computed, which is reported where it is written
+        if self.typed.types.with_errors().contains(&l) {
+            return ArrayLen::Known(0);
         }
         let shown = self.ty_display(l);
         let (what, hint) = match self.typed.types.kind(l) {
