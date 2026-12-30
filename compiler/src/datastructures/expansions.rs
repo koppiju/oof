@@ -29,6 +29,9 @@ pub struct Expansion {
     pub type_name: String,
     /// the generator's name, for messages
     pub generator: String,
+    /// the generator failed or reported an error: the region is an impl that stands in for the missing code, and
+    /// nothing about it is shown
+    pub missing: bool,
 }
 
 /// A span of a module whose names resolve in another module.
@@ -117,12 +120,14 @@ impl Expansions {
 }
 
 impl Expansions {
-    /// [`Expansions::relocate`] for every diagnostic of `diags`, in `program`.
+    /// [`Expansions::relocate`] for every diagnostic of `diags`, in `program`, without those about code that stands in
+    /// for missing code.
     pub fn relocate_all(&self, diags: Vec<Diag>, program: &Program) -> Vec<Diag> {
         if self.list.is_empty() {
             return diags;
         }
-        diags.into_iter().map(|d| self.relocate(d, &|m| program.module(m).source.as_str())).collect()
+        let shown = |d: &Diag| !self.at(d.module, d.span.lo).is_some_and(|e| e.missing);
+        diags.into_iter().filter(shown).map(|d| self.relocate(d, &|m| program.module(m).source.as_str())).collect()
     }
 }
 
@@ -148,6 +153,7 @@ mod tests {
             trait_name: "Parser".into(),
             type_name: "Opts".into(),
             generator: "derive".into(),
+            missing: false,
         };
         let scope = Scope { module: user, span: Span::new(20, 60), resolves_in: library };
         let inner = Scope { module: user, span: Span::new(30, 34), resolves_in: user };

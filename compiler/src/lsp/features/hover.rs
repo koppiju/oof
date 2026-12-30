@@ -79,7 +79,7 @@ impl FileView<'_> {
     fn expansion_at(&self, offset: usize) -> Option<(String, Span)> {
         let program = &self.analysis.program;
         let e = program.expansions.list.iter().find(|e| {
-            e.module == self.module && e.request.lo <= offset && offset <= e.request.hi
+            !e.missing && e.module == self.module && e.request.lo <= offset && offset <= e.request.hi
         })?;
         let code = &program.module(e.module).source[e.region.lo..e.region.hi];
         let text = format!(

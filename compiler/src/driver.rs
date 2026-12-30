@@ -278,6 +278,7 @@ fn front_end_once(
         program.expansions = expanded.expansions(&program);
         if diags.has_errors() {
             let mut front = reject_damaged(program, diags, library);
+            front.diags.extend(errors.iter().cloned());
             front.diags = front.program.expansions.relocate_all(front.diags, &front.program);
             return front;
         }
@@ -287,7 +288,7 @@ fn front_end_once(
     let typed = timing::time("type check", || check_program_with(&program, &mut diags, library));
     if !errors.is_empty() {
         // the errors of a stage's pipeline are found again by the type check
-        diags.list = unique(&diags.list).into_iter().cloned().collect();
+        diags.list = complete(std::mem::take(&mut diags.list));
     }
     let symbols = timing::time("symbols", || collect_symbols(&program, &typed));
     if !diags.has_errors() {
@@ -295,6 +296,19 @@ fn front_end_once(
     }
     let diags = program.expansions.relocate_all(diags.list, &program);
     FrontEnd { program, typed: Some(typed), symbols, diags, follow_ups: Vec::new() }
+}
+
+/// `diags` without the errors that a stage of the evaluation at compile time found and the type check found again: the
+/// one of the type check takes the place of the first, which may lack the labels and fixes in code of the stage.
+fn complete(diags: Vec<Diag>) -> Vec<Diag> {
+    let mut out: Vec<Diag> = Vec::new();
+    for d in diags {
+        match out.iter_mut().find(|o| (o.module, o.span, &o.msg) == (d.module, d.span, &d.msg)) {
+            Some(same) => *same = d,
+            None => out.push(d),
+        }
+    }
+    out
 }
 
 /// Runs the passes after the front end on `program`, type-checked into `typed` without errors: monomorphization,

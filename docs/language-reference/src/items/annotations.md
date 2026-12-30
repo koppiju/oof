@@ -158,7 +158,7 @@ an optional: `none` if the attribute is not there, otherwise a struct with the p
 `a.short`). This struct has the name of the attribute, so nothing else in the module can have this name.
 
 **Errors.** `meta::error(span, message)` as the result reports an error in the code of the user. `f.span` is the place of
-the field.
+the field. The compiler then reports only this error, and not also that the type does not implement the trait.
 
 ```oof,file=help.oof
 use std.meta::{ Code, Struct }

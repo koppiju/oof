@@ -15,6 +15,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   text of its `///` lines, and `default` of a `Field` is the code after `=`, or `none`.
 - Imports and private items that only the templates `code { .. }` of a generator name are no longer reported as unused. This
   also holds for templates in the modules that the generator uses, as their names are looked up in its module.
+- After an error that a generator reports, the compiler no longer reports each use of the missing implementation too
+  ("cannot find function `Args::parse_or_exit`").
 - Functions that run while the program is compiled, generators among them, can read all constants, not only integers and
   `char`s: texts (`[]char PREFIX = "get_"`), arrays and structs.
 - The editor shows the doc comment of a field or variant with an attribute in front, and of an item whose doc comment stands

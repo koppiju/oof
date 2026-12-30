@@ -16,10 +16,14 @@
 //!    (hygiene). The driver loads the program again with the regions ([`Expanded`]), and the generated code goes
 //!    through every later pass like the user's own: types, hybrid borrow checking, the report.
 //!
+//! A request whose generator fails or reports an error gets a [`placeholder`] instead, so that the uses of the type as
+//! an implementation of the trait are not errors too.
+//!
 //! Requests are independent (a generator sees the user's declaration, not other generators' output), so the
 //! generators run once, all in the same stage.
 
 mod describe;
+mod placeholder;
 mod report;
 mod requests;
 mod splice;
@@ -57,7 +61,8 @@ pub struct Expanded {
 #[derive(Debug, Clone)]
 struct Region {
     module: String,
-    generator_module: String,
+    /// the module whose names the code uses
+    names_of: String,
     /// the code in the module's extended source
     span: Span,
     /// the parts of `span` that came from the user's declaration
@@ -66,6 +71,8 @@ struct Region {
     trait_name: String,
     type_name: String,
     generator: String,
+    /// it is a placeholder for code that was not generated
+    missing: bool,
 }
 
 impl Expanded {
@@ -73,11 +80,11 @@ impl Expanded {
     pub fn expansions(&self, program: &Program) -> Expansions {
         let mut expansions = Expansions::default();
         for r in &self.regions {
-            let (Some(module), Some(generator)) = (program.module_named(&r.module), program.module_named(&r.generator_module))
+            let (Some(module), Some(names_of)) = (program.module_named(&r.module), program.module_named(&r.names_of))
             else {
                 continue;
             };
-            expansions.scopes.push(Scope { module, span: r.span, resolves_in: generator });
+            expansions.scopes.push(Scope { module, span: r.span, resolves_in: names_of });
             expansions.scopes.extend(r.user.iter().map(|&span| Scope { module, span, resolves_in: module }));
             expansions.list.push(Expansion {
                 module,
@@ -86,6 +93,7 @@ impl Expanded {
                 trait_name: r.trait_name.clone(),
                 type_name: r.type_name.clone(),
                 generator: r.generator.clone(),
+                missing: r.missing,
             });
         }
         expansions
@@ -110,7 +118,9 @@ pub fn run(program: &Program, sources: Sources, diags: &mut Diags) -> Option<Exp
         Ok(checked) => checked,
         Err((modules, errors)) => {
             diags.list.extend(errors.into_iter().filter(|d| d.severity == Severity::Error).map(|d| stage.locate(&modules, d)));
-            return Some(Expanded::default());
+            let mut expanded = Expanded::default();
+            requests.iter().for_each(|r| expanded.add_placeholder(program, r, &generators[r.generator]));
+            return Some(expanded);
         }
     };
     let mut expanded = Expanded::default();
@@ -119,12 +129,16 @@ pub fn run(program: &Program, sources: Sources, diags: &mut Diags) -> Option<Exp
         let trait_name = program.def(generator.trait_).name.clone();
         let declared = generator_span(program, generator);
         match run_one(&checked, program, request, i) {
-            Ok(Output::Code { text, user }) => expanded.add(program, request, generator, &trait_name, text, user),
+            Ok(Output::Code { text, user }) => expanded.add(program, request, generator, text, user),
             Ok(Output::Error { at, message }) => {
                 let at = stage.descriptions[i].spans.get(at).copied().unwrap_or(request.span);
                 diags.push(report::reported(request, generator, &trait_name, at, &message));
+                expanded.add_placeholder(program, request, generator);
             }
-            Err(failure) => diags.push(report::failed(request, generator, &trait_name, declared, &failure)),
+            Err(failure) => {
+                diags.push(report::failed(request, generator, &trait_name, declared, &failure));
+                expanded.add_placeholder(program, request, generator);
+            }
         }
     }
     Some(expanded)
@@ -133,7 +147,26 @@ pub fn run(program: &Program, sources: Sources, diags: &mut Diags) -> Option<Exp
 impl Expanded {
     /// Appends the code `text` that `generator` produced for `request` (`user`: the ranges from the user's
     /// declaration) to the request's module.
-    fn add(&mut self, program: &Program, request: &Request, generator: &Generator, trait_name: &str, text: String, user: Vec<Span>) {
+    fn add(&mut self, program: &Program, request: &Request, generator: &Generator, text: String, user: Vec<Span>) {
+        self.append(program, request, generator, (generator.module, text, user), false);
+    }
+
+    /// Appends the impl that stands in for the one that `generator` did not produce for `request`.
+    fn add_placeholder(&mut self, program: &Program, request: &Request, generator: &Generator) {
+        let (text, ty) = placeholder::placeholder(program, request, generator);
+        self.append(program, request, generator, (program.def(generator.trait_).module, text, vec![ty]), true);
+    }
+
+    /// Appends `text`, whose names are those of the module `names_of` except in the ranges `user`, to the module of
+    /// `request`.
+    fn append(
+        &mut self,
+        program: &Program,
+        request: &Request,
+        generator: &Generator,
+        (names_of, text, user): (ModuleId, String, Vec<Span>),
+        missing: bool,
+    ) {
         let m = program.module(request.module);
         let appended = self.appended.entry(m.file.clone()).or_default();
         appended.push('\n');
@@ -142,13 +175,14 @@ impl Expanded {
         appended.push('\n');
         self.regions.push(Region {
             module: m.name.clone(),
-            generator_module: program.module(generator.module).name.clone(),
+            names_of: program.module(names_of).name.clone(),
             span: Span::new(lo, lo + text.len()),
             user: user.into_iter().map(|s| Span::new(lo + s.lo, lo + s.hi)).collect(),
             request: request.span,
-            trait_name: trait_name.to_string(),
+            trait_name: program.def(generator.trait_).name.clone(),
             type_name: request.type_name().to_string(),
             generator: generator.name.clone(),
+            missing,
         });
     }
 }

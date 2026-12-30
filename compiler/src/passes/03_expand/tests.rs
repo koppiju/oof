@@ -188,9 +188,31 @@ fn generators_report_errors_at_the_users_code() {
     let main = "use .describe::{ Describe }\n@impl(Describe)\nstruct Point(@label(\"x\") i64 x, i64 y)\nu8 main() { 0 }\n";
     let f = front(main, LIBRARY);
     let e = errors(&f);
+    assert_eq!(e.len(), 1, "{e:#?}");
     assert_eq!(e[0].msg, "every field needs `@label(..)`");
     assert_eq!(located(&f, e[0]), "y");
     assert_eq!(e[0].labels[0].msg, "`derive_describe` reports this for `@impl(Describe)`");
+}
+
+/// The one error of the program `POINT` with uses of `Point` as a `Describe`, whose generator fails.
+#[test]
+fn uses_of_a_trait_that_was_not_generated_are_no_errors() {
+    let main = "use .describe::{ Describe }\nuse std.io\n@impl(Describe)\nstruct Point(i64 x)\n\
+                @impl(Describe)\nstruct Pair[A: Fmt, B](A a, B b)\n\
+                [char] text[T: Describe](&T x) { T::describe(x) }\n\
+                u8 main() {\n    io::println(Point::describe(&Point(1)))\n    io::println(text(&Point(2)))\n    \
+                io::println(text(&Pair(1, 2)))\n    0\n}\n";
+    let f = front(main, LIBRARY);
+    let messages = |f: &FrontEnd| errors(f).iter().map(|d| d.msg.clone()).collect::<Vec<_>>();
+    assert_eq!(messages(&f), ["every field needs `@label(..)`"; 2]);
+    // an error in the library, found while the generator is compiled
+    let f = front(main, &LIBRARY.replace("mut Code parts = Code::empty()", "mut Code parts = nothing"));
+    let found = messages(&f);
+    assert_eq!(found.len(), 1, "{:#?}", f.diags);
+    assert!(found[0].contains("nothing"), "{found:?}");
+    // the error of the user in the rest of the program stays
+    let f = front(&main.replace("    0\n", "    \"text\"\n"), LIBRARY);
+    assert_eq!(errors(&f).len(), 3, "{:#?}", f.diags);
 }
 
 #[test]
