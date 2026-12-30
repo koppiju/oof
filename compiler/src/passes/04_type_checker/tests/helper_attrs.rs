@@ -49,6 +49,31 @@ fn uses_are_checked_and_recorded_with_their_values() {
     assert!(found.iter().any(|u| matches!(u.site, HelperSite::Param(_, 0))));
 }
 
+/// The values of variants take the attributes of fields.
+#[test]
+fn uses_on_the_values_of_variants_are_checked_and_recorded() {
+    let lib = "use std.meta::{Enum}\ntrait Command { u32 count(); }\n\
+               @implements(Command) Code derive_command(&Enum e) { Code::empty() }\n\
+               attr(field) for Command opt([char] help)\nattr(variant) for Command name([char] text)\n";
+    let found = uses(&format!(
+        "{lib}@impl(Command) enum Cmd(@name(\"a\") Add(@opt(help = \"file\") [char] file, u1 x), Copy(u1, @opt(\"to\") [char]))"
+    ));
+    let on_values: Vec<(usize, &AttrValue)> = found
+        .iter()
+        .filter_map(|u| match u.site {
+            HelperSite::Payload(_, i) => Some((i, &u.args[0])),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(on_values, [(0, &AttrValue::Text("file".into())), (1, &AttrValue::Text("to".into()))]);
+    assert_eq!(found.len(), 3, "{found:#?}");
+    let command = |variant: &str| format!("{lib}@impl(Command) enum Cmd({variant})");
+    lib_err(&command("Add(@name(\"a\") [char] file)"), "`@name` cannot be written on fields");
+    lib_err(&command("Add(@optt(\"a\") [char])"), "unknown attribute `@optt` [hint: did you mean `@opt`?");
+    lib_err(&command("Add(@nopanic [char] file)"), "`@nopanic` cannot be written on fields");
+    lib_err("enum Cmd(Add(@arg(\"a\") [char] file))", "`@arg` needs `@impl(Parser)`");
+}
+
 #[test]
 fn declarations_are_checked() {
     lib_err("attr(feld) for Parser x()", "unknown target `feld` [a helper attribute may be written on");

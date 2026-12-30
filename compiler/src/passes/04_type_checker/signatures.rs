@@ -130,7 +130,7 @@ impl<'p> Checker<'p> {
                     (vec![], vec![])
                 }
                 ast::VariantKind::Unit { discriminant: None } => (vec![], vec![]),
-                ast::VariantKind::Tuple(tys) => (self.payload_tys(tys.iter()), vec![]),
+                ast::VariantKind::Tuple(vs) => (self.payload_tys(vs.iter().map(|v| &v.ty)), vec![]),
                 ast::VariantKind::Record(fs) => (self.payload_tys(fs.iter().map(|f| &f.ty)), self.record_fields(fs)),
             };
             if let Some(other) = variants.iter().find(|o| o.discriminant == disc && !pending) {

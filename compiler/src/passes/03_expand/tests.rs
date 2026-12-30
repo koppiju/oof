@@ -93,6 +93,53 @@ fn generated_impls_join_the_program() {
     assert_eq!(x.scope_at(main, crate::datastructures::span::Span::new(join, join + 4)), library);
 }
 
+/// A library module whose generator lists the fields of a struct or of all variants of an enum: what the description
+/// says about each, in brackets.
+const LISTING: &str = r#"use std.meta::{ Code, Field, Item }
+use std.meta
+pub trait Listing { [char] listing() }
+pub attr(field) for Listing label([char] text)
+[char] list(&[Field] fields) {
+    mut [char] out = new [char]
+    for f in fields {
+        a := f.attr[label] else label("-")
+        out.append(f"[{f.name} {f.ty} {a.text}]")
+    }
+    out
+}
+@implements(Listing)
+Code derive_listing(&Item item) {
+    mut [char] all = new [char]
+    ty := match item {
+        Item::StructItem(s) => { all.append(list(&s.fields)); s.ty.copy() },
+        Item::EnumItem(e) => {
+            for v in &e.variants { all.append(list(&v.fields)) }
+            e.ty.copy()
+        },
+    }
+    code {
+        impl Listing for $ty {
+            [char] listing() { $(meta::text(&all)).copy() }
+        }
+    }
+}
+"#;
+
+/// Asserts that the generated code for `declaration`, declared `@impl(Listing)`, contains `expected`.
+#[track_caller]
+fn listed(declaration: &str, expected: &str) {
+    let f = front(&format!("use .describe::{{ Listing }}\n@impl(Listing)\n{declaration}\nu8 main() {{ 0 }}\n"), LISTING);
+    assert!(errors(&f).is_empty(), "{:#?}", f.diags);
+    let e = &f.program.expansions.list[0];
+    let generated = &f.program.module(e.module).source[e.region.lo..e.region.hi];
+    assert!(generated.contains(expected), "{generated}");
+}
+
+#[test]
+fn values_of_variants_are_described_with_their_attributes() {
+    listed("pub enum Cmd(Add(@label(\"file\") [char] path, u1 x), Drop(@label(text = \"n\") u32))", "[path [char] file][x u1 -][_0 u32 n]");
+}
+
 #[test]
 fn programs_without_requests_are_not_expanded() {
     let f = front("use .describe::{ Describe }\nu8 main() { 0 }\n", LIBRARY);

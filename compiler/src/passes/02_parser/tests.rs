@@ -1696,6 +1696,13 @@ fn enums() {
     // helper attributes of generators (D239), checked by the type checker
     let ItemKind::Enum(en) = only_item("@copy enum E(@x A, @y(1) B)").kind else { panic!() };
     assert_eq!(en.variants[1].attrs[0].name.name, "y");
+    let ItemKind::Enum(en) = only_item("enum E(A(@x [char], @nowait fn u0 ()), B(@y(1) @z u32 n))").kind else { panic!() };
+    let VariantKind::Tuple(values) = &en.variants[0].kind else { panic!() };
+    let names = |attrs: &[Attribute]| attrs.iter().map(|a| a.name.name.clone()).collect::<Vec<_>>();
+    assert_eq!((names(&values[0].attrs), names(&values[1].attrs)), (vec!["x".to_string()], vec![]));
+    assert!(matches!(&values[1].ty.kind, TypeKind::Fn { caps, .. } if caps.len() == 1), "`@nowait` belongs to the type");
+    let VariantKind::Record(fields) = &en.variants[1].kind else { panic!() };
+    assert_eq!(names(&fields[0].attrs), ["y", "z"]);
 }
 
 /// D96: the brace form of a variant list is an error at both braces, but the enum is still parsed (with all variants)

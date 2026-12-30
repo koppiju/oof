@@ -704,7 +704,7 @@ impl Parser {
     }
 
     /// `( T {, T} [,] )` (a tuple variant) or `( T name [= value] {, ...} [,] )` (a record variant, D68): either
-    /// every payload type is followed by a field name or none is.
+    /// every payload type is followed by a field name or none is. Each may have helper attributes in front (D239).
     fn variant_payload(&mut self) -> PResult<VariantKind> {
         self.delimited(false, |p| p.variant_payload_inner())
     }
@@ -712,9 +712,10 @@ impl Parser {
     fn variant_payload_inner(&mut self) -> PResult<VariantKind> {
         let lo = self.span().lo;
         self.expect(Punct::LParen)?;
-        let mut types = Vec::new();
+        let mut values = Vec::new();
         let mut fields = Vec::new();
         while !self.at(Punct::RParen) {
+            let attrs = self.outer_attrs()?;
             let field_lo = self.span().lo;
             // `pub` is parsed so that the type checker can explain that variant fields have the enum's visibility
             let is_pub = self.eat_kw(Keyword::Pub);
@@ -723,17 +724,17 @@ impl Parser {
                 let name = self.expect_ident()?;
                 let default = self.default_value(None)?;
                 let span = self.span_from(field_lo);
-                fields.push(FieldDef { id: DUMMY_ID, attrs: vec![], is_pub, ty, name, cond: None, default, span });
+                fields.push(FieldDef { id: DUMMY_ID, attrs, is_pub, ty, name, cond: None, default, span });
             } else {
-                types.push(ty);
+                values.push(PayloadDef { attrs, ty });
             }
             if !self.eat(Punct::Comma) {
                 break;
             }
         }
         self.expect(Punct::RParen)?;
-        match (types.is_empty(), fields.is_empty()) {
-            (_, true) => Ok(VariantKind::Tuple(types)),
+        match (values.is_empty(), fields.is_empty()) {
+            (_, true) => Ok(VariantKind::Tuple(values)),
             (true, false) => Ok(VariantKind::Record(fields)),
             (false, false) => {
                 let span = self.span_from(lo);

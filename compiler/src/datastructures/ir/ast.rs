@@ -238,9 +238,17 @@ pub enum VariantKind {
     /// `A` or `A = 3`
     Unit { discriminant: Option<Box<Expr>> },
     /// `A(T, U)`
-    Tuple(Vec<Type>),
-    /// `A { T f, U g }`
+    Tuple(Vec<PayloadDef>),
+    /// `A(T f, U g)`
     Record(Vec<FieldDef>),
+}
+
+/// A value of a variant without a name.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PayloadDef {
+    /// helper attributes of generators (D239)
+    pub attrs: Vec<Attribute>,
+    pub ty: Type,
 }
 
 #[derive(Debug, Clone, PartialEq)]

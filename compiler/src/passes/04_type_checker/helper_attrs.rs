@@ -181,6 +181,7 @@ impl<'p> Checker<'p> {
             sites.push(Site { site, target: HelperTarget::Enum, module, owner: Some(def), attrs: &item.attrs });
             for v in &e.variants {
                 self.push_member_site(&mut sites, module, def, v.id, HelperTarget::Variant, &v.attrs);
+                self.push_payload_sites(&mut sites, module, def, v);
             }
         }
         for (&def, info) in &self.fn_items {
@@ -214,6 +215,20 @@ impl<'p> Checker<'p> {
         }
         if let Some(def) = self.def_of(module, node) {
             sites.push(Site { site: HelperSite::Def(def), target, module, owner: Some(owner), attrs });
+        }
+    }
+
+    /// The sites of the values of the variant `v` of the enum `owner`: they are fields, as in a struct.
+    fn push_payload_sites(&self, sites: &mut Vec<Site<'p>>, module: ModuleId, owner: DefId, v: &'p ast::Variant) {
+        let attrs: Vec<&'p [ast::Attribute]> = match &v.kind {
+            ast::VariantKind::Unit { .. } => return,
+            ast::VariantKind::Tuple(values) => values.iter().map(|x| x.attrs.as_slice()).collect(),
+            ast::VariantKind::Record(fields) => fields.iter().map(|f| f.attrs.as_slice()).collect(),
+        };
+        let Some(variant) = self.def_of(module, v.id) else { return };
+        for (i, attrs) in attrs.into_iter().enumerate().filter(|(_, attrs)| !attrs.is_empty()) {
+            let site = HelperSite::Payload(variant, i);
+            sites.push(Site { site, target: HelperTarget::Field, module, owner: Some(owner), attrs });
         }
     }
 

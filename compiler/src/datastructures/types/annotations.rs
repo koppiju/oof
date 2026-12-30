@@ -133,6 +133,8 @@ pub struct HelperAttr {
 pub enum HelperSite {
     /// a struct, enum, field, variant or method
     Def(DefId),
+    /// a value of a variant, by its position
+    Payload(DefId, usize),
     /// a parameter of a method, by its position among the declared parameters (the receiver `this` is none)
     Param(DefId, usize),
 }

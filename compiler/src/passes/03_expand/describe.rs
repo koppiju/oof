@@ -107,14 +107,14 @@ impl Writer<'_> {
         let fields = match &v.kind {
             ast::VariantKind::Unit { .. } => list("Field", &[]),
             ast::VariantKind::Record(fields) => self.fields(fields),
-            ast::VariantKind::Tuple(types) => {
-                let fields: Vec<String> = types
+            ast::VariantKind::Tuple(values) => {
+                let fields: Vec<String> = values
                     .iter()
                     .enumerate()
-                    .map(|(i, t)| {
-                        let span = self.span(t.span);
-                        let ty = source_code(self.text(t.span));
-                        format!("Field(ident({}), {i}, {ty}, true, Attrs(new [Attr]), {span})", literal(&format!("_{i}")))
+                    .map(|(i, v)| {
+                        let (ty, attrs) = (source_code(self.text(v.ty.span)), self.attrs(&v.attrs));
+                        let span = self.span(v.ty.span);
+                        format!("Field(ident({}), {i}, {ty}, true, {attrs}, {span})", literal(&format!("_{i}")))
                     })
                     .collect();
                 list("Field", &fields)

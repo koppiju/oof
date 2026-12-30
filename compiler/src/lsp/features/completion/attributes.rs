@@ -135,7 +135,7 @@ impl FileView<'_> {
                 .iter()
                 .flat_map(|v| match &v.kind {
                     ast::VariantKind::Unit { .. } => Vec::new(),
-                    ast::VariantKind::Tuple(tys) => tys.iter().collect(),
+                    ast::VariantKind::Tuple(values) => values.iter().map(|v| &v.ty).collect(),
                     ast::VariantKind::Record(fs) => fs.iter().map(|f| &f.ty).collect(),
                 })
                 .collect(),

@@ -165,7 +165,7 @@ impl<'a> Walker<'a, '_> {
                 for v in &e.variants {
                     match &v.kind {
                         ast::VariantKind::Unit { .. } => {}
-                        ast::VariantKind::Tuple(tys) => tys.iter().for_each(|t| self.ty(t)),
+                        ast::VariantKind::Tuple(values) => values.iter().for_each(|v| self.ty(&v.ty)),
                         ast::VariantKind::Record(fields) => self.fields(fields),
                     }
                 }

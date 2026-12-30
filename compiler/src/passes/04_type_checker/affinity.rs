@@ -89,7 +89,7 @@ impl<'p> Checker<'p> {
         for (v, ast_v) in sig.variants.iter().zip(&e.variants) {
             let spans: Vec<Span> = match &ast_v.kind {
                 ast::VariantKind::Unit { .. } => vec![],
-                ast::VariantKind::Tuple(tys) => tys.iter().map(|t| t.span).collect(),
+                ast::VariantKind::Tuple(values) => values.iter().map(|v| v.ty.span).collect(),
                 ast::VariantKind::Record(fs) => fs.iter().map(|f| f.span).collect(),
             };
             for (i, (ty, span)) in v.fields.iter().zip(spans).enumerate() {

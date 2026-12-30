@@ -99,7 +99,12 @@ impl Renumber<'_> {
                                 self.expr(d);
                             }
                         }
-                        VariantKind::Tuple(types) => self.types(types),
+                        VariantKind::Tuple(values) => {
+                            for v in values {
+                                v.attrs.iter_mut().for_each(|a| self.attr(a));
+                                self.ty(&mut v.ty);
+                            }
+                        }
                         VariantKind::Record(fields) => self.fields(fields),
                     }
                 }

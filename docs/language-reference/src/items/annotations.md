@@ -130,8 +130,9 @@ attr_decl = [ "pub" ] "attr" "(" target { "," target } ")" "for" path identifier
 target    = "struct" | "enum" | "field" | "variant" | "fn" | "param" ;
 ```
 
-The target says where the attribute may be written: on a struct, on an enum, on a field, on a variant, on a method of the
-type, or on a parameter of such a method. A program uses the attributes like this:
+The target says where the attribute may be written: on a struct, on an enum, on a field (of a struct or of a variant,
+`Add(@arg(help = "the file") [char] path)`), on a variant, on a method of the type, or on a parameter of such a method.
+A program uses the attributes like this:
 
 ```oof,item
 @impl(Parser)
