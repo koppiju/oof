@@ -73,6 +73,9 @@ link (*since 0.0.6*). Its bindings denote the parts in place, like the binding o
 [Bindings](../expr/match.md#bindings). The view stays on this storage root until the arm ends, even if the arm changes
 the link or the owner through which it was reached. The rules below apply to it in the same way.
 
+The link belongs to the view of this one block or arm. If it is kept and used while a later arm runs on the same place,
+the access is checked and conflicts with the view of that arm.
+
 The same construct protects [shared-mutable](../concurrency.md) (`sync`) variables across threads. On ordinary
 storage, which only one thread can access at a time, it makes exclusivity explicit and checkable; on `sync` storage it
 acquires a reader-writer lock.

@@ -1,0 +1,26 @@
+//@ panic: access conflicts with a held view
+// The two arms are in a generic function: each instance registers its own views, and the link belongs to the first arm.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot[T](Full(?T value), Empty)
+struct Cell[T](Slot[T] slot)
+
+u0 change[T](&mut Cell[T] cell, T other) {
+    mut &mut ?T kept
+    match cell.slot {
+        Slot::Full(whole) => { kept = &mut whole }
+        Slot::Empty => return
+    }
+    if Slot::Full(some(value)) = cell.slot {
+        *kept = none
+        value = other
+        io::println("not reached")
+    }
+}
+
+u8 main() {
+    mut cell := Cell(Slot::Full(Inventory([1, 2, 3])))
+    change(&mut cell, Inventory([4]))
+    0
+}

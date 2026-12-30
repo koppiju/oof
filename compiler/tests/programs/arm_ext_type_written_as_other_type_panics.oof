@@ -1,0 +1,25 @@
+//@ panic: access conflicts with a held view
+// An access through the type that an `ext` type is made from writes the storage that the arm has matched.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+ext Slot as Pocket
+struct Player(Pocket pocket, u32 gold)
+
+u0 empty(&mut Player player) { player.pocket = Slot::Empty as Pocket }
+
+u0 change(&mut Player player) {
+    if Full(inventory) = player.pocket {
+        player.gold = 4
+        empty(&mut *player)
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1, 2, 3])) as Pocket, 0)
+    change(&mut player)
+    0
+}

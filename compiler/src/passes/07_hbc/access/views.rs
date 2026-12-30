@@ -204,11 +204,6 @@ impl HeldAt<'_> {
     pub(crate) fn views(&self) -> &ViewSet {
         self.views.get_or_init(|| self.held.views(&mut self.chunks.borrow_mut()))
     }
-
-    /// The indices of the lexical views ([`Held::lexical_views`]).
-    pub(crate) fn lexical_views(&self) -> impl Iterator<Item = usize> + '_ {
-        self.held.lexical_views()
-    }
 }
 
 /// The views of one body and where they may be held.

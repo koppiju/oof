@@ -1,0 +1,27 @@
+//@ panic: access conflicts with a held view
+// The matched field has an `ext` type, which keeps the representation of the enum: the views are on the same storage.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(?Inventory inventory), Empty)
+ext Slot as Pocket
+struct Player(Pocket pocket)
+
+u0 change(&mut Player player) {
+    mut &mut ?Inventory kept
+    match player.pocket {
+        Full(whole) => { kept = &mut whole }
+        Empty => return
+    }
+    if Full(some(inventory)) = player.pocket {
+        *kept = none
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1, 2, 3])) as Pocket)
+    change(&mut player)
+    0
+}

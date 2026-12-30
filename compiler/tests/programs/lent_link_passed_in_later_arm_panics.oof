@@ -1,0 +1,32 @@
+//@ panic: access conflicts with a held view
+// A function that gets the link of the first arm during the second one: its access is not lent.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(?Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+
+u0 clear(&mut ?Inventory link) { *link = none }
+
+u0 change(&mut Player player) {
+    mut &mut ?Inventory kept
+    match player.slot {
+        Slot::Full(whole) => {
+            clear(&mut whole)
+            whole = Inventory([1, 2])
+            kept = &mut whole
+        }
+        Slot::Empty => return
+    }
+    if Slot::Full(some(inventory)) = player.slot {
+        clear(kept)
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1, 2, 3])), 0)
+    change(&mut player)
+    0
+}

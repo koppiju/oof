@@ -1,0 +1,29 @@
+//@ panic: access conflicts with a held view
+// The link that a function returns comes from the binding of the first arm. It does not belong to the view of the second
+// one.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(?Inventory inventory), Empty)
+struct Player(Slot slot, u32 gold)
+
+&mut ?Inventory same(&mut ?Inventory link) { link }
+
+u0 change(&mut Player player) {
+    mut &mut ?Inventory kept
+    match player.slot {
+        Slot::Full(whole) => { kept = same(&mut whole) }
+        Slot::Empty => return
+    }
+    if Slot::Full(some(inventory)) = player.slot {
+        *kept = none
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1, 2, 3])), 0)
+    change(&mut player)
+    0
+}

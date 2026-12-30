@@ -36,6 +36,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::PTy;
 use crate::passes::mir_build::cfg::successors;
+use crate::passes::mir_build::open_views::{OpenView, step_views};
 
 /// The places an assignment's rvalue accesses, for access checks, each with whether the access writes: an operand
 /// that moves out of a place writes it (it is left moved-out), any other one reads it.
@@ -112,28 +113,20 @@ fn base_of(p: &Place) -> Place {
     Place { local: p.local, projection: Vec::new(), global: p.global }
 }
 
-/// The number of views the body holds after the statement `s`, if it holds `views` before it.
-fn views_after(s: &Statement, views: usize) -> usize {
-    match &s.kind {
-        StatementKind::Rt(RtOp { kind: RtOpKind::EnterView { .. }, .. }) => views + 1,
-        StatementKind::Rt(RtOp { kind: RtOpKind::ExitView { .. }, .. }) => views.saturating_sub(1),
-        _ => views,
-    }
-}
-
-/// The number of views of `lock` blocks and arms the body itself holds at the start of each block. Views follow the
-/// scopes of the source, so every path to a block arrives with the same number.
-fn views_held(blocks: &[BasicBlock]) -> Vec<usize> {
+/// The views of `lock` blocks and arms the body itself holds at the start of each block. Views follow the scopes of the
+/// source, so every path to a block arrives with the same ones.
+fn views_held(blocks: &[BasicBlock]) -> Vec<Vec<OpenView>> {
     let mut held = vec![None; blocks.len()];
-    let mut work = vec![(0, 0)];
+    let mut work = vec![(0, Vec::new())];
     while let Some((b, views)) = work.pop() {
         if held[b].is_none() {
+            let mut open = views.clone();
             held[b] = Some(views);
-            let views = blocks[b].statements.iter().fold(views, |n, s| views_after(s, n));
-            work.extend(successors(&blocks[b].terminator.kind).map(|t| (t.0 as usize, views)));
+            blocks[b].statements.iter().for_each(|s| step_views(s, &mut open));
+            work.extend(successors(&blocks[b].terminator.kind).map(|t| (t.0 as usize, open.clone())));
         }
     }
-    held.into_iter().map(|views| views.unwrap_or(0)).collect()
+    held.into_iter().map(Option::unwrap_or_default).collect()
 }
 
 impl Builder<'_, '_> {
@@ -392,7 +385,7 @@ impl Builder<'_, '_> {
     pub(super) fn access_checks(&mut self) {
         let mut blocks = std::mem::take(&mut self.body.blocks);
         let held = views_held(&blocks);
-        for (bb, mut views) in blocks.iter_mut().zip(held) {
+        for (bb, mut open) in blocks.iter_mut().zip(held) {
             let mut stmts = Vec::new();
             // the place the last statement destroyed, if that ran no destructor: an assignment that overwrites it
             // right after needs no check of its own (the destruction was checked, and nothing ran in between but pure
@@ -403,7 +396,7 @@ impl Builder<'_, '_> {
                 for (p, write) in self.statement_accesses(&s.kind) {
                     let overwrite = matches!(&s.kind, StatementKind::Assign(dest, _) if *dest == p);
                     if !(overwrite && freed.as_ref() == Some(&p)) {
-                        self.access_checks_of(&p, write, views > 0, s.origin, &mut stmts);
+                        self.access_checks_of(&p, write, !open.is_empty(), s.origin, &mut stmts);
                     }
                 }
                 freed = match &s.kind {
@@ -411,17 +404,17 @@ impl Builder<'_, '_> {
                     StatementKind::Rt(op) if is_pure_check(&op.kind) => freed,
                     _ => None,
                 };
-                views = views_after(&s, views);
+                step_views(&s, &mut open);
                 stmts.push(s);
             }
             if let TerminatorKind::Call { callee, args, .. } = &bb.terminator.kind {
                 let places: Vec<Place> = args.iter().filter_map(|a| a.place()).cloned().collect();
                 let origin = bb.terminator.origin;
                 for (p, write) in args.iter().filter_map(operand_access) {
-                    self.access_checks_of(&p, write, views > 0, origin, &mut stmts);
+                    self.access_checks_of(&p, write, !open.is_empty(), origin, &mut stmts);
                 }
                 for p in call_writes(callee, &places) {
-                    self.access_checks_of(&p, true, views > 0, origin, &mut stmts);
+                    self.access_checks_of(&p, true, !open.is_empty(), origin, &mut stmts);
                 }
             }
             bb.statements = stmts;

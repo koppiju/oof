@@ -1,0 +1,23 @@
+//@ panic: access conflicts with a held view
+// The destructor of a value that is replaced during the arm writes the matched field through a link back to its owner.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(Inventory inventory), Empty)
+struct Player(Slot slot, ?*mut Guard guard)
+struct Guard(&mut Player player)
+
+impl Guard {
+    @implicit pub u0 drop(Self self) { self.player.slot = Slot::Empty }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1, 2, 3])), none)
+    player.guard = new Guard(&mut player)
+    if Slot::Full(inventory) = &mut player.slot {
+        player.guard = none
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+    0
+}

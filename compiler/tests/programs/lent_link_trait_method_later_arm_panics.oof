@@ -1,0 +1,31 @@
+//@ panic: access conflicts with a held view
+// A trait method called through a bound writes through the link of an earlier arm.
+use std.io
+
+struct Inventory([u32] items)
+enum Slot(Full(?Inventory inventory), Empty)
+struct Player(Slot slot)
+
+trait Clear { u0 mut.clear() }
+impl Clear for ?Inventory { u0 mut.clear() { *this = none } }
+
+u0 run[T: Clear](&mut T value) { value.clear() }
+
+u0 change(&mut Player player) {
+    mut &mut ?Inventory kept
+    match player.slot {
+        Slot::Full(whole) => { kept = &mut whole }
+        Slot::Empty => return
+    }
+    if Slot::Full(some(inventory)) = player.slot {
+        run(kept)
+        inventory.items.push(1)
+        io::println(f"{inventory.items.len}")
+    }
+}
+
+u8 main() {
+    mut player := Player(Slot::Full(Inventory([1, 2, 3])))
+    change(&mut player)
+    0
+}
