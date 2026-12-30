@@ -135,6 +135,9 @@ const REMOVED_INT_METHODS: &[(&str, &str)] = &[
 const REMOVED_INT_METHOD_WHY: &str = "the `overflowing_` methods of the integer types were removed: the `value` of \
                                       their result was the wrapped one, which looks like the exact result";
 
+/// The method of every slice that text does not have: `copy` of `std.str` does the same.
+const NOT_ON_TEXT: &str = "to_array";
+
 /// The methods of text (`std.str`) that were removed, each with what is written now: text has the methods of every slice
 /// for a single element.
 const REMOVED_TEXT_METHODS: &[(&str, &str)] = &[
@@ -211,12 +214,22 @@ impl Checker<'_> {
     /// `d`, the error that text has no method `name`, with what to write instead if text had it; `Err(d)` unchanged
     /// otherwise.
     pub(super) fn former_text_method(&self, d: Diag, name: &ast::Ident) -> Result<Diag, Diag> {
+        if name.name == NOT_ON_TEXT {
+            let fix = Fix::replace("write `copy`", name.span, "copy");
+            return Ok(d.note("a copy of a text is made with `copy`; `to_array` copies the elements of other slices").fix(fix));
+        }
         match REMOVED_TEXT_METHODS.iter().find(|(old, _)| *old == name.name) {
             Some((old, now)) => Ok(d
                 .note(format!("`{old}` was removed: text has the methods of every slice for a single element"))
                 .hint(format!("write {now}"))),
             None => Err(d),
         }
+    }
+
+    /// Whether the method or function `name` of a slice impl of the library is left out for the type `ty`: a text has
+    /// one name for its copy. (Generic code calls the method on a slice `[]T`, so it works for text too.)
+    pub(super) fn left_out_for_text(&mut self, ty: TyId, name: &str) -> bool {
+        name == NOT_ON_TEXT && self.is_text(ty)
     }
 
     /// Adds to the first error of a call of the method `name` on a value of type `ty` (the errors from index `before`

@@ -238,7 +238,7 @@ impl<'p> Checker<'p> {
     /// this gives satisfy the bounds of the impl's parameters. Blanket impls are not among them: their methods are
     /// looked up last (`blanket_methods_named`).
     pub(super) fn builtin_fns_named(&mut self, ty: TyId, name: &str, methods: bool) -> Vec<DefId> {
-        if !is_builtin_receiver(&self.kind_of(ty)) {
+        if !is_builtin_receiver(&self.kind_of(ty)) || self.left_out_for_text(ty, name) {
             return Vec::new();
         }
         let named: Vec<DefId> = self

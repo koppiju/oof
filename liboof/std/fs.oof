@@ -228,7 +228,7 @@ impl Metadata {
             continue
         }
 
-        return if n <= buf.len { some(buf[..n].to_array()) } else { none }
+        return if n <= buf.len { some(buf[..n].copy()) } else { none }
     }
 
     none
@@ -509,14 +509,14 @@ u1 is_kind([]char p, Kind kind) {
 [char] canonicalize(Path p) !FsErr {
     mut [char; 4096] buf = ['\0'; 4096]
     n := fs::real_path(p, &mut buf)!
-    if n <= buf.len { buf[..n].to_array() } else { new [char] }
+    if n <= buf.len { buf[..n].copy() } else { new [char] }
 }
 
 /// The target of the symbolic link `p` as a new string.
 [char] read_link(Path p) !FsErr {
     mut [char; 4096] buf = ['\0'; 4096]
     n := fs::read_link(p, &mut buf)!
-    if n <= buf.len { buf[..n].to_array() } else { new [char] }
+    if n <= buf.len { buf[..n].copy() } else { new [char] }
 }
 
 /// Creates the directory `p` and the missing directories on the way to it. Tries `p` itself first: where the parent
@@ -725,6 +725,6 @@ u0 read_names(&mut fs::Dir d, &mut [[char]] names) !FsErr {
     loop {
         e := d.next(&mut buf)! else return
         n := e.name_len
-        if n <= buf.len { names.push(buf[..n].to_array()) }
+        if n <= buf.len { names.push(buf[..n].copy()) }
     }
 }

@@ -11,7 +11,7 @@
 // `u32::parse(s)` of `std.num`. An f-string becomes text where `[char]` is expected (`[char] s = f"x = {x}"`), or with
 // `.to_str()`.
 
-// `starts_with` and `ends_with` of text are those of every slice, `append` and `to_array` those of every array
+// `starts_with` and `ends_with` of text are those of every slice, `append` is that of every array
 use std.array
 
 /// Looking at text. Nothing here allocates; the trimmed texts are slices of the text.
@@ -99,7 +99,10 @@ impl []char {
     }
 
     /// A copy of the text as a new growable array: `"ada".copy()`.
-    pub [char] .copy() ensure copy.len == this.len { (*this).to_array() }
+    pub [char] .copy() ensure copy.len == this.len {
+        s := *this
+        for c in s => c
+    }
 
     /// The text followed by `other`, as a new string.
     pub [char] .concat([]char other) ensure concat.len >= this.len {

@@ -191,7 +191,7 @@ u8 main() {
 pub [T] .to_array() ensure to_array.len == this.len
 ```
 
-A new growable array with copies of the elements.
+A new growable array with copies of the elements. For a text, the method is called [`copy`](str.md#copy).
 
 ### `copy_from` {#copy_from}
 

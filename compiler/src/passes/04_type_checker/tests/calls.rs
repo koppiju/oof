@@ -531,6 +531,18 @@ fn removed_text_methods_name_what_to_write_instead() {
     assert!(d.fixed(src).contains("t.position(\":\")"), "{}", d.fixed(src));
 }
 
+/// The copy of a text is `copy` only; `to_array` stays the copy of every other slice, also in generic code that a program
+/// uses with text.
+#[test]
+fn text_has_one_name_for_its_copy() {
+    let src = "u8 main() {\n t := \"ab\".to_array()\n t.len as u8\n}\n";
+    let d = error_with(src, "no method `to_array` on type");
+    assert_eq!(d.hints(), vec!["write `copy`"]);
+    assert!(d.fixed(src).contains("\"ab\".copy()"), "{}", d.fixed(src));
+    ok("[T] twice[T: Copy]([]T xs) { mut out := xs.to_array()\n out.append(xs)\n out }\n\
+        u8 main() { (twice(\"ab\").len + twice([1u32]).len) as u8 }\n");
+}
+
 /// Calls of the byte-level heap functions that the typed `sal.heap` replaced (D229) say what replaced them: `free` is
 /// renamed by a fix, a call of `alloc` or `realloc` written the old way explains the new signature.
 #[test]

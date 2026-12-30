@@ -154,7 +154,7 @@ u8 main() {
     io::println("- constructors")
     io::println(f"{Bag("b")?.count() else 0} {Bag("")?.count() else 0}")
     io::println("- links into the temporary, flattened optionals, further calls that can fail")
-    io::println(f"{Bag("c")?.title().to_array() else "nothing".copy()} {Bag("d")?.title().len} {Bag("e")?.items[1]} {Bag("f")?.first()}")
+    io::println(f"{Bag("c")?.title().copy() else "nothing".copy()} {Bag("d")?.title().len} {Bag("e")?.items[1]} {Bag("f")?.first()}")
     io::println(f"{find("g")?.even(1) catch none else 9} {Bag("h")?.at(9) catch 77}")
     io::println(f"{find("i")?.even(0)!! else 8}")
     io::println("- skipped arguments, statements")

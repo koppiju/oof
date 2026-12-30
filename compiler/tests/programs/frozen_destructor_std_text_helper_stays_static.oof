@@ -6,13 +6,13 @@ use std.io
 struct Conn([char] name, i64 id)
 impl Conn {
     @implicit pub u0 drop(Self self) {
-        mut line := self.name[..].to_array()
+        mut line := self.name[..].copy()
         line.append("!")
         io::println(line)
     }
 }
 u8 main() {
-    c := Conn("db".to_array(), 1)
+    c := Conn("db".copy(), 1)
     io::println(f"{c.id}")
     0
 }

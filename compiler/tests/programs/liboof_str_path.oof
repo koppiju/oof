@@ -59,7 +59,7 @@ u8 main() {
     io::println(f"{3 in [1, 2, 3]} {'z' in "abc"} {2.max(7)} {3.cmp(&5) == cmp::Ordering::Less}")
     mut [u8; 3] dst = [0; 3]
     n := dst.copy_from([7u8, 8, 9, 10][..])
-    mut v := "ab".to_array()
+    mut v := "ab".copy()
     v.append("cd")
     io::println(f"{n} {dst[2]} {v}")
     0

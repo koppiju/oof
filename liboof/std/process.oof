@@ -86,12 +86,12 @@ impl Command {
     /// The command that starts `program` without arguments: `Command("ls")`. The program is searched in `PATH` unless
     /// its name contains a `/`; the name is copied.
     pub Self init([]char program) {
-        Self(program.to_array(), new [[char]], false, false, false)
+        Self(program.copy(), new [[char]], false, false, false)
     }
 
     /// Adds the argument `a` (copied). Arguments are passed as they are, without a shell: no quoting is needed.
     pub u0 mut.arg([]char a) {
-        this.args.push(a.to_array())
+        this.args.push(a.copy())
     }
 
     /// Connects the program's standard input to a pipe; after `spawn`, write to it through `Child::take_stdin` and
@@ -107,7 +107,7 @@ impl Command {
     /// Starts the program and returns at once. The `Child` is linear: it must be waited for with `c->wait()`. Standard
     /// output is flushed first. Errors: `NotFound` if the program does not exist, `Denied`, `TooMany`, `Other`.
     pub Child .spawn() !ProcessErr {
-        mut [char] argv = this.program[..].to_array()
+        mut [char] argv = this.program.copy()
         argv.push('\0')
         for &a in this.args[..] {
             argv.append(a[..])
