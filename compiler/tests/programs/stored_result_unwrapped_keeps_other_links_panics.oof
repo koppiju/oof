@@ -1,0 +1,32 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// Taking a stored result apart releases only its own link: `kept` still protects the object.
+use std.io
+
+struct Point(i64 x)
+struct Held(&Point link)
+struct Owner(*mut Point point)
+
+@copy
+enum Bad(Oops)
+
+u0 replace_point(&mut Owner owner) { owner.point = new Point(2) }
+
+Held held(&Point p, i64 n) !Bad {
+    if n == 0 { oof::Oops }
+    Held(p)
+}
+
+i64 unwrapped(&Point p) {
+    result := held(p, 1)
+    got := result!!
+    got.link.x
+}
+
+u8 main() {
+    mut owner := Owner(new Point(7))
+    kept := &*owner.point
+    io::println(f"{unwrapped(&*owner.point)}")
+    replace_point(&mut owner)
+    io::println(f"{kept.x}")
+    0
+}
