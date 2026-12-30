@@ -38,7 +38,7 @@ In VS Code, the oof extension formats an `.oof` file with `poof fmt` whenever yo
 
 ## What the formatter does
 
-It keeps the lines as you have written them wherever possible: comments and blank lines stay, and a short block such as
+It keeps the lines as you have written them wherever possible: comments and blank lines stay, and a short value such as
 `x := if a > b { a } else { b }` stays on one line. These rules always apply:
 
 - **Indentation** follows the brackets. A line that continues an expression is indented by one more level.
@@ -79,7 +79,7 @@ The [optional rules](#optional-rules) to apply, or `["all"]`. By default, all of
 
 ### `ignore` {#ignore}
 
-Rules that are not applied: `ignore = ["struct-fields"]` switches off one of the default rules, and `select = ["all"]` with
+Rules that are not applied: `ignore = ["block-lines"]` switches off one of the default rules, and `select = ["all"]` with
 `ignore = ["blank-lines"]` applies all but one.
 
 ## Optional rules
@@ -153,3 +153,23 @@ struct Point(
     i32 y,
 )
 ```
+
+### `block-lines` {#block-lines}
+
+Puts the bodies of `if`, `else`, `for`, `while`, `loop` and `lock` on lines of their own: `if n == 0 { return 1 }` becomes
+
+```oof
+# u32 factorial(u32 n: n <= 12) {
+if n == 0 {
+    return 1
+}
+
+# mut product := 1u32
+# for i in 1..=n { product *%= i }
+# product
+# }
+```
+
+An `if` or a `for` whose value is used stays on one line if you have written it so: `x := if a > b { a } else { b }`, or as the last
+expression of a function with a result. The blocks of `catch`, `unsafe`, lambdas and the arms of a `match` stay as they are as well.
+A `//` comment after a statement that was on one line moves to the line above it. This rule applies by default.

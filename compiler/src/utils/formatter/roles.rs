@@ -1,5 +1,5 @@
-//! What the tokens of a module mean to the rules that need more than the brackets: where items and their attributes
-//! start, and so on ([`Role`]). The roles come from the syntax tree
+//! What the tokens of a module mean to the rules that need more than the brackets: where items start, which braces are
+//! the body of a function or of a control-flow statement, and so on ([`Role`]). The roles come from the syntax tree
 //! ([`Outline`]); each stays with its token when rules insert, remove or reorder tokens.
 
 use crate::datastructures::ir::ast::*;
@@ -16,6 +16,16 @@ pub enum Role {
     Use,
     /// the `(` of a struct with more than one field
     Fields,
+    /// the `{` of a body of an `if`, a loop or a `lock` that is a statement
+    StatementBody,
+}
+
+/// Whether the value of an expression, or of the last expression of a block, may be used.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Use {
+    /// a statement, or the end of a block whose value nobody uses
+    Statement,
+    Value,
 }
 
 /// The roles of the tokens of a module, collected in a walk over its syntax tree.
@@ -73,10 +83,171 @@ impl<'t> Outline<'t> {
                 let lo = first.attrs.first().map_or(first.span.lo, |a| a.span.lo);
                 self.mark(self.token_from(lo) - 1, Punct::LParen, Role::Fields);
             }
+            ItemKind::Fn(f) => self.function(f),
+            ItemKind::Static(s) => self.expr(&s.value, Use::Value),
             ItemKind::Trait(t) => self.items(&t.items),
             ItemKind::Impl(i) => self.items(&i.items),
             ItemKind::Extern(e) => self.items(&e.items),
             _ => {}
         }
+    }
+
+    fn function(&mut self, f: &FnItem) {
+        let Some(body) = &f.body else { return };
+        let returns_value = !matches!(&f.sig.ret.kind, TypeKind::Path { path, .. } if path.segments[0].name == "u0");
+        let has_value = returns_value && !body.tail.as_deref().is_some_and(is_without_value);
+        self.block(body, if has_value { Use::Value } else { Use::Statement });
+    }
+
+    /// The statements of `block`, whose value has the use `use_`.
+    fn block(&mut self, block: &Block, use_: Use) {
+        for stmt in &block.stmts {
+            match &stmt.kind {
+                StmtKind::Local { init, .. } => init.iter().for_each(|e| self.expr(e, Use::Value)),
+                StmtKind::Unpack { value, .. } => self.expr(value, Use::Value),
+                StmtKind::JointAssign { places, values } => {
+                    places.iter().chain(values).for_each(|e| self.expr(e, Use::Value));
+                }
+                StmtKind::Expr { expr, .. } => self.expr(expr, Use::Statement),
+            }
+        }
+        if let Some(tail) = &block.tail {
+            self.expr(tail, use_);
+        }
+    }
+
+    /// The body `block` of an `if`, a loop or a `lock` used as `statement`, whose value has the use `value`.
+    fn body(&mut self, block: &Block, statement: Use, value: Use) {
+        if statement == Use::Statement {
+            self.mark(self.token_from(block.span.lo), Punct::LBrace, Role::StatementBody);
+        }
+        self.block(block, value);
+    }
+
+    fn expr(&mut self, e: &Expr, use_: Use) {
+        match &e.kind {
+            ExprKind::If { cond, then, else_ } => {
+                self.cond(cond);
+                self.body(then, use_, use_);
+                match else_.as_deref() {
+                    Some(Expr { kind: ExprKind::Block(b), .. }) => self.body(b, use_, use_),
+                    Some(branch) => self.expr(branch, use_),
+                    None => {}
+                }
+            }
+            // these loops have no value of their body
+            ExprKind::While { cond, body, .. } => {
+                self.cond(cond);
+                self.body(body, use_, Use::Statement);
+            }
+            ExprKind::Loop { body, .. } => self.body(body, use_, Use::Statement),
+            // a `for` whose value is used collects the values of its body
+            ExprKind::For { iter, body, .. } => {
+                self.expr(iter, Use::Value);
+                self.body(body, use_, use_);
+            }
+            ExprKind::Lock { targets, body } => {
+                targets.iter().for_each(|t| self.expr(&t.place, Use::Value));
+                self.body(body, use_, use_);
+            }
+            ExprKind::Block(b) => self.block(b, use_),
+            ExprKind::Unsafe(inner) => self.expr(inner, use_),
+            ExprKind::Match { scrutinee, arms } => {
+                self.expr(scrutinee, Use::Value);
+                for arm in arms {
+                    arm.guard.iter().for_each(|g| self.expr(g, Use::Value));
+                    match &arm.body.kind {
+                        ExprKind::Block(b) => self.block(b, use_),
+                        // an `if` right after the `=>` is no statement on a line of its own
+                        _ => self.expr(&arm.body, Use::Value),
+                    }
+                }
+            }
+            ExprKind::Catch { expr, handler } => {
+                self.expr(expr, Use::Value);
+                match handler {
+                    CatchHandler::Block { block, .. } => self.block(block, use_),
+                    CatchHandler::Value(value) => self.expr(value, Use::Value),
+                }
+            }
+            ExprKind::Spawn { executor, body, .. } => {
+                executor.iter().for_each(|e| self.expr(e, Use::Value));
+                self.block(body, Use::Value);
+            }
+            kind => operands(kind).into_iter().for_each(|e| self.expr(e, Use::Value)),
+        }
+    }
+
+    fn cond(&mut self, cond: &Cond) {
+        let (Cond::Expr(e) | Cond::Pattern { expr: e, .. }) = cond;
+        self.expr(e, Use::Value);
+    }
+}
+
+/// Whether the last expression `e` of a function that returns a value is a statement in its form: a block, a loop
+/// without a value, an assignment, a jump. An `if`, a `for` and a `match` can have a value there.
+fn is_statement(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::Unsafe(inner) => is_statement(inner),
+        ExprKind::Block(_)
+        | ExprKind::Lock { .. }
+        | ExprKind::Assign { .. }
+        | ExprKind::Discard(_)
+        | ExprKind::Assume(_)
+        | ExprKind::Ensure(_)
+        | ExprKind::Return(_)
+        | ExprKind::Break { .. }
+        | ExprKind::Continue
+        | ExprKind::Oof { .. }
+        | ExprKind::Unreachable { .. } => true,
+        _ => is_without_value(e),
+    }
+}
+
+/// Whether `e` has no value even at the end of a function that returns one: a `while`, a `loop`, or an `if` without
+/// `else` whose block has none (`if a { return 1 }`; the value of `if a { 1 }` is optional).
+fn is_without_value(e: &Expr) -> bool {
+    match &e.kind {
+        ExprKind::While { .. } | ExprKind::Loop { .. } => true,
+        ExprKind::If { then, else_: None, .. } => then.tail.as_deref().is_none_or(is_statement),
+        _ => false,
+    }
+}
+
+/// The expressions directly inside an expression of the kind `kind` without blocks of its own (the expressions in
+/// f-strings and templates are left out: they are no tokens of the module).
+fn operands(kind: &ExprKind) -> Vec<&Expr> {
+    let values = |args| Vec::from_iter(<[Arg]>::iter(args).map(|a| &a.value));
+    match kind {
+        ExprKind::List(elems) | ExprKind::Tuple(elems) => elems.iter().collect(),
+        ExprKind::Repeat { elem: a, count: b }
+        | ExprKind::Binary { lhs: a, rhs: b, .. }
+        | ExprKind::Assign { place: a, value: b, .. }
+        | ExprKind::In { elem: a, seq: b, .. }
+        | ExprKind::Index { base: a, index: b } => vec![a, b],
+        ExprKind::Some(e)
+        | ExprKind::Paren(e)
+        | ExprKind::Unary { operand: e, .. }
+        | ExprKind::Link { operand: e, .. }
+        | ExprKind::New(e)
+        | ExprKind::Discard(e)
+        | ExprKind::Assume(e)
+        | ExprKind::Ensure(e)
+        | ExprKind::Cast { expr: e, .. }
+        | ExprKind::Field { base: e, .. }
+        | ExprKind::Unwrap(e)
+        | ExprKind::Abort(e)
+        | ExprKind::Forward(e)
+        | ExprKind::OptChain(e)
+        | ExprKind::OptBind(e)
+        | ExprKind::Lambda { body: e, .. }
+        | ExprKind::Typeof(e)
+        | ExprKind::Oof { error: OofTarget::Value(e), .. } => vec![e],
+        ExprKind::Oof { error: OofTarget::Construct { args, .. }, .. } => values(args),
+        ExprKind::Range { lo, hi, .. } => lo.iter().chain(hi).map(|e| &**e).collect(),
+        ExprKind::Return(value) | ExprKind::Break { value } => value.iter().map(|e| &**e).collect(),
+        ExprKind::Call { callee, args } => [&**callee].into_iter().chain(values(args)).collect(),
+        ExprKind::MethodCall { receiver, args, .. } => [&**receiver].into_iter().chain(values(args)).collect(),
+        _ => vec![],
     }
 }

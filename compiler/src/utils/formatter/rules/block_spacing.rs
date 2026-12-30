@@ -1,10 +1,10 @@
 //! `block-spacing`: a blank line between a statement that ends with a multi-line block (`if`, `while`, `match`,
 //! `x := f() catch { .. }`) and the next statement of the same block.
 
-use crate::passes::lexer::{Keyword, Punct, TokenKind};
+use crate::passes::lexer::Punct;
 
-use super::super::doc::{Doc, is_closer};
-use super::super::print::continues_line;
+use super::super::doc::Doc;
+use super::super::layout::continues_statement;
 use super::{Options, Phase, Rule};
 
 pub const RULE: Rule = Rule {
@@ -43,14 +43,4 @@ fn follows_block(doc: &Doc, next: usize) -> bool {
 fn ends_multi_line_block(doc: &Doc, last: usize) -> bool {
     let close = if doc.toks[last].is(Punct::Semi) { last - 1 } else { last };
     doc.toks[close].is(Punct::RBrace) && doc.partner(close).is_some() && doc.toks[close].starts_line()
-}
-
-/// Whether the token at `i`, which starts a line, belongs to what stands above it: a closing bracket, `else`, `catch`
-/// or an operator that continues an expression.
-fn continues_statement(doc: &Doc, i: usize) -> bool {
-    match &doc.toks[i].kind {
-        TokenKind::Punct(p) => is_closer(*p) || continues_line(*p),
-        TokenKind::Keyword(k) => matches!(k, Keyword::Else | Keyword::Catch),
-        _ => false,
-    }
 }

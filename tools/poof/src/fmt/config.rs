@@ -202,6 +202,7 @@ mod tests {
             "f-string-spacing",
             "attribute-lines",
             "struct-fields",
+            "block-lines",
         ];
         assert_eq!(names(&c), defaults);
     }
@@ -223,7 +224,7 @@ mod tests {
             ("unknown key `line-lenght` in `[fmt]`", Some("did you mean `line-length`?")),
             ("invalid value `0` for `indent`", Some("write an integer from 1 to 16")),
             ("unknown rule `sort-use` in `select`", Some("did you mean `sort-uses`?")),
-            ("unknown rule `all` in `ignore`", Some("the rules are `trailing-comma`, `sort-uses`, `blank-lines`, `block-spacing`, `f-string-spacing`, `attribute-lines` or `struct-fields`")),
+            ("unknown rule `all` in `ignore`", Some("the rules are `trailing-comma`, `sort-uses`, `blank-lines`, `block-spacing`, `f-string-spacing`, `attribute-lines`, `struct-fields` or `block-lines`")),
         ];
         let expected: Vec<_> = expected.iter().map(|(m, h)| (m.to_string(), h.map(str::to_string))).collect();
         assert_eq!(errs, expected);

@@ -186,3 +186,55 @@ fn struct_fields_on_lines_of_their_own() {
     let expected = "// p\nstruct P(\n    u8 x,\n    u8 y\n)\n\n@copy\nstruct Q(\n    u8 x,\n    u8 y\n) // q\n";
     assert_eq!(fmt_rule(src, "struct-fields", &[]), expected);
 }
+
+/// Statements get lines of their own.
+#[test]
+fn block_lines_of_statements() {
+    let src = "u32 f(u32 n) {\n    if n <= 1 { return 1 } // small\n    if a { b() } else if c { } else { d() }\n    for x in xs { s += x }\n    while a { b() }\n    loop { break }\n    lock m as v { v = 1 }\n    if a { b() } else return 2\n    n\n}\n";
+    let expected = "u32 f(u32 n) {\n    // small\n    if n <= 1 {\n        return 1\n    }\n    if a {\n        b()\n    } else if c { } else {\n        d()\n    }\n    for x in xs {\n        s += x\n    }\n    while a {\n        b()\n    }\n    loop {\n        break\n    }\n    lock m as v {\n        v = 1\n    }\n    if a {\n        b()\n    } else return 2\n    n\n}\n";
+    assert_eq!(fmt_rule(src, "block-lines", &[]), expected);
+}
+
+/// A comment after a statement on one line moves above it, unless the comment continues on the next line.
+#[test]
+fn block_lines_keep_comments_with_the_statement() {
+    let src = "u0 f() {\n    a()\n\n    // one\n    if a { b() } else { c() } // two\n    for x in y { lock x as v { d() } }   // three\n}\n";
+    let expected = "u0 f() {\n    a()\n\n    // one\n    // two\n    if a {\n        b()\n    } else {\n        c()\n    }\n    // three\n    for x in y {\n        lock x as v {\n            d()\n        }\n    }\n}\n";
+    assert_eq!(fmt_rule(src, "block-lines", &[]), expected);
+    let src = "u0 f() {\n    if a { b() } // one\n                 // two\n    if a {} // empty\n}\n";
+    let expected = "u0 f() {\n    if a {\n        b()\n    } // one\n    // two\n    if a {} // empty\n}\n";
+    assert_eq!(fmt_rule(src, "block-lines", &[]), expected);
+}
+
+/// What follows a statement on its line starts a line.
+#[test]
+fn block_lines_end_the_statement() {
+    let src = "u0 f() {\n    if a { b() } c()\n}\n";
+    let expected = "u0 f() {\n    if a {\n        b()\n    }\n    c()\n}\n";
+    assert_eq!(fmt_rule(src, "block-lines", &[]), expected);
+}
+
+/// The last statement of a block is a statement too if nobody uses the value of the block.
+#[test]
+fn block_lines_at_the_end_of_blocks() {
+    let src = "u0 f() {\n    for x in xs { if x > 0 { g(x) } }\n    match e {\n        A => { if a { b() } },\n        B => if a { b() },\n    }\n    if a { b() }\n}\n";
+    let expected = "u0 f() {\n    for x in xs {\n        if x > 0 {\n            g(x)\n        }\n    }\n    match e {\n        A => {\n            if a {\n                b()\n            }\n        },\n        B => if a { b() },\n    }\n    if a {\n        b()\n    }\n}\n";
+    assert_eq!(fmt_rule(src, "block-lines", &[]), expected);
+}
+
+/// At the end of a function with a result, a `loop` and an `if` without `else` that returns have no value.
+#[test]
+fn block_lines_at_the_end_of_a_function() {
+    let src = "u32 f() { loop { if a { return 1 } } }\nu32 g() {\n    if a { return 1 }\n}\n";
+    let expected = "u32 f() {\n    loop {\n        if a {\n            return 1\n        }\n    }\n}\nu32 g() {\n    if a {\n        return 1\n    }\n}\n";
+    assert_eq!(fmt_rule(src, "block-lines", &[]), expected);
+    let optional = "?u32 f() {\n    if a { 1 }\n}\n";
+    assert_eq!(fmt_rule(optional, "block-lines", &[]), optional);
+}
+
+/// Values, and the blocks of `catch`, `unsafe`, `match` arms and lambdas, stay on their line.
+#[test]
+fn block_lines_leaves_values() {
+    let src = "u32 f(u32 a, u32 b) {\n    x := if a > b { a } else { b }\n    y := for i in 0..3 { i * i }\n    z := g() catch { return 1 }\n    h(if a > b { 1 } else { 2 })\n    unsafe { free(p) }\n    match a { 1 => { b() }, _ => {} }\n    k((v) => { if v { 1 } else { 2 } })\n    if x > y { x } else { z }\n}\n";
+    assert_eq!(fmt_rule(src, "block-lines", &[]), src);
+}

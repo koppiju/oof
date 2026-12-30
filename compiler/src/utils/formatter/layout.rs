@@ -2,9 +2,10 @@
 //! line ([`split_statements`]), braces of multi-line blocks on their own lines ([`expand_blocks`]) and no blank
 //! lines at the start or end of a bracket ([`trim_blank_lines`]). Over-long lines are broken by [`super::breaking`].
 
-use crate::passes::lexer::Punct;
+use crate::passes::lexer::{Keyword, Punct, TokenKind};
 
 use super::doc::{Doc, is_closer, is_opener};
+use super::print::continues_line;
 use super::roles::Role;
 
 /// Applies the core layout passes.
@@ -41,6 +42,30 @@ pub fn expand_blocks(doc: &mut Doc) {
     }
 }
 
+/// Puts the contents of the blocks whose `{` has one of the roles `chosen` on lines of their own (their `}`
+/// follows with [`expand_blocks`]), and what follows the statement or item that such a block ends. A comment after that
+/// statement or item moves above it. Empty blocks stay as they are. Returns whether anything changed.
+pub fn open_blocks(doc: &mut Doc, chosen: impl Fn(Role) -> bool) -> bool {
+    // before the first block is opened, while what stands on one line still does
+    for open in 0..doc.eof() {
+        if doc.toks[open].role.is_some_and(&chosen) {
+            move_comment_up(doc, open);
+        }
+    }
+    let mut changed = false;
+    for open in 0..doc.eof() {
+        if !doc.toks[open].role.is_some_and(&chosen) || doc.toks[open + 1].is(Punct::RBrace) {
+            continue;
+        }
+        changed |= doc.start_line(open + 1);
+        let next = doc.partner(open).expect("a closed block") + 1;
+        if next != doc.eof() && !doc.toks[next].is(Punct::Semi) && !continues_statement(doc, next) {
+            changed |= doc.start_line(next);
+        }
+    }
+    changed
+}
+
 /// Moves the line comment after the statement or item that ends with the bracket pair opened at `open` to the line above
 /// it, if it stands on one line and the comment does not continue below it. An item with attributes or a doc comment,
 /// which belong right above it, keeps the comment after its end.
@@ -74,6 +99,16 @@ fn is_bare_item(doc: &Doc, i: usize) -> bool {
     let previous = doc.toks[..i].iter().rev().find_map(|t| t.role.filter(starts_item));
     let has_docs = doc.toks[i].leading.iter().any(|c| c.text.starts_with("///") || c.text.starts_with("/**"));
     doc.toks[i].role == Some(Role::Item) && previous != Some(Role::Attribute) && !has_docs
+}
+
+/// Whether the token at `i`, which follows a block, belongs to what stands before it: a closing bracket, `else`,
+/// `catch` or an operator that continues an expression.
+pub fn continues_statement(doc: &Doc, i: usize) -> bool {
+    match &doc.toks[i].kind {
+        TokenKind::Punct(p) => is_closer(*p) || continues_line(*p),
+        TokenKind::Keyword(k) => matches!(k, Keyword::Else | Keyword::Catch),
+        _ => false,
+    }
 }
 
 /// Removes blank lines right after an opening bracket and right before a closing one.

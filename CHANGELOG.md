@@ -19,9 +19,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   computed when the program starts. The same holds for the environment, files, the clock, addresses and free memory.
   **Breaking:** where a constant is needed (`@const`, array lengths, const parameters, `assert` between items) and in
   generators for `@impl(..)`, such a value is an error now, which names the call.
-- `poof fmt` has two more rules, both on by default (`ignore = ["struct-fields"]` in `[fmt]` of `poof.toml` switches one
+- `poof fmt` has three more rules, all on by default (`ignore = ["block-lines"]` in `[fmt]` of `poof.toml` switches one
   off). `attribute-lines` puts the attributes of an item on the line above it. `struct-fields` puts every field of a struct
-  with more than one field on a line of its own.
+  with more than one field on a line of its own. `block-lines` puts the bodies of `if`, `else`, loops and `lock` that are
+  statements on lines of their own; values such as `x := if a { b } else { c }` stay.
 - `poof fmt` keeps the spaces in types such as `sync *T`; it wrote `sync * T`.
 - The `poof.toml` of a new project (`poof new`, `poof init`) contains the most important settings with their default values
   and a short explanation, so that they can be changed in place.
