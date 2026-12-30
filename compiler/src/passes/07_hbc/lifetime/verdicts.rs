@@ -7,8 +7,8 @@ use std::collections::{BTreeSet, HashMap, HashSet};
 use super::explain::{self, Site, moved_from_variable};
 use super::header_free::LocalLinks;
 use super::link_counts::{
-    Retains, RootTypes, buffer_roots, destruction_roots, erase_link_counts, group_inspected, isolation_roots, owned_roots,
-    retain_roots, unlinked_test_roots,
+    Retains, RootTypes, buffer_roots, destruction_roots, erase_link_counts, group_inspected, isolation_roots,
+    may_link_into, owned_roots, retain_roots, unlinked_test_roots,
 };
 use super::linkable::{LinkCreations, heap_reasons, owned_link_fields};
 use super::refutation::{BufferLinks, ElementLink, Holder, Refutation};
@@ -259,6 +259,9 @@ impl Checks<'_, '_> {
         }
         match self.regions.tracking(id, i) {
             Tracking::Tracked(holders) => {
+                // (a region is all storage a value owns: a holder may link to another part of it, such as another field)
+                let into = |h: &Local| may_link_into(self.rel, self.body.local(*h).ty, roots);
+                let holders: Vec<Local> = holders.iter().filter(|h| into(h)).copied().collect();
                 let definite = self.element_links.get(&id).map(Vec::as_slice).unwrap_or_default();
                 let held = |h: &Local| definite.iter().find(|e| e.holder == *h);
                 let uncertain: Vec<Local> = holders.iter().filter(|h| held(h).is_none()).copied().collect();
@@ -632,7 +635,8 @@ impl Hbc<'_, '_> {
             _ => (
                 format!(
                     "a link ends at its last use: {holders} {are} used after this point, so the link must still be \
-                     valid here, and it would dangle"
+                     valid here; the compiler cannot rule out that it leads into the value that is destroyed, and \
+                     then it would dangle"
                 ),
                 format!("use {holders} only before this point{keep}{assume}"),
             ),
@@ -682,7 +686,10 @@ impl Hbc<'_, '_> {
 
     /// Why the link of the loop over `sequence` has to stay valid.
     fn loop_reads_on(&self, sequence: &str) -> String {
-        format!("the loop reads the next element of `{sequence}` after this point, so the link it holds would dangle")
+        format!(
+            "the loop reads the next element of `{sequence}` after this point: if the elements are destroyed here, the \
+             link it holds dangles"
+        )
     }
 
     /// How to change the loop over `sequence`, held in `holder`, whose body does something (`act`) that the sequence

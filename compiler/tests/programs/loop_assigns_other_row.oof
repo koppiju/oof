@@ -1,0 +1,14 @@
+//@ run
+// The loop goes through one row of numbers and assigns another one, which is used afterwards in different ways.
+use std.io
+u8 main() {
+    mut rows := new [new [1i64, 2, 3], new [5]]
+    for x in rows[0] { rows[1] = [x] }
+    io::println(rows[1].sum())
+    io::println(rows[1].max() else 0)
+    io::println(rows[1].min() else 0)
+    io::println(rows[1][..].sum())
+    io::println(rows[1].to_array().len)
+    io::println(rows[1].any(x => *x > 1))
+    0
+}

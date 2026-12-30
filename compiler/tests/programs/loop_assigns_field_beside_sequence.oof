@@ -1,0 +1,38 @@
+//@ run
+// The loops go through one field of a value and assign another one with a value made of the elements. The links they
+// hold lead to whole rows and to numbers, never into the array of numbers that is destroyed.
+use std.io
+struct Row([i64] cells, [i64] sums)
+struct Boxed(*mut Row r)
+struct Table([Row] rows)
+struct Person([char] name, [char] initials)
+impl Table {
+    u0 mut.sum(usize i) {
+        for x in this.rows[i].cells { this.rows[i].sums = [x, this.rows[i].cells.sum()] }
+        io::println(this.rows[i].sums.sum())
+    }
+}
+u0 each(&mut [Row] t) { for i in 0..t.len { for x in t[i].cells { t[i].sums = [x] } } }
+u8 main() {
+    b := Boxed(new Row([1, 2], []))
+    for x in b.r.cells { b.r.sums = [x] }
+    io::println(b.r.sums.sum())
+    mut t := new [Row([1, 2], []), Row([3], [])]
+    each(&mut t)
+    io::println(t[1].sums.sum())
+    c := &t[0].cells
+    t[1].sums = [c.len as i64]
+    io::println(f"{c.len} {t[1].sums.sum()}")
+    mut table := Table([Row([1, 2], []), Row([3], [])])
+    table.sum(0)
+    mut ps := new [Person("ada lovelace", "")]
+    for i in 0..ps.len {
+        mut start := true
+        for letter in ps[i].name {
+            if start { ps[i].initials = f"{ps[i].initials[..]}{letter}" }
+            start = letter == ' '
+        }
+    }
+    io::println(ps[0].initials)
+    0
+}

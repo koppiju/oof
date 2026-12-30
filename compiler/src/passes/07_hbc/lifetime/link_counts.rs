@@ -216,6 +216,16 @@ fn retain_heap_roots(rel: &TypeRel, body: &Body, link: &Place, targets: Option<&
     }
 }
 
+/// Whether the links that a holder of type `ty` carries may point into heap storage of the types `roots`. Links that
+/// lead to other links count as pointing anywhere.
+pub(crate) fn may_link_into(rel: &TypeRel, ty: TyId, roots: &TySet) -> bool {
+    let leads_on = match link_target(rel, ty) {
+        Some(target) => rel.carries_links(target),
+        None => rel.carried_link_targets(ty).is_none_or(|targets| targets.iter().any(|t| rel.carries_links(*t))),
+    };
+    leads_on || carried_roots(rel, Some(ty), &|u| rel.heap_containers(u)).intersects(roots)
+}
+
 /// The types a storage root of the program can have, for comparing the root-type sets of count updates and of
 /// the operations that read counts.
 ///
