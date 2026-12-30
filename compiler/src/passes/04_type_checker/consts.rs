@@ -250,6 +250,10 @@ impl<'p> Checker<'p> {
             K::Call { callee, args } if args.is_empty() => {
                 self.type_query_int(scope, callee).map(|(v, _)| v).ok_or_else(not_constant)
             }
+            K::Call { callee, args } if let Some((ext, x)) = self.converted_value(scope.module, callee, args) => {
+                let original = self.original_int_ty(ext);
+                self.const_int_in(scope, x, original)
+            }
             K::Path { path, .. } => match self.program.resolve_path(scope.module, path) {
                 Some(Binding::Def(d)) => match self.program.def(d).kind {
                     DefKind::Static => self.const_read(d, at),
@@ -351,6 +355,10 @@ impl<'p> Checker<'p> {
             K::Sizeof(_) => Some(IntTy::Usize),
             K::Path { path, type_args } if let Some((_, ty)) = self.assoc_constant_int(scope, path, type_args, e.span) => ty,
             K::Call { callee, args } if args.is_empty() => self.type_query_int(scope, callee).map(|(_, ty)| ty),
+            K::Call { callee, args } => {
+                let (ext, _) = self.converted_value(scope.module, callee, args)?;
+                self.original_int_ty(ext)
+            }
             K::Path { path, .. } => match self.program.resolve_path(scope.module, path) {
                 Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Static => self.static_int_ty(d),
                 _ => None,
@@ -372,6 +380,26 @@ impl<'p> Checker<'p> {
         }
         let ty = self.silently(|this| this.lower_ty_in(ConstScope { module, args: &[] }, &s.ty));
         self.arithmetic_ty(ty)
+    }
+
+    /// The integer type that the `ext` type `ext` is made from, if it is made from one.
+    fn original_int_ty(&mut self, ext: DefId) -> Option<IntTy> {
+        let original = self.exts.get(&ext)?.repr;
+        self.arithmetic_ty(original)
+    }
+
+    /// The extension type `Name` and the value `x` of the call `callee(args)` in `module` if it is a conversion
+    /// `Name(x)` into an extension type, which keeps the value.
+    pub(super) fn converted_value<'e>(
+        &self,
+        module: ModuleId,
+        callee: &ast::Expr,
+        args: &'e [ast::Arg],
+    ) -> Option<(DefId, &'e ast::Expr)> {
+        let ([arg], ast::ExprKind::Path { path, .. }) = (args, &callee.kind) else { return None };
+        let Some(Binding::Def(d)) = self.program.resolve_path(module, path) else { return None };
+        let made = self.program.def(d).kind == DefKind::Extension && self.program.named_target(d).is_none();
+        made.then_some((d, &arg.value))
     }
 
     /// The integer type in which the operators compute on values of type `ty`: `ty` itself, or the representation of
@@ -530,6 +558,9 @@ impl<'p> Checker<'p> {
                     scan.constant &= !mutable;
                     scan.reads.push((d, e.span));
                 }
+            }
+            K::Call { callee, args } if let Some((_, x)) = self.converted_value(module, callee, args) => {
+                self.scan_const(module, x, scan)
             }
             K::Call { callee, args } => {
                 // only field-wise constructors of structs and payload-carrying enum variants

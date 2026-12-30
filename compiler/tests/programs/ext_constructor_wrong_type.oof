@@ -1,0 +1,8 @@
+//@ compile-fail: mismatched types: expected `u32`, found `u64`
+ext u32 as Id
+
+u8 main() {
+    u64 big = 5
+    discard Id(big)
+    0
+}

@@ -1,0 +1,7 @@
+//@ compile-fail: `Id(..)` takes exactly one positional argument
+ext u32 as Id
+
+u8 main() {
+    discard Id(1, 2)
+    0
+}

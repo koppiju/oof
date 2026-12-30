@@ -76,7 +76,7 @@ impl<'p> Checker<'p> {
     }
 
     /// A label at the declaration of parameter `k` of the call candidate `cand` (a function parameter, a field of a
-    /// field-wise constructor, or the variant of a variant constructor).
+    /// field-wise constructor, the variant of a variant constructor, or the extension type of a conversion).
     pub(super) fn param_label(&mut self, cand: &Cand, k: usize) -> Option<Label> {
         if cand.def.0 as usize >= self.program.defs.len() {
             return None; // a built-in method such as `push`
@@ -94,6 +94,10 @@ impl<'p> Checker<'p> {
         if let Some(s) = self.structs.get(&cand.def) {
             let f = s.fields.get(k)?;
             return Some(self.def_label(f.def, format!("field `{name}` is declared here with type `{ts}`")));
+        }
+        let called = self.program.def(cand.def);
+        if called.kind == DefKind::Extension {
+            return Some(self.def_label(cand.def, format!("`{}` is made from `{ts}` here", called.name)));
         }
         // a variant constructor
         self.variant_sig(cand.def)?;

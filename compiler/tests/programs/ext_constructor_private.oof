@@ -1,0 +1,7 @@
+//@ compile-fail: a value of type `u32` cannot be converted to `Tally` here
+use src.modules.units::{ Tally }
+
+u8 main() {
+    discard Tally(3)
+    0
+}

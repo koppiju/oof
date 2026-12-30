@@ -1,0 +1,13 @@
+//@ compile-fail: an inherent `impl` must be in the module that declares its type
+use src.modules.units::{ Point }
+use Point as P
+
+impl P {
+    pub i32 .twice() {
+        this.x * 2
+    }
+}
+
+u8 main() {
+    Point(3, 4).twice() as u8
+}

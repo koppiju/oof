@@ -8,7 +8,7 @@ use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind, Types};
 use super::infer::InferTable;
 use crate::passes::lexer::IntSuffix;
-use crate::datastructures::types::display::render_ty_aliased;
+use crate::datastructures::types::display::{render_ty, render_ty_aliased};
 use crate::datastructures::types::implements;
 use crate::passes::resolver::{Binding, Program};
 use crate::datastructures::span::Span;
@@ -283,6 +283,11 @@ impl<'p> Checker<'p> {
     pub(super) fn ty_str(&mut self, ty: TyId) -> String {
         let ty = self.resolve(ty);
         self.ty_string(ty, false)
+    }
+
+    /// `ty` in source syntax without the names of aliases: what an alias stands for.
+    pub(super) fn ty_str_expanded(&self, ty: TyId) -> String {
+        render_ty(ty, &mut |t| self.types.kind(t).clone(), &|d| def_name(self.program, d, false))
     }
 
     /// Display form of a type as produced by `typeof` (struct and enum names qualified with their module).

@@ -1,0 +1,7 @@
+//@ compile-fail: `Line` has no constructor to call
+use []char as Line
+
+u8 main() {
+    discard Line("a")
+    0
+}

@@ -47,6 +47,9 @@ pub(super) struct CandGenerics {
     /// determines the type arguments that the arguments do not)
     pub(super) result: TyId,
     pub(super) expected: Option<TyId>,
+    /// for a constructor called through an alias, whose type parameters are then those of the candidate: the type
+    /// arguments that the constructor itself takes (`T`, `u8` for `use Pair[T, u8] as Half[T]`)
+    pub(super) of_ctor: Option<Vec<TyId>>,
 }
 
 impl Cand {
@@ -65,7 +68,7 @@ pub(super) struct ResolvedCall {
     pub(super) args: Vec<ExprId>,
     /// statements that evaluate the arguments in source order if named arguments reorder them
     pub(super) prelude: Vec<hir::Stmt>,
-    /// the type arguments of a generic candidate (empty otherwise)
+    /// the type arguments of the function or constructor of a generic candidate (empty otherwise)
     pub(super) ty_args: Vec<TyId>,
 }
 
@@ -127,7 +130,7 @@ impl<'p> Checker<'p> {
         }
         let mut known: Vec<Option<TyId>> = known.iter().map(|t| Some(*t)).collect();
         known.resize(n, None);
-        Some(CandGenerics { owner, known, result, expected: ex.ty() })
+        Some(CandGenerics { owner, known, result, expected: ex.ty(), of_ctor: None })
     }
 
     /// `name(T a, U b = value)` for diagnostics.
@@ -344,6 +347,11 @@ impl<'p> Checker<'p> {
         ty_args: Vec<TyId>,
         span: Span,
     ) -> ResolvedCall {
+        let of_ctor = cands[cand].generic.as_ref().and_then(|g| g.of_ctor.as_ref());
+        let ty_args = match of_ctor {
+            Some(args) => args.iter().map(|t| self.types.subst(*t, &ty_args)).collect(),
+            None => ty_args,
+        };
         for (p, default) in &map.omitted {
             ids.push(self.insert_default(*default, &cands[cand].params[*p].name, &ty_args, span));
         }

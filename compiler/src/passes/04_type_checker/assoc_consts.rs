@@ -95,7 +95,7 @@ impl Checker<'_> {
             ("Self", _) => None,
             (name, _) => match primitive(name) {
                 Some(kind) => Some(self.types.intern(kind)),
-                None => self.lookup_param(name),
+                None => self.lookup_param(name).or_else(|| self.builtin_type_alias(name)),
             },
         }
     }
@@ -215,6 +215,11 @@ impl Checker<'_> {
             K::Path { path, type_args } => {
                 let (f, inner) = self.assoc_constant_in(scope, path, type_args)?;
                 self.assoc_constant_folded(f, &inner)?
+            }
+            K::Call { callee, args: call_args }
+                if let Some((_, x)) = self.converted_value(scope.module, callee, call_args) =>
+            {
+                self.eval_constant(x, args, None)?
             }
             K::Call { callee, args: call_args } if call_args.is_empty() => {
                 let (op, ty) = self.type_query(scope, callee)?;

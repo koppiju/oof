@@ -1,0 +1,20 @@
+//@ compile-fail: mismatched types: expected `u32`, found `u64`
+// `Two::of` is the function of `Pair[u32]`.
+struct Pair[T](
+    T a,
+    T b,
+)
+
+impl Pair[T] {
+    pub Self of(T a, T b) {
+        Self(a, b)
+    }
+}
+
+use Pair[u32] as Two
+
+u8 main() {
+    u64 big = 1
+    discard Two::of(big, big)
+    0
+}

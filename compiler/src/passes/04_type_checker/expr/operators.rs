@@ -638,6 +638,15 @@ impl<'p> Checker<'p> {
             {
                 self.take_type_hint(from, b);
             }
+            // a literal takes the original type of an extension type: `5 as Id` is `Id(5)`
+            if is_constant(expr)
+                && let Some(original) = self.ext_repr(target)
+                && self.ext_converts(original, target, true, false)
+                && self.coerce_rank(v, original).is_some()
+            {
+                let v = self.coerce(v, original);
+                return self.reinterpret(v, target);
+            }
             self.resolve_default(from);
         }
         let target_owns = matches!(self.kind_of(target), TyKind::Raw { own: true, .. });
@@ -683,6 +692,7 @@ impl<'p> Checker<'p> {
                 (TyKind::Char, TyKind::Int(_)) | (TyKind::Int(_), TyKind::Char) => d
                     .note("`char` converts only to and from `u8`")
                     .hint("convert through `u8`: `x as u8 as T`"),
+                (_, TyKind::Ext { def, .. }) => self.not_the_original(d, *def, target, v),
                 _ => d
                     .note("`as` converts between numbers, `char` and `u8`, C-like enums to integers, links to raw \
                            pointers, and between raw pointer types")

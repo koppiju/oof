@@ -1,0 +1,10 @@
+//@ compile-fail: 'Id' is declared more than once in this module
+ext u32 as Id
+
+u32 Id(u32 x) {
+    x
+}
+
+u8 main() {
+    0
+}

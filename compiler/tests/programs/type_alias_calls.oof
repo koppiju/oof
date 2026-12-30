@@ -1,0 +1,73 @@
+//@ run
+// A type alias stands wherever the name of its type does: in calls, patterns and paths, with the type arguments that
+// it sets.
+use std.io
+
+trait Named { []char name() }
+@copy
+struct P(u32 x)
+
+struct Pair[T](
+    T a,
+    T b,
+)
+
+impl Pair[T] {
+    pub Self of(T a, T b) {
+        Self(a, b)
+    }
+}
+
+struct Gen[T, U](
+    T a,
+    U b,
+)
+
+struct Sized[T, U](
+    T value,
+    usize size = sizeof(U),
+)
+
+@copy
+enum E(A, B(u32 n))
+enum Opt[T](NO, YES(T v))
+@copy
+struct C(u32 v)
+
+impl C {
+    pub Self init(u8 a, u8 b) {
+        Self((a + b) as u32)
+    }
+
+    pub u32 LIMIT = 4
+}
+
+impl Named for P {
+    []char name() {
+        "P"
+    }
+}
+
+ext u32 as Id
+
+use P as Q
+use Pair[u32] as Two
+use Pair[T] as Twin[T: Affine]
+use Gen[T, u8] as Half[T: Affine]
+use Sized[T, u16] as Small[T: Affine]
+use E as F
+use Opt[u8] as OptB
+use C as D
+use Id as Nr
+use u32 as Word
+
+u8 main() {
+    io::println(f"{Q(3).x} {Q(x: 4).x} {(new Q(5)).x} {Q::name()}")
+    io::println(f"{Two(1, 2).b} {Twin(1u8, 2).b} {Twin[u8](1, 3).b} {Two::of(4, 5).b} {Twin[u8]::of(6, 7).b}")
+    io::println(f"{Half(1u32, 2).b} {Half[u32](1, 3).b}")
+    io::println(f"{Small(1u32).size} {Small[u8](1).size}")
+    io::println(f"{D(1, 2).v} {D::LIMIT} {Nr(9) as u32} {Word(3)} {Word::MAX}")
+    match F::B(3) { F::A => io::println("a"), F::B(n) => io::println(f"b {n}") }
+    match OptB::YES(200) { OptB::NO => io::println("no"), OptB::YES(v) => io::println(f"yes {v}") }
+    0
+}

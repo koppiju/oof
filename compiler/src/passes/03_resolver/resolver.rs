@@ -439,13 +439,21 @@ impl Program {
         }
     }
 
-    /// The item that `path`, written in `module` where a type is expected (the header of an impl, the target of an
-    /// alias), names. Unlike [`Program::resolve_path`] it does not need the impls.
-    fn resolve_item(&self, module: ModuleId, path: &ast::Path) -> Option<Binding> {
-        self.item_at(module, path, &mut Resolving::default())
+    /// The type that `path`, the self type of an impl in `module`, names, through type aliases: `impl N` with
+    /// `use Node as N` is an impl of `Node`. Unlike [`Program::resolve_path`] it does not need the impls.
+    fn impl_target(&self, module: ModuleId, path: &ast::Path) -> Option<DefId> {
+        let resolving = &mut Resolving::default();
+        let named = match self.item_at(module, path, resolving)? {
+            Binding::Def(d) if self.def(d).kind == DefKind::TypeAlias => self.target_of(d, resolving)?,
+            named => named,
+        };
+        match named {
+            Binding::Def(d) => Some(d),
+            _ => None,
+        }
     }
 
-    /// [`Program::resolve_item`] for the type of the last definition in `resolving`.
+    /// The item that `path`, written in `module` as the type of the last definition in `resolving`, names.
     fn item_at(&self, module: ModuleId, path: &ast::Path, resolving: &mut Resolving) -> Option<Binding> {
         let (module, first) = self.first_segment(module, path)?;
         let sees = Sees { module, privileged: &[] };
@@ -507,10 +515,7 @@ impl Program {
     /// The inherent impls whose self type names a definition, with that definition and their functions.
     fn inherent_impls(&self) -> impl Iterator<Item = (DefId, &[DefId])> {
         self.impls.iter().filter(|imp| imp.trait_.is_none()).filter_map(|imp| match &imp.self_ty.kind {
-            ast::TypeKind::Path { path, .. } => match self.resolve_item(imp.module, path) {
-                Some(Binding::Def(ty)) => Some((ty, imp.fns.as_slice())),
-                _ => None,
-            },
+            ast::TypeKind::Path { path, .. } => self.impl_target(imp.module, path).map(|ty| (ty, imp.fns.as_slice())),
             _ => None,
         })
     }

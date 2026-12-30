@@ -217,6 +217,23 @@ impl<'p> Checker<'p> {
         Err(d)
     }
 
+    /// `d`, the error for a conversion to the extension type `ext` (as the type `ty`) of `value`, which is not of
+    /// its original type.
+    pub(super) fn not_the_original(&mut self, d: Diag, ext: DefId, ty: TyId, value: ExprId) -> Diag {
+        let original = self.ext_repr(ty).unwrap_or(self.common.error);
+        let (ts, os) = (self.ty_str(ty), self.ty_str(original));
+        let d = d
+            .with_label(self.def_label(ext, format!("`{ts}` is made from `{os}` here")))
+            .note(format!("only values of its original type `{os}` convert to `{ts}`"));
+        match self.ext_converts(original, ty, true, false) {
+            true if self.coerce_rank(value, original).is_some() => {
+                d.hint(format!("write `{ts}(x)`: the call converts the value `x` to `{os}` first"))
+            }
+            true => d.hint(format!("convert the value to `{os}` first, then write `{ts}(..)`")),
+            false => d.hint(format!("call a function of `{ts}` that makes the value")),
+        }
+    }
+
     /// `d`, the error for a value of `from` where `to` is expected, completed for the case that one of the types
     /// is an `ext` type of the other (`Ok`): it says why they differ and, if `as` converts them, inserts it.
     /// `Err(d)` unchanged otherwise.

@@ -14,6 +14,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (`while i < text.len && text[i] != ' ' { i += 1 }`), two numbers may move towards each other
   (`while lo < hi { lo += 1; hi -= 1 }`), and a step such as `i +%= 1` counts where it cannot overflow. All loops of the
   runtime written in oof are proven.
+- An extension type is called like a constructor to make a value: `fs::Path("a/b")`, `Meters(100)`, `Stack(numbers)`.
+  This is the conversion with `as` and allowed where that is; `5 as Meters` works now, too. If the type is made from a
+  struct or an enum, the call takes the arguments of its constructors, as before.
+- A type alias works wherever the name of its type does: after `use Pair[u32] as Two`, `Two(1, 2)` makes a pair, and
+  after `use u32 as Word` there is `Word::MAX`. An `impl` can name its type by an alias, too. **Breaking:** if an alias
+  sets only some of the type arguments (`use Gen[T, u8] as Half[T]`), `Half::of(a, b)` is an error, and
+  `Half[u32]::of(a, b)` names all of them; before, the arguments of the alias were ignored.
 - The initial value of a global is no longer computed by the compiler if it depends on the run of the program.
   `usize N = process::args().len` was always 0 and `u64 SEED = random::next()` the same number in every run; both are now
   computed when the program starts. The same holds for the environment, files, the clock, addresses and free memory.

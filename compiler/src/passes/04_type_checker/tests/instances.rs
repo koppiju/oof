@@ -120,7 +120,7 @@ fn variants_belong_to_the_instance_of_the_name() {
     // a generic `ext` type of some instances only
     let part = "struct P[A, B](A a, B b)\next P[u8, T] as X[T: Affine]\n";
     ok(&format!("{part}u8 main() {{ a := X[u16](1, 2)\n b := X(1u8, 2u16)\n 0 }}"));
-    err(&format!("{part}u8 main() {{ a := X(1u16, 2u16)\n 0 }}"), "`X` is made from `P[u8, T]`, but this is a value of the type `P[u16, u16]`");
+    err(&format!("{part}u8 main() {{ a := X(1u16, 2u16)\n 0 }}"), "mismatched types: expected `u8`, found `u16`");
 }
 
 /// Implicit constructors convert only to the instances of their impl, wherever a value is converted.

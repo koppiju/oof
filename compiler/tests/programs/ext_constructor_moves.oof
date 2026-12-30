@@ -1,0 +1,9 @@
+//@ compile-fail: use of moved value `text`
+ext [char] as Name
+
+u8 main() {
+    [char] text = "ada"
+    n := Name(text)
+    discard (n, text.len)
+    0
+}

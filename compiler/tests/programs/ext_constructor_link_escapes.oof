@@ -1,0 +1,13 @@
+//@ panic: runtime check L0001 in dangling failed
+// The converted link is still a link to `text`.
+ext []char as Text
+
+Text dangling() {
+    [char] text = "ada"
+    Text(text)
+}
+
+u8 main() {
+    discard dangling().len
+    0
+}

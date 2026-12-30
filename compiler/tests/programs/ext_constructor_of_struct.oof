@@ -1,0 +1,52 @@
+//@ run
+// An extension type of a struct or an enum has the constructors of that type; a value of it is converted with `as`.
+use std.io
+
+struct Point(
+    i32 x,
+    i32 y,
+)
+
+impl Point {
+    pub Self init(i32 both) {
+        Self(both, both)
+    }
+}
+
+struct Pair[T](
+    T a,
+    T b,
+)
+
+@copy
+enum Level(LOW, HIGH(u8 by))
+
+impl Level {
+    pub Self init(u8 by) {
+        Self::HIGH(by)
+    }
+}
+
+ext Point as Dot
+ext Dot as Spot
+ext Pair[T] as Twin[T: Affine]
+ext Level as Grade
+
+impl Dot {
+    pub Self up(i32 y) {
+        Self(0, y)
+    }
+}
+
+u8 main() {
+    a := Dot(1, 2)
+    b := Dot(3)
+    c := Point(4, 5) as Dot
+    d := Spot(6, 7)
+    e := Twin(1u8, 2)
+    f := Twin[u16](300, 400)
+    g := Grade(3)
+    io::println(f"{a.y} {b.y} {c.y} {d.y} {e.b} {f.b} {Dot::up(9).y}")
+    match g { Grade::LOW => io::println("low"), Grade::HIGH(by) => io::println(f"high {by}") }
+    0
+}

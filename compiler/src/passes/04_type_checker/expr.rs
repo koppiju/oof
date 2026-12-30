@@ -41,6 +41,7 @@ mod predicates;
 mod private_destructor;
 mod results;
 mod sequence_cmp;
+mod conversions;
 mod string_patterns;
 pub(super) mod sync_access;
 mod templates;
@@ -367,6 +368,9 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
+        if self.misses_alias_args(path, type_args) {
+            return self.error_expr(span, origin);
+        }
         let explicit: Vec<TyId> = type_args.iter().map(|t| self.lower_ty(t)).collect();
         if let [segment] = path.segments.as_slice() {
             if let Some(l) = self.b.lookup(&segment.name) {

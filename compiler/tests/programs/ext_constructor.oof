@@ -1,0 +1,68 @@
+//@ run
+// `Name(x)` converts a value of the original type into the extension type `Name`, as `x as Name` does: literals take
+// the original type, owners are moved, links stay links, and type arguments are inferred.
+use std.io
+use std.fs
+use src.modules.units::{ Meters }
+use src.modules.units as units
+
+ext u32 as Id
+ext Id as Key
+ext [T] as Stack[T]
+ext [char] as Name
+ext []char as Text
+struct Node(i32 v)
+ext *mut Node as Handle
+
+Id FIRST = Id(1)
+pub Id SECOND = Id(FIRST as u32 + 1)
+
+Text first_word(Text t) {
+    for i in 0..t.len {
+        if t[i] == ' ' {
+            return Text(t[..i])
+        }
+    }
+
+    t
+}
+
+// inside of an `impl`, `Self` is the extension type
+impl Stack[T] {
+    pub Self empty() {
+        Self(new [T])
+    }
+}
+
+impl Id {
+    pub Self .next() {
+        Self(*this as u32 + 1)
+    }
+}
+
+u0 show(Text t) {
+    io::println(t as []char)
+}
+
+u8 main() {
+    io::println(f"{Id(5) as u32} {FIRST as u32} {SECOND as u32} {Key(Id(7)) as Id as u32}")
+    io::println(f"{Meters(100)} {units::Meters(3)} {5 as Id as u32}")
+    s := Stack[u32]([1, 2])
+    mut bytes := new [u8]
+    bytes.push(4)
+    t := Stack(bytes)
+    io::println(f"{s.len} {t.len}")
+    mut e := Stack[u32]::empty()
+    e.push(3)
+    io::println(f"{e.len} {Id(5).next() as u32}")
+    name := Name("ada".copy())
+    io::println(f"{name.len}")
+    [char] line = "two words"
+    show(first_word(Text(line)))
+    h := Handle(new Node(5))
+    h.v += 1
+    io::println(f"{h.v}")
+    io::println(f"{fs::Path(".").join("a")} {fs::Path("a/b.txt").file_name() else ""}")
+    match Id(5) as u32 { 5 => io::println("five"), _ => io::println("other") }
+    0
+}

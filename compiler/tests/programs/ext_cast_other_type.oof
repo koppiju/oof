@@ -1,0 +1,8 @@
+//@ compile-fail: cannot convert a value of type `f64` to `Id` with `as`
+ext u32 as Id
+
+u8 main() {
+    f64 x = 1.5
+    discard x as Id
+    0
+}

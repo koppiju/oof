@@ -42,6 +42,9 @@ impl<'p> Checker<'p> {
             _ => None,
         };
         if let Some((path, type_args)) = named {
+            if self.misses_alias_args(&path, &type_args) {
+                return self.reject_call(args, span, origin);
+            }
             let explicit: Option<Vec<TyId>> =
                 (!type_args.is_empty()).then(|| type_args.iter().map(|t| self.lower_ty(t)).collect());
             if let Some(call) = self.check_named_call(callee, &path, explicit, args, ex, span, origin) {
@@ -161,11 +164,11 @@ impl<'p> Checker<'p> {
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Struct => self.call_ctor(d, explicit.unwrap_or_default(), args, ex, span, origin),
                 DefKind::Enum => self.call_enum_ctor(d, explicit.unwrap_or_default(), args, ex, span, origin),
-                // an `ext` type of a struct or enum has its constructors (D150)
-                DefKind::Extension if let Some(Binding::Def(s)) = self.program.named_target(d)
-                    && matches!(self.program.def(s).kind, DefKind::Struct | DefKind::Enum) =>
-                {
-                    self.call_ext_ctor(d, s, explicit, args, span, origin)
+                DefKind::Extension => {
+                    self.call_ext(d, explicit.unwrap_or_default(), args, ex, (callee.span, span), origin)
+                }
+                DefKind::TypeAlias => {
+                    self.call_alias(d, explicit.unwrap_or_default(), args, ex, (callee.span, span), origin)
                 }
                 DefKind::Variant => {
                     let known = self.args_of_variant_path(path, d, &explicit.unwrap_or_default());
@@ -218,28 +221,6 @@ impl<'p> Checker<'p> {
         Some(call)
     }
 
-    /// The call of a constructor of the struct or enum `target` through the `ext` type `ext` (D150): a value of the
-    /// `ext` type. Without explicit type arguments, a non-generic `ext` type takes those of its representation
-    /// (`ext Bag[u8] as Sack`: `Sack(..)` builds a `Bag[u8]`).
-    fn call_ext_ctor(
-        &mut self,
-        ext: DefId,
-        target: DefId,
-        explicit: Option<Vec<TyId>>,
-        args: &[ast::Arg],
-        span: Span,
-        origin: ast::NodeId,
-    ) -> ExprId {
-        let explicit = explicit.unwrap_or_default();
-        self.check_explicit_count(ext, explicit.len(), span);
-        let known = self.args_behind_name(ext, target, &explicit).unwrap_or_default();
-        let v = match self.program.def(target).kind {
-            DefKind::Enum => self.call_enum_ctor(target, known, args, Expect::None, span, origin),
-            _ => self.call_ctor(target, known, args, Expect::None, span, origin),
-        };
-        self.as_ext_value(ext, v)
-    }
-
     /// Reports a call of `panic` (the callee written at `callee`, the call at `call`), which oof does not have: a
     /// program aborts with a message by throwing it with `!!`, `oof "msg"!!`.
     fn report_panic_call(&mut self, callee: Span, args: &[ast::Arg], call: Span) {
@@ -286,7 +267,7 @@ impl<'p> Checker<'p> {
             (name, _) => match primitive(name) {
                 Some(kind) => self.types.intern(kind),
                 // a type parameter, whose bounds admit the impl: `T::MAX` for `T: int`
-                None => self.lookup_param(name)?,
+                None => self.lookup_param(name).or_else(|| self.builtin_type_alias(name))?,
             },
         };
         let fs = self.builtin_fns_named(ty, &f.name, false);
@@ -350,6 +331,7 @@ impl<'p> Checker<'p> {
                 Some(Binding::Def(d)) if !self.item_generics.contains_key(&d) => match self.program.def(d).kind {
                     DefKind::Struct => Some(self.types.intern(TyKind::Struct { def: d, args: vec![] })),
                     DefKind::Enum => Some(self.types.intern(TyKind::Enum { def: d, args: vec![] })),
+                    DefKind::TypeAlias => Some(self.alias_ty(d)),
                     _ => None,
                 },
                 Some(_) => None,
@@ -547,7 +529,7 @@ impl<'p> Checker<'p> {
     }
 
     /// `u32(x)` is `x` converted to `u32`.
-    fn call_primitive_ctor(&mut self, ty: TyId, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
+    pub(super) fn call_primitive_ctor(&mut self, ty: TyId, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
         if args.len() != 1 || args[0].name.is_some() {
             let ts = self.ty_str(ty);
             let d = self
@@ -640,7 +622,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Explicit type arguments must cover all type parameters of the callee.
-    fn check_explicit_count(&mut self, def: DefId, given: usize, span: Span) {
+    pub(super) fn check_explicit_count(&mut self, def: DefId, given: usize, span: Span) {
         let g = self.generics_of(def);
         if g.len() != given && given > 0 {
             let name = self.program.def(def).name.clone();
@@ -822,7 +804,7 @@ impl<'p> Checker<'p> {
     /// `Self(..)` in an impl of a struct: a call of the field-wise constructor (never of an `init`, so that
     /// a constructor builds its value without recursion or ambiguity; D71), with the type arguments of `Self` unless
     /// given explicitly. In an impl of an enum, which has no field-wise constructor, it calls one of its constructors
-    /// `init`. `None` if `path` is not `Self`.
+    /// `init`; in an impl of an extension type, it is the call of its name. `None` if `path` is not `Self`.
     fn check_self_ctor_call(
         &mut self,
         path: &ast::Path,
@@ -841,6 +823,9 @@ impl<'p> Checker<'p> {
         let known = explicit.map_or_else(|| self.type_args_of(self_ty), <[TyId]>::to_vec);
         if self.enums.contains_key(&def) {
             return Some(self.call_enum_ctor(def, known, args, ex, span, origin));
+        }
+        if self.exts.contains_key(&def) {
+            return Some(self.call_ext(def, known, args, ex, (path.span, span), origin));
         }
         if !self.structs.contains_key(&def) {
             return None;
@@ -879,7 +864,7 @@ impl<'p> Checker<'p> {
     /// user-defined constructors `Self init(..)` and, for a struct, the field-wise constructor `T(a, b)` /
     /// `T(x: a, y: b)` where it is accessible. The type arguments of a generic type are
     /// `known` (explicit, or those of `Self`) or inferred.
-    fn call_ctor(
+    pub(super) fn call_ctor(
         &mut self,
         def: DefId,
         known: Vec<TyId>,
@@ -913,7 +898,19 @@ impl<'p> Checker<'p> {
         let Some(resolved) = self.resolve_overload(&name, cands, args, span) else {
             return self.error_expr(span, origin);
         };
-        let chosen = cands[resolved.cand].def;
+        self.finish_ctor_call(def, cands[resolved.cand].def, resolved, span, origin)
+    }
+
+    /// The call of `chosen`, a constructor `init` of `def` or `def` itself for the field-wise one.
+    pub(super) fn finish_ctor_call(
+        &mut self,
+        def: DefId,
+        chosen: DefId,
+        resolved: ResolvedCall,
+        span: Span,
+        origin: ast::NodeId,
+    ) -> ExprId {
+        let name = self.program.def(def).name.clone();
         if chosen == def {
             return self.finish_field_wise_ctor(def, resolved, span, origin);
         }
@@ -926,7 +923,7 @@ impl<'p> Checker<'p> {
 
     /// A constructor call `E(..)` of the enum `def`: overload resolution among its constructors `Self init(..)`; an
     /// enum without one has no constructor to call (its values are built by its variants), which is reported.
-    fn call_enum_ctor(
+    pub(super) fn call_enum_ctor(
         &mut self,
         def: DefId,
         known: Vec<TyId>,
@@ -957,7 +954,7 @@ impl<'p> Checker<'p> {
     /// (by number and names) but an inaccessible one does, or no constructor is accessible at all, that is reported
     /// and the inaccessible ones are candidates too (to continue checking the call). Empty after reporting that no
     /// constructor is declared for the instance.
-    fn ctor_cands(&mut self, def: DefId, known: &[TyId], ex: Expect, args: &[ast::Arg], span: Span) -> Vec<Cand> {
+    pub(super) fn ctor_cands(&mut self, def: DefId, known: &[TyId], ex: Expect, args: &[ast::Arg], span: Span) -> Vec<Cand> {
         let mut accessible = Vec::new();
         let mut hidden = Vec::new();
         let ctors = self.ctors_of(def);

@@ -1,0 +1,58 @@
+//@ run
+// The functions in an `impl` of a type alias are those of its type.
+use std.io
+
+enum Kind(LEAF, INNER)
+
+struct Node(
+    u32 value,
+    Kind kind,
+)
+
+struct Pair[T](
+    T a,
+    T b,
+)
+
+use Node as N
+use N as M
+use Pair[u32] as Two
+
+impl N {
+    pub Self leaf(u32 value) {
+        Self(value, Kind::LEAF)
+    }
+
+    pub u1 .is_leaf() {
+        this.kind == LEAF
+    }
+}
+
+impl M {
+    pub u32 .doubled() {
+        this.value * 2
+    }
+}
+
+impl Two {
+    pub u32 .sum() {
+        this.a + this.b
+    }
+}
+
+impl Fmt for N {
+    u0 .fmt(&mut Formatter out) {
+        out.write(f"node {this.value}")
+    }
+}
+
+u32 total(Pair[u32] p) {
+    p.sum()
+}
+
+u8 main() {
+    n := Node::leaf(4)
+    io::println(f"{n} {n.is_leaf()} {N::leaf(5).doubled()} {n.doubled()}")
+    io::println(f"{total(Two(3, 4))} {Pair(5u32, 6).sum()}")
+    0
+}

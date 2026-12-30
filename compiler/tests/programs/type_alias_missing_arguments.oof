@@ -1,0 +1,18 @@
+//@ compile-fail: the type arguments of `Half` are missing
+struct Gen[T, U](
+    T a,
+    U b,
+)
+
+impl Gen[T, U] {
+    pub Self of(T a, U b) {
+        Self(a, b)
+    }
+}
+
+use Gen[T, u8] as Half[T: Affine]
+
+u8 main() {
+    discard Half::of(1u32, 2)
+    0
+}
