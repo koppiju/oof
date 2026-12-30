@@ -220,10 +220,10 @@ impl Reader {
     /// Reads into the start of `buf` (flushing standard output first). Returns the number of bytes read, 0 at the end
     /// of the input; it may be fewer than are available. Panics if reading fails (`try_read` returns the error
     /// instead).
-    pub usize .read([]mut u8 buf) { this.try_read(buf)!! }
+    pub usize .read([]mut u8 buf) ensure read <= buf.len { this.try_read(buf)!!.min(buf.len) }
     /// Reads text into the start of `buf`, like `read([]mut u8)`. Returns the number of bytes read, 0 at the end of the
     /// input. Panics if reading fails (`try_read` returns the error instead).
-    pub usize .read([]mut char buf) { this.try_read(buf)!! }
+    pub usize .read([]mut char buf) ensure read <= buf.len { this.try_read(buf)!!.min(buf.len) }
 
     /// Reads the next line of standard input into `line`, replacing its contents, without the line break (`\n` or
     /// `\r\n`); a last line without a line break is read too. Returns `false` at the end of the input (`line` is then

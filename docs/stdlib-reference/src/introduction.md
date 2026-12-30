@@ -74,6 +74,17 @@ fail with an error of the type `E`, see [error handling](../../language-referenc
 For a type with private fields, only the name is shown. Attributes such as `@nopanic`, which promises that a function never
 panics, are explained under [capabilities](../../language-reference/book/items/capabilities.html).
 
+**What a result guarantees.** A condition after `ensure` is a promise about the result, in which the name of the function
+stands for the result:
+
+```oof,item
+pub [char] .to_upper() ensure to_upper.len == this.len
+```
+
+The compiler has proven the promise and relies on it in your program. After `upper := s.to_upper()`, the access
+`upper[i]` needs no check wherever `s[i]` needs none. The language reference explains
+[postconditions](../../language-reference/book/conditions.html#postconditions).
+
 **Functions in two forms.** Many operations can fail but rarely do, such as reading from an open file. They exist twice:
 the plain function panics if there is an error, and the one whose name starts with `try_` returns the error. Operations
 that often fail, such as opening a file, always return the error.

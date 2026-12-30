@@ -88,7 +88,7 @@ impl []char {
     /// The parts between the occurrences of the byte `sep`, as new strings: `"a,,b"` gives `"a"`, `""`, `"b"`; `""`
     /// gives one empty part.
     @pure
-    pub [[char]] .split(char sep) {
+    pub [[char]] .split(char sep) ensure split.len > 0 {
         mut [[char]] parts = new [[char]]
         mut [char] part = new [char]
         s := *this
@@ -99,7 +99,9 @@ impl []char {
                 part.push(c)
             }
         }
+        n := parts.len
         parts.push(part)
+        ensure parts.len > n
         parts
     }
 
@@ -118,35 +120,28 @@ impl []char {
     }
 
     /// A copy of the text as a new growable array: `"ada".copy()`.
-    pub [char] .copy() { (*this).to_array() }
+    pub [char] .copy() ensure copy.len == this.len { (*this).to_array() }
 
     /// The text followed by `other`, as a new string.
-    pub [char] .concat([]char other) {
-        mut out := this.copy()
-        out.append(other)
+    pub [char] .concat([]char other) ensure concat.len >= this.len {
+        s := *this
+        mut out := for c in s => c
+        for c in other ensure out.len >= s.len { out.push(c) }
         out
     }
 
     /// A copy with the ASCII letters in upper case; other bytes are unchanged.
     @pure
-    pub [char] .to_upper() {
-        mut [char] out = new [char]
+    pub [char] .to_upper() ensure to_upper.len == this.len {
         s := *this
-        for c in s {
-            if c >= 'a' && c <= 'z' { out.push((c as u8 -% 32) as char) } else { out.push(c) }
-        }
-        out
+        for c in s => if c >= 'a' && c <= 'z' { (c as u8 -% 32) as char } else { c }
     }
 
     /// A copy with the ASCII letters in lower case; other bytes are unchanged.
     @pure
-    pub [char] .to_lower() {
-        mut [char] out = new [char]
+    pub [char] .to_lower() ensure to_lower.len == this.len {
         s := *this
-        for c in s {
-            if c >= 'A' && c <= 'Z' { out.push((c as u8 +% 32) as char) } else { out.push(c) }
-        }
-        out
+        for c in s => if c >= 'A' && c <= 'Z' { (c as u8 +% 32) as char } else { c }
     }
 
     /// A copy with every occurrence of `from` replaced by `to`, from left to right without overlaps; a plain copy if

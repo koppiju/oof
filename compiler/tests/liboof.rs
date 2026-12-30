@@ -6,6 +6,8 @@
 //!   builds compile the library in `@static(all)` mode (D-2026-12-17e), which the compiler checks. The one exception
 //!   is `sum` of `std.array`, whose overflow is checked and reported like the program's own `+` (D-2026-12-17g):
 //!   `tests/programs/slice_sum.oof`;
+//! - every postcondition (`ensure`) of the library is proven where the test programs use the function, and each such
+//!   function is used by one of them, so no contract of a generic function stays unproven unnoticed;
 //! - the parts that need the process environment (command-line arguments, environment variables, standard input)
 //!   behave as documented; `tests/programs/liboof_*.oof` cover the rest;
 //! - every public item has a doc comment, which the language server shows on hover.
@@ -178,6 +180,45 @@ fn library_functions_cannot_panic() {
     findings.sort();
     findings.dedup();
     assert!(findings.is_empty(), "operations that may panic in library code:\n{}", findings.join("\n"));
+}
+
+/// The compiler proves the postcondition of a generic function only for the instances a program uses, and an unproven
+/// one is an error in that program. So every library function with a postcondition is used by a test program (which
+/// compiles, see `the_library_needs_no_runtime_checks`), and none is checked at run time instead (`assume`).
+#[test]
+fn every_library_postcondition_is_proven() {
+    let mut proven = BTreeSet::new();
+    let mut assumed = BTreeSet::new();
+    for file in library_programs() {
+        let checked = check(&file, &Default::default(), &DiskSources, Options::default())
+            .unwrap_or_else(|_| panic!("{} does not compile", file.display()));
+        // (after monomorphization: the instances of generic functions that the program uses)
+        for (f, sig) in checked.typed.fns.iter().filter(|(_, sig)| sig.postcondition.is_some()) {
+            let def = checked.program.def(*f);
+            let module = checked.program.module(def.module);
+            if module.is_library() {
+                let line = module.source[..def.span.lo].matches('\n').count() + 1;
+                let found = if sig.postcondition_checked { &mut assumed } else { &mut proven };
+                found.insert(format!("{}:{line}", module.name));
+            }
+        }
+    }
+    assert!(assumed.is_empty(), "postconditions of the library checked at run time: {assumed:?}");
+    let library = Library::embedded();
+    let declared = library.module_names().flat_map(|m| {
+        let lines = library.source(m).unwrap().lines().enumerate();
+        lines.filter(|(_, l)| declares_postcondition(l)).map(move |(i, _)| format!("{m}:{}", i + 1))
+    });
+    let unused: Vec<String> = declared.filter(|at| !proven.contains(at)).collect();
+    assert!(unused.is_empty(), "library functions with a postcondition that no test program uses: {unused:?}");
+}
+
+/// Whether the source line is the head of a function with a postcondition, not a loop invariant, an `ensure` statement
+/// or a comment.
+fn declares_postcondition(line: &str) -> bool {
+    let line = line.trim_start();
+    let head = line.split(" ensure ").next().filter(|head| head.len() < line.len());
+    head.is_some_and(|h| h.contains('(') && !["//", "for ", "while ", "loop "].iter().any(|start| h.starts_with(start)))
 }
 
 /// The library is free of warnings: the lints, run over the library modules the test programs use, find nothing

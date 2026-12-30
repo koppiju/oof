@@ -35,9 +35,11 @@ impl Map[K: Hash + Eq, V] {
     }
 
     /// The number of entries.
+    @pure
     pub usize .len() { this.entries.len }
 
     /// Whether the map has no entries.
+    @pure
     pub u1 .is_empty() { this.entries.len == 0 }
 
     /// The index slot of the entry of `key` and the entry's position, if there is one.
@@ -350,9 +352,11 @@ impl Set[T: Hash + Eq] {
     }
 
     /// The number of elements.
+    @pure
     pub usize .len() { this.map.len() }
 
     /// Whether the set has no elements.
+    @pure
     pub u1 .is_empty() { this.map.is_empty() }
 
     /// Whether `x` is an element.
@@ -441,6 +445,7 @@ impl Deque[T] {
     }
 
     /// Whether the queue has no elements.
+    @pure
     pub u1 .is_empty() { this.front.len == 0 && this.back.len == 0 }
 
     /// Adds `x` at the back.
@@ -631,9 +636,11 @@ impl Heap[T: Ord] {
     }
 
     /// The number of elements.
+    @pure
     pub usize .len() { this.items.len }
 
     /// Whether the heap has no elements.
+    @pure
     pub u1 .is_empty() { this.items.len == 0 }
 
     /// Adds `x`.

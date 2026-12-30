@@ -1,0 +1,20 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// The postcondition of `Rng.below` of `std.random`: the result is at most the bound, so subtracting it needs no check.
+use std.io
+use std.random::Rng
+
+/// A random split of `total` into two parts.
+(u64, u64) split(&mut Rng rng, u64 total) {
+    left := rng.below(total)
+    (left, total - left)
+}
+
+u8 main() {
+    mut rng := Rng::seeded(1)
+    for total in [0u64, 1, 6, u64::MAX] {
+        a, b := split(&mut rng, total)
+        io::println(a +% b == total)
+    }
+    0
+}

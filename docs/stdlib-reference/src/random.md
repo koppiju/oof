@@ -128,7 +128,7 @@ The next number of the sequence. All `u64` values except 0 are equally likely; 0
 ### `below` {#rng-below}
 
 ```oof,item
-pub u64 mut.below(u64 n)
+pub u64 mut.below(u64 n) ensure below <= n
 ```
 
 A number in `0..n`: `rng.below(6)` is one of 0 to 5. For `n == 0` the result is 0. The numbers are almost equally

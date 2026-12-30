@@ -1,0 +1,20 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// `len` and `is_empty` of the types of `std.collections` are `@pure`, so conditions can call them: the preconditions
+// here are proven at each call, and the divisions need no check.
+use std.collections::{ Heap, Map, Set }
+use std.io
+
+usize per_entry(&Map[u32, u32] m: m.len() > 0) { 100 / m.len() }
+usize per_element(&Set[u32] s: s.len() > 0) { 100 / s.len() }
+u32 largest(&Heap[u32] h: !h.is_empty()) { h.peek_copy() else 0 }
+
+u8 main() {
+    Map[u32, u32] m = [(1, 2), (3, 4)]
+    if m.len() > 0 { io::println(per_entry(&m)) }
+    Set[u32] s = [1, 2, 3, 3]
+    if s.len() > 0 { io::println(per_element(&s)) }
+    Heap[u32] h = [3, 9, 4]
+    if !h.is_empty() { io::println(largest(&h)) }
+    0
+}

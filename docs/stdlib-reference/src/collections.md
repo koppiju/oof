@@ -158,8 +158,8 @@ Removes and destroys all entries.
 ### `len`, `is_empty` {#map-len}
 
 ```oof,item
-pub usize .len()
-pub u1 .is_empty()
+@pure pub usize .len()
+@pure pub u1 .is_empty()
 ```
 
 The number of entries, and whether there are none.
@@ -257,8 +257,8 @@ Removes all elements.
 ### `len`, `is_empty` {#set-len}
 
 ```oof,item
-pub usize .len()
-pub u1 .is_empty()
+@pure pub usize .len()
+@pure pub u1 .is_empty()
 ```
 
 The number of elements, and whether there are none.
@@ -371,7 +371,7 @@ Removes all elements.
 
 ```oof,item
 @pure pub usize .len()
-pub u1 .is_empty()
+@pure pub u1 .is_empty()
 ```
 
 The number of elements, and whether there are none.
@@ -445,8 +445,8 @@ The largest element without removing it, as a link or as a copy, or `none` if th
 ### `len`, `is_empty` {#heap-len}
 
 ```oof,item
-pub usize .len()
-pub u1 .is_empty()
+@pure pub usize .len()
+@pure pub u1 .is_empty()
 ```
 
 The number of elements, and whether there are none.

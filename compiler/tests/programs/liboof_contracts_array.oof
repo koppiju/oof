@@ -1,0 +1,62 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// The postconditions of `std.array`: callers index with what `to_array`, `copy_from` and `swap_with` promise, without
+// a check. Each method is used with elements of several types.
+use std.io
+
+/// A copied element that is larger than a word.
+@copy
+@impl(Fmt)
+struct Point(u32 x, u64 y, u8 z)
+
+/// The last element of a changed copy: `to_array` has as many elements as the slice.
+T last_of_copy[T: Copy]([]T xs: xs.len > 0) {
+    copied := xs.to_array()
+    copied[xs.len - 1]
+}
+
+/// The number of elements of `src` that found no place in `dst`, and the last element that was copied.
+(usize, ?T) fill_from[T: Copy]([]mut T dst, []T src) {
+    mut place := dst
+    n := place.copy_from(src)
+    if n == 0 { return (src.len, none) }
+    (src.len - n, src[n - 1])
+}
+
+/// The last element that `swap_with` moved from `b` to `a`.
+?T last_swapped[T: Copy]([]mut T a, []mut T b) {
+    mut left := a
+    n := left.swap_with(b)
+    if n > 0 { b[n - 1] } else { none }
+}
+
+u8 main() {
+    io::println(last_of_copy([1u8, 2, 3][..]))
+    io::println(last_of_copy([1usize, 2][..]))
+    io::println(last_of_copy([1.5, 2.5][..]))
+    []char text = "text"
+    if text.len > 0 { io::println(last_of_copy(text)) }
+    io::println(last_of_copy([Point(1, 2, 3), Point(4, 5, 6)][..]))
+    io::println(last_of_copy([(1u8, 'a'), (2, 'b')][..]))
+    words := ["one", "two"]
+    io::println(last_of_copy(words[..]))
+
+    mut bytes := [0u8; 4]
+    io::println(fill_from(&mut bytes, [7, 8, 9]))
+    io::println(fill_from(&mut bytes, [1, 2, 3, 4, 5]))
+    io::println(fill_from(&mut bytes, []))
+    mut sizes := [0usize; 2]
+    io::println(fill_from(&mut sizes, [7, 8, 9]))
+    mut points := [Point(0, 0, 0)]
+    io::println(fill_from(&mut points, [Point(1, 2, 3)]))
+    io::println(f"{bytes} {sizes}")
+
+    mut a := [1usize, 2, 3]
+    mut b := [10usize, 20]
+    io::println(last_swapped(&mut a, &mut b))
+    io::println(f"{a} {b}")
+    mut c := [1.5, 2.5]
+    mut d := [3.5, 4.5, 5.5]
+    io::println(last_swapped(&mut c, &mut d))
+    0
+}

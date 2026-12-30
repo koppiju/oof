@@ -121,7 +121,7 @@ R0001  check           relocation      main.oof:5:17
 `push` onto `this.entries` may relocate its buffer, and the compiler cannot prove that no link or slice points into its elements
 When it fails: only if a link from `m.get(&from)` is still in use when `m.insert(to, *value)` makes the array grow. Otherwise it passes, at the cost of testing a counter: code that does not keep such a link across the call is fine as written.
 How to remove it: call `m.get_copy(&from)` instead of `m.get(&from)`: it returns a copy of the value instead of a link into the elements. The check disappears once your code takes no links into them.
-Inside: `collections::Map[u32, u32]::insert` at <std.collections>:80:9
+Inside: `collections::Map[u32, u32]::insert` at <std.collections>:82:9
 Called at: main.oof:5:17 `m.insert(to, *value)`
 ```
 

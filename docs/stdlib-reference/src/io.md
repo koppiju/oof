@@ -321,8 +321,8 @@ the error.
 ### `read`, `try_read` {#reader-read}
 
 ```oof,item
-pub usize .read([]mut u8 buf)
-pub usize .read([]mut char buf)
+pub usize .read([]mut u8 buf) ensure read <= buf.len
+pub usize .read([]mut char buf) ensure read <= buf.len
 @nopanic pub usize .try_read([]mut u8 buf) !ConsoleErr
 @nopanic pub usize .try_read([]mut char buf) !ConsoleErr
 ```

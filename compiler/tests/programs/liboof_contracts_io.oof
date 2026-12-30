@@ -1,0 +1,17 @@
+//@ run
+//@ stdin: 12345678
+//@ report: 0 checks, 0 bookkeeping operations
+// The postcondition of `read` of `std.io`: it returns at most the length of the buffer, so the program reads the last
+// element that was filled without a check.
+use std.io
+
+u8 main() {
+    mut [char; 3] text = [' '; 3]
+    n := io::stdin().read(&mut text)
+    if n > 0 { io::println(text[n - 1]) }
+    mut [u8; 2] bytes = [0; 2]
+    k := io::stdin().read(&mut bytes)
+    if k > 0 { io::println(bytes[k - 1]) }
+    io::println(f"{bytes.len - k} left")
+    0
+}

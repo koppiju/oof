@@ -188,7 +188,7 @@ u8 main() {
 ### `to_array` {#to_array}
 
 ```oof,item
-pub [T] .to_array()
+pub [T] .to_array() ensure to_array.len == this.len
 ```
 
 A new growable array with copies of the elements.
@@ -196,7 +196,7 @@ A new growable array with copies of the elements.
 ### `copy_from` {#copy_from}
 
 ```oof,item
-pub usize mut.copy_from([]T src)
+pub usize mut.copy_from([]T src) ensure copy_from <= this.len && copy_from <= src.len
 ```
 
 Copies the elements of `src` to the same positions of `this` and returns how many it copied. If the lengths differ, the
@@ -213,7 +213,7 @@ Sets every element to `value`.
 ### `swap_with` {#swap_with}
 
 ```oof,item
-pub usize mut.swap_with([]mut T other)
+pub usize mut.swap_with([]mut T other) ensure swap_with <= this.len && swap_with <= other.len
 ```
 
 Exchanges the elements at the same positions of `this` and `other` and returns how many it exchanged. If the lengths

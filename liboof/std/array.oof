@@ -399,10 +399,9 @@ impl []mut T: Ord {
 /// Copying out of a slice.
 impl []T: Copy {
     /// A new growable array with copies of the elements, owned by the caller: `s.to_array()`.
-    pub [T] .to_array() {
-        mut out := new [T]
-        out.append(*this)
-        out
+    pub [T] .to_array() ensure to_array.len == this.len {
+        s := *this
+        for x in s => x
     }
 }
 
@@ -410,8 +409,8 @@ impl []T: Copy {
 impl []mut T: Copy {
     /// Copies `src[i]` to `this[i]` for every index of the shorter slice; returns the number of elements copied. The
     /// slices cannot overlap: a `[]mut T` excludes every other link to its elements.
-    pub usize mut.copy_from([]T src) {
-        for i in 0..this.len {
+    pub usize mut.copy_from([]T src) ensure copy_from <= this.len && copy_from <= src.len {
+        for i in 0..this.len ensure i <= src.len {
             if i < src.len { this[i] = src[i] } else { return i }
         }
         this.len
@@ -421,8 +420,8 @@ impl []mut T: Copy {
     pub u0 mut.fill(T value) { for i in 0..this.len { this[i] = value } }
 
     /// Exchanges `this[i]` and `other[i]` for every index of the shorter slice; returns the number exchanged.
-    pub usize mut.swap_with([]mut T other) {
-        for i in 0..this.len {
+    pub usize mut.swap_with([]mut T other) ensure swap_with <= this.len && swap_with <= other.len {
+        for i in 0..this.len ensure i <= other.len {
             if i < other.len {
                 t := this[i]
                 this[i] = other[i]

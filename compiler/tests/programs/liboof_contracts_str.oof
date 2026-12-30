@@ -1,0 +1,44 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// The postconditions of `std.str`: `to_upper`, `to_lower` and `copy` keep the length, `concat` returns at least the
+// text it extends, and `split` returns at least one part. The program indexes with them without a check.
+use std.io
+
+/// The text with its first letter in upper case.
+[char] capitalized([]char s) {
+    mut out := s.copy()
+    if s.len > 0 { out[0] = s.to_upper()[0] }
+    out
+}
+
+/// The number of letters that `to_lower` changes.
+u32 capitals([]char s) {
+    lower := s.to_lower()
+    mut n := 0u32
+    for i in 0..s.len {
+        if s[i] != lower[i] { n +|= 1 }
+    }
+    n
+}
+
+/// The first and the last character of `name`, read from `name` with an ending.
+(char, char) ends([]char name) {
+    if name.len == 0 { return (' ', ' ') }
+    file := name.concat(".txt")
+    (file[0], file[name.len - 1])
+}
+
+/// The text before the first comma.
+[char] first_field([]char line) {
+    fields := line.split(',')
+    fields[0].copy()
+}
+
+u8 main() {
+    io::println(f"{capitalized("ada")}{capitalized("")}")
+    io::println(capitals("Ada Lovelace"))
+    io::println(ends("notes"))
+    io::println(first_field("ada,1815"))
+    io::println(first_field("").len)
+    0
+}

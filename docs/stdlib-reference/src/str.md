@@ -94,7 +94,7 @@ used as long as that text exists.
 ### `split` {#split}
 
 ```oof,item
-@pure pub [[char]] .split(char sep)
+@pure pub [[char]] .split(char sep) ensure split.len > 0
 ```
 
 The parts between the occurrences of `sep`, as new texts. Separators next to each other give an empty part: `"a,,b"`
@@ -130,7 +130,7 @@ u8 main() {
 ### `copy` {#copy}
 
 ```oof,item
-pub [char] .copy()
+pub [char] .copy() ensure copy.len == this.len
 ```
 
 A copy of the text that can be changed and grown.
@@ -138,7 +138,7 @@ A copy of the text that can be changed and grown.
 ### `concat` {#concat}
 
 ```oof,item
-pub [char] .concat([]char other)
+pub [char] .concat([]char other) ensure concat.len >= this.len
 ```
 
 The text followed by `other`: `"foo".concat("bar")` is `"foobar"`.
@@ -146,8 +146,8 @@ The text followed by `other`: `"foo".concat("bar")` is `"foobar"`.
 ### `to_upper`, `to_lower` {#to_upper}
 
 ```oof,item
-@pure pub [char] .to_upper()
-@pure pub [char] .to_lower()
+@pure pub [char] .to_upper() ensure to_upper.len == this.len
+@pure pub [char] .to_lower() ensure to_lower.len == this.len
 ```
 
 The text with its ASCII letters in upper or in lower case. All other characters, such as `ä`, stay as they are.
