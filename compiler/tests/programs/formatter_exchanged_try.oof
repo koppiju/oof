@@ -1,0 +1,34 @@
+//@ run
+// The formatters of the `try_` prints have no text either: exchanged with one of them, the text is empty.
+use std.io
+
+@tls mut ?&mut Formatter OUTER = none
+
+// exchanges its formatter with the one around it
+struct Inner(u32 n)
+
+impl Fmt for Inner {
+    u0 .fmt(&mut Formatter out) {
+        out.write(f"inner {this.n}")
+        if some(outer) = OUTER { swap(outer, out) }
+    }
+}
+
+struct Outer(u32 n)
+
+impl Fmt for Outer {
+    u0 .fmt(&mut Formatter out) {
+        out.write("outer ")
+        OUTER = some(out)
+        text := f"<{Inner(this.n)}>".to_str()
+        OUTER = none
+        io::println(f"[{text}]")
+    }
+}
+
+u8 main() {
+    io::try_println(Outer(1)) catch { io::println("not written") }
+    io::try_eprintln(Outer(2)) catch { io::println("not written") }
+    io::println("done")
+    0
+}

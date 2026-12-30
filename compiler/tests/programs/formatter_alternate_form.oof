@@ -1,0 +1,50 @@
+//@ run
+// `out.alternate()` tells how this value is written, whatever the holes of `out.write(..)` ask for, and also after a
+// hole that leaves the f-string early.
+use std.io
+
+@copy
+enum Color(Red, Green)
+
+struct Part(Color c)
+
+impl Fmt for Part {
+    u0 .fmt(&mut Formatter out) {
+        out.write(if out.alternate() { "long" } else { "short" })
+        out.write(f"/{this.c}/{this.c:#}")
+    }
+}
+
+struct Whole(Part a, Part b)
+
+impl Fmt for Whole {
+    u0 .fmt(&mut Formatter out) {
+        out.write(f"{this.a} {this.b:#}")
+        out.write(f" {out.alternate()} ")
+        this.a.fmt(out)
+    }
+}
+
+// the hole leaves the loop round before the value is written
+struct Even(u32 n)
+
+impl Fmt for Even {
+    u0 .fmt(&mut Formatter out) {
+        for i in 0..this.n {
+            out.write(f"{if i % 2 == 0 { Part(Color::Red) } else { continue }} {out.alternate()};")
+        }
+        out.write(f" {out.alternate()}")
+    }
+}
+
+@impl(Fmt)
+struct Pair(Even a, [Color; 2] b)
+
+u8 main() {
+    w := Whole(Part(Color::Red), Part(Color::Green))
+    io::println(w)
+    io::println(f"{w:#}")
+    io::println(f"{Even(3)} | {Even(3):#}")
+    io::println(f"{Pair(Even(2), [Color::Red, Color::Green]):#}")
+    0
+}

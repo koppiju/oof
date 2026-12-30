@@ -1,0 +1,4 @@
+short/Red/Color::Red long/Green/Color::Green false short/Red/Color::Red
+short/Red/Color::Red long/Green/Color::Green true long/Red/Color::Red
+short/Red/Color::Red false;short/Red/Color::Red false; false | short/Red/Color::Red true;short/Red/Color::Red true; true
+Pair(a: short/Red/Color::Red true; true, b: [Color::Red, Color::Green])

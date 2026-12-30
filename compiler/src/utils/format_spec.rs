@@ -175,9 +175,11 @@ pub enum Piece {
     Text(Vec<u8>),
     /// the next value, formatted as specified
     Hole(FormatSpec),
+    /// the next value of a derived `Fmt`: a variant takes the form of the formatter written to
+    Nested,
 }
 
-/// The template of `pieces`: text with `{` and `}` doubled, holes as `{}` or `{:spec}`.
+/// The template of `pieces`: text with `{` and `}` doubled, holes as `{}`, `{:spec}` or `{*}` (a nested value).
 pub fn template(pieces: &[Piece]) -> Vec<u8> {
     let mut out = Vec::new();
     for p in pieces {
@@ -190,6 +192,7 @@ pub fn template(pieces: &[Piece]) -> Vec<u8> {
                     }
                 }
             }
+            Piece::Nested => out.extend(b"{*}"),
             Piece::Hole(spec) => {
                 out.push(b'{');
                 let text = spec.text();
@@ -219,11 +222,13 @@ pub fn pieces(template: &[u8]) -> Vec<Piece> {
         if c == b'{' {
             let end = template[i..].iter().position(|&x| x == b'}').map_or(template.len(), |p| i + p);
             let inner = String::from_utf8_lossy(&template[i + 1..end]);
-            let spec = inner.strip_prefix(':').map(FormatSpec::parse).and_then(Result::ok).unwrap_or_default();
             if !text.is_empty() {
                 out.push(Piece::Text(std::mem::take(&mut text)));
             }
-            out.push(Piece::Hole(spec));
+            out.push(match &*inner {
+                "*" => Piece::Nested,
+                _ => Piece::Hole(inner.strip_prefix(':').map(FormatSpec::parse).and_then(Result::ok).unwrap_or_default()),
+            });
             i = end + 1;
             continue;
         }

@@ -153,7 +153,7 @@ impl Cx<'_> {
         };
         let fty = self.operand_ty(f, formatter);
         let fv = self.operand(f, formatter, fty);
-        let out = Sink { sink: format!("(void *)({fv}).f0"), alternate: format!("({fv}).f1") };
+        let out = Sink { sink: format!("(void *)({fv}).f0"), alternate: "false".into() };
         let mut s = String::from("{ ");
         let mut values = args[2..].iter();
         for piece in pieces(template) {
@@ -165,6 +165,11 @@ impl Cx<'_> {
                     let Some(v) = values.next() else { continue };
                     let code = self.format_operand(f, &out, v, &spec);
                     s.push_str(&code);
+                }
+                Piece::Nested => {
+                    let Some(v) = values.next() else { continue };
+                    let nested = Sink { sink: out.sink.clone(), alternate: format!("({fv}).f1") };
+                    s.push_str(&self.format_operand(f, &nested, v, &FormatSpec::default()));
                 }
             }
         }
@@ -247,7 +252,8 @@ impl Cx<'_> {
     }
 }
 
-/// The formatter a `Print` writes to, as C expressions: its sink and whether it writes the alternate form.
+/// Where a value is written, as C expressions: the sink of the formatter and whether the value takes the alternate form
+/// whatever its specification says.
 struct Sink {
     sink: String,
     alternate: String,

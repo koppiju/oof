@@ -14,7 +14,6 @@ output or standard error, `.to_str()` to a new text buffer, and an implementatio
 ## Items
 
 ```oof
-@copy
 pub struct Formatter(#mut u8 sink, u1 alt)
 
 pub trait Fmt {
@@ -25,7 +24,7 @@ pub trait Fmt {
 
 | Item | Description |
 |---|---|
-| `pub struct Formatter` | Where formatted text goes. Made by the compiler and passed to `Fmt::fmt`; programs do not create one. Its methods are provided by the compiler: `out.write(x)` writes a value or an f-string (`out.write(f"({this.x}, {this.y})")`), and `out.alternate()` tells whether the value is written in its alternate form. |
+| `pub struct Formatter` | Where formatted text goes. Made by the compiler and passed to `Fmt::fmt`; programs do not create one and cannot copy it, they use it through the link that `fmt` gets, until `fmt` returns. Its methods are provided by the compiler: `out.write(x)` writes a value or an f-string (`out.write(f"({this.x}, {this.y})")`), and `out.alternate()` tells whether the value is written in its alternate form. |
 | `pub trait Fmt` | A value that can be written into a hole of an f-string (`{x}`) and printed with `io::println(x)`. |
 | `u0 .fmt(&mut Formatter out)` | Writes the value to `out`, usually with one `out.write(f"..")`. `this` is only borrowed. |
 | `[char] .to_str()` | The formatted value as a new string, owned by the caller: `Point(1, 2).to_str()`. |

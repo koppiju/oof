@@ -1,0 +1,20 @@
+//@ panic: runtime check L0003 in main failed: the object is destroyed or relocated while links to it still exist
+// A link to a formatter that outlives the write is caught like any other link to a local variable.
+use std.io
+
+@tls mut ?&mut Formatter SAVED = none
+
+struct P(u32 a)
+
+impl Fmt for P {
+    u0 .fmt(&mut Formatter out) {
+        SAVED = some(out)
+        out.write(this.a)
+    }
+}
+
+u8 main() {
+    io::println(f"{P(1)}".to_str())
+    if some(out) = SAVED { out.write("too late") }
+    0
+}
