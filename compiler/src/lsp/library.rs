@@ -57,9 +57,14 @@ impl LibraryFiles {
 }
 
 /// The file the editor shows for `module`: its own file for a module of the program, the copy in the cache for a
-/// library module (`None` if there is no copy).
+/// library module (`None` if there is no copy) unless its sources are being checked ([`super::library_sources`]).
 pub fn document_path(module: &ModuleData) -> Option<PathBuf> {
-    if module.is_library() { LibraryFiles::get()?.file(&module.name) } else { Some(module.file.clone()) }
+    if is_library_copy(module) { LibraryFiles::get()?.file(&module.name) } else { Some(module.file.clone()) }
+}
+
+/// Whether the editor shows `module` as a copy: a library module, unless it was read from a file of its own.
+pub fn is_library_copy(module: &ModuleData) -> bool {
+    module.is_library() && !module.file.is_absolute()
 }
 
 /// Whether `path` is a copied library file (which the editor may show but which is never checked on its own).

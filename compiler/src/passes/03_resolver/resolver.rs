@@ -41,7 +41,7 @@ mod sources;
 mod unloaded_traits;
 
 pub use destructors::DROP;
-pub use layers::{DEFAULT_PORT, Layer, is_runtime_function, module_file};
+pub use layers::{DEFAULT_PORT, Layer, is_runtime_function, module_file, module_name};
 use layers::ExternRule;
 pub use library::{
     FINISH_TRY_PRINT, Library, PrintStream, embedded_files, is_finish_try_print, print_stream, written_callee,
@@ -581,7 +581,7 @@ fn load_program_here(
     diags: &mut Diags,
 ) -> Program {
     let src_dir = root_file.parent().map(|p| p.to_path_buf()).unwrap_or_default();
-    let mut loader = Loader::new(src_dir, sources, Library::embedded(), prelude, diags);
+    let mut loader = Loader::new(src_dir, sources, sources.library(), prelude, diags);
     loader.program.dependencies = deps.clone();
     let root = loader.load_file(root_module_name(root_file), root_file.to_path_buf(), None);
     loader.program.root = root.unwrap_or(ModuleId(0));
@@ -755,7 +755,9 @@ impl<'a> Loader<'a> {
 
     fn add_module(&mut self, name: String, file: PathBuf, source: String) -> ModuleId {
         let id = ModuleId(self.program.modules.len() as u32);
-        let (ast, errors) = match Layer::of_module(&name) {
+        // (the cache keeps every text it parses: not the versions of a library file that is being edited)
+        let edited = file.is_absolute() && Library::embedded().source(&name) != Some(&source);
+        let (ast, errors) = match Layer::of_module(&name).filter(|_| !edited) {
             Some(layer) => timing::time(&format!("parse {}", layer.root()), || parsed::parse_library_module(&source)),
             None => timing::time("parse program", || parsed::parse(&source)),
         };
@@ -831,7 +833,7 @@ impl<'a> Loader<'a> {
     /// Loads the library module `name` (`std.io`); an error at `requested_at` if the library has no such module.
     fn load_library_module(&mut self, name: String, requested_at: Option<(ModuleId, Span)>) -> Option<ModuleId> {
         if let Some(source) = self.library.source(&name) {
-            let file = PathBuf::from(format!("<{name}>"));
+            let file = self.library.file(&name).map_or_else(|| PathBuf::from(format!("<{name}>")), FsPath::to_path_buf);
             let source = source.to_string();
             return Some(self.add_module(name, file, source));
         }

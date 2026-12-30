@@ -22,7 +22,7 @@ use crate::datastructures::symbols::SymbolTable;
 use crate::datastructures::types::def::ModuleId;
 use crate::driver::{BackEnd, Checked, Options, back_end};
 use crate::interpreter::{self, Limits, Sandbox, Stop};
-use crate::passes::resolver::{Binding, Program, SourceProvider, load_program_with};
+use crate::passes::resolver::{Binding, Library, Program, SourceProvider, load_program_with};
 use crate::passes::type_checker::check_program_with;
 use crate::utils::diag::{Diag, Diags, Severity};
 use crate::utils::fx_hash::FxHashMap;
@@ -87,6 +87,10 @@ impl SourceProvider for Extended<'_> {
 
     fn entries(&self, dir: &Path) -> Vec<(String, bool)> {
         self.base.entries(dir)
+    }
+
+    fn library(&self) -> &Library {
+        self.base.library()
     }
 }
 

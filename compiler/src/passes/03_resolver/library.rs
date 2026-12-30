@@ -6,6 +6,7 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
 use crate::datastructures::ir::hir::Intrinsic;
@@ -25,6 +26,8 @@ mod embedded {
 pub struct Library {
     modules: BTreeMap<String, Cow<'static, str>>,
     references: BTreeMap<String, Cow<'static, str>>,
+    /// the files of the modules that come from a directory on disk ([`Library::with_files`])
+    files: BTreeMap<String, PathBuf>,
 }
 
 impl Library {
@@ -44,7 +47,28 @@ impl Library {
             .iter()
             .filter_map(|(path, source)| Some((interface_module_name(path)?, Cow::Borrowed(*source))))
             .collect();
-        Library { modules, references }
+        Library { modules, references, files: BTreeMap::new() }
+    }
+
+    /// The library with the modules and SAL reference modules of the SAL port `port` replaced by those of `files`
+    /// (paths relative to `root`, a directory laid out like `liboof/`, and contents). What the build script
+    /// generates (`sal.codes`) has no file and stays.
+    pub fn with_files(&self, root: &Path, port: &str, files: impl IntoIterator<Item = (String, String)>) -> Library {
+        let mut out = self.clone();
+        for (path, source) in files {
+            if let Some(name) = module_name(&path, port) {
+                out.files.insert(name.clone(), root.join(&path));
+                out.modules.insert(name, Cow::Owned(source));
+            } else if let Some(name) = interface_module_name(&path) {
+                out.references.insert(name, Cow::Owned(source));
+            }
+        }
+        out
+    }
+
+    /// The file of the module `name`, if it was read from one.
+    pub fn file(&self, name: &str) -> Option<&Path> {
+        self.files.get(name).map(PathBuf::as_path)
     }
 
     /// The library with the module `name` added or replaced (for tests of the layer rules).

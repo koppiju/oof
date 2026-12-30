@@ -10,7 +10,7 @@ use crate::datastructures::types::def::ModuleId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Severity};
 
-use super::library::document_path;
+use super::library::{document_path, is_library_copy};
 
 /// Maps byte offsets of a text to LSP positions: zero-based lines and characters counted in UTF-16 code units (the
 /// default position encoding of the protocol).
@@ -100,8 +100,9 @@ impl DiagSource {
 struct ModuleFile<'p> {
     url: Url,
     index: LineIndex<'p>,
-    /// the module belongs to liboof (its file is the copy in the cache, see [`super::library`])
-    library: bool,
+    /// the file is the copy of a library module in the cache (see [`super::library`]), which nobody edits; a module whose
+    /// library sources are being checked ([`super::library_sources`]) has a file like the program's own
+    copy: bool,
 }
 
 /// The files of a program's modules, for locating declarations and diagnostics. Library modules are located in the
@@ -118,15 +119,15 @@ impl<'p> ProgramFiles<'p> {
             .iter()
             .map(|m| {
                 let url = Url::from_file_path(document_path(m)?).ok()?;
-                Some(ModuleFile { url, index: LineIndex::new(&m.source), library: m.is_library() })
+                Some(ModuleFile { url, index: LineIndex::new(&m.source), copy: is_library_copy(m) })
             })
             .collect();
         ProgramFiles { modules }
     }
 
-    /// The URIs of the program's own modules (not those of the library, which have no diagnostics).
+    /// The URIs of the modules that get diagnostics (not the copies of library modules).
     pub fn urls(&self) -> impl Iterator<Item = &Url> {
-        self.modules.iter().flatten().filter(|f| !f.library).map(|f| &f.url)
+        self.modules.iter().flatten().filter(|f| !f.copy).map(|f| &f.url)
     }
 
     /// The line index of the file of `module`.
@@ -145,10 +146,11 @@ impl<'p> ProgramFiles<'p> {
     }
 
     /// The LSP form of `d` with the URI of its file: labels become related information, notes are appended to the
-    /// message unless the hover shows them ([`DiagSource::notes_in_hover`]). `None` if `d` is located in a library module or a module without a file: the editor shows the
-    /// library's files for reading only, so they get no diagnostics (labels located there are kept).
+    /// message unless the hover shows them ([`DiagSource::notes_in_hover`]). `None` if `d` is located in a module without a
+    /// file or in the copy of a library module: the editor shows the copies for reading only, so they get no diagnostics
+    /// (labels located there are kept).
     pub fn diagnostic(&self, d: &Diag, source: DiagSource) -> Option<(Url, Diagnostic)> {
-        if self.file(d.module)?.library {
+        if self.file(d.module)?.copy {
             return None;
         }
         let location = self.location(d.module, d.span)?;

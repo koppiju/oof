@@ -29,6 +29,7 @@ mod convert;
 mod exports;
 mod features;
 mod library;
+mod library_sources;
 mod requests;
 #[cfg_attr(target_family = "wasm", allow(dead_code))]
 mod server;

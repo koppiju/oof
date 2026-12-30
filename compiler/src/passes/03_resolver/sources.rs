@@ -8,6 +8,8 @@ use std::collections::HashMap;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use super::library::Library;
+
 /// Supplies the source text of module files to the loader (which may read them on its parser thread).
 pub trait SourceProvider: Sync {
     /// The source text of the module file `path`; `path` is built by the loader from the root file's path and the
@@ -18,6 +20,11 @@ pub trait SourceProvider: Sync {
     /// and of its subdirectories, each with whether it is a directory, sorted by name.
     fn entries(&self, dir: &Path) -> Vec<(String, bool)> {
         disk_entries(dir)
+    }
+
+    /// The library that the program uses: the one embedded in the compiler, unless its own sources are checked.
+    fn library(&self) -> &Library {
+        Library::embedded()
     }
 }
 

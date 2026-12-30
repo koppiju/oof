@@ -42,6 +42,7 @@ use crate::utils::fx_hash::FxHashMap;
 
 use super::convert::{DiagSource, ProgramFiles};
 use super::library::{document_path, is_library_file};
+use super::library_sources::LibrarySources;
 
 /// The diagnostics of every file, by URI. Files of checked programs without diagnostics have an empty entry, so
 /// that their old diagnostics are cleared.
@@ -394,7 +395,8 @@ impl ProgramCopy {
 
 /// Runs the front end on the programs rooted at the open documents `roots` (contents taken from `sources`). Open
 /// library files are not roots: they are answered by the programs that use their modules, which then check all
-/// library function bodies (otherwise only those the program reaches, as the compiler does). Unlike the compiler,
+/// library function bodies (otherwise only those the program reaches, as the compiler does). Files of a source
+/// directory of the library are checked as its modules ([`LibrarySources`]). Unlike the compiler,
 /// the language server loads every module of the prelude: completion offers all of their names and methods.
 fn analyse<'a>(roots: impl IntoIterator<Item = &'a Path>, sources: &Overlay) -> Analysis {
     let roots: Vec<&Path> = roots.into_iter().collect();
@@ -403,6 +405,11 @@ fn analyse<'a>(roots: impl IntoIterator<Item = &'a Path>, sources: &Overlay) -> 
         false => LibraryFns::Reached,
     };
     let mut out = Analysis::default();
+    let (library_sources, roots) = LibrarySources::split(roots, sources);
+    for checked in &library_sources {
+        let front = driver::front_end(checked.root(), &Dependencies::default(), checked, LibraryFns::All, PreludeModules::All);
+        out.add(ProgramAnalysis::new(front));
+    }
     for root in roots {
         if !is_library_file(root) && !out.in_complete_program(root) {
             out.add(ProgramAnalysis::new(driver::front_end(root, &Dependencies::recorded_for(root), sources, library, PreludeModules::All)));
@@ -435,6 +442,7 @@ fn declares_main(program: &Program) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::passes::resolver::embedded_files;
 
     /// A program `main.oof` with the module `util.oof`, both open (only in the editor, not on disk).
     fn open_program() -> (PathBuf, PathBuf, Overlay) {
@@ -444,6 +452,34 @@ mod tests {
         sources.set(main.clone(), "use .util\n\nu8 main() { util::answer() }\n".to_string());
         sources.set(util.clone(), "pub u8 answer() { 42 }\n".to_string());
         (main, util, sources)
+    }
+
+    /// The messages about the files of liboof when they are open with the texts `sources`, by file.
+    fn library_messages(files: &[PathBuf], sources: &Overlay) -> Vec<(PathBuf, String)> {
+        let mut analysis = analyse(files.iter().map(PathBuf::as_path), sources);
+        if let Some(job) = analysis.back_end_job(Options::default()) {
+            analysis.apply(job.run());
+        }
+        let found = analysis.diagnostics().into_iter().flat_map(|(url, diagnostics)| {
+            let file = url.to_file_path().unwrap();
+            diagnostics.into_iter().map(move |d| (file.clone(), d.message))
+        });
+        found.collect()
+    }
+
+    #[test]
+    fn the_sources_of_the_library_are_checked_as_its_modules() {
+        let liboof = Path::new(env!("CARGO_MANIFEST_DIR")).parent().unwrap().join("liboof");
+        let files: Vec<PathBuf> = embedded_files().iter().map(|(path, _)| liboof.join(path)).filter(|f| f.is_file()).collect();
+        assert!(files.iter().any(|f| f.ends_with("std/array.oof")) && files.iter().any(|f| f.ends_with("sal/ports/posix/sys.oof")));
+        assert_eq!(library_messages(&files, &Overlay::default()), []);
+
+        // an edit is checked before it is saved, with the rules for the library
+        let (bits, mut sources) = (liboof.join("std/bits.oof"), Overlay::default());
+        let text = std::fs::read_to_string(&bits).unwrap();
+        sources.set(bits.clone(), format!("{text}\npub u8 edited() {{ true }}\n"));
+        let messages = library_messages(std::slice::from_ref(&bits), &sources);
+        assert!(matches!(&messages[..], [(file, _)] if *file == bits), "{messages:?}");
     }
 
     #[test]
