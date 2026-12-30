@@ -52,9 +52,22 @@ fn an_array_after_some_pops_is_not_known_to_be_empty() {
     let d = run(&src).hbc.diags.remove(0);
     assert!(d.notes.iter().any(|n| n.contains("it is not known to have been emptied")), "{d:#?}");
     assert_eq!(d.hints(), vec![
-        "consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`, or check it at run time \
-         with `assume a.len == 0` before the destruction"
+        "consume the elements: `ps->drain((x) => ..)` calls a function for each of them and ends the array, as does the \
+         loop `for x in ps { .. }`",
+        "or, if no element is left, end the array with `ps->free()`, which checks that when the program runs",
     ]);
+}
+
+#[test]
+fn a_precondition_makes_a_parameter_empty() {
+    let ends = |cond: &str| unmet(&format!("u0 end([Future[i32]] ps{cond}) {{}}\nu8 main() {{ 0 }}"));
+    assert!(ends(": ps.len == 0").is_empty());
+    assert!(ends(": 0 == ps.len").is_empty());
+    assert_eq!(ends(": ps.len <= 1"), vec![UNKNOWN]);
+    assert_eq!(ends(""), vec![UNKNOWN]);
+    // the condition is about the array that was passed, not about a later one
+    let src = "u0 end(mut [Future[i32]] ps: ps.len == 0) { ps.push(thread::spawn { 1 }) }\nu8 main() { 0 }";
+    assert_eq!(unmet(src).len(), 1);
 }
 
 #[test]

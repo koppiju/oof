@@ -1,0 +1,17 @@
+//@ panic: the precondition `files.len == 0` of `[File]::free` does not hold
+// `free` of an array that still holds elements is found at run time.
+use std.io
+
+@linear
+struct File(u32 id)
+impl File { pub u0 close(Self self) { Self::drop(self) } }
+
+u0 close_one(&mut [File] files) { if some(f) = files.pop() { f->close() } }
+
+u8 main() {
+    mut files := new [File(1), File(2)]
+    close_one(&mut files)
+    files->free()
+    io::println("not reached")
+    0
+}

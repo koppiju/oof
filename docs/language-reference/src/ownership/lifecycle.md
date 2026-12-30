@@ -224,8 +224,40 @@ u8 main() {
 }                                // error: the future is still in the array
 ```
 
-If another function has emptied the array, the compiler does not know it. State it with
-[`assume`](../hbc/assume.md); the program then checks it when it runs:
+`drain` does the same as the loop with a function. It consumes the array and calls the function for every element, in
+order:
+
+```oof
+use std.io
+
+@linear
+struct Ticket(u32 id)
+
+impl Ticket {
+    pub u0 give_back(Self self) {
+        io::println(f"ticket {self.id}")
+        Self::drop(self)
+    }
+}
+
+u8 main() {
+    tickets := new [Ticket(1), Ticket(2)]
+    tickets->drain((t) => t->give_back())
+    0
+}
+```
+
+```text
+ticket 1
+ticket 2
+```
+
+The function cannot fail, since nobody would consume the elements after an error. It has to handle its errors itself, as in
+`files->drain((f) => { f->try_close() catch {} })`. To stop at an error, use the loop with `pop`, which leaves the other
+elements in the array.
+
+If another function has emptied the array, the compiler does not know it. End the array with `free`. It requires that the
+array is empty, and the program checks this when it runs:
 
 ```oof
 use std.thread
@@ -237,10 +269,12 @@ u0 join_all(&mut [Future[u32]] futures) {
 u8 main() {
     mut futures := new [thread::spawn { 1u32 }]
     join_all(&mut futures)
-    assume futures.len == 0
+    futures->free()
     0
 }
 ```
+
+If the array must live on, state that it is empty with [`assume`](../hbc/assume.md): `assume futures.len == 0`.
 
 An array in a field of a struct cannot be proven empty. Declare the field optional and take the array out before the
 struct ends, for example in its destructor (see [Affine structs](../items/structs.md#affine-structs)).

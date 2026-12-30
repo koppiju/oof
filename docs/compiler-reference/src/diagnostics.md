@@ -148,13 +148,12 @@ Finish using the link before the change, or copy what you need. See
 ### `holds linear elements and may not be empty when it is destroyed`
 
 Values of a [linear type](../../language-reference/book/ownership/lifecycle.html), such as futures, must be used up
-explicitly. An array with such values must therefore be empty when it is destroyed. Take the elements out in a loop:
-`while some(f) = futures.pop() { f->join() }`. For
+explicitly. An array with such values must therefore be empty when it is destroyed. Consume the elements with
+`futures->drain((f) => ..)` or with a loop: `for f in futures { discard f->join() }`. For
 [global variables](../../language-reference/book/items/globals.html#linear-globals), the same must be true at the end of the
 program.
 
-If you know that the array is empty but the compiler does not, state it with
-[`assume`](../../language-reference/book/hbc/assume.html): the program then checks it.
+If you know that the array is empty but the compiler does not, end it with `futures->free()`: the program then checks it.
 
 ## Errors about conditions {#conditions}
 

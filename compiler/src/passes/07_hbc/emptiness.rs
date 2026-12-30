@@ -23,6 +23,9 @@
 //! all, `while some(p) = ps.pop() { p->join() }` or `for p in ps { p->join() }` (whose
 //! consumed array forgets its elements until its length is 0), right before the array's destruction.
 //!
+//! The precondition of a parameter (`self: self.len == 0`) holds at the start of the body: every call has proven or checked
+//! it.
+//!
 //! A test of the length can also be an `assume` (`assume a.len == 0`, D104): it branches on its condition like an
 //! `if`, so its `true` edge carries the fact.
 //!
@@ -52,6 +55,7 @@ use crate::datastructures::ir::mir::{
     Body, Callee, Const, Local, Operand, Place, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
+use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermStep};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::Program;
@@ -126,11 +130,16 @@ fn unmet_error(program: &Program, rel: &TypeRel, body: &Body, ob: &Obligation, w
                 .hint("destroy the value with this destructor first (`discard x`), then empty the array");
         }
     }
-    d.note(linear)
-    .hint(
-        "consume the elements first: `for x in a { .. }` or `while some(x) = a.pop() { .. }`, or check it at run time \
-         with `assume a.len == 0` before the destruction",
-    )
+    d = d.note(linear).hint(format!(
+        "consume the elements: `{desc}->drain((x) => ..)` calls a function for each of them and ends the array, as does \
+         the loop `for x in {desc} {{ .. }}`"
+    ));
+    match why {
+        Unmet::Unknown(_) => d.hint(format!(
+            "or, if no element is left, end the array with `{desc}->free()`, which checks that when the program runs"
+        )),
+        _ => d,
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -167,6 +176,19 @@ pub(crate) fn zero_test(op: BinOp, a: &Operand, b: &Operand) -> Option<(Local, b
         BinOp::Gt if zero(b) => Some((local(a)?, true)),
         BinOp::Ne | BinOp::Eq if zero(b) => Some((local(a)?, op == BinOp::Ne)),
         BinOp::Ne | BinOp::Eq if zero(a) => Some((local(b)?, op == BinOp::Ne)),
+        _ => None,
+    }
+}
+
+/// The position of the parameter that the precondition `c` says is an empty array (`p.len == 0`), if it says that.
+fn empty_parameter(c: &CondExpr) -> Option<usize> {
+    let CondExpr::Cmp(CmpOp::Eq, a, b) = c else { return None };
+    let length = match (a, b) {
+        (length, Term::Int { value: 0, .. }) | (Term::Int { value: 0, .. }, length) => length,
+        _ => return None,
+    };
+    match length {
+        Term::Place { base, path, .. } if matches!(path.as_slice(), [TermStep::Len]) => base.arg(),
         _ => None,
     }
 }
@@ -436,6 +458,15 @@ impl<'r> Emptiness<'r> {
         None
     }
 
+    /// The facts at the start of the body: a parameter with the precondition `p.len == 0` is empty, which every call has
+    /// proven or checked.
+    fn entry(&self) -> State {
+        let Some(sig) = self.rel.tcx.typed.fns.get(&self.body.owner) else { return State::new() };
+        let conditions = sig.params.iter().filter_map(|p| p.cond.as_ref()).flat_map(|c| c.expr.conjuncts());
+        let arrays = conditions.filter_map(empty_parameter).map(|i| Place::local(Local(i as u32 + 1)));
+        arrays.filter(|p| self.tracked(p)).map(Fact::Empty).collect()
+    }
+
     /// The unmet obligations of the body (in the blocks marked `feasible`), with why they are not met.
     fn run(&self, feasible: &[bool]) -> Vec<(Obligation, Unmet)> {
         let join = |acc: &mut State, new: &State| {
@@ -444,7 +475,7 @@ impl<'r> Emptiness<'r> {
             acc.len() != before
         };
         let transfer = |b: usize, s: &State| self.edges(b, s);
-        let ins = forward(self.body, State::new(), &join, &transfer);
+        let ins = forward(self.body, self.entry(), &join, &transfer);
         let mut out = Vec::new();
         for (b, s) in ins.into_iter().enumerate() {
             let Some(mut s) = s.filter(|_| feasible[b]) else { continue };

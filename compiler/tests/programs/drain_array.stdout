@@ -1,0 +1,12 @@
+close 1
+close 2
+close 3
+closed 1
+failed: Failed
+closed 3
+6
+a
+b
+close 2
+close 1
+done

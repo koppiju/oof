@@ -1,0 +1,50 @@
+//@ run
+// `drain` consumes a growable array and hands every element to a function, in order: the way to end an array of linear
+// values without a loop. `free` ends an empty one.
+use std.io
+
+@linear
+struct File(u32 id)
+impl File {
+    pub u0 close(Self self) {
+        io::println(f"close {self.id}")
+        Self::drop(self)
+    }
+    pub u0 try_close(Self self) !CloseErr {
+        id := self.id
+        Self::drop(self)
+        if id == 2 { oof::Failed }
+        io::println(f"closed {id}")
+    }
+}
+enum CloseErr(Failed)
+
+[File] opened(u32 n) {
+    mut files := new [File]
+    for id in 1..=n { files.push(File(id)) }
+    files
+}
+
+u0 close_all(&mut [File] files) { while some(f) = files.pop() { f->close() } }
+
+u8 main() {
+    opened(3)->drain((f) => f->close())
+    // the consumer handles its errors, so every element is consumed
+    opened(3)->drain((f) => { f->try_close() catch e { io::println(f"failed: {e}") } })
+    opened(0)->drain((f) => f->close())
+
+    // plain values and owners
+    mut sum := 0u32
+    for x in new [1u32, 2, 3] { sum += x }
+    io::println(f"{sum}")
+    text_pair()->drain((t) => io::println(t))
+
+    // emptied by a function the compiler does not look into: `free` checks it
+    mut files := opened(2)
+    close_all(&mut files)
+    files->free()
+    io::println("done")
+    0
+}
+
+[[char]] text_pair() { [f"a", f"b"] }

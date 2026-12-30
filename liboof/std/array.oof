@@ -488,6 +488,20 @@ impl [T] {
     }
 }
 
+/// Ending a growable array: the ways to end one whose elements are linear, which nothing destroys implicitly.
+impl [T] {
+    /// Consumes the array and passes every element to `consumer`, in order: `files->drain((f) => f->close())`.
+    ///
+    /// The consumer cannot fail, because the elements after an error would have no one to consume them: it handles
+    /// its errors itself. To stop early, take the elements out with a loop (`while some(x) = v.pop() { .. }`), which
+    /// keeps the rest in the array.
+    pub u0 drain(Self self, fn u0 (T) consumer) { for x in self { consumer(x) } }
+
+    /// Ends an array that is empty: `v->free()`. Where the compiler cannot prove that it is empty, the call checks it
+    /// at run time.
+    pub u0 free(Self self: self.len == 0) {}
+}
+
 /// The positions of `keys` in ascending order of the keys, those of equal keys in ascending order: the first one is the
 /// index of the smallest key.
 [usize] sorted_positions[K: Ord]([]K keys) {

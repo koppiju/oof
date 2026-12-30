@@ -260,6 +260,17 @@ impl IntoIterator[(K, V)] for Map[K, V] {
     }
 }
 
+impl Map[K, V] {
+    /// Consumes the map and passes every key with its value to `consumer`, in the order of the entries.
+    pub u0 drain(Self self, fn u0 (K, V) consumer) {
+        entries, _ := self
+        for e in entries {
+            k, v := e
+            consumer(k, v)
+        }
+    }
+}
+
 /// An iterator over links to the entries of a map, in the order of the entries: `for (k, v) in &m` (`m.iter()`).
 /// It links to the map, which therefore cannot be changed while the iterator is used.
 pub struct MapIter[K, V](&Map[K, V] map, usize i)
@@ -390,6 +401,11 @@ impl Iterable[&T] for Set[T] {
 
 impl IntoIterator[T] for Set[T] {
     SetDrain[T] into_iter(Self s) { SetDrain(s.map->into_iter()) }
+}
+
+impl Set[T] {
+    /// Consumes the set and passes every element to `consumer`, in the order of insertion.
+    pub u0 drain(Self self, fn u0 (T) consumer) { for x in self { consumer(x) } }
 }
 
 /// An iterator over links to the elements of a set, in the order of insertion: `for x in &s` (`s.iter()`). It
@@ -569,6 +585,11 @@ impl IntoIterator[T] for Deque[T] {
     DequeDrain[T] into_iter(Self q) { DequeDrain(q) }
 }
 
+impl Deque[T] {
+    /// Consumes the queue and passes every element to `consumer`, from front to back.
+    pub u0 drain(Self self, fn u0 (T) consumer) { for x in self { consumer(x) } }
+}
+
 /// An iterator over links to the elements of a queue, from front to back: `for x in &q` (`q.iter()`). It links to
 /// the queue, which therefore cannot be changed while the iterator is used.
 pub struct DequeIter[T](&Deque[T] queue, usize i)
@@ -737,6 +758,11 @@ impl Iterable[&T] for Heap[T] {
 
 impl IntoIterator[T] for Heap[T: Ord] {
     HeapDrain[T] into_iter(Self h) { HeapDrain(h) }
+}
+
+impl Heap[T: Ord] {
+    /// Consumes the heap and passes every element to `consumer`, the largest one first.
+    pub u0 drain(Self self, fn u0 (T) consumer) { for x in self { consumer(x) } }
 }
 
 /// An iterator over links to the elements of a heap, in the order of its array (not sorted): `for x in &h`

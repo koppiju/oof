@@ -498,3 +498,14 @@ pub struct HeapDrain[T]
 ```
 
 Returned by `c->into_iter()`, for `for x in c`: own the elements and move them out.
+
+### `drain` {#drain}
+
+```oof,item
+pub u0 drain(Self self, fn u0 (K, V) consumer)     // of a `Map[K, V]`
+pub u0 drain(Self self, fn u0 (T) consumer)        // of a `Set[T]`, `Deque[T]` or `Heap[T]`
+```
+
+Consumes the container and passes every element to `consumer`, in the order of `for x in c`:
+`scores->drain((name, score) => io::println(f"{name}: {score}"))`. These containers cannot hold values of linear types; to end
+those, keep them in a growable array and use [its `drain`](array.md#drain).

@@ -541,3 +541,40 @@ pub u0 mut.clear()
 ```
 
 Removes and destroys all elements. The memory is kept for new ones.
+
+### `drain` {#drain}
+
+```oof,item
+pub u0 drain(Self self, fn u0 (T) consumer)
+```
+
+Consumes the array and passes every element to `consumer`, in order. This is a way to end an array of
+[linear values](../../language-reference/book/ownership/lifecycle.html#arrays-of-linear-elements), which are never
+destroyed implicitly.
+
+```oof
+use std.io
+use std.thread
+
+u8 main() {
+    futures := new [thread::spawn { 1u32 }, thread::spawn { 2u32 }]
+    futures->drain((f) => io::println(f->join()))
+    0
+}
+```
+
+```text
+1
+2
+```
+
+The consumer handles its errors itself. To stop early, use `while some(x) = v.pop() { .. }`, which leaves the other elements
+in the array.
+
+### `free` {#free}
+
+```oof,item
+pub u0 free(Self self: self.len == 0)
+```
+
+Ends an array that is empty. Where the compiler cannot prove that it is empty, the program checks it and panics otherwise.

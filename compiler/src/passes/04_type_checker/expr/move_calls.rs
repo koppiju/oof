@@ -71,10 +71,13 @@ impl<'p> Checker<'p> {
     }
 
     /// The associated functions named `name` that take a value of type `ty` as their first parameter: those of the
-    /// inherent impls of its struct or enum that cover `ty`, or else those of the traits in scope implemented for it.
+    /// inherent impls of its struct or enum or of the built-in type that cover `ty`, or else those of the traits in
+    /// scope implemented for it.
     pub(super) fn self_taking_fns(&mut self, ty: TyId, name: &str) -> Vec<DefId> {
         let takes_self = |c: &Checker, f: &DefId| c.fns.get(f).is_some_and(|s| s.takes_self());
-        let fs: Vec<DefId> = self.inherent_fns_of(ty, name).into_iter().filter(|f| takes_self(self, f)).collect();
+        let mut fs = self.inherent_fns_of(ty, name);
+        fs.extend(self.builtin_fns_named(ty, name, false));
+        fs.retain(|f| takes_self(self, f));
         if !fs.is_empty() {
             return fs;
         }

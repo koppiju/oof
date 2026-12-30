@@ -1,0 +1,27 @@
+//@ run
+// `drain` of the containers of `std.collections`: consumes the container and hands its values to a function.
+use std.collections::{ Map, Set, Deque, Heap }
+use std.io
+
+u8 main() {
+    mut m := Map[u32, [char]]()
+    discard m.insert(2, f"two")
+    discard m.insert(1, f"one")
+    m->drain((k, v) => io::println(f"{k} {v}"))
+
+    mut s := Set[u32]()
+    discard s.insert(5)
+    discard s.insert(4)
+    s->drain((x) => io::println(f"set {x}"))
+
+    mut q := Deque[u32]()
+    q.push_back(1)
+    q.push_back(2)
+    q.push_front(0)
+    q->drain((x) => io::println(f"queue {x}"))
+
+    mut h := Heap[u32]()
+    for x in [3u32, 9, 5] { h.push(x) }
+    h->drain((x) => io::println(f"heap {x}"))
+    0
+}
