@@ -1061,7 +1061,7 @@ fn linear_errors_suggest_the_private_consumers_in_the_own_module() {
     let src = "@linear\npub struct Token(i32 id)\nimpl Token {\n pub u0 spend(Self t) { t->burn() }\n \
                u0 burn(Self t) { Token::drop(t) }\n u0 drop(Self self) { }\n}\nu8 main() {\n t := Token(1)\n 0\n}\n";
     let e = single_error(src);
-    let msg = "value of linear type `Token` must be consumed: call `Token::burn`, `Token::drop` or `Token::spend`";
+    let msg = "value of linear type `Token` must be consumed: call `Token::burn`, `Token::spend` or `Token::drop`";
     assert!(e.starts_with(msg), "{e}");
     let (labels, hints) = labels_and_hints(src);
     assert_eq!(
@@ -1069,8 +1069,8 @@ fn linear_errors_suggest_the_private_consumers_in_the_own_module() {
         [
             "2: `Token` is declared here",
             "5: `Token::burn` consumes values of `Token`",
-            "6: `Token::drop` consumes values of `Token`",
             "4: `Token::spend` consumes values of `Token`",
+            "6: `Token::drop` consumes values of `Token`",
         ]
     );
     assert_eq!(hints, ["consume `t` with `t->burn()`; or mark the destructor of `Token` `@implicit`"]);

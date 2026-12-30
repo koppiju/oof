@@ -20,6 +20,8 @@ pub struct Consumer {
     pub method: bool,
     /// the function takes further arguments
     pub args: bool,
+    /// the function can fail with an error
+    pub fallible: bool,
 }
 
 impl Consumer {
@@ -54,9 +56,11 @@ impl ConsumerScope<'_> {
     /// imports, and a type's consuming functions belong to its own module (`name` is the type in messages: for an
     /// instance of a generic type, the generic declaration).
     ///
-    /// The functions of the type itself come first (its interface), then those of this module, each group sorted by
-    /// name. The destructor `dtor` counts only if it is explicit (`@implicit` ones cannot be called) and visible
-    /// here; a private destructor of another module is never suggested, since it cannot be called.
+    /// The functions of the type itself come first (its interface), then those of this module. In each group, the
+    /// functions that cannot fail come first, since their call needs no error handling, but not the destructor, which
+    /// often gives the value up without doing what the others do (`close`). Otherwise the order is by name. The
+    /// destructor `dtor` counts only if it is explicit (`@implicit` ones cannot be called) and visible here; a private
+    /// destructor of another module is never suggested, since it cannot be called.
     pub fn consumers(&self, s: DefId, name: &str, dtor: Option<Destructor>) -> Vec<Consumer> {
         let program = self.program;
         let home = def_module(program, s);
@@ -88,18 +92,27 @@ impl ConsumerScope<'_> {
                     None if d.module == self.module => short.to_string(),
                     None => format!("{}::{short}", program.module(home).display_name()),
                 };
-                let consumer = Consumer { def: *f, name: full, method: sig.takes_self(), args: sig.params.len() > 1 };
+                let consumer = Consumer {
+                    def: *f,
+                    name: full,
+                    method: sig.takes_self(),
+                    args: sig.params.len() > 1,
+                    fallible: sig.error_ty.is_some(),
+                };
                 Some((own, consumer))
             })
             .collect();
-        consumers.sort_by(|(own_a, a), (own_b, b)| own_b.cmp(own_a).then_with(|| a.name.cmp(&b.name)));
+        let is_dtor = |f: DefId| dtor.is_some_and(|d| d.def == f);
+        let order = |(own, c): &(bool, Consumer)| (!*own, c.fallible || is_dtor(c.def));
+        consumers.sort_by(|a, b| order(a).cmp(&order(b)).then_with(|| a.1.name.cmp(&b.1.name)));
         consumers.dedup_by(|(_, a), (_, b)| a.name == b.name);
         let mut consumers: Vec<Consumer> = consumers.into_iter().map(|(_, c)| c).collect();
         // the destructor of an instance of a generic type exists only once it is called
         if consumers.is_empty()
             && let Some(d) = dtor.filter(|d| program.def(d.def).is_pub || home == self.module)
         {
-            consumers.push(Consumer { def: d.def, name: format!("{name}::drop"), method: true, args: false });
+            let fallible = self.fns.get(&d.def).is_some_and(|f| f.error_ty.is_some());
+            consumers.push(Consumer { def: d.def, name: format!("{name}::drop"), method: true, args: false, fallible });
         }
         consumers
     }

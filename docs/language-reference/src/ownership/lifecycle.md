@@ -155,7 +155,7 @@ u0 lose() {
 ```
 
 ```text
-error: value of linear type `Ticket` must be consumed: call `Ticket::drop`, `Ticket::redeem` or `Ticket::refund`
+error: value of linear type `Ticket` must be consumed: call `Ticket::redeem`, `Ticket::refund` or `Ticket::drop`
 ```
 
 The arrow in `t->redeem()` shows that the call takes the value (see [Move calls](../expr/calls.md#move-calls)).

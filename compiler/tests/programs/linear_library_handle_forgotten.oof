@@ -1,4 +1,4 @@
-//@ compile-fail: value of linear type `Child` must be consumed: call `Child::try_wait` or `Child::wait`
+//@ compile-fail: value of linear type `Child` must be consumed: call `Child::wait` or `Child::try_wait`
 // Handles of the standard library that are linear: a started program, whose destructor is private to the library,
 // so the error suggests only the public functions `Child::wait` and `Child::try_wait`; and a buffered writer, whose
 // public error-path destructor may be called to give it up.

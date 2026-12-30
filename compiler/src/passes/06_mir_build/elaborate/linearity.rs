@@ -587,9 +587,8 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
             Rule::Explicit(s) | Rule::Private(s) => self.consumers(*s).into_iter().next(),
             Rule::Future | Rule::OwnRaw => None,
         };
-        let fallible = |c: &Consumer| self.tcx.typed.fns.get(&c.def).is_some_and(|f| f.error_ty.is_some());
         let consume = match &consumer {
-            Some(c) if c.method && fallible(c) => format!("{} catch {{}}", c.call(x)),
+            Some(c) if c.method && c.fallible => format!("{} catch {{}}", c.call(x)),
             Some(c) => c.call(x),
             None if matches!(rule, Rule::Future) => format!("{x}->join()"),
             None => {

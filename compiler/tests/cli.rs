@@ -298,11 +298,11 @@ fn linear_errors_suggest_only_visible_consumers() {
     let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
     assert_eq!(code, Some(1));
     // `Child::drop` is private to `std.process`: only its public functions are suggested
-    let msg = "error: value of linear type `Child` must be consumed: call `Child::try_wait` or `Child::wait`\n";
+    let msg = "error: value of linear type `Child` must be consumed: call `Child::wait` or `Child::try_wait`\n";
     assert!(stderr.contains(msg), "{stderr}");
     assert!(stderr.contains("note: `Child::wait` consumes values of `Child`\n"), "{stderr}");
     assert!(stderr.contains("the destructor `Child::drop` is private to module `std.process`"), "{stderr}");
-    assert!(stderr.contains("  note: hint: consume `c` with `c->try_wait()`\n"), "{stderr}");
+    assert!(stderr.contains("  note: hint: consume `c` with `c->wait()`\n"), "{stderr}");
     // `BufWriter::give_up` is the public error-path destructor: it may be called to give a writer up
     let msg = "error: value of linear type `BufWriter[Writer]` must be consumed: call `BufWriter::give_up`\n";
     assert!(stderr.contains(msg), "{stderr}");
