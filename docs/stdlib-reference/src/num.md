@@ -300,10 +300,10 @@ pub T .saturating_pow(u32 exp)
 ### `signum` {#int-signum}
 
 ```oof,item
-pub i8 .signum()
+pub T .signum()
 ```
 
-The sign of `this`: -1, 0 or 1.
+The sign of `this`: -1, 0 or 1, in the type of the number itself: `distance * speed.signum()`.
 
 ### `isqrt` {#unsigned-isqrt}
 

@@ -21,7 +21,8 @@ u0 numbers[T: num::int](T a, T b) {
     p := arith::sub_overflow(a, b)
     q := arith::mul_overflow(a, b)
     io::println(f"{o.value} {o.overflowed} {p.value} {p.overflowed} {q.value} {q.overflowed}")
-    io::println(f"{a.signum()} {a.count_digits(10) else 0} {b.count_digits(2) else 0} {a.count_digits(1) == none}")
+    T sign = a.signum()
+    io::println(f"{sign} {a.count_digits(10) else 0} {b.count_digits(2) else 0} {a.count_digits(1) == none}")
     io::println(f"{T::BITS} {T::MIN} {T::MAX} {T::SIGNED}")
 }
 

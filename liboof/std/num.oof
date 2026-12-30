@@ -128,7 +128,7 @@ impl T: int {
 
     /// -1, 0 or 1 as `this` is negative, zero or positive.
     @nowait @nopanic @noalloc
-    pub i8 .signum() { signum(*this) }
+    pub T .signum() { signum(*this) }
 
     /// The number of digits of `this` in base `radix` (2 to 36), without a sign; 1 for zero. `none` for another radix.
     @nowait @nopanic @noalloc
@@ -334,9 +334,9 @@ T isqrt[T: unsigned](T x) {
     root
 }
 
-/// -1, 0 or 1 as `a` is negative, zero or positive.
+/// -1, 0 or 1 as `a` is negative, zero or positive. (`~0` is -1 of a signed type; no unsigned number is negative.)
 @nowait @nopanic @noalloc
-i8 signum[T: int](T a) { if negative(a) { -1 } else if a == 0 { 0 } else { 1 } }
+T signum[T: int](T a) { if negative(a) { ~0 } else if a == 0 { 0 } else { 1 } }
 
 // -------------------------------------------------------------------------------------------------
 // digits
