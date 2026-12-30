@@ -1,4 +1,5 @@
 //@ run
+//@ metadata: table
 // The owner's `Vector` on the typed heap of `sal.heap` (D229): `alloc[T]` for the first buffer, `realloc` resizing
 // the `#own T` field in place through `&mut this.buf` when it is full, and a destructor that unpacks the vector and
 // gives the buffer back with `dealloc`.

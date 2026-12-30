@@ -73,6 +73,7 @@ fn makes_values(callee: &Callee, bodies: &FxHashMap<DefId, Body>) -> bool {
             Intrinsic::Println
             | Intrinsic::Print
             | Intrinsic::Ignore
+            | Intrinsic::InPlace(_)
             | Intrinsic::Swap
             | Intrinsic::Len
             | Intrinsic::Push

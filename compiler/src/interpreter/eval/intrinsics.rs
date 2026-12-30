@@ -51,8 +51,10 @@ impl<'a> Machine<'a> {
             }
             // the call itself runs them (`calls.rs`): a join may wait
             Intrinsic::Join | Intrinsic::Cancel => unreachable!("joins are calls of their own"),
-            // MIR construction lowers them to tests of checks (runtime operations); `ignore` to a leak
-            Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked | Intrinsic::Ignore => Ok(()),
+            // MIR construction lowers them to tests of checks (runtime operations); `ignore` to a leak, the operations
+            // on the target of a raw pointer to statements
+            Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked => Ok(()),
+            Intrinsic::Ignore | Intrinsic::InPlace(_) => Ok(()),
             Intrinsic::Cix(call) => self.cix(call, args, dest),
         }
     }

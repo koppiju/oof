@@ -535,6 +535,11 @@ static inline void oofrt_free_start(void *payload) {
     }
 }
 
+/* the blocks of `sal.heap` as roots (oofrt.c, "Heap blocks") */
+void *oofrt_block_alloc(size_t size, size_t value);
+void *oofrt_block_resize(void *p, size_t size, size_t value);
+void oofrt_block_free(void *p);
+
 #endif
 
 /* --------------------------------------------------------------------------------------------- */

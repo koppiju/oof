@@ -10,12 +10,35 @@ use crate::interpreter::layout::ScalarTy;
 use crate::interpreter::limits::Run;
 use crate::interpreter::memory::{Addr, AllocKind};
 use crate::interpreter::values::{Val, convert, truncate};
+use crate::passes::hbc::reinterpretation::moved_whole;
 
 impl<'a> Machine<'a> {
     /// `place = rv`, and in an implicit destructor what unpacking its receiver does to the destroyed value.
     pub(crate) fn assign_statement(&mut self, place: &Place, rv: &Rvalue, span: Span) -> Run<()> {
+        let vacated = self.vacated_place(rv)?;
         self.assign(place, rv, span)?;
+        if let Some((addr, ty)) = vacated {
+            self.vacate(addr, ty)?;
+        }
         self.receiver_unpacked(rv)
+    }
+
+    /// The place in raw memory that `rv` moves a value out of, if there is one, with the type of the value.
+    fn vacated_place(&mut self, rv: &Rvalue) -> Run<Option<(Addr, TyId)>> {
+        let tcx = self.layouts.cx.tcx();
+        let Some(moved) = moved_whole(&tcx, &self.frame().body.locals, rv) else { return Ok(None) };
+        let p = self.place(moved)?;
+        Ok(p.sized().map(|ty| (p.addr, ty)))
+    }
+
+    /// The value of type `ty` at `addr` in raw memory has ended: its place is cleared if links are looked for there
+    /// (`statements::vacate` of the native backend).
+    pub(crate) fn vacate(&mut self, addr: Addr, ty: TyId) -> Run<()> {
+        if self.layouts.cx.looks_for_links_in(ty) {
+            let size = self.layouts.size(ty);
+            self.mem.zero(addr, size).or_fault(self)?;
+        }
+        Ok(())
     }
 
     /// In an implicit destructor, after `rv` if it moves the receiver as a whole: the destroyed value becomes the

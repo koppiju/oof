@@ -32,6 +32,7 @@
 //! - `concurrency.rs`: `lock` blocks, context starts, joins and cancellation,
 //! - `errors.rs`: handled calls of fallible functions, throwing errors and panicking with them,
 //! - `assume.rs`: `assume` statements (the branch to a failed assumption `S`),
+//! - `in_place.rs`: destroying, moving out and checking the value at a raw pointer,
 //! - `predicates.rs`: the memory predicates (`unlinked(p)`, ...) as tests of checks,
 //! - `access.rs`: access checks (`A`) for held views (a pass over the lowered body),
 //! - `receiver_moves.rs`: the rule that fields a user destructor reads are never moved out (the destructor also runs
@@ -53,6 +54,7 @@ mod evaluation_order;
 mod expr;
 mod field_conds;
 mod guards;
+mod in_place;
 mod inner_locks;
 mod instrumentation;
 mod loops;

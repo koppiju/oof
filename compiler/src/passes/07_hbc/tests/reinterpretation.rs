@@ -143,3 +143,53 @@ fn a_generic_type_with_reinterpreted_contents_relates_no_other_types() {
         assert!(!rel.share_reinterpreted(find("u64"), t) && !rel.share_reinterpreted(unrelated[0], unrelated[1]));
     }
 }
+
+/// The types of the program with the functions `code` whose values in raw memory are not only used one by one.
+fn uneven(code: &str) -> Vec<String> {
+    let o = run(&format!(
+        "use sal.heap\nuse std.mem\nextern \"C\" {{ @noescape u0 fill(#mut u8 p) }}\n\
+         struct A(i64 v, ?&A next)\nstruct B(i64 v)\nstruct Held(*i64 o, ?&A a)\nstruct M(i64 v, Held held)\nu8 main() {{ p := unsafe heap::alloc[A](2)!!\n {code}\n \
+         unsafe heap::dealloc(p)\n 0 }}"
+    ));
+    let tcx = TyCx::new(&o.program, &o.typed);
+    let rel = TypeRel::of_program(&tcx, &o.mir.bodies);
+    rel.reinterpreted().uneven().iter().map(|t| tcx.ty_str(*t)).collect()
+}
+
+#[test]
+fn a_block_whose_values_are_used_one_by_one_is_even() {
+    for code in [
+        "unsafe *(p + 1) = A(1, none)",
+        "unsafe *(p + 1) = A(1, some(unsafe &*(p + 0)))\n l := unsafe &*(p + 1)\n discard l.v",
+        "unsafe mem::put(p + 1, A(1, none))\n x := unsafe mem::take(p + 1)\n discard x.v",
+        "unsafe *(p + 1) = A(1, none)\n x := unsafe *(p + 1)\n discard x.v",
+        "n := unsafe &(*(p + 1)).v\n discard *n",
+    ] {
+        assert_eq!(uneven(code), Vec::<String>::new(), "{code}");
+    }
+}
+
+#[test]
+fn a_block_used_as_other_storage_is_uneven() {
+    for code in [
+        "b := p as #mut A as #mut B + 1\n l := unsafe &*b\n discard l.v",
+        "b := p as #mut A as #mut B + 1\n unsafe *b = B(1)",
+        "unsafe fill(p as #mut A as #mut u8)",
+    ] {
+        assert_eq!(uneven(code), ["A"], "{code}");
+    }
+}
+
+/// Moving a part out of a place leaves the links of the part there, so the block is not searched for its own links.
+#[test]
+fn a_block_whose_values_lose_a_part_with_links_is_uneven() {
+    let code = |taken: &str| {
+        format!(
+            "m := unsafe heap::alloc[M](1)!!\n unsafe mem::put(m as #mut M, M(1, Held(new 1i64, none)))\n \
+             x := unsafe (*(m + 0)){taken}\n discard x\n unsafe heap::dealloc(m)"
+        )
+    };
+    assert_eq!(uneven(&code(".held")), ["M"]);
+    assert_eq!(uneven(&code("")), Vec::<String>::new());
+    assert_eq!(uneven(&code(".held.o")), Vec::<String>::new());
+}

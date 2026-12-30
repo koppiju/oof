@@ -33,7 +33,7 @@ use crate::passes::hbc::HbcOutput;
 use crate::passes::resolver::Program;
 use crate::utils::diag::{Diag, Fix, Severity};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
-use crate::utils::items::{def_module, in_runtime, item_path};
+use crate::utils::items::{def_module, in_raw_memory, in_runtime, item_path};
 
 use super::checked_operations::{self, CheckedEntry};
 use super::held_views::Registrations;
@@ -73,6 +73,16 @@ impl<'a> Requirements<'a> {
     /// the library: for checks the program causes in library code (a recursion through its callbacks).
     pub fn without_library_rule(&self, item: DefId) -> StaticDecl {
         self.declared(item).max(self.whole)
+    }
+
+    /// What is required of a check of kind `kind` in the function `item`. The lifetime checks of `mem::destroy` and
+    /// `heap::dealloc` are about the links that the program makes into its memory, so the rule for the library does not
+    /// forbid them.
+    fn of_check(&self, item: DefId, kind: RtKind) -> StaticDecl {
+        match kind {
+            RtKind::LifetimeCheck if in_raw_memory(self.program, item) => self.without_library_rule(item),
+            _ => self.of(item),
+        }
     }
 
     /// The declaration of the function `item` (with those of its `impl` block and module).
@@ -198,7 +208,7 @@ pub fn violations(
         // tests cannot fail; the tests of an `assume` are part of its check
         .filter(|e| !e.erased() && e.info.role == SiteRole::Operation)
         .filter_map(|e| {
-            let request = Request::for_kind(&requirements.of(e.info.id.item), e.info.id.kind)?;
+            let request = Request::for_kind(&requirements.of_check(e.info.id.item, e.info.id.kind), e.info.id.kind)?;
             Some(match preconditions.get(&e.info.id) {
                 Some(error) => {
                     let program = requirements.program;

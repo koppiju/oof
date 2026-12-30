@@ -1,0 +1,42 @@
+//@ run
+//@ metadata: table
+// An arena in a block of `u8`: values of several types are made in it, with links from outside and to each other. Once the
+// links from outside are gone and the values destroyed, it can be freed.
+use sal.heap
+use std.io
+use std.mem
+
+struct Arena(#own u8 memory, usize used)
+
+impl Arena {
+    Self init() { Self(unsafe heap::alloc[u8](4096)!!, 0) }
+
+    #mut T mut.make[T](T value) {
+        p := unsafe (this.memory + this.used) as #mut T
+        this.used += (sizeof(T) + 15) / 16 * 16
+        unsafe mem::put(p, value)
+        p
+    }
+
+    @implicit
+    pub u0 drop(Self self) {
+        memory, _ := self
+        unsafe heap::dealloc(memory)
+    }
+}
+
+struct Point(u64 x, u64 y)
+struct Name(*u32 id, &Point at)
+
+u8 main() {
+    mut arena := Arena()
+    point := arena.make(Point(1, 2))
+    name := arena.make(Name(new 7, unsafe &*point))
+    {
+        n := unsafe &*name
+        io::println(f"{*n.id} at {n.at.x}, {n.at.y}")
+    }
+    unsafe mem::destroy_all(name, 1)
+    io::println("done")
+    0
+}

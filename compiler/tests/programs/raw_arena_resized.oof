@@ -1,0 +1,20 @@
+//@ panic: links to it still exist
+//@ metadata: table
+// As `raw_arena_linked`, when the block is resized.
+use sal.heap
+use std.io
+
+struct Point(u64 x)
+struct Holder(?&Point link)
+
+u8 main() {
+    h := new Holder(none)
+    mut memory := unsafe heap::alloc[u8](64)!!
+    p := unsafe (memory + 32) as #mut Point
+    unsafe *p = Point(5)
+    h.link = some(unsafe &*p)
+    unsafe heap::realloc(&mut memory, 1 << 20)!!
+    if some(point) = h.link { io::println(point.x) }
+    unsafe heap::dealloc(memory)
+    0
+}

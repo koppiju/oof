@@ -138,6 +138,8 @@ impl Decoder<'_, '_, '_> {
         match rv {
             // moving the receiver of an implicit destructor unpacks it (`rvalues::receiver_unpacked`)
             Rvalue::Use(Operand::Move(p)) if p.local == Local(1) && p.projection.is_empty() => None,
+            // moving a value out of raw memory vacates its place (`rvalues::vacated_place`)
+            Rvalue::Use(Operand::Move(p)) if self.layouts.cx.tcx().is_raw_target(&self.body.locals, p) => None,
             Rvalue::Use(op) => {
                 let (src, from) = self.operand(op, 0)?;
                 Some(Fast::Copy { dst, src, from })

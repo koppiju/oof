@@ -685,6 +685,17 @@ fn static_arith_forbids_arithmetic_checks() {
     assert!(errors.contains("static mode for arithmetic checks (`arith`) is requested for the whole program (`--static=arith`)"), "{errors}");
 }
 
+/// The lifetime check of `mem::destroy` is about the links of the program: `--static=memory` forbids it, although the rule
+/// for the library does not.
+#[test]
+fn static_memory_forbids_the_checks_of_raw_memory() {
+    let (_, errors) = check_output("raw_destroy_linked.oof", &["--diagnostics=plain"]);
+    assert!(!errors.contains("error:"), "{errors}");
+    let (_, errors) = check_output("raw_destroy_linked.oof", &["--static=memory", "--diagnostics=plain"]);
+    assert!(errors.contains("static mode forbids the runtime lifetime check L0001 in `mem::destroy[Noisy]`"), "{errors}");
+    assert!(errors.contains("is requested for the whole program (`--static=memory`)"), "{errors}");
+}
+
 /// `@static(bounds, arith)` makes the arithmetic checks of the item errors (D-2026-12-25y): the error labels the
 /// attribute and says how to allow them again.
 #[test]

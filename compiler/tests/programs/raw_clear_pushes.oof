@@ -1,0 +1,59 @@
+//@ run
+//@ metadata: table
+// `clear` of a container whose values reach it when they are destroyed: each value is out of the block before its
+// destructor runs, so the destructor may push into the container, even if the block moves.
+use sal.heap
+use std.io
+use std.mem
+
+@linear
+struct Vector[T](#own T data, usize len, usize cap)
+
+impl Vector[T] {
+    Self empty() { Self(unsafe heap::alloc[T](2)!!, 0, 2) }
+
+    u0 mut.push(T value) {
+        if this.len == this.cap {
+            this.cap *= 2
+            unsafe heap::realloc(&mut this.data, this.cap)!!
+        }
+        unsafe mem::put(this.data + this.len, value)
+        this.len += 1
+    }
+
+    u0 mut.clear() {
+        while this.len > 0 {
+            this.len -= 1
+            discard unsafe mem::take(this.data + this.len)
+        }
+    }
+
+    u0 drop(Self self) {
+        data, len, _ := self
+        unsafe mem::destroy_all(data, len)
+        unsafe heap::dealloc(data)
+    }
+}
+
+/// An event that schedules three others when it ends.
+struct Event(u32 id, ?&mut Vector[Event] queue)
+
+impl Event {
+    @implicit
+    pub u0 drop(Self self) {
+        io::println(f"end {self.id}")
+        if some(q) = self.queue {
+            for i in 1..=3u32 { q.push(Event(self.id * 10 + i, none)) }
+        }
+    }
+}
+
+u8 main() {
+    q := new Vector[Event]::empty()
+    q.push(Event(1, some(&mut *q)))
+    q.push(Event(2, some(&mut *q)))
+    q.clear()
+    io::println(q.len)
+    Vector[Event]::drop(*q)
+    0
+}

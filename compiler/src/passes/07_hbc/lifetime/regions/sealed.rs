@@ -125,7 +125,7 @@ use super::super::link_flow::{Event, LinkFlow, Location, Pts, RegionPoint, Root,
 use super::FnRegions;
 use crate::datastructures::ir::hir::CaptureMode;
 use crate::datastructures::ir::mir::{
-    Body, Callee, InstrId, Local, Operand, PartialMember, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, InstrId, Local, Operand, Place, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::passes::hbc::dataflow::{forward, same_on_all_edges};
@@ -229,7 +229,7 @@ fn inert_destruction(flow: &LinkFlow, p: &Place) -> bool {
 fn destroyed(st: &StatementKind) -> Vec<&Place> {
     match st {
         StatementKind::DestroyGroup { places, partial, .. } => {
-            let kept = |i: usize| partial.iter().any(|(k, m)| *k == i && *m == PartialMember::Storage);
+            let kept = |i: usize| partial.iter().any(|(k, m)| *k == i && m.only_storage());
             places.iter().enumerate().filter(|(i, _)| !kept(*i)).map(|(_, p)| p).collect()
         }
         _ => destroyed_places(st).map(|(places, _)| places.iter().collect()).unwrap_or_default(),

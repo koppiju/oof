@@ -1,4 +1,5 @@
 //@ run
+//@ metadata: table
 // The errors of `sal.heap` (D229): a block too large for the memory, a size `count * sizeof(T)` that does not fit
 // into a `usize`, and a failed `realloc`, which leaves the block as it was.
 use sal.heap

@@ -267,6 +267,8 @@ fn statement(s: &StatementKind, ty: &dyn Fn(TyId) -> String) -> String {
             let member = |(i, p)| match partial.iter().find(|(k, _)| *k == i).map(|(_, m)| m) {
                 Some(PartialMember::Shell) => format!("shell({})", place(p)),
                 Some(PartialMember::Storage) => format!("storage({})", place(p)),
+                Some(PartialMember::Block(_)) => format!("block({})", place(p)),
+                Some(PartialMember::Elements(count)) => format!("elements({}, _{})", place(p), count.0),
                 Some(PartialMember::Destructor(fields)) => {
                     let fs: Vec<String> = fields.iter().map(field_availability).collect();
                     format!("destructor({}, [{}])", place(p), fs.join(", "))

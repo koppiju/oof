@@ -1,0 +1,55 @@
+//@ panic: links to it still exist
+//@ metadata: table
+
+// Moving a value out of a heap block while a link leads to it is found at run time, like `pop` of a growable array.
+use sal.heap
+use std.io
+use std.mem
+
+struct Vector[T](#own T data, usize len, usize cap)
+
+impl Vector[T] {
+    pub Self empty() { Self(unsafe heap::alloc[T](2)!!, 0, 2) }
+
+    pub u0 mut.push(T value) {
+        if this.len == this.cap {
+            this.cap = this.cap * 2
+            unsafe heap::realloc(&mut this.data, this.cap)!!
+        }
+        unsafe mem::put(this.data + this.len, value)
+        this.len += 1
+    }
+
+    pub ?T mut.pop() {
+        if this.len == 0 { return none }
+        this.len -= 1
+        some(unsafe mem::take(this.data + this.len))
+    }
+
+    pub ?&T .get(usize i) {
+        if i >= this.len { return none }
+        some(unsafe &*(this.data + i))
+    }
+
+    @implicit
+    pub u0 drop(Self self) {
+        data, len, .. := self
+        for i in 0..len { unsafe mem::destroy(data + i) }
+        unsafe heap::dealloc(data)
+    }
+}
+
+struct Noisy(u32 id)
+impl Noisy { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+
+struct Holder(?&Noisy link)
+
+u8 main() {
+    h := new Holder(none)
+    mut v := Vector[Noisy]::empty()
+    v.push(Noisy(1))
+    h.link = v.get(0)
+    if some(x) = v.pop() { io::println(f"took {x.id}") }
+    if some(x) = h.link { io::println(f"after {x.id}") }
+    0
+}

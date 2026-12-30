@@ -465,6 +465,7 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
     }
     // after every analysis: changes the order of count updates only, no verdict
     timing::time("release order", || release_order::release_after_retains(&tcx, &mut mir.bodies));
+    root_headers.set_uneven(rel.reinterpreted().uneven().clone());
     let stack = timing::time("stack plan", || stack::plan(&rel, &mir.bodies));
     HbcOutput {
         table: InstrTable {

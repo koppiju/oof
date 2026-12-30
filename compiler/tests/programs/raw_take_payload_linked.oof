@@ -1,0 +1,52 @@
+//@ panic: links to it still exist
+//@ metadata: table
+//@ stderr: raw_take_payload_linked.oof:28:
+// A link to the payload of an enum stops `mem::take`, although nothing has to be destroyed: another variant may be stored in
+// the same place next, whose payload the link would read. The message names the line of the call.
+use sal.heap
+use std.io
+use std.mem
+
+struct Callback(fn u32 () run)
+enum Event(Call(Callback c), Number(u64 n))
+
+u32 seven() { 7 }
+
+struct Slot(#own Event data)
+
+impl Slot {
+    Self with(Event e) {
+        s := Self(unsafe heap::alloc[Event](1)!!)
+        unsafe mem::put(s.data as #mut Event, e)
+        s
+    }
+
+    &Event .event() { unsafe &*(this.data as #mut Event) }
+
+    u0 .replace(Event e) {
+        // `put` checks nothing: `take` has made sure that no link is left
+        discard unsafe mem::take(this.data as #mut Event)
+        unsafe mem::put(this.data as #mut Event, e)
+    }
+
+    @implicit
+    pub u0 drop(Self self) {
+        data, .. := self
+        unsafe mem::destroy(data as #mut Event)
+        unsafe heap::dealloc(data)
+    }
+}
+
+u8 main() {
+    s := Slot::with(Event::Call(Callback(seven)))
+    match s.event() {
+        Event::Call(c) => {
+            link := &c
+            s.replace(Event::Number(0x4141414141414141))
+            run := link.run
+            io::println(run())
+        }
+        Event::Number(_) => {}
+    }
+    0
+}

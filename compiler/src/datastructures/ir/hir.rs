@@ -977,9 +977,30 @@ pub enum Intrinsic {
     Unviewed,
     /// `unlocked`: the thread holds no lock on shared-mutable storage (the deadlock check `D` would succeed)
     Unlocked,
+    /// an operation of the library on the value at the raw pointer `args[0]`, which MIR building lowers to statements
+    InPlace(InPlace),
     /// a call of a function declared `@intrinsic` in `cix` (made by monomorphization); `args` are the value
     /// arguments, without the constant orderings, which are part of the call
     Cix(CixCall),
+}
+
+/// The operations on the value a raw pointer points to, behind `mem::destroy` and `mem::take` and in `sal.heap`. Each
+/// has the lifetime check of the storage that holds the value: a link into it would lead to a value that is gone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InPlace {
+    /// `destroy_in_place(p)`: destroys the value (nothing for a type whose values end without a trace)
+    Destroy,
+    /// `destroy_all_in_place(p, count)`: destroys the `count` values from `p` on as one group
+    DestroyAll,
+    /// `take_from_place(p)`: moves the value out
+    Take,
+    /// `check_block_freed(p)`: only the check, before the block that starts at `p` is freed
+    CheckFreed,
+    /// `check_block_moved(p)`: only the check, before the block that starts at `p` is moved
+    CheckMoved,
+    /// `counted_size(p)`: the size of a value if one value of a block can end, with the check of the links to it, while
+    /// its neighbours stay, otherwise 0; the block keeps a count for each value then
+    CountedSize,
 }
 
 impl Intrinsic {
@@ -1002,13 +1023,19 @@ impl Intrinsic {
             Intrinsic::Owns => "owns",
             Intrinsic::Unviewed => "unviewed",
             Intrinsic::Unlocked => "unlocked",
+            Intrinsic::InPlace(InPlace::Destroy) => "destroy_in_place",
+            Intrinsic::InPlace(InPlace::DestroyAll) => "destroy_all_in_place",
+            Intrinsic::InPlace(InPlace::Take) => "take_from_place",
+            Intrinsic::InPlace(InPlace::CheckFreed) => "check_block_freed",
+            Intrinsic::InPlace(InPlace::CheckMoved) => "check_block_moved",
+            Intrinsic::InPlace(InPlace::CountedSize) => "counted_size",
             Intrinsic::Cix(call) => call.op.spec().name,
         }
     }
 
     /// Whether only the library module declaring the intrinsic may name it (it is not public).
     pub fn is_internal(self) -> bool {
-        self == Intrinsic::Reserve
+        matches!(self, Intrinsic::Reserve | Intrinsic::InPlace(_))
     }
 
     /// Whether the intrinsic is a memory predicate (a test of the metadata of hybrid borrow checking).

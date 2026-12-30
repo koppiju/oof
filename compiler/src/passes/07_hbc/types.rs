@@ -172,8 +172,8 @@ pub(crate) struct TypeRel<'a> {
     carries: Memo<TyId, bool>,
     /// memo of [`TypeRel::links_in_heap`]
     links_in_heap: Memo<TyId, bool>,
-    /// growable-array types `[E]` that are also the target of an owner type `*([E])`: their root type id names
-    /// heap objects holding a handle as well as element buffers
+    /// growable-array types `[E]` that are also the target of an owner type `*([E])` or of a raw pointer `#[E]`: their
+    /// root type id names heap objects (or blocks) holding a handle as well as element buffers
     owned_buffers: BTreeSet<TyId>,
     /// the functions that calls through function pointers which stayed (or foreign code) may call, once the calls
     /// through pointers have been devirtualized (`targets`); `None` before
@@ -253,7 +253,11 @@ impl<'a> TypeRel<'a> {
         }
         let owned_buffers = (0..n)
             .filter_map(|i| match tcx.kind(TyId(i as u32)) {
-                TyKind::Owner { target: t, .. } if matches!(tcx.kind(*t), TyKind::Buffer(_)) => Some(*t),
+                TyKind::Owner { target: t, .. } | TyKind::Raw { target: t, .. }
+                    if matches!(tcx.kind(*t), TyKind::Buffer(_)) =>
+                {
+                    Some(*t)
+                }
                 _ => None,
             })
             .collect();
@@ -758,7 +762,8 @@ impl<'a> TypeRel<'a> {
     /// into: [`containers`](Self::containers) without the locals that hold a growable-array handle. The root type
     /// `[E]` names both a local holding the handle and the element buffer; the element buffer stores values of the
     /// types inline in `E` only, so a link to the handle (`u = [E]`) points into the buffer's storage only if `E`
-    /// itself contains a `[E]` inline, or if `[E]` is also the type of heap objects (some owner type `*([E])`). (No
+    /// itself contains a `[E]` inline, or if `[E]` is also the type of heap objects (some owner type `*([E])`) or of the
+    /// values in raw memory (`#[E]`). (No
     /// root is left out in a program that reinterprets storage.)
     pub fn heap_containers(&self, u: TyId) -> TySet {
         let mut s = self.containers(u);

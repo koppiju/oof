@@ -16,7 +16,7 @@ use crate::interpreter::values::Val;
 use crate::passes::c_parts::OptRepr;
 
 /// The message of a failed lifetime check (`oofrt_check_unlinked`).
-const LINKED: &str = "the object is destroyed or relocated while links to it still exist";
+pub(super) const LINKED: &str = "the object is destroyed or relocated while links to it still exist";
 
 impl<'a> Machine<'a> {
     /// Registers the new heap object at `object` of type `target` as a root if objects of its type have metadata
@@ -138,6 +138,7 @@ impl<'a> Machine<'a> {
         let Some(addr) = self.counted_address(ty, v, delta) else { return Ok(()) };
         let Some(root) = self.roots.root_at(addr) else { return self.audit_target(addr) };
         self.roots.meta(root).count += delta;
+        self.roots.count_value_link(addr, delta);
         if delta < 0 { self.audit_released(root) } else { Ok(()) }
     }
 

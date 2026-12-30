@@ -224,7 +224,8 @@ impl Ll<'_, '_> {
         let params: Vec<TyId> = sig.params.iter().map(|p| p.ty).filter(|t| !self.cx.is_zst(*t)).collect();
         let ret = self.repr(sig.result);
         let reprs: Vec<Repr> = params.iter().map(|t| self.repr(*t)).collect();
-        let symbol = self.cx.program.def(def).name.clone();
+        let name = self.cx.program.def(def).name.clone();
+        let symbol = if self.cx.headers.blocks() { name } else { without_block_roots(name) };
         let abi = FnAbi::new(global(&symbol), ret, reprs.clone());
         if !abi.internal {
             self.module.declare(&symbol, callee_of(&abi));
@@ -327,4 +328,13 @@ fn callee_of(abi: &FnAbi) -> Callee {
 /// The C parameter list `decls` joined, or `void`.
 fn join_or_void(decls: &[String]) -> String {
     if decls.is_empty() { "void".to_string() } else { decls.join(", ") }
+}
+
+/// The function that does the work of the runtime's function `name` in a program that keeps no metadata for the blocks
+/// of `sal.heap` (`RootHeaders::blocks`): the one for plain blocks; any other function is itself.
+fn without_block_roots(name: String) -> String {
+    match name.strip_prefix("oofrt_block_") {
+        Some(operation) => format!("oofrt_plain_block_{operation}"),
+        None => name,
+    }
 }

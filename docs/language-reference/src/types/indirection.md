@@ -270,6 +270,7 @@ number of elements, a simple growable array looks like this:
 
 ```oof
 use std.io
+use std.mem
 use sal.heap
 
 pub struct Vector[T](#own T buf, usize cap, usize len)
@@ -283,13 +284,14 @@ impl Vector[T] {
             // resizes the block in the field
             unsafe heap::realloc(&mut this.buf, this.cap)!!
         }
-        unsafe *this.buf[this.len] = elem
+        unsafe mem::put(this.buf + this.len, elem)
         this.len += 1
     }
 
     @implicit
     pub u0 drop(Self self) {
-        buf, .. := self                    // takes the value apart
+        buf, _, len := self                // takes the value apart
+        unsafe mem::destroy_all(buf, len)
         unsafe heap::dealloc(buf)
     }
 }
@@ -306,5 +308,6 @@ u8 main() {
 20 32
 ```
 
-(It frees the block but does not destroy the elements, so it is only good for types that need no destruction, such as
-numbers.)
+The destructor destroys the elements before it frees the block. `mem::destroy_all` does nothing for a type that needs no
+destruction, such as `u32`, so the vector works with every type of element. See
+[values in raw memory](../unsafe.md#values-in-raw-memory).

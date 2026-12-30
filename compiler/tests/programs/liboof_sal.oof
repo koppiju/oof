@@ -1,5 +1,6 @@
 //@ run
 //@ exit: 3
+//@ metadata: table
 // The SAL modules of the port `posix` directly: console, files and directories with their error paths, clocks,
 // randomness, the heap, the process and the environment. Ends through `sal.rt::exit`, which flushes standard
 // output.

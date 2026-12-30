@@ -4,6 +4,7 @@
 #include <assert.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -490,6 +491,102 @@ static void multiword_tests(void) {
     assert_root_over(multiword, sizeof multiword, NULL);
 }
 
+/* The blocks of `sal.heap`: a block is a root from its allocation until it is freed, also after it was resized to more
+ * than one leaf; memory that is no block (`malloc`) is freed all the same. */
+static void block_tests(void) {
+    char *p = oofrt_block_alloc(40, 0);
+    assert_root_over(p, 40, (oofrt_header *)p);
+    oofrt_count_up(oofrt_root_at(p + 20));
+    assert(oofrt_count(oofrt_root_at(p)) == 1);
+    oofrt_count_down(oofrt_root_at(p));
+    p[39] = 7;
+    size_t big = OOFRT_LEAF_SPAN + 100;
+    p = oofrt_block_resize(p, big, 0);
+    assert(p[39] == 7);
+    assert_root_over(p, big, (oofrt_header *)p);
+#ifndef __SANITIZE_THREAD__
+    /* no memory is left for the new size: the block stays as it is (the allocator of ThreadSanitizer ends the program) */
+    assert(!oofrt_block_resize(p, PTRDIFF_MAX, 0));
+    assert_root_over(p, big, (oofrt_header *)p);
+#endif
+    oofrt_block_free(p);
+    char *empty = oofrt_block_alloc(0, 0);
+    assert(oofrt_root_at(empty) == (oofrt_header *)empty);
+    oofrt_block_free(empty);
+    char *foreign = malloc(40);
+    assert(!oofrt_root_at(foreign));
+    foreign = oofrt_block_resize(foreign, 80, 0);
+    assert(!oofrt_root_at(foreign));
+    oofrt_block_free(foreign);
+    oofrt_block_free(malloc(8));
+    oofrt_block_free(NULL);
+}
+
+/* the outcome of a check: whether it passes, with a site that records it instead of ending the program */
+#define PASSES(check)                                                                                                  \
+    ({                                                                                                                 \
+        bool passed = true;                                                                                            \
+        oofrt_site tested = site;                                                                                      \
+        tested.result = &passed;                                                                                       \
+        check;                                                                                                         \
+        passed;                                                                                                        \
+    })
+
+/* A block of several values counts the links to each of them; the block as a whole ends with the links it holds itself. */
+static void value_tests(void) {
+    enum { SIZE = 24 };
+    char *p = oofrt_block_alloc(10 * SIZE, SIZE);
+    for (size_t i = 0; i < 10 * SIZE; i++) {
+        assert(p[i] == 0);
+    }
+    assert(PASSES(oofrt_check_values_unlinked(p, 10 * SIZE, &tested)));
+    oofrt_count_at(p + 3 * SIZE + 8, 1, false);
+    oofrt_count_at(p + 3 * SIZE, 1, true);
+    oofrt_count_at(p + 5 * SIZE, 1, false);
+    assert(oofrt_count(oofrt_root_at(p)) == 3);
+    assert(PASSES(oofrt_check_values_unlinked(p, 3 * SIZE, &tested)));
+    assert(!PASSES(oofrt_check_values_unlinked(p + 3 * SIZE, SIZE, &tested)));
+    assert(!PASSES(oofrt_check_values_unlinked(p + SIZE, 3 * SIZE, &tested)));
+    assert(PASSES(oofrt_check_values_unlinked(p + 4 * SIZE, SIZE, &tested)));
+    assert(!PASSES(oofrt_check_values_unlinked(p + 4 * SIZE, 2 * SIZE, &tested)));
+    assert(PASSES(oofrt_check_values_unlinked(p + 3 * SIZE, 0, &tested)));
+    assert(!PASSES(oofrt_check_values_unlinked(p + 9 * SIZE, 9 * SIZE, &tested)));
+    oofrt_count_at(p + 3 * SIZE, -1, false);
+    assert(!PASSES(oofrt_check_values_unlinked(p + 3 * SIZE, SIZE, &tested)));
+    oofrt_count_at(p + 3 * SIZE + 8, -1, true);
+    assert(PASSES(oofrt_check_values_unlinked(p + 3 * SIZE, SIZE, &tested)));
+
+    assert(oofrt_linked_block_size(p) == 10 * SIZE);
+    assert(PASSES(oofrt_check_only_own_links(p, 1, &tested)));
+    assert(!PASSES(oofrt_check_only_own_links(p, 0, &tested)));
+    oofrt_count_at(p + 5 * SIZE, -1, false);
+    assert(oofrt_linked_block_size(p) == 0);
+
+    /* smaller and larger again: the places that held values before are empty */
+    memset(p, 7, 10 * SIZE);
+    p = oofrt_block_resize(p, SIZE, SIZE);
+    p = oofrt_block_resize(p, 5 * OOFRT_LEAF_SPAN, SIZE);
+    for (size_t i = 0; i < 20 * SIZE; i++) {
+        assert(p[i] == (i < SIZE ? 7 : 0));
+    }
+    char *far = p + 4 * OOFRT_LEAF_SPAN / SIZE * SIZE;
+    oofrt_count_at(far, 1, false);
+    assert(oofrt_linked_block_size(p) == 5 * OOFRT_LEAF_SPAN);
+    assert(!PASSES(oofrt_check_values_unlinked(far, SIZE, &tested)));
+    assert(PASSES(oofrt_check_values_unlinked(far + SIZE, SIZE, &tested)));
+    assert_root_over(p, 5 * OOFRT_LEAF_SPAN, (oofrt_header *)p);
+    oofrt_block_free(p);
+    assert_root_over(p, 5 * OOFRT_LEAF_SPAN, NULL);
+
+    /* any other root has one count for all that lies in it */
+    char *object = oofrt_alloc(64, 16, OOFRT_HEADER_WORDS);
+    oofrt_count_at(object + 32, 1, false);
+    assert(!PASSES(oofrt_check_values_unlinked(object, 8, &tested)));
+    oofrt_count_at(object + 32, -1, false);
+    assert(PASSES(oofrt_check_values_unlinked(object, 8, &tested)));
+    oofrt_free(object, OOFRT_HEADER_WORDS);
+}
+
 /* storage of roots that one thread hands over to another, as the allocator does with a freed block: a root that
  * fits into a granule and one that spills over into the next leaf */
 static _Alignas(OOFRT_GRANULE) char handed_small[OOFRT_GRANULE];
@@ -897,6 +994,8 @@ int main(void) {
 #ifndef OOFRT_HEADERS
     handover_tests();
     multiword_tests();
+    block_tests();
+    value_tests();
 #endif
     fair_lock_tests();
     inner_lock_tests();

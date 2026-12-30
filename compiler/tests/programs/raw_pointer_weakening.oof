@@ -1,4 +1,5 @@
 //@ run
+//@ metadata: table
 // Raw pointers lend themselves as weaker ones without a cast (D231): an owning block `#own T` is passed where
 // `#mut T` and `#T` are expected and stays owned, so it is given back afterwards; a `#mut T` is passed as `#T`.
 use sal.heap

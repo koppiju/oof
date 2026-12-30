@@ -57,8 +57,10 @@ impl Ll<'_, '_> {
                 let v = self.rt(&mut f.b, "oofrt_cancelled", &[]).expect("a flag");
                 self.store_result(f, dest, Op::Scalar(v))
             }
-            // MIR construction lowers them to tests of checks (runtime operations); `ignore` is lowered to a leak
-            Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked | Intrinsic::Ignore => Ok(()),
+            // MIR construction lowers them to tests of checks (runtime operations); `ignore` is lowered to a leak, the
+            // operations on the target of a raw pointer to statements
+            Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked => Ok(()),
+            Intrinsic::Ignore | Intrinsic::InPlace(_) => Ok(()),
             Intrinsic::Join | Intrinsic::Cancel => self.join(f, i, args, dest),
             Intrinsic::Cix(call) => self.cix(f, call, args, dest),
         }

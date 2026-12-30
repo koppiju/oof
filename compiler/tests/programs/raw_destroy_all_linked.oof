@@ -1,0 +1,19 @@
+//@ panic: links to it still exist
+//@ metadata: table
+// Values destroyed together may link to each other, but no other value may link to them, not even one of the same block.
+use sal.heap
+use std.io
+use std.mem
+
+struct Node(u32 v, ?&Node next)
+
+u8 main() {
+    nodes := unsafe heap::alloc[Node](3)!!
+    unsafe mem::put(nodes + 0, Node(1, none))
+    unsafe mem::put(nodes + 1, Node(2, some(unsafe &*(nodes + 0))))
+    unsafe mem::put(nodes + 2, Node(3, some(unsafe &*(nodes + 1))))
+    unsafe mem::destroy_all(nodes as #mut Node, 2)
+    io::println("not reached")
+    unsafe heap::dealloc(nodes)
+    0
+}

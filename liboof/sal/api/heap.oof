@@ -16,9 +16,18 @@ pub unsafe #own T alloc[T](usize count) !HeapErr
 
 /// Resizes the block `p` (from `alloc`) in place to hold `count` values of type `T`, keeping its contents up to the
 /// smaller size; the block may move, `p` then owns the moved one. `OutOfMemory` if no memory is left or
-/// `count * sizeof(T)` overflows: `p` is unchanged then and still owns the old block.
+/// `count * sizeof(T)` overflows: `p` is unchanged then and still owns the old block. A runtime check, unless the compiler
+/// proves it, makes sure that no link leads into the block, not even one that is stored in it.
+///
+/// The places that a smaller block cuts off must hold no value that has to be destroyed: it would be leaked.
 pub unsafe u0 realloc[T](&mut #own T p, usize count) !HeapErr
 
 /// Releases the block `p`, which came from `alloc` (possibly resized by `realloc`), and consumes it. Addresses derived
-/// from it must not be used afterwards.
+/// from it must not be used afterwards. A runtime check, unless the compiler proves it, makes sure that no link leads into
+/// the block; links that values in the block store themselves don't count, as they end with it.
+///
+/// The values in the block are not destroyed: `mem::destroy_all` does that before, or `mem::take` moves them out. A value
+/// that is still there is leaked with what it owns, also a linear one (a file that nobody closes): the compiler doesn't see
+/// it. Each place of the block must hold a value of type `T`, or none: a place is empty in a new block and after
+/// `mem::destroy` or `mem::take`.
 pub unsafe u0 dealloc[T](#own T p)

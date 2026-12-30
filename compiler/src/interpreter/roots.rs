@@ -23,6 +23,15 @@ pub(crate) struct RootMeta {
     pub(crate) views: i64,
 }
 
+/// The links to each value of a block of `sal.heap` (`oofrt_table.h`, "Blocks of values").
+#[derive(Debug)]
+struct ValueLinks {
+    /// the size of a value
+    size: u64,
+    /// by the position of a value in the block, the counted links to it, where there are or were any
+    links: BTreeMap<u64, i64>,
+}
+
 /// The registered roots.
 #[derive(Debug, Default)]
 pub(crate) struct Roots {
@@ -30,6 +39,8 @@ pub(crate) struct Roots {
     allocs: FxHashMap<u32, RootMeta>,
     /// the roots of locals: start address (in a stack allocation), mapped to the end address and the metadata
     stack: BTreeMap<u64, (u64, RootMeta)>,
+    /// the blocks that count the links to each value, by allocation id
+    values: FxHashMap<u32, ValueLinks>,
     /// the marks of the heap roots a destruction walk has frozen (`oofrt_table.h`, "Frozen storage"), by key
     frozen: BTreeMap<u64, String>,
     /// the values frozen while a destruction walks them in place, innermost last: start, size and mark
@@ -42,9 +53,33 @@ impl Roots {
         self.allocs.insert(start.alloc(), RootMeta { views, ..RootMeta::default() });
     }
 
+    /// The block starting at `start` (a registered root) has several values of `size` bytes, whose links are counted
+    /// for each value.
+    pub(crate) fn count_by_value(&mut self, start: Addr, size: u64) {
+        self.values.insert(start.alloc(), ValueLinks { size, links: BTreeMap::new() });
+    }
+
+    /// Adds `delta` to the links to the value at `addr`, if its block counts them.
+    pub(crate) fn count_value_link(&mut self, addr: Addr, delta: i64) {
+        if let Some(values) = self.values.get_mut(&addr.alloc()) {
+            *values.links.entry(addr.offset() / values.size).or_default() += delta;
+        }
+    }
+
+    /// Whether counted links lead to the `size` bytes at `addr` (at least 1), which are values in raw memory: into the
+    /// root there, unless its links are counted by value (`oofrt_check_values_unlinked`).
+    pub(crate) fn values_linked(&self, addr: Addr, size: u64) -> bool {
+        let linked = self.root_at(addr).and_then(|key| self.get(key)).is_some_and(|meta| meta.count != 0);
+        linked && self.values.get(&addr.alloc()).is_none_or(|values| {
+            let range = addr.offset() / values.size..=(addr.offset() + size - 1) / values.size;
+            values.links.range(range).any(|(_, count)| *count != 0)
+        })
+    }
+
     /// Ends the root of the allocation starting at `start` (if it is one).
     pub(crate) fn leave_alloc(&mut self, start: Addr) {
         self.allocs.remove(&start.alloc());
+        self.values.remove(&start.alloc());
         self.frozen.remove(&Addr::new(start.alloc(), 0).0);
     }
 

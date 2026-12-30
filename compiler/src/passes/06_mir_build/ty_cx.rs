@@ -79,6 +79,18 @@ impl<'a> TyCx<'a> {
         sig.receiver == Some(false) && sig.self_ty.is_some_and(shared_slice)
     }
 
+    /// Whether `def` belongs to `std.mem`, whose functions destroy and move values at raw pointers for their callers.
+    pub fn in_raw_memory_module(&self, def: DefId) -> bool {
+        self.program.module(self.def_module(def)).name == "std.mem"
+    }
+
+    /// Whether `place` is the target `*p` of a raw pointer `p`.
+    pub fn is_raw_target(&self, locals: &[mir::LocalDecl], place: &Place) -> bool {
+        let Some((Projection::Deref, base)) = place.projection.split_last() else { return false };
+        let pointer = Place { projection: base.to_vec(), ..place.clone() };
+        self.place_ty_id(locals, &pointer).is_some_and(|ty| matches!(self.kind(ty), TyKind::Raw { .. }))
+    }
+
     /// The source form of a type for diagnostics.
     pub fn ty_str(&self, ty: TyId) -> String {
         render_ty(ty, &mut |t| self.kind(t).clone(), &|d| ItemName::of(self.program.def(d).name.clone()))
@@ -262,6 +274,21 @@ impl<'a> TyCx<'a> {
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => self.typed.destructor(*def).is_some(),
             _ => false,
         })
+    }
+
+    /// Whether a link to a part of a value of the type may lead to something else once another value of the type is
+    /// stored in its place, although the storage lives on: the part belongs to a value that is destroyed
+    /// ([`Self::needs_destroy`]), or it is a payload, which only some values of the type have (that of an enum variant, of
+    /// an optional or of a result).
+    pub fn parts_may_end(&self, ty: TyId) -> bool {
+        let has_payload = |k: &TyKind| match k {
+            TyKind::Optional(_) | TyKind::Result { .. } => true,
+            TyKind::Enum { def, .. } => {
+                self.typed.enums.get(def).is_some_and(|e| e.variants.iter().any(|v| !v.fields.is_empty()))
+            }
+            _ => false,
+        };
+        self.needs_destroy(ty) || self.reaches(ty, false, &has_payload)
     }
 
     /// Whether a value of the type stores (inline or in objects it owns) a link or slice to storage that is not

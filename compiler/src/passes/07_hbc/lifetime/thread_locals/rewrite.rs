@@ -110,7 +110,8 @@ impl Rewrite<'_> {
                                 }
                             }
                         }
-                        PartialMember::Shell | PartialMember::Storage => {}
+                        PartialMember::Elements(count) => (self.local)(count),
+                        PartialMember::Shell | PartialMember::Storage | PartialMember::Block(_) => {}
                     }
                 }
             }

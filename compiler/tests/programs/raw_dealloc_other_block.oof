@@ -1,0 +1,19 @@
+//@ panic: links to it still exist
+//@ metadata: table
+// A link stored in another block leads into the block that is freed.
+use sal.heap
+use std.io
+
+struct Node(u32 v, ?&Node next)
+
+u8 main() {
+    a := unsafe heap::alloc[Node](1)!!
+    b := unsafe heap::alloc[Node](2)!!
+    unsafe *(a + 0) = Node(1, none)
+    unsafe *(b + 0) = Node(2, some(unsafe &*(a + 0)))
+    unsafe *(b + 1) = Node(3, some(unsafe &*(b + 0)))
+    unsafe heap::dealloc(a)
+    io::println("not reached")
+    unsafe heap::dealloc(b)
+    0
+}

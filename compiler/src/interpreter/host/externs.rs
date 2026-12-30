@@ -54,6 +54,12 @@ impl<'a> Machine<'a> {
             "oofport_alloc" | "oofport_zalloc" => self.heap_alloc(arg(0)),
             "oofport_realloc" => self.heap_realloc(Addr(arg(0)), arg(1)),
             "oofport_free" => self.heap_free(Addr(arg(0))),
+            "oofrt_block_alloc" => self.block_alloc(arg(0), arg(1)),
+            "oofrt_block_resize" => self.block_resize(Addr(arg(0)), arg(1), arg(2)),
+            "oofrt_block_free" => {
+                self.roots.leave_alloc(Addr(arg(0)));
+                self.heap_free(Addr(arg(0)))
+            }
             "oofrt_console_write" => self.console_write(arg(0), Addr(arg(1)), arg(2)),
             "oofrt_console_read" => self.console_read(Addr(arg(0)), arg(1)),
             "oofsal_on_windows" => Ok(Val::bool(cfg!(windows))),
@@ -143,6 +149,34 @@ impl<'a> Machine<'a> {
             self.mem.free(p).or_fault(self)?;
         }
         Ok(Val::Zst)
+    }
+
+    /// `oofrt_block_alloc(size, value)`: a block of `sal.heap`, a root if the program counts the links into blocks.
+    fn block_alloc(&mut self, size: u64, value: u64) -> Run<Val> {
+        let block = self.heap_alloc(size)?;
+        self.enter_block(block.bits(), size, value);
+        Ok(block)
+    }
+
+    /// `oofrt_block_resize(p, size, value)`: the block `p` with `size` bytes, whose links are counted anew.
+    fn block_resize(&mut self, p: Addr, size: u64, value: u64) -> Run<Val> {
+        let block = self.heap_realloc(p, size)?;
+        if block.bits() != 0 {
+            self.roots.leave_alloc(p);
+            self.enter_block(block.bits(), size, value);
+        }
+        Ok(block)
+    }
+
+    /// Registers the block of `size` bytes at `p` (0: none) as a root if the program counts the links into blocks: per
+    /// value if one of several values of the size `value` can end alone (otherwise `value` is 0).
+    fn enter_block(&mut self, p: u64, size: u64, value: u64) {
+        if p != 0 && self.layouts.cx.headers.blocks() {
+            self.enter_alloc_root(Addr(p), 0);
+            if value != 0 && size / value > 1 {
+                self.roots.count_by_value(Addr(p), value);
+            }
+        }
     }
 
     /// `oofrt_console_write(fd, bytes, len)`: writes to standard output (1) or error (2); the number written, or

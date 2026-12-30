@@ -19,6 +19,10 @@
 //! (`push`, `pop`, `replace`, `swap`, `buffer_reserve`). Every one of them gets a check here; hybrid borrow checking
 //! proves those in code that no destructor runs (`hbc::frozen`).
 //!
+//! The functions of `std.mem` get no check: they work on raw memory that no walk enters by itself (the walk of a
+//! container on a raw pointer is the destructor that calls them), and their caller guarantees that the value at the
+//! pointer is not being destroyed already.
+//!
 //! The check of a container given by link reads the target of that link, never the path the link was taken by: the
 //! operation changes what the link points to, while a variable, a field or an index on the path may have changed
 //! since, and an object on it may be gone. The path only tells whether a check is needed at all (it does not leave
@@ -36,6 +40,9 @@ use crate::utils::fx_hash::FxHashMap;
 
 /// Inserts the frozen checks of `body` (see the module documentation).
 pub(crate) fn insert(tcx: &TyCx, body: &mut Body, sites: &mut Sites) {
+    if tcx.in_raw_memory_module(body.owner) {
+        return;
+    }
     let links = single_links(body);
     let mut checks: Vec<(usize, usize, Change)> = Vec::new();
     {
@@ -135,8 +142,11 @@ impl Finder<'_, '_> {
                     out.push(Change::at("storing into", dest));
                 }
             }
-            StatementKind::DestroyGroup { places, .. } => {
-                out.extend(places.iter().filter(|p| self.checked(p)).map(|p| Change::at("destroying", p)));
+            StatementKind::DestroyGroup { places, partial, .. } => {
+                // a member whose storage alone takes part is only checked for links, nothing in it is destroyed
+                let storage_only = |i: usize| partial.iter().any(|(m, part)| *m == i && part.only_storage());
+                let destroyed = places.iter().enumerate().filter(|(i, p)| !storage_only(*i) && self.checked(p));
+                out.extend(destroyed.map(|(_, p)| Change::at("destroying", p)));
             }
             StatementKind::Drop(p) if self.checked(p) => out.push(Change::at("destroying", p)),
             StatementKind::SetNone(p) if self.checked(p) => out.push(Change::at("emptying", p)),

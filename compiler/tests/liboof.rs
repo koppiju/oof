@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 
 use oof::datastructures::instrumentation::{
-    CheckCategory, EntryKind, Report, StaticDecl, StaticMode, StaticOrigin,
+    CheckCategory, EntryKind, Report, ReportEntry, StaticDecl, StaticMode, StaticOrigin,
 };
 use oof::datastructures::ir::ast::{BinOp, UnOp};
 use oof::datastructures::ir::mir::{Body, Const, Operand, Rvalue, StatementKind, TerminatorKind};
@@ -59,6 +59,13 @@ fn library_module(location: &str) -> Option<&str> {
     Layer::of_module(module).is_some().then_some(module)
 }
 
+/// Whether the report entry `e` is a check of the memory that the program passes to a function of `std.mem` or `sal.heap`
+/// (`heap::dealloc`): a link of the program into this memory is the only reason for it.
+fn checks_memory_of_the_program(e: &ReportEntry) -> bool {
+    matches!(e.kind, EntryKind::Check | EntryKind::InvariantCheck)
+        && matches!(library_module(&e.location), Some("std.mem" | "sal.heap"))
+}
+
 /// Why the report of the program `file` breaks the rule that the library is static: library code may contain
 /// no check of its own, and bookkeeping only where a check in the program's code needs it (a link the program keeps
 /// into its own heap object, created by a library function); so a program whose own code is static has no runtime
@@ -69,10 +76,14 @@ fn library_violations(file: &Path, report: &Report) -> Vec<String> {
         .iter()
         .flat_map(|i| i.entries.iter().map(move |e| (i, e)))
         .filter(|(_, e)| e.kind != EntryKind::Bookkeeping && library_module(&e.location).is_some())
+        .filter(|(_, e)| !checks_memory_of_the_program(e))
         .map(|(i, e)| (i.item.as_str(), e.id.as_str()))
         .collect();
     let mut out = Vec::new();
     for e in report.items.iter().flat_map(|i| &i.entries).filter(|e| library_module(&e.location).is_some()) {
+        if checks_memory_of_the_program(e) {
+            continue;
+        }
         let serves_library = e.observed_by.iter().any(|c| checks_in_library.contains(&(c.item.as_str(), c.check.as_str())));
         if e.kind != EntryKind::Bookkeeping || serves_library || e.observed_by.is_empty() {
             out.push(format!("{}: {} {} at {}: {}", file.display(), e.id, e.operation, e.location, e.message));
@@ -97,7 +108,8 @@ fn the_library_needs_no_runtime_checks() {
         let compiled = compile(&file, None, options).unwrap_or_else(|e| panic!("{}: {}", file.display(), e.join("\n")));
         offending.extend(library_violations(&file, &compiled.report));
         let own_checks = compiled.report.items.iter().flat_map(|i| &i.entries).any(|e| library_module(&e.location).is_none());
-        let library_ops = compiled.report.items.iter().flat_map(|i| &i.entries).any(|e| library_module(&e.location).is_some());
+        let is_library_op = |e: &ReportEntry| library_module(&e.location).is_some() && !checks_memory_of_the_program(e);
+        let library_ops = compiled.report.items.iter().flat_map(|i| &i.entries).any(is_library_op);
         if !own_checks && library_ops {
             offending.push(format!("{}: runtime operations in the library of a static program", file.display()));
         }
@@ -318,6 +330,9 @@ const EXTERNS_WITHOUT_NOESCAPE: &[&str] = &[
     "oofport_realloc",
     "oofport_thread_yield",
     "oofport_zalloc",
+    "oofrt_block_alloc",
+    "oofrt_block_free",
+    "oofrt_block_resize",
     "oofrt_cancelled",
     "oofrt_check_oom",
     "oofrt_executor_new",

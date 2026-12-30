@@ -439,7 +439,7 @@ pub(crate) fn destroyed_places(st: &StatementKind) -> Option<(&[Place], bool)> {
 /// destructor's receiver), which destroy nothing and run no destructor.
 pub(crate) fn destroyed_values(st: &StatementKind) -> Vec<&Place> {
     let places = destroyed_places(st).map_or(&[][..], |(places, _)| places);
-    let destroyed = |i: usize| part_of(st, i) != Some(&PartialMember::Storage);
+    let destroyed = |i: usize| !part_of(st, i).is_some_and(PartialMember::only_storage);
     places.iter().enumerate().filter(|(i, _)| destroyed(*i)).map(|(_, p)| p).collect()
 }
 
@@ -470,7 +470,7 @@ pub(crate) fn ended_locals(body: &Body, st: &StatementKind) -> Vec<Local> {
     for (i, p) in places.iter().enumerate().filter(|(_, p)| p.global.is_none()) {
         let part = part_of(st, i);
         let whole = part.is_none() && p.projection.is_empty();
-        let returned = part == Some(&PartialMember::Storage);
+        let returned = part.is_some_and(PartialMember::only_storage);
         if !out.contains(&p.local) && (whole || !named_later(body, st, p.local, returned)) {
             out.push(p.local);
         }

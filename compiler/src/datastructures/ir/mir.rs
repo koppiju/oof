@@ -762,8 +762,31 @@ pub enum PartialMember {
     /// only the storage root containing the place takes part: it is checked in step 3, nothing is destroyed or
     /// freed. Used for a local with a header (links may point into its frame storage) that is not destroyed as a
     /// whole (its storage ends with the scope), and before a value is moved out of a place that links may reach
-    /// through the root (D13, see `mir_build::elaborate::move_checks`)
+    /// through the root (D13, see `mir_build::elaborate::move_checks`). If the place is the target of a raw pointer in a
+    /// block of `sal.heap`, the check asks about the place only, not about the other values in the block
     Storage,
+    /// like [`Storage`](Self::Storage), but for the whole block of `sal.heap` that starts at the place, the target of a
+    /// raw pointer
+    Block(BlockEnd),
+    /// the place is the first of as many values as the local says, one behind the other, the target of a raw pointer:
+    /// each step of the protocol runs for all of them before the next one (`mem::destroy_all`)
+    Elements(Local),
+}
+
+impl PartialMember {
+    /// Whether nothing of the member is destroyed or freed: only its storage is checked.
+    pub fn only_storage(&self) -> bool {
+        matches!(self, PartialMember::Storage | PartialMember::Block(_))
+    }
+}
+
+/// What happens to a block of `sal.heap` after the check that nothing links into it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BlockEnd {
+    /// it is freed: the links stored in the block itself end with it, so they do not count
+    Freed,
+    /// it may move, and its values live on: no link may lead into it
+    Moved,
 }
 
 /// Whether a field of a partially moved struct is available (fully initialized) when its destructor runs.

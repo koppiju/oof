@@ -79,6 +79,58 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// Whether the end of a block of `sal.heap` for values of type `ty` looks for the links stored in its places
+    /// ([`Cx::own_links`]).
+    pub(crate) fn looks_for_links_in(&self, ty: TyId) -> bool {
+        self.headers.counted_by_value(ty) && self.stores_counted_links(ty)
+    }
+
+    /// The C statements adding the number of links stored in the value `*ptr` of type `ty` that lead into the root `h` to
+    /// `n` (empty if it stores none). A place that holds no value is zero, and stores no link.
+    pub(crate) fn own_links(&mut self, ty: TyId, ptr: &str) -> String {
+        match self.kind(ty) {
+            TyKind::Link { .. } | TyKind::Slice { .. } if self.link_root(ty, &format!("(*({ptr}))")) != "NULL" => {
+                format!("n += oofrt_root_at({}) == h;", self.counted_address(ty, &format!("(*({ptr}))")))
+            }
+            TyKind::Optional(inner) if self.opt_repr(*inner) != OptRepr::Tagged => {
+                let inner = *inner;
+                self.own_links(inner, ptr)
+            }
+            TyKind::Link { .. } | TyKind::Slice { .. } => String::new(),
+            _ if self.is_zst(ty) || !self.stores_counted_links(ty) => String::new(),
+            _ => {
+                let g = self.own_links_glue(ty);
+                format!("n += {g}({ptr}, h);")
+            }
+        }
+    }
+
+    /// Name of the glue `uint64_t g(T *p, const oofrt_header *h)` for the links in a value of type `ty` that lead into
+    /// the root `h` ([`Cx::own_links`]), requesting its emission.
+    fn own_links_glue(&mut self, ty: TyId) -> String {
+        let name = format!("oof_own_links_{}", ty.0);
+        if self.own_links_done.insert(ty) {
+            let cty = self.cty_ref(ty);
+            let _ = writeln!(self.glue_protos, "{INTERNAL} uint64_t {name}({cty} *p, const oofrt_header *h);");
+            self.own_links_queue.push(ty);
+        }
+        name
+    }
+
+    /// Emits the body of the glue of `ty` that counts its links into a root.
+    pub(crate) fn gen_own_links_glue(&mut self, ty: TyId) {
+        let cty = self.cty(ty);
+        let mut b = String::new();
+        self.visit_parts(ty, &mut b, &mut |cx, b, part| {
+            let s = cx.own_links(part.ty, part.ptr);
+            if !s.is_empty() {
+                let _ = writeln!(b, "{}{s}", part.indent);
+            }
+        });
+        let head = format!("uint64_t oof_own_links_{}({cty} *p, const oofrt_header *h)", ty.0);
+        self.define_glue(format!("{INTERNAL} {head} {{\n    uint64_t n = 0;\n{b}    return n;\n}}\n"));
+    }
+
     /// Name of the retain glue of `ty`, requesting its emission.
     fn retain_glue(&mut self, ty: TyId) -> String {
         if let Some(name) = self.retain_names.get(&ty) {

@@ -15,8 +15,8 @@
  *   word, so that the root containing an address is found without scanning the bitmap back to its start;
  * - one byte: the link count of the root that starts there;
  * - in columns mapped when they are first used, one word each for the view state, for the ownership word, for a
- *   link count that outgrew its byte, and for the frozen mark of a root that a destruction walks (see "Frozen
- *   storage" below).
+ *   link count that outgrew its byte, for the frozen mark of a root that a destruction walks (see "Frozen
+ *   storage" below), and for the links to each value of a block of `sal.heap` (see "Blocks of values" below).
  *
  * Only the cells of the first granule of a root are used, and a granule belongs to at most one root: registered
  * roots start at addresses that are multiples of 16 (the allocator guarantees it for heap storage, the generated
@@ -49,6 +49,7 @@ typedef struct oofrt_leaf {
     uint64_t *owners;
     uint64_t *wide;
     uint64_t *frozen;
+    uint64_t *values;
     /* one bit per granule: a root starts in it / it belongs to a root */
     uint64_t starts[OOFRT_LEAF_GRANULES / 64];
     uint64_t covered[OOFRT_LEAF_GRANULES / 64];
@@ -153,9 +154,10 @@ static inline void oofrt_mark_word(uint64_t *word, uint64_t bits, bool set) {
     }
 }
 
-/* the general forms of oofrt_root_enter and oofrt_root_leave: roots of any size, leaves that do not exist yet */
+/* the general forms of oofrt_root_enter and oofrt_root_leave: roots of any size, leaves that do not exist yet; the
+ * latter returns the size of the root, rounded up to granules */
 void oofrt_root_enter_far(void *start, size_t size);
-void oofrt_root_leave_far(void *start);
+size_t oofrt_root_leave_far(void *start);
 
 /* Registers the root of `size` bytes starting at `start` (a multiple of 16): its metadata is zero. Registering a
  * root again resets its link count. Inline for the common case, a root whose granules lie in one word of the
@@ -349,8 +351,9 @@ static inline uint64_t *oofrt_wide_count(oofrt_header *h) {
     return oofrt_column_cell(h, &oofrt_leaf_of(h)->wide);
 }
 
-/* adds `change` (1 or -1) to a count that is in the column or leaves the range of the byte */
-void oofrt_count_widen(oofrt_header *h, int change, bool atomic);
+/* adds `change` (1 or -1) to a count that is in the column or leaves the range of the byte, for a link to `addr`, which
+ * lies in the root `h` */
+void oofrt_count_widen(oofrt_header *h, const void *addr, int change, bool atomic);
 
 /* whether `change` keeps a count held in the byte `cell` inside the byte's range */
 static inline bool oofrt_count_stays(uint8_t cell, int change) {
@@ -358,16 +361,16 @@ static inline bool oofrt_count_stays(uint8_t cell, int change) {
     return change > 0 ? count < OOFRT_COUNT_WIDE - 1 : (uint8_t)(count - 1) < OOFRT_COUNT_WIDE - 1;
 }
 
-static inline void oofrt_count_change(oofrt_header *h, int change) {
+static inline void oofrt_count_change(oofrt_header *h, const void *addr, int change) {
     uint8_t *cell = oofrt_count_cell(h);
     if (oofrt_count_stays(*cell, change)) {
         *cell = (uint8_t)(*cell + change);
     } else {
-        oofrt_count_widen(h, change, false);
+        oofrt_count_widen(h, addr, change, false);
     }
 }
 
-static inline void oofrt_count_change_atomic(oofrt_header *h, int change) {
+static inline void oofrt_count_change_atomic(oofrt_header *h, const void *addr, int change) {
     uint8_t *cell = oofrt_count_cell(h);
     uint8_t old = __atomic_load_n(cell, __ATOMIC_ACQUIRE);
     while (oofrt_count_stays(old, change)) {
@@ -376,7 +379,7 @@ static inline void oofrt_count_change_atomic(oofrt_header *h, int change) {
             return;
         }
     }
-    oofrt_count_widen(h, change, true);
+    oofrt_count_widen(h, addr, change, true);
 }
 
 /* the leaf of the megabyte containing `addr`, created if there is none yet */
@@ -432,9 +435,9 @@ static inline void oofrt_count_at(const void *addr, int change, bool atomic) {
     if (root) {
         OOFRT_LINK_COUNT();
         if (atomic) {
-            oofrt_count_change_atomic(root, change);
+            oofrt_count_change_atomic(root, addr, change);
         } else {
-            oofrt_count_change(root, change);
+            oofrt_count_change(root, addr, change);
         }
     }
 }
@@ -465,7 +468,7 @@ static inline __attribute__((always_inline)) void oofrt_count_start(const void *
     if (oofrt_count_stays(old, change)) {
         *cell = (uint8_t)(old + change);
     } else {
-        oofrt_count_widen((oofrt_header *)addr, change, false);
+        oofrt_count_widen((oofrt_header *)addr, addr, change, false);
     }
 }
 
@@ -527,10 +530,10 @@ static inline void oofrt_count_set(oofrt_header *h, uint64_t count) {
     }
 }
 
-static inline void oofrt_count_up(oofrt_header *h) { oofrt_count_change(h, 1); }
-static inline void oofrt_count_down(oofrt_header *h) { oofrt_count_change(h, -1); }
-static inline void oofrt_count_up_atomic(oofrt_header *h) { oofrt_count_change_atomic(h, 1); }
-static inline void oofrt_count_down_atomic(oofrt_header *h) { oofrt_count_change_atomic(h, -1); }
+static inline void oofrt_count_up(oofrt_header *h) { oofrt_count_change(h, h, 1); }
+static inline void oofrt_count_down(oofrt_header *h) { oofrt_count_change(h, h, -1); }
+static inline void oofrt_count_up_atomic(oofrt_header *h) { oofrt_count_change_atomic(h, h, 1); }
+static inline void oofrt_count_down_atomic(oofrt_header *h) { oofrt_count_change_atomic(h, h, -1); }
 
 static inline uint64_t oofrt_count(oofrt_header *h) {
     uint8_t count = *oofrt_count_cell(h) & OOFRT_COUNT_WIDE;
@@ -541,5 +544,32 @@ static inline uint64_t oofrt_count_atomic(oofrt_header *h) {
     uint8_t count = __atomic_load_n(oofrt_count_cell(h), __ATOMIC_ACQUIRE) & OOFRT_COUNT_WIDE;
     return count != OOFRT_COUNT_WIDE ? count : __atomic_load_n(oofrt_wide_count(h), __ATOMIC_ACQUIRE);
 }
+
+/* Blocks of values. A block of `sal.heap` that has room for several values, one of which can be destroyed or moved out
+ * while links lead to its neighbours, counts the links to each value beside those to the whole block. The cell of its
+ * root in the column `values` holds the size of a value (shifted, with the lowest bit set) until the first link into the
+ * block comes, and from then on the address of these counts. The count of such a root is kept in the column `wide` from
+ * the start: so every update of it leaves the fast path, and the updates of other roots do not look for the counts. */
+typedef struct oofrt_value_links {
+    size_t size; /* of a value */
+    size_t len;
+    uint32_t links[];
+} oofrt_value_links;
+
+/* The check before the `size` bytes at `addr` end, which are one or more values in raw memory: no counted link may lead
+ * to them. In a block without counts per value, and in any other root, no link may lead into the root at all. */
+void oofrt_values_linked(oofrt_header *root, const void *addr, uint64_t size, const oofrt_site *site);
+static inline void oofrt_check_values_unlinked(const void *addr, uint64_t size, const oofrt_site *site) {
+    oofrt_header *root = size ? oofrt_root_at(addr) : NULL;
+    if (root && oofrt_count_atomic(root) != 0) {
+        oofrt_values_linked(root, addr, size, site);
+    }
+}
+
+/* the size of the block of `sal.heap` at `p` (rounded up to granules) if links lead into it, otherwise 0 */
+size_t oofrt_linked_block_size(const void *p);
+/* The check before the block at `p`, into which links lead, is freed: `own` of them are stored in the block itself and
+ * end with it, no other may exist. */
+void oofrt_check_only_own_links(const void *p, uint64_t own, const oofrt_site *site);
 
 #endif

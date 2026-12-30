@@ -250,6 +250,9 @@ pub(crate) struct Cx<'a> {
     /// retain glue (`link_glue.rs`)
     retain_names: HashMap<TyId, String>,
     retain_queue: Vec<TyId>,
+    /// the glue that counts the links of a value into a root (`link_glue.rs`)
+    own_links_done: HashSet<TyId>,
+    own_links_queue: Vec<TyId>,
     /// isolation glue (`concurrency.rs`)
     iso_names: HashMap<TyId, String>,
     iso_queue: Vec<TyId>,
@@ -350,6 +353,8 @@ impl<'a> Cx<'a> {
             descent_queue: Vec::new(),
             retain_names: HashMap::new(),
             retain_queue: Vec::new(),
+            own_links_done: HashSet::new(),
+            own_links_queue: Vec::new(),
             iso_names: HashMap::new(),
             iso_queue: Vec::new(),
             ctx_done: HashSet::new(),
@@ -511,6 +516,10 @@ impl<'a> Cx<'a> {
             }
             if let Some(ty) = self.retain_queue.pop() {
                 self.gen_retain_glue(ty);
+                continue;
+            }
+            if let Some(ty) = self.own_links_queue.pop() {
+                self.gen_own_links_glue(ty);
                 continue;
             }
             if let Some(ty) = self.iso_queue.pop() {

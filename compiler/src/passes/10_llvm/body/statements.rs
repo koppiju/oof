@@ -3,6 +3,7 @@
 
 use super::FnLl;
 use crate::datastructures::ir::mir::{BasicBlock, Local, Operand, Origin, Place, Projection, Rvalue, StatementKind};
+use crate::datastructures::types::ty::TyId;
 use crate::passes::llvm::ir::Value;
 use crate::passes::llvm::{Gen, Ll};
 
@@ -18,14 +19,37 @@ impl Ll<'_, '_> {
         origin: Origin,
     ) -> Gen<()> {
         let cleared = self.mirrored_field(f, at, place, rv)?;
+        let vacated = self.vacated_place(f, rv)?;
         if !self.atomic_access(f, place, rv, origin, &at.0.statements[at.1 + 1..])? {
             self.assign(f, place, rv, origin)?;
         }
         if let Some(field) = cleared {
             self.clear_field(f, &field)?;
         }
+        if let Some((addr, ty)) = vacated {
+            self.vacate(f, ty, &addr);
+        }
         self.receiver_unpacked(f, rv);
         Ok(())
+    }
+
+    /// The place in raw memory that `rv` moves a value out of, if the place must be cleared then: its address, computed
+    /// before the statement, and the type of the value.
+    fn vacated_place(&mut self, f: &mut FnLl, rv: &Rvalue) -> Gen<Option<(Value, TyId)>> {
+        let tcx = self.cx.tcx();
+        let Some(moved) = crate::passes::hbc::reinterpretation::moved_whole(&tcx, &f.body.locals, rv) else { return Ok(None) };
+        let place = self.place(f, moved)?;
+        Ok(place.sized().map(|ty| (place.addr, ty)))
+    }
+
+    /// The value of type `ty` at `addr` in raw memory has ended. If it stored links and may lie in a block that counts by
+    /// value, its place is cleared: before the block is freed, the links that it holds itself are looked up in all of its
+    /// places (`RootHeaders::counted_by_value`).
+    pub(crate) fn vacate(&mut self, f: &mut FnLl, ty: TyId, addr: &Value) {
+        if self.cx.looks_for_links_in(ty) {
+            let size = self.layouts.layout(self.cx, ty).size;
+            f.b.zero(addr, size);
+        }
     }
 
     /// In an implicit destructor, after `rv` if it moves the receiver as a whole (the unpacking of the receiver):

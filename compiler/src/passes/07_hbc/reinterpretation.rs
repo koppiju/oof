@@ -63,6 +63,12 @@
 //! here. A foreign function uses the storage it is given as its declaration says: behind `#mut #char`, it leaves a
 //! pointer.
 //!
+//! # Blocks of `sal.heap`
+//!
+//! A block that `sal.heap` hands out is storage of the type it is allocated for: an arena in a block of `u8` whose
+//! addresses are cast to `#mut P` holds links to a `P` in the storage of a `u8`, so the checks before that block is freed
+//! ask for them. Without such a cast, the types say which links a block can have.
+//!
 //! # Limits
 //!
 //! The language does not define what a program does that uses an object as one of another type (book: "Undefined
@@ -79,15 +85,20 @@ use super::targets::ForeignCode;
 use super::types::TypeRel;
 use crate::datastructures::ir::ast::BinOp;
 use crate::datastructures::ir::mir::{
-    Body, Callee, Local, Operand, Place, RtOp, RtOpKind, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
+    Body, Callee, Local, LocalDecl, Operand, Place, RtOp, RtOpKind, RETURN_PLACE, Rvalue, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::mir_build::PTy;
+use crate::passes::mir_build::{PTy, TyCx, effect_of, mentions_of_terminator};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
+use crate::utils::items::def_module;
 
 /// The foreign functions whose result is new memory (for `realloc`: or the block it is given, which was new memory).
 const ALLOCATORS: [&str; 4] = ["malloc", "calloc", "realloc", "aligned_alloc"];
+
+/// The functions of the runtime for the blocks of `sal.heap`: they use the values in a block at most to move them, and
+/// what they return is a block that `sal.heap` gives its type ([`PointerFlow::makes_block`]).
+const BLOCK_FUNCTIONS: [&str; 3] = ["oofrt_block_alloc", "oofrt_block_resize", "oofrt_block_free"];
 
 /// What a program does with its storage through raw pointers (see the module documentation).
 #[derive(Debug, Default)]
@@ -96,6 +107,8 @@ pub(crate) struct Reinterpretations {
     origins: BTreeMap<TyId, BTreeSet<TyId>>,
     /// the types of the exposed storage
     exposed: BTreeSet<TyId>,
+    /// the types of storage that is not only used value by value ([`Reinterpretations::uneven`])
+    uneven: BTreeSet<TyId>,
 }
 
 impl Reinterpretations {
@@ -112,6 +125,14 @@ impl Reinterpretations {
     /// documentation).
     pub fn exposed(&self) -> &BTreeSet<TyId> {
         &self.exposed
+    }
+
+    /// The types `t` whose values in raw memory are not only used one by one as a `t`: the program uses their storage as
+    /// another type, makes a slice of several of them, hands them to foreign code or moves a part of a value out of
+    /// a place (a whole value leaves the place empty). For a block of such values, a count per value or the links
+    /// found in its places would say nothing about the links into it.
+    pub fn uneven(&self) -> &BTreeSet<TyId> {
+        &self.uneven
     }
 
     /// Whether the program reinterprets no storage.
@@ -339,6 +360,7 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
     // --------------------------------------------------------------------------------------------
 
     fn collect(&mut self) {
+        self.moved_out();
         let indirect = self.rel.called_indirectly(self.bodies);
         for (def, body) in self.bodies {
             debug_assert_eq!(*def, body.owner);
@@ -353,6 +375,38 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
                     self.call((*def, b), body, (callee, args, destination));
                 }
             }
+        }
+    }
+
+    /// Collects the types of the values with links that are moved out of raw memory and leave it as it was.
+    fn moved_out(&mut self) {
+        for body in self.bodies.values() {
+            for bb in &body.blocks {
+                for st in &bb.statements {
+                    let StatementKind::Assign(_, rvalue) = &st.kind else { continue };
+                    let vacated = moved_whole(self.rel.tcx, &body.locals, rvalue);
+                    let moved = rvalue.operands().into_iter().filter_map(moved_place);
+                    moved.filter(|p| vacated != Some(*p)).for_each(|place| self.leaves_links(body, place));
+                }
+                if let TerminatorKind::Call { args, .. } = &bb.terminator.kind {
+                    args.iter().filter_map(moved_place).for_each(|place| self.leaves_links(body, place));
+                }
+            }
+        }
+    }
+
+    /// The value at `place` is moved out: if a raw pointer leads to it, the links stored in it stay there.
+    fn leaves_links(&mut self, body: &Body, place: &Place) {
+        let crossings = self.rel.crossings(&body.locals, place);
+        let Some(k) = crossings.last().map(|(k, _)| *k) else { return };
+        let stores_links = self.rel.place_ty(&body.locals, place).is_none_or(|ty| {
+            let is_link = |t: &TyId| matches!(self.rel.kind(*t), TyKind::Link { .. } | TyKind::Slice { .. });
+            self.rel.value_types(ty).iter().any(is_link)
+        });
+        if let Some((_, target)) = self.raw_pointer(body, place, k)
+            && stores_links
+        {
+            self.out.uneven.insert(target);
         }
     }
 
@@ -476,9 +530,14 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
                         to.iter().for_each(|node| self.originates(*node, *t));
                     }
                     (Some(TyKind::Int(_)), _) => to.iter().for_each(|node| self.flows(Node::Address, *node)),
+                    // (`p->ignore()` gives an owning pointer up as an address that nobody reads)
+                    (_, TyKind::Int(_)) if stays_unused(body, dest) => {}
                     (_, TyKind::Int(_)) => {
                         let from = self.nodes(def, body, from);
                         self.all_flow(&from, &[Node::Address]);
+                    }
+                    (_, TyKind::Raw { own: true, target, .. }) if self.makes_block(def) => {
+                        to.iter().for_each(|node| self.originates(*node, *target));
                     }
                     _ => {
                         let from = self.nodes(def, body, from);
@@ -498,6 +557,13 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
                 }
             }
         }
+    }
+
+    /// Whether the function `def` belongs to `sal.heap`: a pointer it casts to an owning one is a new block of values of
+    /// that type.
+    fn makes_block(&self, def: DefId) -> bool {
+        let program = self.rel.tcx.program;
+        program.module(def_module(program, def)).name == "sal.heap"
     }
 
     /// The operation `a op b`, whose result is at `to`: a pointer moved by an integer, or the difference of two
@@ -643,7 +709,8 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
     fn foreign_call(&mut self, f: DefId, site: (DefId, usize), body: &Body, (args, dest): (&[Operand], &Place)) {
         let rel = self.rel;
         let sig = rel.tcx.typed.fns.get(&f);
-        if sig.is_some_and(|s| s.readonly) {
+        let on_blocks = is_of_library(rel, f) && BLOCK_FUNCTIONS.contains(&rel.tcx.program.def(f).name.as_str());
+        if on_blocks || sig.is_some_and(|s| s.readonly) {
             return;
         }
         let Some(sig) = sig.filter(|s| s.noescape) else {
@@ -862,7 +929,7 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
 
     /// Collects the exposed storage from the solved flow.
     fn expose(&mut self) {
-        let mut exposed = BTreeSet::new();
+        let (mut exposed, mut uneven) = (BTreeSet::new(), std::mem::take(&mut self.out.uneven));
         for (node, origins) in &self.origins {
             let leaves = |s: Origin| match node {
                 Node::Kept | Node::Address | Node::Foreign(..) => true,
@@ -872,10 +939,15 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
             exposed.extend(origins.iter().filter(|s| leaves(**s)).map(|s| s.ty));
         }
         for u in &self.uses {
-            let origins = self.origins.get(&u.pointer).into_iter().flatten();
-            exposed.extend(origins.filter(|s| !self.used_as_is(**s, u)).map(|s| s.ty));
+            let origins = || self.origins.get(&u.pointer).into_iter().flatten();
+            exposed.extend(origins().filter(|s| !self.used_as_is(**s, u)).map(|s| s.ty));
+            uneven.extend(origins().filter(|s| u.sequence || !self.used_as_is(**s, u)).map(|s| s.ty));
+        }
+        for given in &self.given {
+            uneven.extend(self.origins.get(&given.pointer).into_iter().flatten().map(|s| s.ty));
         }
         self.out.exposed = exposed;
+        self.out.uneven = uneven;
     }
 
     fn propagate(&mut self) {
@@ -1006,6 +1078,30 @@ impl<'r, 'a> PointerFlow<'r, 'a> {
         }
         true
     }
+}
+
+/// Whether `place` is a local variable whose value nothing in the body reads.
+fn stays_unused(body: &Body, place: &Place) -> bool {
+    let Some(local) = place.whole_local().filter(|l| *l != RETURN_PLACE) else { return false };
+    body.blocks.iter().all(|bb| {
+        bb.statements.iter().all(|st| !effect_of(&st.kind).0.contains(&local))
+            && !mentions_of_terminator(&bb.terminator).contains(&local)
+    })
+}
+
+/// The place that `operand` moves a value out of.
+fn moved_place(operand: &Operand) -> Option<&Place> {
+    match operand {
+        Operand::Move(place) => Some(place),
+        _ => None,
+    }
+}
+
+/// The place `*p` of a raw pointer `p` in the assignment of `rvalue`, if that moves the whole value there out. The
+/// generated code and the interpreter vacate the place then: they clear it, so that it stores no link anymore.
+pub(crate) fn moved_whole<'p>(tcx: &TyCx, locals: &[LocalDecl], rvalue: &'p Rvalue) -> Option<&'p Place> {
+    let Rvalue::Use(Operand::Move(place)) = rvalue else { return None };
+    tcx.is_raw_target(locals, place).then_some(place)
 }
 
 /// Where the raw pointer in `place` is (or in the optional there), with its target type; `None` if there is none.

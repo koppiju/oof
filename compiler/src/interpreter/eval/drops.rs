@@ -9,8 +9,9 @@
 //! Every phase walks the value with a work list instead of recursion, so destroying a long list does not deepen the
 //! host's stack.
 
+use super::links::LINKED;
 use super::{DestructorArgs, Machine, OrFault};
-use crate::datastructures::ir::mir::{FieldAvailability, InstrId, PartialMember, Place};
+use crate::datastructures::ir::mir::{BlockEnd, FieldAvailability, InstrId, PartialMember, Place};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::interpreter::layout;
 use crate::interpreter::limits::Run;
@@ -28,6 +29,8 @@ pub(crate) enum Member {
     Destructor,
     /// only the storage root containing the place takes part (in the checks)
     Storage,
+    /// a block of `sal.heap` as a whole, whose values do not end
+    Block(BlockEnd),
     /// a local holding only uncounted links: a value that releases nothing
     UncountedHolder,
 }
@@ -49,6 +52,8 @@ pub(crate) struct GroupMember {
     pub(crate) ty: TyId,
     pub(crate) member: Member,
     pub(crate) root: Option<Addr>,
+    /// whether the place is the target of a raw pointer
+    pub(crate) in_raw_memory: bool,
 }
 
 impl<'a> Machine<'a> {
@@ -63,19 +68,20 @@ impl<'a> Machine<'a> {
 
     /// Destroys the `ty` value at `addr` in place ([`Self::destroy_value`]), frozen while it is walked.
     pub(crate) fn drop_in_place(&mut self, addr: Addr, ty: TyId) -> Run<()> {
-        let frozen = self.freeze_span(addr, ty);
+        let frozen = self.freeze_span(addr, ty, 1);
         self.destroy_value(addr, ty)?;
         self.thaw(&[frozen]);
         Ok(())
     }
 
-    /// Freezes the `ty` value at `addr` as a span while a destruction walks it in place, if the walk runs
-    /// destructors and frozen checks remain (`oofrt_freeze_span`); returns whether it did, for [`Self::thaw`].
-    fn freeze_span(&mut self, addr: Addr, ty: TyId) -> bool {
+    /// Freezes the `count` values of type `ty` from `addr` on as a span while a destruction walks them in place, if the
+    /// walk runs destructors and frozen checks remain (`oofrt_freeze_span`); returns whether it did, for
+    /// [`Self::thaw`].
+    fn freeze_span(&mut self, addr: Addr, ty: TyId, count: u64) -> bool {
         if !self.layouts.cx.freezes || !self.layouts.phase_needed(Phase::Hooks, ty) {
             return false;
         }
-        let size = self.layouts.size(ty);
+        let size = self.layouts.size(ty) * count;
         if size == 0 {
             return false;
         }
@@ -121,12 +127,26 @@ impl<'a> Machine<'a> {
         check: Option<InstrId>,
     ) -> Run<()> {
         let mut members = Vec::with_capacity(places.len());
+        let mut frozen = Vec::new();
         for (i, place) in places.iter().enumerate() {
             let p = self.place(place)?;
             let Some(ty) = p.sized() else { continue };
             let member = match partial.iter().find(|(k, _)| *k == i).map(|(_, m)| m) {
                 Some(PartialMember::Shell) => Member::Shell,
                 Some(PartialMember::Storage) => Member::Storage,
+                Some(PartialMember::Block(end)) => Member::Block(*end),
+                Some(PartialMember::Elements(count)) => {
+                    let count = self.local_addr(*count);
+                    let count = self.mem.read_uint(count, 8).or_fault(self)?;
+                    frozen.push(self.freeze_span(p.addr, ty, count));
+                    let size = self.layouts.size(ty);
+                    for i in 0..count {
+                        let addr = p.addr.offset_by(i * size);
+                        let root = self.roots.root_at(addr);
+                        members.push(GroupMember { addr, ty, member: Member::Value, root, in_raw_memory: true });
+                    }
+                    continue;
+                }
                 Some(PartialMember::Destructor(fields)) => {
                     self.check_availability(fields)?;
                     Member::Destructor
@@ -135,9 +155,50 @@ impl<'a> Machine<'a> {
                 None => Member::Value,
             };
             let root = self.roots.root_at(p.addr);
-            members.push(GroupMember { addr: p.addr, ty, member, root });
+            let in_raw_memory = self.layouts.cx.tcx().is_raw_target(&self.frame().body.locals, place);
+            members.push(GroupMember { addr: p.addr, ty, member, root, in_raw_memory });
         }
-        self.run_protocol(&members, check)
+        self.run_protocol(&members, check)?;
+        self.thaw(&frozen);
+        for m in members.iter().filter(|m| m.in_raw_memory && m.member == Member::Value) {
+            self.vacate(m.addr, m.ty)?;
+        }
+        Ok(())
+    }
+
+    /// The lifetime check of the member `m` in raw memory (`check_raw_memory` of the native backend).
+    fn check_raw_memory(&mut self, m: &GroupMember, site: InstrId) -> Run<()> {
+        let linked = match m.member {
+            Member::Block(BlockEnd::Freed) if self.layouts.cx.looks_for_links_in(m.ty) => self.linked_from_outside(m)?,
+            Member::Value | Member::Storage if self.layouts.cx.headers.counted_by_value(m.ty) => {
+                let size = self.layouts.size(m.ty);
+                size > 0 && self.roots.values_linked(m.addr, size)
+            }
+            _ => return self.check_root_unlinked(m.root, site),
+        };
+        match linked {
+            true => Err(self.check_failed(site, LINKED, self.span)),
+            false => Ok(()),
+        }
+    }
+
+    /// Whether links lead into the block of values that starts at the member `m`, besides those stored in the block.
+    fn linked_from_outside(&mut self, m: &GroupMember) -> Run<bool> {
+        let Some(root) = m.root else { return Ok(false) };
+        let count = self.roots.meta(root).count;
+        let size = self.layouts.size(m.ty);
+        if count == 0 || root != m.addr || size == 0 {
+            return Ok(count != 0);
+        }
+        let mut own = 0;
+        for i in 0..self.mem.size_of(root).or_fault(self)? / size {
+            self.each_inline_link(root.offset_by(i * size), m.ty, &mut |machine, addr, ty| {
+                let link = machine.read(ty, addr)?;
+                own += i64::from(machine.link_root(ty, &link) == Some(root));
+                Ok(())
+            })?;
+        }
+        Ok(count != own)
     }
 
     /// Whether `place` is a whole local holding only uncounted links (`Body::uncounted_links`): destroying it
@@ -170,8 +231,8 @@ impl<'a> Machine<'a> {
         let mut frozen = Vec::new();
         for m in members {
             // frozen as the walk enters it (`destroy_group` of the native backend)
-            if !matches!(m.member, Member::Shell | Member::Storage) {
-                frozen.push(self.freeze_span(m.addr, m.ty));
+            if !matches!(m.member, Member::Shell | Member::Storage | Member::Block(_)) {
+                frozen.push(self.freeze_span(m.addr, m.ty, 1));
             }
             match m.member {
                 Member::Value | Member::UncountedHolder => self.hooks(m.addr, m.ty)?,
@@ -181,7 +242,7 @@ impl<'a> Machine<'a> {
                         self.run_destructor(def, m.addr, m.ty)?;
                     }
                 }
-                Member::Shell | Member::Storage => {}
+                Member::Shell | Member::Storage | Member::Block(_) => {}
             }
         }
         for m in members.iter().filter(|m| m.member == Member::Value) {
@@ -190,13 +251,15 @@ impl<'a> Machine<'a> {
         if let Some(site) = check {
             for m in members {
                 // a destructor member destroys no storage; the root is checked before the parts
-                if m.member != Member::Destructor {
+                if m.in_raw_memory {
+                    self.check_raw_memory(m, site)?;
+                } else if m.member != Member::Destructor {
                     self.check_root_unlinked(m.root, site)?;
                 }
                 match m.member {
                     Member::Value | Member::UncountedHolder => self.check_parts(m.addr, m.ty, site)?,
                     Member::Shell => self.check_shell(m.addr, m.ty, site)?,
-                    Member::Destructor | Member::Storage => {}
+                    Member::Destructor | Member::Storage | Member::Block(_) => {}
                 }
             }
         }
@@ -204,7 +267,7 @@ impl<'a> Machine<'a> {
             match m.member {
                 Member::Value | Member::UncountedHolder => self.free_parts(m.addr, m.ty)?,
                 Member::Shell => self.free_shell(m.addr, m.ty)?,
-                Member::Destructor | Member::Storage => {}
+                Member::Destructor | Member::Storage | Member::Block(_) => {}
             }
         }
         self.thaw(&frozen);

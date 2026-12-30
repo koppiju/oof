@@ -132,9 +132,9 @@ buffer), so the compiler cannot know whether `*p` holds a value. Therefore:
 
 Links stored through a raw pointer are counted like all others, and what is not destroyed keeps its counts: writing a
 value that holds links to `*p` counts them, and neither overwriting the value nor `heap::dealloc` gives the counts back.
-Move the value out first; otherwise the linked objects count as linked for good, and the lifetime check stops the
-program when it destroys one. A `@copy` value cannot be moved out, `old := *p` only copies it, so keep links in raw
-memory in a type that is moved.
+End the value with `mem::destroy` or `mem::take` ([below](#values-in-raw-memory)); otherwise the linked objects count as
+linked for good, and the lifetime check stops the program when it destroys one. This also holds for `@copy` values:
+`old := *p` only copies them.
 
 ```oof
 use std.io
@@ -175,6 +175,113 @@ with [`sizeof`](expr/operators.md#typeof-and-sizeof): `sizeof(Noisy)` is the siz
 
 Overwriting an initialized value of a type with a destructor without moving it out first leaks the old value (its
 destructor never runs).
+
+### Values in raw memory
+
+A container that manages its own block of memory uses four functions of [`std.mem`](../../stdlib-reference/book/mem.html)
+for the values in it. All are `unsafe` and take a `#mut T`:
+
+| Function | What it does | The memory before | and after |
+|---|---|---|---|
+| `mem::put(p, value)` | stores a value, destroys nothing | uninitialized | holds the value |
+| `mem::take(p)` | moves the value out and returns it | holds a value | uninitialized |
+| `mem::destroy(p)` | destroys the value; nothing happens for types like `u32` | holds a value | uninitialized |
+| `mem::destroy_all(p, count)` | destroys `count` values from `p` on together | holds `count` values | uninitialized |
+
+```oof
+use sal.heap
+use std.io
+use std.mem
+
+struct Guest(u32 id)
+impl Guest { @implicit pub u0 drop(Self self) { io::println(f"guest {self.id} leaves") } }
+
+u8 main() {
+    room := unsafe heap::alloc[Guest](3)!!
+    for i in 0..3usize { unsafe mem::put(room + i, Guest(i as u32 + 1)) }
+    {
+        last := unsafe mem::take(room + 2)
+        io::println(f"guest {last.id} goes first")
+    }
+    unsafe mem::destroy_all(room as #mut Guest, 2)
+    unsafe heap::dealloc(room)
+    0
+}
+```
+
+```text
+guest 3 goes first
+guest 3 leaves
+guest 1 leaves
+guest 2 leaves
+```
+
+The functions work for every type, so a generic container needs only one version of its code. The
+[standard library reference](../../stdlib-reference/book/mem.html#put) shows a complete `Vector[T]`.
+
+**What you guarantee.** `p` points to memory in the state that the table shows, and nothing else destroys the value: not
+the variable it came from, and not another call of `destroy` that is still running, for example because the destructor of
+the value calls a method of the same container. Before `put` stores a value where another one was, no link may lead to the
+old value, not even to a part of it: `put` checks nothing, and such a link would read the new value, for example the payload
+of another variant.
+
+**Destructors that reach the container.** The destructor of a value may have a link to the container and push into it. In a
+`drop` that takes `self` apart (`data, len := self`) this cannot happen: the compiler rejects such links. A method like `clear`,
+after which the container is used again, must move each value out before it is destroyed, since a `push` may otherwise write
+into a place that is just being destroyed, or move the block:
+
+```oof,item
+u0 mut.clear() {
+    while this.len > 0 {
+        this.len -= 1
+        discard unsafe mem::take(this.data + this.len)
+    }
+}
+```
+
+It is not enough to set `len` to 0 and then call `destroy_all`.
+
+**What the compiler checks.** Links into a block of `sal.heap` are counted like links into an object of `new`. These
+functions have a [lifetime check](hbc/lifetime.md), which panics if a link still exists:
+
+| Function | Links that stop it |
+|---|---|
+| `mem::take(p)` | those to the value at `p` |
+| `mem::destroy(p)` | those to the value at `p`, except from the value itself |
+| `mem::destroy_all(p, count)` | those to one of the values, except from the values themselves |
+| `heap::dealloc(p)` | those into the block, except from values in the block |
+| `heap::realloc(&mut p, count)` | all links into the block, since its values move |
+
+The compiler leaves a check out where it can prove that no such link exists, and `--report` lists the others.
+
+Values that link to each other are destroyed together with `destroy_all`. `destroy` would stop at the first value if a later
+one links to it.
+
+`take` and `destroy` have a check only for types where a link to the old value could be wrong afterwards: types whose values
+are destroyed, and types with payloads (enums with payloads, optionals). A link to a `u32` still reads a `u32` when another
+one is stored in its place. `realloc` and `dealloc` have the check for every type.
+
+**Arenas.** A program may allocate a block of `u8` and cast addresses in it to other types: `(mem + used) as #mut Point`. The
+compiler sees the cast, and the checks before the block is freed or resized include links to a `Point`. As it does not know
+which values are where in such a block, every link into the block stops `take`, `destroy` and `dealloc`, also a link from one
+value in the arena to another one. Reset such links before the arena is freed, and do it through a link:
+
+```oof,item
+node := unsafe &mut *p
+node.next = none
+```
+
+An assignment through the raw pointer, `(*p).next = none`, doesn't give the old link back, because the compiler cannot know
+whether there was one: raw memory may be uninitialized. The link then counts forever, and `dealloc` panics.
+
+Links into memory from elsewhere, such as C's `malloc`, are not counted. Neither are links into
+any block with `--metadata=header`.
+
+**Linear values.** A value of a [linear type](ownership/lifecycle.md#destructors) cannot be passed to `destroy`: move it out
+with `take` and consume it. If the `drop` of a generic container frees its block and neither it nor a function that it calls
+takes values out, the use of the container with a linear type is an error, since the values would be forgotten. The compiler
+does not know which places of a block hold values, so it cannot find a value that is forgotten in any other way:
+`heap::dealloc` of a block with values leaks them.
 
 ## Undefined behavior
 

@@ -1,0 +1,98 @@
+//@ run
+//@ metadata: table
+// The values in raw memory (`mem::put`, `mem::take`, `mem::destroy`): one container serves every element type. Destroying
+// or taking a value runs its destructor, frees what it owns and gives back the links it holds.
+use sal.heap
+use std.io
+use std.mem
+
+struct Vector[T](#own T data, usize len, usize cap)
+
+impl Vector[T] {
+    pub Self empty() { Self(unsafe heap::alloc[T](2)!!, 0, 2) }
+
+    pub u0 mut.push(T value) {
+        if this.len == this.cap {
+            this.cap = this.cap * 2
+            unsafe heap::realloc(&mut this.data, this.cap)!!
+        }
+        unsafe mem::put(this.data + this.len, value)
+        this.len += 1
+    }
+
+    pub ?T mut.pop() {
+        if this.len == 0 { return none }
+        this.len -= 1
+        some(unsafe mem::take(this.data + this.len))
+    }
+
+    pub ?&T .get(usize i) {
+        if i >= this.len { return none }
+        some(unsafe &*(this.data + i))
+    }
+
+    @implicit
+    pub u0 drop(Self self) {
+        data, len, .. := self
+        for i in 0..len { unsafe mem::destroy(data + i) }
+        unsafe heap::dealloc(data)
+    }
+}
+
+struct Noisy(u32 id)
+impl Noisy { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+
+struct Node(u32 v, ?*Noisy child)
+
+enum Shape( Dot, Named([char] name), Holding(*Noisy inner) )
+
+@copy
+struct Reader(&Node node)
+
+u8 main() {
+    // plain data: nothing to destroy
+    mut numbers := Vector[u32]::empty()
+    for i in 0..5u32 { numbers.push(i) }
+    io::println(f"{numbers.pop() else 0} {numbers.len}")
+
+    // values with destructors, in order; a popped one is destroyed by its new owner
+    {
+        mut v := Vector[Noisy]::empty()
+        for i in 1..=3u32 { v.push(Noisy(i)) }
+        if some(last) = v.pop() { io::println(f"popped {last.id}") }
+        io::println("end of scope")
+    }
+
+    // owners, growable arrays, enums, containers of containers
+    {
+        mut owners := Vector[*Noisy]::empty()
+        owners.push(new Noisy(10))
+        owners.push(new Noisy(11))
+        mut texts := Vector[[char]]::empty()
+        texts.push(f"text")
+        mut shapes := Vector[Shape]::empty()
+        shapes.push(Shape::Dot)
+        shapes.push(Shape::Named(f"circle"))
+        shapes.push(Shape::Holding(new Noisy(20)))
+        mut nested := Vector[Vector[Noisy]]::empty()
+        mut inner := Vector[Noisy]::empty()
+        inner.push(Noisy(30))
+        nested.push(inner)
+    }
+
+    // links, which are copied but counted: the node can end after the vectors have given theirs back
+    {
+        n := new Node(7, some(new Noisy(40)))
+        {
+            mut links := Vector[&Node]::empty()
+            links.push(&*n)
+            links.push(&*n)
+            links.push(&*n)
+            if some(l) = links.pop() { io::println(f"node {l.v}") }
+            mut readers := Vector[Reader]::empty()
+            readers.push(Reader(&*n))
+        }
+        io::println("links are gone")
+    }
+    0
+}

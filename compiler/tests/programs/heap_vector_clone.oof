@@ -1,4 +1,5 @@
 //@ run
+//@ metadata: table
 // The owner's `Vector` with `clone` (D231): `mem::copy` copies `len` elements from `this.buf` into a new block
 // without casts. The new `#own T` lends itself as the `#mut T` destination and stays owned, so it is moved into the
 // clone afterwards; `this.buf`, read through `&this`, lends itself as the `#T` source. Both vectors are dropped.

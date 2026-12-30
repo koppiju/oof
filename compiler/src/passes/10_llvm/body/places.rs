@@ -370,8 +370,8 @@ impl Ll<'_, '_> {
         b.value(Scalar::Ptr, format!("select i1 {}, ptr null, ptr {}", none.text, header.text))
     }
 
-    /// `p` with the root a link created to it counts against: a place in the target of a raw pointer lies in the
-    /// root containing its address, if any (`with_exposed_root`).
+    /// `p` with the root a link created to it counts against, which its lifetime check reads: a place in the target of
+    /// a raw pointer lies in the root containing its address, if any (`with_exposed_root`).
     pub(crate) fn with_exposed_root(&self, p: PlaceLl) -> PlaceLl {
         let lookup = match self.cx.headers.metadata() {
             Metadata::Table => "oofrt_root_at",

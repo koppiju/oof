@@ -402,27 +402,39 @@ static size_t oofrt_extent_in(const oofrt_leaf *leaf, size_t from) {
     return OOFRT_LEAF_GRANULES - from;
 }
 
-void oofrt_root_leave_far(void *start) {
-    size_t index = (uintptr_t)start / OOFRT_LEAF_SPAN, g = oofrt_granule_of(start);
+/* The size of the root at `start` (rounded up to granules), leaf by leaf. `leave`: clears its granules, after its start
+ * was cleared. */
+static size_t oofrt_root_extent(const void *start, bool leave) {
+    size_t index = (uintptr_t)start / OOFRT_LEAF_SPAN, first = oofrt_granule_of(start), g = first, granules = 0;
     oofrt_leaf *leaf = oofrt_leaf_of(start);
-    oofrt_root_clear(leaf, g);
-    oofrt_mark(leaf->starts, g, g, false);
-    /* the granules of the root, leaf by leaf */
     for (;;) {
-        size_t n = oofrt_extent_in(leaf, g);
-        if (n > 0) {
+        /* (the start of the root ends no extent) */
+        size_t head = !leave && granules == 0;
+        size_t n = head + (g + head < OOFRT_LEAF_GRANULES ? oofrt_extent_in(leaf, g + head) : 0);
+        if (leave && n > 0) {
             oofrt_mark(leaf->covered, g, g + n - 1, false);
         }
+        granules += n;
         if (g + n < OOFRT_LEAF_GRANULES) {
-            return;
+            return granules * OOFRT_GRANULE;
         }
         leaf = __atomic_load_n(&oofrt_leaves[++index], __ATOMIC_ACQUIRE);
         if (!leaf || __atomic_load_n(&leaf->heads[0], __ATOMIC_RELAXED) != start) {
-            return;
+            return granules * OOFRT_GRANULE;
         }
-        __atomic_store_n(&leaf->heads[0], NULL, __ATOMIC_RELAXED);
+        if (leave) {
+            __atomic_store_n(&leaf->heads[0], NULL, __ATOMIC_RELAXED);
+        }
         g = 0;
     }
+}
+
+size_t oofrt_root_leave_far(void *start) {
+    oofrt_leaf *leaf = oofrt_leaf_of(start);
+    size_t g = oofrt_granule_of(start);
+    oofrt_root_clear(leaf, g);
+    oofrt_mark(leaf->starts, g, g, false);
+    return oofrt_root_extent(start, true);
 }
 
 oofrt_header *oofrt_root_inside(const oofrt_leaf *leaf, const void *addr) {
@@ -444,12 +456,74 @@ oofrt_header *oofrt_root_inside(const oofrt_leaf *leaf, const void *addr) {
 /* serializes the moves of atomic counts into the `wide` column */
 static oofrt_mutex oofrt_wide_lock;
 
-void oofrt_count_widen(oofrt_header *h, int change, bool atomic) {
+/* the counts per value whose place is the cell `cell` of the root `h`, created if there are none yet; NULL if the root
+ * has none ("Blocks of values" in oofrt_table.h) */
+static oofrt_value_links *oofrt_value_links_of(oofrt_header *h, uint64_t *cell) {
+    uint64_t old = __atomic_load_n(cell, __ATOMIC_ACQUIRE);
+    if (!(old & 1)) {
+        return (oofrt_value_links *)(uintptr_t)old;
+    }
+    size_t size = old >> 1, len = oofrt_root_extent(h, false) / size;
+    oofrt_value_links *links = oofrt_check_oom(oofport_zalloc(sizeof *links + len * sizeof *links->links));
+    links->size = size;
+    links->len = len;
+    uint64_t new = (uint64_t)(uintptr_t)links;
+    if (__atomic_compare_exchange_n(cell, &old, new, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE)) {
+        return links;
+    }
+    /* another thread was first */
+    oofport_free(links);
+    return (oofrt_value_links *)(uintptr_t)old;
+}
+
+/* adds `change` to the links to the value at `addr` in the root `h`, if it counts them per value. Before the count of the
+ * root changes: whoever reads that no link leads into the block may free it, with these counts. */
+static void oofrt_value_count(oofrt_header *h, const void *addr, int change) {
+    uint64_t *cells = oofrt_column(&oofrt_leaf_of(h)->values);
+    oofrt_value_links *links = cells ? oofrt_value_links_of(h, &cells[oofrt_granule_of(h)]) : NULL;
+    if (links) {
+        size_t i = (size_t)((const char *)addr - (const char *)h) / links->size;
+        if (i < links->len) {
+            __atomic_add_fetch(&links->links[i], (uint32_t)change, __ATOMIC_RELAXED);
+        }
+    }
+}
+
+void oofrt_values_linked(oofrt_header *root, const void *addr, uint64_t size, const oofrt_site *site) {
+    uint64_t *cells = oofrt_column(&oofrt_leaf_of(root)->values);
+    oofrt_value_links *links = cells ? oofrt_value_links_of(root, &cells[oofrt_granule_of(root)]) : NULL;
+    size_t at = (size_t)((const char *)addr - (const char *)root);
+    bool linked = !links || (at + size - 1) / links->size >= links->len;
+    for (size_t i = links ? at / links->size : 0; !linked && i <= (at + size - 1) / links->size; i++) {
+        linked = __atomic_load_n(&links->links[i], __ATOMIC_RELAXED) != 0;
+    }
+    if (linked) {
+        oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
+    }
+}
+
+size_t oofrt_linked_block_size(const void *p) {
+    oofrt_header *root = p ? oofrt_root_at(p) : NULL;
+    if (!root || oofrt_count_atomic(root) == 0) {
+        return 0;
+    }
+    /* (a pointer into another object is no block: then no link counts as its own) */
+    return root == (const oofrt_header *)p ? oofrt_root_extent(p, false) : 1;
+}
+
+void oofrt_check_only_own_links(const void *p, uint64_t own, const oofrt_site *site) {
+    if (oofrt_count_atomic(oofrt_root_at(p)) != own) {
+        oofrt_fail(site, "the object is destroyed or relocated while links to it still exist");
+    }
+}
+
+void oofrt_count_widen(oofrt_header *h, const void *addr, int change, bool atomic) {
     uint8_t *cell = oofrt_count_cell(h);
     uint64_t *wide = oofrt_wide_count(h);
     for (;;) {
         uint8_t old = __atomic_load_n(cell, __ATOMIC_SEQ_CST);
         if ((old & OOFRT_COUNT_WIDE) == OOFRT_COUNT_WIDE) {
+            oofrt_value_count(h, addr, change);
             if (atomic) {
                 __atomic_add_fetch(wide, (uint64_t)(int64_t)change, __ATOMIC_ACQ_REL);
             } else {
@@ -2038,6 +2112,93 @@ static void *oofrt_realloc(void *payload, size_t old_size, size_t size, size_t a
         oofrt_set_owner(root, owner);
     }
     return root;
+}
+#endif
+
+/* Heap blocks (`sal.heap`). A block is a root like an object that `new` creates, so links to the values in it are
+ * counted; if a value of the block can end while its neighbours stay, `value` is its size and the links are counted per
+ * value, too ("Blocks of values" in oofrt_table.h), otherwise it is 0. Memory of the block that holds no value is zero:
+ * the check before the block is freed looks for links in all of its places. The checks before a block is moved or freed are
+ * separate operations. Programs in which no check reads such a count use plain blocks (`RootHeaders::blocks`), and so do
+ * programs with headers, where the block has no room for one. A block may also come from elsewhere (an owning pointer made
+ * of memory of C): then it is no root. */
+void *oofrt_plain_block_alloc(size_t size, size_t value) {
+    (void)value;
+    return oofport_alloc(size);
+}
+
+void *oofrt_plain_block_resize(void *p, size_t size, size_t value) {
+    (void)value;
+    return oofport_realloc(p, size);
+}
+
+void oofrt_plain_block_free(void *p) { oofport_free(p); }
+
+#ifndef OOFRT_HEADERS
+/* the block of `size` bytes at `p` becomes a root */
+static void oofrt_block_enter(void *p, size_t size, size_t value) {
+    oofrt_root_enter(p, size);
+    if (value && size / value > 1) {
+        oofrt_header *root = p;
+        *oofrt_wide_count(root) = 0;
+        *oofrt_column_cell(root, &oofrt_leaf_of(root)->values) = (uint64_t)value << 1 | 1;
+        *oofrt_count_cell(root) |= OOFRT_COUNT_WIDE;
+    }
+}
+
+/* ends the root of the block at `p`; returns its size, or 0 if the block is no root */
+static size_t oofrt_block_leave(void *p) {
+    if (!p || oofrt_root_at(p) != (oofrt_header *)p) {
+        return 0;
+    }
+    uint64_t *cells = oofrt_column(&oofrt_leaf_of(p)->values);
+    uint64_t *cell = cells ? &cells[oofrt_granule_of(p)] : NULL;
+    if (cell && *cell) {
+        if (!(*cell & 1)) {
+            oofport_free((void *)(uintptr_t)*cell);
+        }
+        *cell = 0;
+    }
+    return oofrt_root_leave_far(p);
+}
+
+/* the size of a block with room for `size` bytes: at least one granule, and whole ones (`SIZE_MAX` if that is no size) */
+static size_t oofrt_block_bytes(size_t size) {
+    size_t granules = size ? (size - 1) / OOFRT_GRANULE + 1 : 1;
+    return granules > SIZE_MAX / OOFRT_GRANULE ? SIZE_MAX : granules * OOFRT_GRANULE;
+}
+
+/* a block of `size` bytes that is a root, or NULL if no memory is left */
+void *oofrt_block_alloc(size_t size, size_t value) {
+    void *p = oofport_zalloc(oofrt_block_bytes(size));
+    if (p) {
+        oofrt_block_enter(p, size, value);
+    }
+    return p;
+}
+
+/* the block `p` with `size` bytes, or NULL (`p` stays as it is) if no memory is left. No link leads into the block:
+ * its count starts at zero again. */
+void *oofrt_block_resize(void *p, size_t size, size_t value) {
+    size_t old = oofrt_block_leave(p), bytes = oofrt_block_bytes(size);
+    char *q = oofport_realloc(p, bytes);
+    if (!q) {
+        if (old) {
+            oofrt_block_enter(p, old, value);
+        }
+        return NULL;
+    }
+    if (old || !p) { /* (other memory may hold anything) */
+        size_t kept = old < size ? old : size;
+        memset(q + kept, 0, bytes - kept);
+        oofrt_block_enter(q, size, value);
+    }
+    return q;
+}
+
+void oofrt_block_free(void *p) {
+    oofrt_block_leave(p);
+    oofport_free(p);
 }
 #endif
 

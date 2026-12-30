@@ -1,4 +1,5 @@
 //@ run
+//@ metadata: table
 // A generic destructor that unpacks `self` and frees the owning raw pointer it took out is accepted at its
 // definition and in every instance.
 use sal.heap

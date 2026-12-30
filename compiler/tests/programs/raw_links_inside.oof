@@ -1,0 +1,84 @@
+//@ run
+//@ metadata: table
+// Links stored in a block end with it: they stop neither the check of the values that are destroyed together nor the one
+// before the block is freed. A link to another value of the block is no obstacle for `destroy`.
+use sal.heap
+use std.io
+use std.mem
+
+struct Node(u32 v, ?&Node next)
+
+struct Item(u32 v)
+impl Item { @implicit pub u0 drop(Self self) { io::println(f"drop {self.v}") } }
+
+struct User(&Item item)
+
+/// A chain in a block, freed without destroying its nodes.
+u0 chain() {
+    nodes := unsafe heap::alloc[Node](3)!!
+    unsafe *(nodes + 0) = Node(1, none)
+    unsafe *(nodes + 1) = Node(2, some(unsafe &*(nodes + 0)))
+    unsafe *(nodes + 2) = Node(3, some(unsafe &*(nodes + 1)))
+    mut sum := 0u32
+    mut at := some(unsafe &*(nodes + 2))
+    while some(n) = at { sum += n.v; at = n.next }
+    io::println(f"sum {sum}")
+    unsafe heap::dealloc(nodes)
+}
+
+/// Every node is destroyed on its own, those with links to others first.
+u0 one_by_one() {
+    nodes := unsafe heap::alloc[Node](3)!!
+    unsafe mem::put(nodes + 0, Node(1, none))
+    unsafe mem::put(nodes + 1, Node(2, some(unsafe &*(nodes + 0))))
+    unsafe mem::put(nodes + 2, Node(3, some(unsafe &*(nodes + 1))))
+    for i in 0..3usize { unsafe mem::destroy(nodes + (2 - i)) }
+    unsafe heap::dealloc(nodes)
+    io::println("one by one")
+}
+
+/// A cycle, destroyed together.
+u0 cycle() {
+    nodes := unsafe heap::alloc[Node](2)!!
+    unsafe mem::put(nodes + 0, Node(1, none))
+    unsafe mem::put(nodes + 1, Node(2, some(unsafe &*(nodes + 0))))
+    unsafe (*(nodes + 0)).next = some(unsafe &*(nodes + 1))
+    unsafe mem::destroy_all(nodes as #mut Node, 2)
+    unsafe heap::dealloc(nodes)
+    io::println("cycle")
+}
+
+/// A value that was moved out no longer links to its neighbour, although its place is not written again.
+u0 moved_out() {
+    nodes := unsafe heap::alloc[Node](2)!!
+    unsafe mem::put(nodes + 0, Node(1, none))
+    unsafe mem::put(nodes + 1, Node(2, some(unsafe &*(nodes + 0))))
+    {
+        n := unsafe mem::take(nodes + 1)
+        io::println(f"took {n.v}")
+    }
+    unsafe mem::destroy(nodes as #mut Node)
+    unsafe heap::dealloc(nodes)
+}
+
+/// The neighbour of a value that a link leads to.
+u0 neighbour() {
+    items := unsafe heap::alloc[Item](2)!!
+    unsafe mem::put(items + 0, Item(1))
+    unsafe mem::put(items + 1, Item(2))
+    user := new User(unsafe &*(items + 1))
+    unsafe mem::destroy(items as #mut Item)
+    io::println(user.item.v)
+    discard user
+    unsafe mem::destroy(items + 1)
+    unsafe heap::dealloc(items)
+}
+
+u8 main() {
+    chain()
+    one_by_one()
+    cycle()
+    moved_out()
+    neighbour()
+    0
+}

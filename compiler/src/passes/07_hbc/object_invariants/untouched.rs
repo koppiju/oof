@@ -273,7 +273,8 @@ impl Candidates {
                 Intrinsic::Reserve => true,
                 // the result is what the body of the context returned
                 Intrinsic::Join | Intrinsic::Cancel => true,
-                Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap | Intrinsic::Ignore => unconcerned(),
+                Intrinsic::Push | Intrinsic::Pop | Intrinsic::Replace | Intrinsic::Swap => unconcerned(),
+                Intrinsic::Ignore | Intrinsic::InPlace(_) => unconcerned(),
                 Intrinsic::Cix(call) => call.op.is_pure() || unconcerned(),
             },
         }

@@ -612,7 +612,7 @@ impl<'a> Walker<'a> {
         for (i, place) in places.iter().enumerate() {
             match (part(i), self.released_slots(place)) {
                 // only the storage root is checked
-                (Some(PartialMember::Storage), _) => {}
+                (Some(member), _) if member.only_storage() => {}
                 (None, Some(released)) => {
                     self.emit(Event::Paths(loc, i as u32, released.len() as u32));
                     for (path, slot) in released.iter().enumerate() {
@@ -628,7 +628,7 @@ impl<'a> Walker<'a> {
         }
         // 4. the values are gone
         for (i, place) in places.iter().enumerate() {
-            if !matches!(part(i), Some(PartialMember::Storage)) {
+            if !part(i).is_some_and(PartialMember::only_storage) {
                 self.forget_under(place);
             }
         }

@@ -247,7 +247,9 @@ fn argument_use(rel: &TypeRel, callee: &Callee, i: usize) -> ArgumentUse {
         Intrinsic::Len | Intrinsic::Reserve => ArgumentUse::Looks,
         Intrinsic::Unlinked | Intrinsic::Owns | Intrinsic::Unviewed | Intrinsic::Unlocked => ArgumentUse::Looks,
         Intrinsic::Join | Intrinsic::Cancel | Intrinsic::Pop => ArgumentUse::Unknown,
-        Intrinsic::Replace | Intrinsic::Swap | Intrinsic::Ignore | Intrinsic::Cix(_) => ArgumentUse::Unknown,
+        Intrinsic::Replace | Intrinsic::Swap | Intrinsic::Ignore | Intrinsic::InPlace(_) | Intrinsic::Cix(_) => {
+            ArgumentUse::Unknown
+        },
         Intrinsic::Println | Intrinsic::Print | Intrinsic::Cancelled => ArgumentUse::Unknown,
     }
 }

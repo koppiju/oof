@@ -48,6 +48,13 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `brace-style = "next-line"` in `[fmt]` of `poof.toml`. The default, `"same-line"`, keeps it at the end of the line above
   and now also moves a `{` or an `else` there that was written on a line of its own.
 - `poof fmt` keeps the spaces in types such as `sync *T`; it wrote `sync * T`.
+- `std.mem` has functions for the values in raw memory: `mem::put` stores one, `mem::take` moves it out, `mem::destroy`
+  destroys it, and `mem::destroy_all` destroys several values that may link to each other. They do nothing for types like
+  `u32`, so the `drop` of every container needs only one line: `unsafe mem::destroy_all(data, len)`. The page of
+  `std.mem` in the standard library reference shows a complete `Vector[T]`.
+- Links into a block of `sal.heap` are counted, also if the block is an arena of `u8` whose addresses are cast to other types.
+  `mem::take` and `mem::destroy` panic if a link to the value still exists, `heap::realloc` and `heap::dealloc` if one into the
+  block does. Until now, such a link could be used after the memory was freed.
 - The `poof.toml` of a new project (`poof new`, `poof init`) contains the most important settings with their default values
   and a short explanation, so that they can be changed in place.
 - Copying, appending and filling plain data is much faster: `copy`, `to_array`, `concat`, `append`, `try_append`,

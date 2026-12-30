@@ -1967,6 +1967,7 @@ impl<'r> LinkFlow<'r> {
             | Intrinsic::Len
             | Intrinsic::Cancelled
             | Intrinsic::Ignore
+            | Intrinsic::InPlace(_)
             | Intrinsic::Unlinked
             | Intrinsic::Owns
             | Intrinsic::Unviewed

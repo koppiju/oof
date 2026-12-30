@@ -65,7 +65,7 @@ fn check_sites(body: &Body) -> Vec<(InstrId, usize, CheckSite<'_>)> {
         for st in &bb.statements {
             match &st.kind {
                 StatementKind::DestroyGroup { places, partial, check: Some(id) } => {
-                    let only_storage = |(i, m): &(usize, PartialMember)| (*m == PartialMember::Storage).then_some(*i);
+                    let only_storage = |(i, m): &(usize, PartialMember)| m.only_storage().then_some(*i);
                     let storage = partial.iter().filter_map(only_storage).collect();
                     out.push((*id, b, CheckSite::Lifetime { places, storage, predicate: false, test: false }))
                 }

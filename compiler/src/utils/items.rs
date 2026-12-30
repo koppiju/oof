@@ -63,6 +63,12 @@ pub fn in_runtime(program: &Program, def: DefId) -> bool {
     Layer::of_module(&program.module(def_module(program, def)).name) == Some(Layer::Rt)
 }
 
+/// Whether `def` belongs to the library modules for raw memory. Their functions check that no link leads into the memory
+/// that the caller passes, so the caller decides whether such a check can be left out.
+pub fn in_raw_memory(program: &Program, def: DefId) -> bool {
+    matches!(program.module(def_module(program, def)).name.as_str(), "std.mem" | "sal.heap")
+}
+
 /// The file of a module as given when the program was loaded (`<unknown>` for an unknown module).
 pub fn file_name(program: &Program, module: ModuleId) -> String {
     match program.modules.get(module.0 as usize) {

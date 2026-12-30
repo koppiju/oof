@@ -103,6 +103,10 @@ pub struct RootHeaders {
     /// the target types of links (the element types of slices) whose releases no check can observe and none of
     /// whose retains is left (`passes::hbc::lifetime`, "Unread counts"): their releases are not emitted
     unread_link_targets: BTreeSet<TyId>,
+    /// no operation uses the metadata of the blocks of `sal.heap` ([`Self::blocks`])
+    plain_blocks: bool,
+    /// the types of values in raw memory whose links are counted for a block as a whole ([`Self::counted_by_value`])
+    uneven: BTreeSet<TyId>,
 }
 
 impl RootHeaders {
@@ -165,6 +169,30 @@ impl RootHeaders {
     /// The target types of the heap objects that are start roots, in id order.
     pub fn start_roots(&self) -> impl Iterator<Item = TyId> + '_ {
         self.start_roots.iter().copied().filter(|t| self.start_root(*t))
+    }
+
+    /// The blocks of `sal.heap` need no metadata.
+    pub fn set_plain_blocks(&mut self) {
+        self.plain_blocks = true;
+    }
+
+    /// Whether the blocks of `sal.heap` are registered in the table, so that links to the values in them are counted.
+    /// This is one decision for the whole program: a block may be given back as one of another type than it was
+    /// allocated for. (With [`Metadata::Header`] a block has no room for a header.)
+    pub fn blocks(&self) -> bool {
+        self.metadata == Metadata::Table && !self.plain_blocks
+    }
+
+    /// The storage of values of the types `types` in raw memory is not only used value by value.
+    pub fn set_uneven(&mut self, types: BTreeSet<TyId>) {
+        self.uneven = types;
+    }
+
+    /// Whether a block of `sal.heap` for values of type `ty` counts the links to each value, and a place in it holds a
+    /// value or nothing: then the end of one value only asks for the links to this one, and the end of the block does
+    /// not count those that the block itself holds (`passes::hbc::reinterpretation`, `Reinterpretations::uneven`).
+    pub fn counted_by_value(&self, ty: TyId) -> bool {
+        self.blocks() && !self.uneven.contains(&ty)
     }
 
     /// The header of heap objects of type `target`.

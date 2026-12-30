@@ -1,0 +1,18 @@
+//@ panic: links to it still exist
+//@ metadata: table
+// A value with a link into its block is moved out and lives on: the place it left does not make up for its link.
+use sal.heap
+use std.io
+use std.mem
+
+struct Node(u32 v, ?&Node next)
+
+u8 main() {
+    nodes := unsafe heap::alloc[Node](2)!!
+    unsafe mem::put(nodes + 0, Node(1, none))
+    unsafe mem::put(nodes + 1, Node(2, some(unsafe &*(nodes + 0))))
+    kept := new unsafe mem::take(nodes + 1)
+    unsafe heap::dealloc(nodes)
+    if some(n) = kept.next { io::println(n.v) }
+    0
+}

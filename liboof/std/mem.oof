@@ -1,4 +1,5 @@
-// Memory (`docs/stdlib-reference/src/mem.md`): the size of types, and the error of an allocation that fails. Copying,
+// Memory (`docs/stdlib-reference/src/mem.md`): the size of types, the error of an allocation that fails, and the values
+// in raw memory (a block of `sal.heap`), which code with raw pointers stores, moves out and destroys itself. Copying,
 // filling and growing arrays are methods of the arrays, in `std.array`.
 
 /// Why an allocation failed: `OutOfMemory`.
@@ -6,3 +7,32 @@ pub use sal.heap::{ HeapErr }
 
 /// The size of a value of type `T` in bytes, a constant: `mem::size_of[i64]()` is 8.
 pub usize size_of[T]() { sizeof(T) }
+
+/// Destroys the value at `p`, as the end of a scope destroys a variable: its destructor runs, the links it holds are
+/// given back and what it owns is freed. Nothing happens for a type that needs no destruction (`u32`), so the `drop` of
+/// a container can call it for every element type. The memory at `p` is uninitialized afterwards.
+///
+/// A runtime check, unless the compiler proves it, makes sure that no link leads to the value. A link that the value stores
+/// itself doesn't count. In a block of `sal.heap` for values of type `T`, links to other values of the block are no
+/// obstacle; if the program uses the block as storage of several types (an arena made of `u8`), no link may lead into it.
+///
+/// `p` must point to an initialized value that nothing else destroys: neither its owner nor a `destroy` that is running.
+pub unsafe u0 destroy[T](#mut T p) { unsafe destroy_in_place(p) }
+
+/// Destroys the `count` values from `first` on together, like the elements of a `[T]`: links between them don't count for
+/// the runtime check, all others do. The `drop` of a container calls it for all of its values.
+///
+/// The obligation of `destroy` holds for each value; nothing happens for `count` 0.
+pub unsafe u0 destroy_all[T](#mut T first, usize count) { unsafe destroy_all_in_place(first, count) }
+
+/// Moves the value at `p` out: the caller owns it now, and the memory at `p` is uninitialized afterwards. With the same
+/// obligation as `destroy`, and the same runtime check for every type of which a link to the old value could be wrong
+/// when another one is stored at `p`: a type whose values are destroyed or that has payloads (an enum, an optional).
+pub unsafe T take[T](#mut T p) { unsafe take_from_place(p) }
+
+/// Stores `value` at `p` without destroying what was there: the memory at `p` must be uninitialized (fresh from
+/// `heap::alloc`, or after `destroy` or `take`), or the old value is leaked, and the links it stores count for ever.
+///
+/// Nothing is checked: `p` is raw memory for `put`. If a value is still there, no link may lead to it or to a part of it.
+/// Such a link would read the new value, for example the payload of another variant.
+pub unsafe u0 put[T](#mut T p, T value) { unsafe *p = value }

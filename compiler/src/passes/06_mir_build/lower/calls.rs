@@ -139,6 +139,7 @@ impl Builder<'_, '_> {
                 let ops = self.call_args(args);
                 self.emit_call(dest, callee(None), ops);
             }
+            Intrinsic::InPlace(op) => self.in_place_into(dest, op, args),
             // the type checker lowers `ignore(p)` to `ExprKind::Leak`
             Intrinsic::Ignore => {}
         }

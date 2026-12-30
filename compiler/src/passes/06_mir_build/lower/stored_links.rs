@@ -257,7 +257,7 @@ impl Flow<'_, '_, '_> {
                     given.iter().skip(1).for_each(|l| self.store(l.clone()));
                     all
                 }
-                Intrinsic::Swap | Intrinsic::Ignore | Intrinsic::Cix(_) => self.store_all(all),
+                Intrinsic::Swap | Intrinsic::Ignore | Intrinsic::InPlace(_) | Intrinsic::Cix(_) => self.store_all(all),
             },
             Callee::Indirect(f) => {
                 let mut all = all;

@@ -1,0 +1,39 @@
+//@ panic: links to it still exist
+//@ metadata: table
+// A link to a value in an arena made of `u8` outlives the arena: found when the block is freed, although the block was
+// allocated for another type.
+use sal.heap
+use std.io
+
+struct Arena(#own u8 memory, usize used)
+
+impl Arena {
+    Self init() { Self(unsafe heap::alloc[u8](4096)!!, 0) }
+
+    &mut T mut.make[T](T value) {
+        p := unsafe (this.memory + this.used) as #mut T
+        this.used += 32
+        unsafe *p = value
+        unsafe &mut *p
+    }
+
+    @implicit
+    pub u0 drop(Self self) {
+        memory, _ := self
+        unsafe heap::dealloc(memory)
+    }
+}
+
+struct Point(u64 x)
+struct Holder(?&Point link)
+
+u8 main() {
+    h := new Holder(none)
+    {
+        mut arena := Arena()
+        p := arena.make(Point(5))
+        h.link = some(&*p)
+    }
+    if some(p) = h.link { io::println(p.x) }
+    0
+}

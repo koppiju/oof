@@ -1275,7 +1275,7 @@ impl<'w, 'r> Exec<'w, 'r> {
                     // frame of a variable that ends with its scope) destroys nothing. The shell of an owner is the
                     // storage its value left ([`State::vacate`]), or an object that lost some of its fields: it is
                     // gone like the target of any destroyed owner.
-                    if !partial.iter().any(|m| m.0 == k && m.1 == PartialMember::Storage) {
+                    if !partial.iter().any(|m| m.0 == k && m.1.only_storage()) {
                         self.destroy(loc, ty);
                     }
                 }

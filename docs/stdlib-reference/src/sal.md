@@ -1005,7 +1005,8 @@ pub unsafe u0 realloc[T](&mut #own T p, usize count) !HeapErr
 
 Resizes the block `p` (from `alloc`) in place to hold `count` values of type `T`, keeping its contents up to the
 smaller size; the block may move, `p` then owns the moved one. `OutOfMemory` if no memory is left or
-`count * sizeof(T)` overflows: `p` is unchanged then and still owns the old block.
+`count * sizeof(T)` overflows: `p` is unchanged then and still owns the old block. Panics if a link leads into the block,
+unless the compiler proves that there is none.
 
 ### `dealloc` {#heap-dealloc}
 
@@ -1014,7 +1015,10 @@ pub unsafe u0 dealloc[T](#own T p)
 ```
 
 Releases the block `p`, which came from `alloc` (possibly resized by `realloc`), and consumes it. Addresses derived
-from it must not be used afterwards.
+from it must not be used afterwards. Panics if a link leads into the block, unless
+the compiler proves that there is none; links stored in the block itself don't count. The values in the block are not
+destroyed: values that are still there are leaked, also linear ones. Destroy them before with
+[`mem::destroy_all`](mem.md#put).
 
 ## sal.net
 

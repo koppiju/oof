@@ -16,7 +16,7 @@ use super::arg_matching::{accepts_args, arg_count_msg};
 use super::overloads::{Cand, ResolvedCall};
 use super::{Expect, unparen};
 use crate::datastructures::ir::ast;
-use crate::datastructures::ir::hir::{ExprId, ExprKind, Intrinsic};
+use crate::datastructures::ir::hir::{ExprId, ExprKind, InPlace, Intrinsic};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{FnTy, TyId, TyKind};
@@ -619,6 +619,7 @@ impl<'p> Checker<'p> {
                 Intrinsic::Replace | Intrinsic::Swap => self.call_replace_swap(name, kind, args, span, origin),
                 Intrinsic::Ignore => self.call_ignore(args, span, origin),
                 Intrinsic::Reserve => self.call_reserve(args, span, origin),
+                Intrinsic::InPlace(op) => self.call_in_place(op, args, span, origin),
                 _ if kind.is_memory_predicate() => self.call_predicate(kind, args, span, origin),
                 _ => {
                     let stream = fs.first().map(|f| print_stream(&self.program.def(*f).name)).unwrap_or_default();
@@ -781,6 +782,49 @@ impl<'p> Checker<'p> {
         let count = self.check_coerce(&args[1].value, usize);
         let bool_ty = self.common.bool;
         self.add_expr(ExprKind::Intrinsic { kind: Intrinsic::Reserve, args: vec![link, count] }, bool_ty, span, origin)
+    }
+
+    /// `destroy_in_place(p)`, `destroy_all_in_place(p, count)`, `take_from_place(p)`, `check_block_freed(p)`,
+    /// `check_block_moved(p)` and `counted_size(p)` (internal to `std.mem` and `sal.heap`): an operation on the value at the
+    /// raw pointer `p`.
+    fn call_in_place(&mut self, op: InPlace, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
+        let kind = Intrinsic::InPlace(op);
+        let name = kind.name();
+        let (pointer, count) = match (op, args) {
+            (InPlace::DestroyAll, [pointer, count]) => (pointer, Some(count)),
+            (InPlace::DestroyAll, _) => return self.reject_in_place(&format!("{name}(p, count)"), args, span, origin),
+            (_, [pointer]) => (pointer, None),
+            _ => return self.reject_in_place(&format!("{name}(p)"), args, span, origin),
+        };
+        let p = self.check_expr(&pointer.value, Expect::None);
+        let pointer_ty = self.ety_default(p);
+        let target = match self.kind_of(pointer_ty) {
+            TyKind::Raw { mutable: true, own: false, target } => target,
+            TyKind::Error => self.common.error,
+            _ => {
+                let ts = self.ty_str(pointer_ty);
+                let d = self
+                    .err(pointer.value.span, format!("the argument of `{name}` must be a `#mut T`, found `{ts}`"))
+                    .note(format!("`{name}` changes the value the pointer points to"));
+                self.emit(d);
+                self.common.error
+            }
+        };
+        let usize = self.common.usize;
+        let args = [p].into_iter().chain(count.map(|c| self.check_coerce(&c.value, usize))).collect();
+        let result = match op {
+            InPlace::Take => target,
+            InPlace::CountedSize => usize,
+            InPlace::Destroy | InPlace::DestroyAll | InPlace::CheckFreed | InPlace::CheckMoved => self.common.unit,
+        };
+        self.add_expr(ExprKind::Intrinsic { kind, args }, result, span, origin)
+    }
+
+    /// The error for an operation in place that is not called like `call`.
+    fn reject_in_place(&mut self, call: &str, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
+        let d = self.err(span, format!("wrong number of arguments for `{call}`")).hint(format!("write `{call}`"));
+        self.emit(d);
+        self.reject_call(args, span, origin)
     }
 
     /// An `@implicit` destructor cannot be called explicitly: it runs only when a value is destroyed implicitly

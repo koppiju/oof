@@ -1,0 +1,17 @@
+//@ panic: links to it still exist
+//@ metadata: table
+// Freeing a heap block while a link leads into it is found at run time, also for values that need no destruction.
+use sal.heap
+use std.io
+
+struct Holder(?&u32 link)
+
+u8 main() {
+    h := new Holder(none)
+    block := unsafe heap::alloc[u32](4)!!
+    unsafe *block[2] = 7
+    h.link = some(unsafe &*block[2])
+    unsafe heap::dealloc(block)
+    if some(x) = h.link { io::println(f"after {*x}") }
+    0
+}

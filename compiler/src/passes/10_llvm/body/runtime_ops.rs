@@ -5,7 +5,7 @@
 use super::{FnLl, PlaceLl, PlaceTy};
 use crate::datastructures::instrumentation::OwnershipRepr;
 use crate::datastructures::ir::mir::{
-    FieldAvailability, InstrId, Lent, Operand, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
+    BlockEnd, FieldAvailability, InstrId, Lent, Operand, Origin, PartialMember, Place, Projection, RtOp, RtOpKind,
 };
 use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -19,6 +19,10 @@ enum Member {
     UncountedHolder,
     Shell,
     Storage,
+    /// this many values, one after the other in raw memory, each as [`Member::Value`]
+    Values(Value),
+    /// a block of `sal.heap` as a whole, whose values do not end
+    Block(BlockEnd),
     /// a partially moved struct: only its user destructor runs, told which fields are unavailable (whether each
     /// field has been moved out, `None`: available)
     Destructor(Vec<Option<Value>>),
@@ -245,6 +249,7 @@ impl Ll<'_, '_> {
     /// number of links into that root that are the access path itself (D130).
     fn check_unlinked(&mut self, f: &mut FnLl, place: &Place, site: &Value, path: u64) -> Gen<()> {
         let p = self.place(f, place)?;
+        let p = self.with_exposed_root(p);
         let Some(ty) = p.sized() else { return Ok(()) };
         // the root before its parts (see `Phase::Check`)
         if !p.root.is_null() && place.ends_with_its_value() {
@@ -480,17 +485,25 @@ impl Ll<'_, '_> {
         });
         let site_arg = site.clone().unwrap_or_else(Value::null);
         let mut members: Vec<(PlaceLl, TyId, Member)> = Vec::new();
+        let mut in_raw_memory = Vec::new();
         for (i, place) in places.iter().enumerate() {
             let p = self.place(f, place)?;
+            let p = self.with_exposed_root(p);
             let member = match partial.iter().find(|(k, _)| *k == i).map(|(_, m)| m) {
                 Some(PartialMember::Shell) => Member::Shell,
                 Some(PartialMember::Storage) => Member::Storage,
+                Some(PartialMember::Elements(count)) => {
+                    let addr = f.local(*count).cloned().ok_or("a count without a value")?;
+                    Member::Values(f.b.load(Scalar::I64, &addr))
+                }
+                Some(PartialMember::Block(end)) => Member::Block(*end),
                 Some(PartialMember::Destructor(fields)) => Member::Destructor(self.moved_conditions(f, fields)),
                 None if place.whole_local().is_some_and(|l| f.body.uncounted_links.contains(&l)) => Member::UncountedHolder,
                 None => Member::Value,
             };
             if let Some(ty) = p.sized() {
                 members.push((p, ty, member));
+                in_raw_memory.push(self.cx.tcx().is_raw_target(&f.body.locals, place));
             }
         }
         let tys: Vec<TyId> = members.iter().map(|(_, t, _)| *t).collect();
@@ -503,16 +516,23 @@ impl Ll<'_, '_> {
             if phase == Phase::Hooks && tally {
                 self.rt(&mut f.b, "oofrt_tally_end", &[]);
             }
-            for (p, ty, member) in &members {
+            for ((p, ty, member), in_raw_memory) in members.iter().zip(&in_raw_memory) {
                 // each member is frozen as the walk enters it (a destructor of a member destroyed before may still
                 // change it)
                 let walked = matches!(member, Member::Value | Member::UncountedHolder | Member::Destructor(_));
                 if phase == Phase::Hooks && walked {
                     frozen.extend(self.freeze_span(f, &p.addr, *ty));
                 }
+                if phase == Phase::Hooks
+                    && let Member::Values(count) = member
+                {
+                    frozen.extend(self.freeze_spans(f, &p.addr, *ty, count));
+                }
                 // a destructor member destroys no storage: the storage of its remaining parts is checked by their
                 // own members; the root is checked before its parts (see `Phase::Check`)
-                if phase == Phase::Check && !p.root.is_null() && !matches!(member, Member::Destructor(_)) {
+                if phase == Phase::Check && *in_raw_memory {
+                    self.check_raw_memory(f, (p, *ty, member), &site_arg)?;
+                } else if phase == Phase::Check && !p.root.is_null() && !matches!(member, Member::Destructor(_)) {
                     let check = format!("oofrt_check_unlinked{}", self.cx.atomic_suffix(*ty));
                     let root = self.root_value(&mut f.b, &p.root);
                     self.rt(&mut f.b, &check, &[root, site_arg.clone()]);
@@ -533,7 +553,8 @@ impl Ll<'_, '_> {
                             self.destructor_call(f, def, *ty, &p.addr, moved);
                         }
                     }
-                    Member::Storage => {}
+                    Member::Storage | Member::Block(_) => {}
+                    Member::Values(count) => self.phase_of_values(f, phase, *ty, (&p.addr, count), &site_arg),
                     Member::UncountedHolder if matches!(phase, Phase::Tally | Phase::Release) => {}
                     _ => {
                         if let Some(g) = self.cx.phase_glue(phase, *ty) {
@@ -544,6 +565,78 @@ impl Ll<'_, '_> {
             }
         }
         self.thaw(f, &frozen);
+        for ((p, ty, member), _) in members.iter().zip(&in_raw_memory).filter(|(_, in_raw_memory)| **in_raw_memory) {
+            match member {
+                Member::Value => self.vacate(f, *ty, &p.addr),
+                Member::Values(count) if self.cx.looks_for_links_in(*ty) => {
+                    let code = format!("__builtin_memset(p, 0, n * sizeof({}));", self.cx.cty_ref(*ty));
+                    self.with_values(f, *ty, (&p.addr, count), &code, None);
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// Runs the C code `code` on `n` values of type `ty` from `p` on (and the site `site`).
+    fn with_values(&mut self, f: &mut FnLl, ty: TyId, (addr, count): (&Value, &Value), code: &str, site: Option<&Value>) {
+        let mut params = vec![(format!("{} *", self.cx.cty(ty)), "p"), ("uint64_t".to_string(), "n")];
+        let mut args = vec![addr.clone(), count.clone()];
+        if let Some(site) = site {
+            params.push(("const oofrt_site *".to_string(), "site"));
+            args.push(site.clone());
+        }
+        self.call_helper(&mut f.b, &params, code, &args);
+    }
+
+    /// `phase` for several values of type `ty` in raw memory.
+    fn phase_of_values(&mut self, f: &mut FnLl, phase: Phase, ty: TyId, values: (&Value, &Value), site: &Value) {
+        if let Some(g) = self.cx.phase_glue(phase, ty) {
+            let code = format!("for (uint64_t i = 0; i < n; i++) {{ {g}(&p[i], site); }}");
+            self.with_values(f, ty, values, &code, Some(site));
+        }
+    }
+
+    /// The lifetime check of a member in raw memory: the links to the values that end, if the memory counts them by value,
+    /// otherwise those into the root it lies in (`oofrt_table.h`, "Blocks of values").
+    fn check_raw_memory(&mut self, f: &mut FnLl, (p, ty, member): (&PlaceLl, TyId, &Member), site: &Value) -> Gen<()> {
+        let by_value = self.cx.headers.counted_by_value(ty);
+        let size = self.layouts.layout(self.cx, ty).size;
+        match member {
+            Member::Block(BlockEnd::Freed) if self.cx.looks_for_links_in(ty) => {
+                let own = self.cx.own_links(ty, "&p[i]");
+                let code = format!(
+                    "uint64_t len = oofrt_linked_block_size(p); if (len) {{ uint64_t n = 0; const oofrt_header *h = (void *)p; \
+                     for (uint64_t i = 0; i < len / sizeof(*p); i++) {{ {own} }} oofrt_check_only_own_links(p, n, site); }}"
+                );
+                let params = [(format!("{} *", self.cx.cty(ty)), "p"), ("const oofrt_site *".to_string(), "site")];
+                self.call_helper(&mut f.b, &params, &code, &[p.addr.clone(), site.clone()]);
+            }
+            Member::Values(count) if by_value => {
+                let size = f.b.value(Scalar::I64, format!("mul i64 {}, {size}", count.text));
+                self.rt(&mut f.b, "oofrt_check_values_unlinked", &[p.addr.clone(), size, site.clone()]);
+            }
+            Member::Value | Member::Storage if by_value => {
+                let size = Value::int(Scalar::I64, size as i128);
+                self.rt(&mut f.b, "oofrt_check_values_unlinked", &[p.addr.clone(), size, site.clone()]);
+            }
+            Member::Values(count) if !p.root.is_null() => {
+                let root = self.root_value(&mut f.b, &p.root);
+                let code = "if (n) { oofrt_check_unlinked_atomic(h, site); }";
+                let params = [
+                    ("oofrt_header *".to_string(), "h"),
+                    ("uint64_t".to_string(), "n"),
+                    ("const oofrt_site *".to_string(), "site"),
+                ];
+                self.call_helper(&mut f.b, &params, code, &[root, count.clone(), site.clone()]);
+            }
+            _ if !p.root.is_null() => {
+                let check = format!("oofrt_check_unlinked{}", self.cx.atomic_suffix(ty));
+                let root = self.root_value(&mut f.b, &p.root);
+                self.rt(&mut f.b, &check, &[root, site.clone()]);
+            }
+            _ => {}
+        }
         Ok(())
     }
 
@@ -558,6 +651,19 @@ impl Ll<'_, '_> {
         let code = format!("oofrt_freeze_span(s, p, sizeof({}), {});", self.cx.cty_ref(ty), self.cx.frozen_mark(ty));
         let params = [("oofrt_frozen_span *".to_string(), "s"), ("void *".to_string(), "p")];
         self.call_helper(&mut f.b, &params, &code, &[span.clone(), addr.clone()]);
+        Some(span)
+    }
+
+    /// [`Self::freeze_span`] for `count` values of type `ty` from `addr` on.
+    fn freeze_spans(&mut self, f: &mut FnLl, addr: &Value, ty: TyId, count: &Value) -> Option<Value> {
+        if !self.cx.freezes || !self.cx.phase_needed(Phase::Hooks, ty) || self.cx.is_zst(ty) {
+            return None;
+        }
+        let span = f.b.alloca(FROZEN_SPAN_BYTES, 8);
+        let code = format!("oofrt_freeze_span(s, p, n * sizeof({}), {});", self.cx.cty_ref(ty), self.cx.frozen_mark(ty));
+        let params =
+            [("oofrt_frozen_span *".to_string(), "s"), ("void *".to_string(), "p"), ("uint64_t".to_string(), "n")];
+        self.call_helper(&mut f.b, &params, &code, &[span.clone(), addr.clone(), count.clone()]);
         Some(span)
     }
 

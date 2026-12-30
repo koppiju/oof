@@ -57,6 +57,10 @@
 //! Link counting (`l`) alone does **not** keep a header: a count is only read by `L` and `R` (and by the
 //! isolation check), so the counts of a type that none of them inspects are never observed.
 //!
+//! The blocks of `sal.heap` are registered in the table of a program if one of its raw pointers leads to a type that has
+//! a layout: a block is a root of the type of its values, which only the raw pointers name. They have no layout of their
+//! own, since a block can be allocated for one type and used for another.
+//!
 //! # Soundness
 //!
 //! *Every access stays inside the header.* The sets over-approximate, by type, the roots an operation may touch
@@ -125,7 +129,19 @@ pub(crate) fn root_headers(
             out.set_buffer(*elem, uses.layout(*t));
         }
     }
+    if raw_targets(rel).all(|t| uses.layout(t) == HeaderLayout::None) {
+        out.set_plain_blocks();
+    }
     out
+}
+
+/// The types of the values that raw pointers of the program point to. A block of `sal.heap` is a root of the type of
+/// its values.
+fn raw_targets(rel: &TypeRel) -> impl Iterator<Item = TyId> {
+    (0..rel.tcx.typed.types.len()).filter_map(|t| match rel.kind(TyId(t as u32)) {
+        TyKind::Raw { target, .. } => Some(*target),
+        _ => None,
+    })
 }
 
 /// The root types of the exposed storage (`reinterpretation`) and of what it points to, transitively: a link

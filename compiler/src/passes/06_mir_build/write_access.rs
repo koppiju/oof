@@ -230,6 +230,7 @@ fn only_reads(kind: Intrinsic) -> bool {
         Intrinsic::Replace
         | Intrinsic::Swap
         | Intrinsic::Ignore
+        | Intrinsic::InPlace(_)
         | Intrinsic::Push
         | Intrinsic::Pop
         | Intrinsic::Reserve

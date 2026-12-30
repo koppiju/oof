@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, OnceLock};
 
-use crate::datastructures::ir::hir::Intrinsic;
+use crate::datastructures::ir::hir::{InPlace, Intrinsic};
 use crate::datastructures::types::def::DefId;
 
 use super::{PRELUDE, Program};
@@ -144,6 +144,17 @@ pub fn intrinsics(name: &str) -> &'static [(&'static str, Intrinsic)] {
         ],
         // the fallible growth behind `try_push`, `try_reserve` and `try_append`
         "std.array" => &[("buffer_reserve", Intrinsic::Reserve)],
+        // the operations on raw memory behind `mem::destroy` and `mem::take`
+        "std.mem" => &[
+            ("destroy_in_place", Intrinsic::InPlace(InPlace::Destroy)),
+            ("destroy_all_in_place", Intrinsic::InPlace(InPlace::DestroyAll)),
+            ("take_from_place", Intrinsic::InPlace(InPlace::Take)),
+        ],
+        "sal.heap" => &[
+            ("check_block_freed", Intrinsic::InPlace(InPlace::CheckFreed)),
+            ("check_block_moved", Intrinsic::InPlace(InPlace::CheckMoved)),
+            ("counted_size", Intrinsic::InPlace(InPlace::CountedSize)),
+        ],
         _ => &[],
     }
 }
