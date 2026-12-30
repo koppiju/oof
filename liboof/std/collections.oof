@@ -466,6 +466,21 @@ impl Deque[T] {
         this.back.pop()
     }
 
+    /// A link to the element at position `i` from the front, `none` if `i` is not below `len`: `q.get(0)` is the front element.
+    pub ?&T .get(usize i) {
+        []T front = this.front[..]
+        if i < front.len {
+            // `i < len`: no wrap
+            k := front.len -% 1 -% i
+            if k < front.len { return &front[k] }
+            return none
+        }
+        []T back = this.back[..]
+        j := i -% front.len
+        if j < back.len { return &back[j] }
+        none
+    }
+
     /// Removes every element.
     pub u0 mut.clear() {
         this.front = new [T]
@@ -496,17 +511,8 @@ impl Deque[T] {
 impl Deque[T: Copy] {
     /// A copy of the element at position `i` from the front, `none` if `i` is not below `len`.
     pub ?T .get_copy(usize i) {
-        []T front = this.front[..]
-        if i < front.len {
-            // `i < len`: no wrap
-            k := front.len -% 1 -% i
-            if k < front.len { return front[k] }
-            return none
-        }
-        []T back = this.back[..]
-        j := i -% front.len
-        if j < back.len { return back[j] }
-        none
+        x := this.get(i) else return none
+        *x
     }
 
     /// A copy of the front element, `none` if the queue is empty.

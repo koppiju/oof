@@ -342,6 +342,14 @@ The element at position `i` from the front, to read or to change: `q[0]`, `q[i] 
 than `len()`. The compiler proves that, for example in `for i in 0..q.len()`, or checks it when the program runs, and the
 program panics if it is not.
 
+### `get` {#deque-get}
+
+```oof,item
+pub ?&T .get(usize i)
+```
+
+A link to the element at position `i` from the front, or `none` if there is no such position.
+
 ### `get_copy` {#deque-get_copy}
 
 ```oof,item

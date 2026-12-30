@@ -51,6 +51,7 @@ u0 sets_and_queues() {
         q.push_front(-i)
     }
     io::println(f"{q.len()} {q.front_copy() else 99} {q.back_copy() else 99} {q.get_copy(39) else 99} {q.get_copy(40) else 99}")
+    if some(x) = q.get(0) { io::println(f"{*x} {q.get(40) == none}") }
     mut Heap h = [5, 1, 9, 3, 7, 9]
     if some(top) = h.peek() { io::print(f"top {*top}, ") }
     io::print(f"heap {h.peek_copy() else -1}:")
