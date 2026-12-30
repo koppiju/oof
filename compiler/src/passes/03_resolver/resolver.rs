@@ -129,6 +129,13 @@ pub enum TypeTarget {
     Entry { module: String, name: String },
 }
 
+/// The type aliases and `ext` types whose types are being resolved, each needed for the one before it. One that is
+/// needed for itself has no type.
+#[derive(Default)]
+struct Resolving {
+    open: Vec<DefId>,
+}
+
 /// Whose private items a path sees: those of the module it is written in, and those of the modules `privileged`.
 #[derive(Clone, Copy)]
 struct Sees<'a> {
@@ -360,8 +367,7 @@ impl Program {
     /// Resolves a path like [`Program::resolve_path`], seeing the private items of the modules `privileged` too
     /// (the modules of the systems under test of a test, `@test(sut = ..)`).
     pub fn resolve_path_seeing(&self, module: ModuleId, privileged: &[ModuleId], path: &ast::Path) -> Option<Binding> {
-        let module = self.expansions.scope_at(module, path.span);
-        let first = self.lookup(module, &path.segments[0].name)?;
+        let (module, first) = self.first_segment(module, path)?;
         let sees = Sees { module, privileged };
         let mut bindings = self.members_seen(sees, first, &path.segments[1..]);
         if bindings.len() == path.segments.len() { bindings.pop() } else { None }
@@ -370,11 +376,16 @@ impl Program {
     /// What each segment of the path `a::b::c` resolves to (see [`Program::resolve_path`]), up to the first segment
     /// that does not resolve.
     pub fn resolve_path_prefixes(&self, module: ModuleId, path: &ast::Path) -> Vec<Binding> {
-        let module = self.expansions.scope_at(module, path.span);
-        match self.lookup(module, &path.segments[0].name) {
-            Some(first) => self.resolve_members(module, first, &path.segments[1..]),
+        match self.first_segment(module, path) {
+            Some((module, first)) => self.resolve_members(module, first, &path.segments[1..]),
             None => Vec::new(),
         }
+    }
+
+    /// What the first segment of `path`, written in `module`, names, and the module its names resolve in.
+    fn first_segment(&self, module: ModuleId, path: &ast::Path) -> Option<(ModuleId, Binding)> {
+        let module = self.expansions.scope_at(module, path.span);
+        Some((module, self.lookup(module, &path.segments[0].name)?))
     }
 
     /// `first` followed by what each of the `members` (`::a::b`) resolves to in turn, seen from `module`, up to the
@@ -395,59 +406,82 @@ impl Program {
         bindings
     }
 
-    /// The member `name` of what `of` resolves to, seen as `sees` says: an item of a module (public unless the
-    /// module sees its private items), a child of an item, or the associated functions of a struct or enum.
+    /// The member `name` of what `of` resolves to, seen as `sees` says: one of its items ([`Program::member_item`]),
+    /// or the associated functions of a struct or enum.
     fn member(&self, sees: Sees, of: &Binding, name: &str) -> Option<Binding> {
+        let Binding::Def(d) = of else { return self.member_item(sees, of, name, &mut Resolving::default()) };
+        let fns = || Some(self.assoc_fns(*d, name)).filter(|fns| !fns.is_empty()).map(Binding::Fns);
+        match self.def(*d).kind {
+            DefKind::TypeAlias => self.member(sees, &self.named_target(*d)?, name),
+            // the associated functions of an `ext` type, then the members of the type it extends
+            DefKind::Extension => fns().or_else(|| self.member(sees, &self.named_target(*d)?, name)),
+            _ => self.member_item(sees, of, name, &mut Resolving::default()).or_else(fns),
+        }
+    }
+
+    /// The item `name` in what `of` resolves to, seen as `sees` says: an item of a module (public unless the module
+    /// sees its private items), a variant or another child of an item. Associated functions are left out: finding them
+    /// takes the types that the headers of impls name, and those are items.
+    fn member_item(&self, sees: Sees, of: &Binding, name: &str, resolving: &mut Resolving) -> Option<Binding> {
         match of {
             Binding::Module(m) => {
                 let b = self.module(*m).names.get(name)?.clone();
                 (sees.privates_of(*m) || self.is_exported(*m, name, &b)).then_some(b)
             }
-            Binding::Def(d) if self.def(*d).kind == DefKind::TypeAlias => {
-                let target = self.named_target(*d)?;
-                self.member(sees, &target, name)
-            }
-            // the associated functions of an `ext` type, then the members of the type it extends
-            Binding::Def(d) if self.def(*d).kind == DefKind::Extension => {
-                let fns = self.assoc_fns(*d, name);
-                if !fns.is_empty() {
-                    return Some(Binding::Fns(fns));
-                }
-                let target = self.named_target(*d)?;
-                self.member(sees, &target, name)
+            Binding::Def(d) if matches!(self.def(*d).kind, DefKind::TypeAlias | DefKind::Extension) => {
+                let target = self.target_of(*d, resolving)?;
+                self.member_item(sees, &target, name, resolving)
             }
             Binding::Def(d) => {
-                if let Some(child) = self.children(*d).iter().copied().find(|c| self.def(*c).name == name) {
-                    return Some(Binding::Def(child));
-                }
-                // associated functions of inherent impls of a struct or enum
-                let fns = self.assoc_fns(*d, name);
-                (!fns.is_empty()).then_some(Binding::Fns(fns))
+                self.children(*d).iter().copied().find(|c| self.def(*c).name == name).map(Binding::Def)
             }
             Binding::Fns(_) => None,
         }
+    }
+
+    /// The item that `path`, written in `module` where a type is expected (the header of an impl, the target of an
+    /// alias), names. Unlike [`Program::resolve_path`] it does not need the impls.
+    fn resolve_item(&self, module: ModuleId, path: &ast::Path) -> Option<Binding> {
+        self.item_at(module, path, &mut Resolving::default())
+    }
+
+    /// [`Program::resolve_item`] for the type of the last definition in `resolving`.
+    fn item_at(&self, module: ModuleId, path: &ast::Path, resolving: &mut Resolving) -> Option<Binding> {
+        let (module, first) = self.first_segment(module, path)?;
+        let sees = Sees { module, privileged: &[] };
+        path.segments[1..].iter().try_fold(first, |of, segment| self.member_item(sees, &of, &segment.name, resolving))
     }
 
     /// What the type alias or `ext` type `def` is made from if that is a named type (`Vec` for `use Vec[u32] as V`),
     /// through further aliases, so that `V::new()` names the members of `Vec`. `None` for other types and cyclic
     /// aliases.
     pub fn named_target(&self, def: DefId) -> Option<Binding> {
-        let mut current = def;
-        for _ in 0..16 {
-            let target = match self.type_targets.get(&current)? {
-                TypeTarget::Written(ty) => {
-                    let ast::TypeKind::Path { path, .. } = &ty.kind else { return None };
-                    self.resolve_path(self.def(current).module, path)?
-                }
-                TypeTarget::Entry { module, name } => self.module(self.module_named(module)?).names.get(name)?.clone(),
-            };
-            match target {
-                // an alias of a type alias names what that alias names
-                Binding::Def(d) if self.def(d).kind == DefKind::TypeAlias => current = d,
-                target => return Some(target),
-            }
+        self.target_of(def, &mut Resolving::default())
+    }
+
+    /// [`Program::named_target`], needed for the last definition in `resolving`.
+    fn target_of(&self, def: DefId, resolving: &mut Resolving) -> Option<Binding> {
+        if resolving.open.contains(&def) {
+            return None;
         }
-        None
+        resolving.open.push(def);
+        let target = match self.type_targets.get(&def) {
+            Some(TypeTarget::Written(ty)) => match &ty.kind {
+                ast::TypeKind::Path { path, .. } => self.item_at(self.def(def).module, path, resolving),
+                _ => None,
+            },
+            Some(TypeTarget::Entry { module, name }) => {
+                self.module_named(module).and_then(|m| self.module(m).names.get(name).cloned())
+            }
+            None => None,
+        };
+        let target = match target {
+            // an alias of a type alias names what that alias names
+            Some(Binding::Def(d)) if self.def(d).kind == DefKind::TypeAlias => self.target_of(d, resolving),
+            target => target,
+        };
+        resolving.open.pop();
+        target
     }
 
     /// Associated functions and methods named `name` in inherent impls whose self type names `ty`, of all instances of a
@@ -473,7 +507,7 @@ impl Program {
     /// The inherent impls whose self type names a definition, with that definition and their functions.
     fn inherent_impls(&self) -> impl Iterator<Item = (DefId, &[DefId])> {
         self.impls.iter().filter(|imp| imp.trait_.is_none()).filter_map(|imp| match &imp.self_ty.kind {
-            ast::TypeKind::Path { path, .. } => match self.resolve_path(imp.module, path) {
+            ast::TypeKind::Path { path, .. } => match self.resolve_item(imp.module, path) {
                 Some(Binding::Def(ty)) => Some((ty, imp.fns.as_slice())),
                 _ => None,
             },

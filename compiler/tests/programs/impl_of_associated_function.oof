@@ -1,0 +1,13 @@
+//@ compile-fail: cannot find type `Foo::bar` in this scope
+// The header of an `impl` names a type: `Foo::bar` is looked up among the items, not among the functions of the impls.
+struct Foo(u32 a)
+
+impl Foo::bar {
+    pub u32 .x() {
+        1
+    }
+}
+
+u8 main() {
+    0
+}
