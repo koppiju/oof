@@ -1,0 +1,19 @@
+//@ panic: runtime check A0001 in joined failed: two targets of the `lock` block are the same storage, and the block may write it
+// The second target exchanges the owners, so it is the object that the first target has named already.
+struct Account(i64 balance)
+
+&mut sync Account second(&mut *mut sync Account p, &mut *mut sync Account q) {
+    swap(p, q)
+    &mut **q
+}
+
+i64 joined(*mut sync Account from, *mut sync Account to) {
+    mut p := from
+    mut q := to
+    lock *p as mut a, *second(&mut p, &mut q) as mut b {
+        a.balance += b.balance
+        a.balance
+    }
+}
+
+u8 main() { joined(new Account(1), new Account(2)) as u8 }

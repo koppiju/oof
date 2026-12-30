@@ -81,6 +81,7 @@ pub(crate) fn compare(order: &LockOrder, held: LockKey, next: LockKey) -> Order 
 
 /// The key of the `lock` target `place` of `body`.
 pub(crate) fn target_key(rel: &TypeRel, body: &Body, place: &Place, order: &LockOrder) -> LockKey {
+    let place = body.as_locked(place);
     let Some(last) = place.projection.iter().rposition(|p| matches!(p, Projection::Deref)) else {
         return place.global.map_or(LockKey::Unnamed, LockKey::Global);
     };

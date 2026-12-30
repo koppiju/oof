@@ -48,6 +48,20 @@ fn targets_known_to_differ_are_proven_or_unchecked() {
 }
 
 #[test]
+fn objects_of_two_owners_differ_unless_a_later_target_changes_an_owner() {
+    let o = run(&format!(
+        "{ACCOUNT}&mut sync Account second(&mut *mut sync Account p, &mut *mut sync Account q) {{ swap(p, q)\n &mut **q }}\n\
+         u0 apart(*mut sync Account p, *mut sync Account q) {{ lock *p as mut a, *q as mut b {{ a.balance += b.balance }} }}\n\
+         u0 swapped(*mut sync Account p0, *mut sync Account q0) {{ mut p := p0\n mut q := q0\n\
+         lock *p as mut a, *second(&mut p, &mut q) as mut b {{ a.balance += b.balance }} }}\n\
+         u8 main() {{ apart(new Account(1), new Account(2))\n swapped(new Account(1), new Account(2))\n 0 }}"
+    ));
+    assert!(o.errors().is_empty(), "{:?}", o.errors());
+    assert!(o.all_proven("apart", RtKind::AccessCheck));
+    assert!(o.remaining_ops("swapped").contains(&RtKind::AccessCheck));
+}
+
+#[test]
 fn read_only_targets_may_share_their_storage() {
     let o = run(&format!(
         "{ACCOUNT}i64 both(&sync Account p, &sync Account q) {{ lock *p as a, *q as b {{ a.balance + b.balance }} }}\n\

@@ -529,6 +529,9 @@ view. Inside the block the place is accessed through the binding, which denotes 
   conflicting lock. Locks taken by one block are acquired together, in the [lock order](#nested-locks), so that
   two blocks locking the same places in a different order cannot deadlock each other (see
   [Deadlock freedom](#deadlock-freedom)).
+- The block keeps the storage that it has locked until it ends, also if the program changes the way there in the
+  block: after `l = b` inside of `lock *l as mut v { .. }`, `v` is still the old target of `l`, and its lock is the one
+  that is released.
 - Acquiring a lock that the *same* thread already holds can never succeed; it is a compile error or, if it cannot be
   detected statically, a panic.
 - The targets of one block are **different storage**, unless the block only reads them (see

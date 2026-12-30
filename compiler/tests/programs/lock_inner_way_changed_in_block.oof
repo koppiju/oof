@@ -1,0 +1,30 @@
+//@ run
+// An inner lock is released where it was taken, also if the block changes the index of its target.
+use std.io
+use std.thread
+struct Cell(i64 hits)
+struct World([Cell] cells)
+sync World world = World([Cell(0), Cell(0)])
+
+u0 work(usize start) {
+    for _ in 0..2000 {
+        mut i := start
+        lock world as w {
+            lock w.cells[i] as mut c {
+                c.hits += 1
+                i = 1 - i
+            }
+            lock w.cells[i] as mut c { c.hits += 1 }
+        }
+    }
+}
+
+u8 main() {
+    f := thread::spawn work(0)
+    g := thread::spawn work(1)
+    work(0)
+    f->join()
+    g->join()
+    lock world as w { io::println(f"{w.cells[0].hits} {w.cells[1].hits}") }
+    0
+}

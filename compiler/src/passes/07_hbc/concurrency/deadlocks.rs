@@ -230,7 +230,7 @@ impl Checker<'_, '_> {
         let name = |k: LockKey| {
             let place = targets.iter().find(|p| super::order::target_key(self.explain.rel, body, p, order) == k);
             match place {
-                Some(p) => format!("`{}`", self.explain.rel.tcx.place_desc(&body.locals, p)),
+                Some(p) => format!("`{}`", self.explain.rel.tcx.place_desc(&body.locals, body.as_locked(p))),
                 None => self.explain.key_name(k),
             }
         };
