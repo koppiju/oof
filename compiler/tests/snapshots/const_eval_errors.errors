@@ -36,7 +36,7 @@ Error: this value cannot be computed at compile time
     │          ─────┬────  
     │               ╰────── an array length is computed at compile time
     │ 
-    │ Help: make sure the computation ends, or compute a value that needs fewer steps
+    │ Help: make sure the computation ends, or compute a value that needs fewer steps and less memory
     │ 
     │ Note: the evaluation stopped after 10,000,000 steps: the program may not terminate
 ────╯

@@ -1,0 +1,37 @@
+//@ run
+// Only what an evaluation reaches counts: a function that would read the arguments in another case, seeded random
+// numbers, durations, pointers into one object and formatted text are computed by the compiler.
+use std.io
+use std.process
+use std.random::{ Rng }
+use std.time::{ Duration }
+
+usize threads(usize wanted) { if wanted > 0 { wanted } else { process::arg_count() } }
+
+u64 rolled() {
+    mut rng := Rng::seeded(42)
+    rng.below(1000)
+}
+
+usize label_len(usize n) {
+    [char] label = f"item {n}:"
+    label.len
+}
+
+u1 is_nowhere() {
+    p := 0usize as #u32
+    p as usize == 0
+}
+
+@const usize THREADS = threads(4)
+@const u64 ROLLED = rolled()
+@const u64 PAUSE = Duration::from_millis(3).ns
+@const usize DIGITS = f"{THREADS * 1000}".len
+@const usize LABEL = label_len(30)
+@const u32 NOWHERE = if is_nowhere() { 1 } else { 0 }
+
+u8 main() {
+    [u8; THREADS] slots = [0; THREADS]
+    io::println(f"{slots.len} {ROLLED == rolled()} {PAUSE} {DIGITS} {LABEL} {NOWHERE}")
+    0
+}

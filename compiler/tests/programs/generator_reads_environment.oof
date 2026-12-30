@@ -1,0 +1,22 @@
+//@ compile-fail: the generator `sizes` of `Sizes` failed for `Item`
+// A generator depends on the declaration alone: it sees neither the environment nor anything else of the machine.
+use std.meta
+use std.meta::{ Code, Struct }
+use std.process
+
+trait Sizes { [char] sizes() }
+
+@implements(Sizes)
+Code sizes(&Struct s) {
+    n := process::args().len
+    code {
+        impl Sizes for $(s.ty.copy()) {
+            [char] sizes() { $(meta::text(f"{n}")) }
+        }
+    }
+}
+
+@impl(Sizes)
+struct Item(u32 rank)
+
+u8 main() { Item::sizes().len as u8 }

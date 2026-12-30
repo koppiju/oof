@@ -14,6 +14,11 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (`while i < text.len && text[i] != ' ' { i += 1 }`), two numbers may move towards each other
   (`while lo < hi { lo += 1; hi -= 1 }`), and a step such as `i +%= 1` counts where it cannot overflow. All loops of the
   runtime written in oof are proven.
+- The initial value of a global is no longer computed by the compiler if it depends on the run of the program.
+  `usize N = process::args().len` was always 0 and `u64 SEED = random::next()` the same number in every run; both are now
+  computed when the program starts. The same holds for the environment, files, the clock, addresses and free memory.
+  **Breaking:** where a constant is needed (`@const`, array lengths, const parameters, `assert` between items) and in
+  generators for `@impl(..)`, such a value is an error now, which names the call.
 - The `poof.toml` of a new project (`poof new`, `poof init`) contains the most important settings with their default values
   and a short explanation, so that they can be changed in place.
 - Copying, appending and filling plain data is much faster: `copy`, `to_array`, `concat`, `append`, `try_append`,

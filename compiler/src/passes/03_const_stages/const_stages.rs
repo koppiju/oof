@@ -28,7 +28,7 @@ mod sites;
 mod stage;
 mod units;
 
-pub use self::evaluable::{NotEvaluable, check as check_evaluable};
+pub use self::evaluable::{NotEvaluable, check as check_evaluable, reached};
 pub use self::stage::{Extended, Sources, StageErrors, check_stage};
 
 use std::collections::VecDeque;

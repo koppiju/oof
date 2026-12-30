@@ -1,0 +1,48 @@
+//@ compile-fail: the value of `ARGS` cannot be computed at compile time
+//@ compile-fail: the value of `STARTED` cannot be computed at compile time
+//@ compile-fail: the value of `ADDRESS` cannot be computed at compile time
+//@ compile-fail: the value of `ORDER` cannot be computed at compile time
+//@ compile-fail: the value of `ROOM` cannot be computed at compile time
+//@ compile-fail: this value cannot be computed at compile time
+//@ compile-fail: this static assertion cannot be evaluated at compile time
+// Where a constant is needed, a value that depends on the run of the program is an error: `@const`, the length of an
+// array, a const parameter and a static assertion.
+use std.process
+use std.random
+use std.time
+
+struct Ring[usize N]([u8; N] slots)
+
+usize given() { process::arg_count() }
+
+i64 yesterday() { time::now().unix_secs() - 86_400 }
+
+usize address() {
+    x := 5u32
+    &x as #u32 as usize
+}
+
+usize order() {
+    a := 1u32
+    b := 2u32
+    if &a as #u32 < &b as #u32 { 1 } else { 2 }
+}
+
+usize room() {
+    mut [u8] bytes = []
+    bytes.try_reserve(1 << 40) catch { return 0 }
+    1
+}
+
+@const usize ARGS = process::args().len
+@const i64 STARTED = yesterday()
+@const usize ADDRESS = address()
+@const usize ORDER = order()
+@const usize ROOM = room()
+
+assert(random::next() != 0)
+
+u0 take([u8; given()] bytes) {}
+u0 hold(Ring[given()] ring) {}
+
+u8 main() { 0 }

@@ -42,7 +42,7 @@ mod views;
 
 pub use self::eval::Broken;
 pub use self::host::{Captured, Console, Host, Sandbox, Stream};
-pub use self::limits::{INTERPRETER_ERROR, Limits, PANIC_STATUS, Stop, WRONG_PROOF_STATUS};
+pub use self::limits::{INTERPRETER_ERROR, Limits, OnlyAtRunTime, PANIC_STATUS, Stop, WRONG_PROOF_STATUS};
 
 use crate::datastructures::followed_run::Follower;
 use crate::datastructures::ir::mir::RETURN_PLACE;
@@ -234,8 +234,8 @@ fn with_machine<'a, R>(
 
 /// Evaluates the function `def` of `checked`, which takes no arguments, at compile time (D238): deterministic,
 /// within `limits`, with `host` as the console (compile-time evaluation passes a [`Sandbox`], which records input
-/// and output instead of doing them; files, clock and random bytes are the interpreter's own deterministic system,
-/// never the real one). A global is initialized when it is first read (the compile-time evaluable
+/// and output instead of doing them, and stops the evaluation where it needs anything else of the program's run:
+/// [`Stop::OnlyAtRunTime`]). A global is initialized when it is first read (the compile-time evaluable
 /// functions read only the globals whose values are constants). The result is the bytes of the returned value, as a native build lays
 /// it out (little-endian scalars).
 pub fn evaluate(checked: &Checked, def: DefId, limits: Limits, host: &mut dyn Host) -> Result<Vec<u8>, Stop> {

@@ -50,6 +50,12 @@ impl Addr {
     pub fn is_null(self) -> bool {
         self.0 == 0
     }
+
+    /// Whether the address lies in the first page of the address space, where no system places an object: null, and
+    /// small numbers that stand for something else (the sinks of the console).
+    pub fn is_in_null_page(self) -> bool {
+        self.0 < 4096
+    }
 }
 
 /// What an allocation holds.

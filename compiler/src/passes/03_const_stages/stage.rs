@@ -44,6 +44,8 @@ pub(super) enum Failure {
     NotEvaluable(NotEvaluable),
     /// the evaluation stopped (a panic, the step limit, a construct the interpreter does not run)
     Stopped(Stop),
+    /// the computation needs something only a run of the program has (its arguments, the clock, an address)
+    OnlyAtRunTime(NotEvaluable),
     /// the computation tried input or output (what it tried first)
     Io(&'static str),
 }
@@ -113,8 +115,10 @@ pub(super) fn run(
     let checked = check_stage(sources, &extended, known.for_stage(), |_| Expansions::default()).map_err(
         |(stage_modules, diags)| Locator { program, sites, added: &added, stage_modules }.errors(diags),
     )?;
-    let results = ready.iter().map(|&id| (id, evaluate(&checked, sites, id)));
-    Ok(results.collect())
+    let stage_modules = checked.program.modules.iter().map(|m| m.name.clone()).collect();
+    let locator = Locator { program, sites, added: &added, stage_modules };
+    let result = |id: SiteId| evaluate(&checked, sites, id).map_err(|failure| locator.failure(failure, &sites[id]));
+    Ok(ready.iter().map(|&id| (id, result(id))).collect())
 }
 
 /// The names of the modules of a stage's program by module id, and the diagnostics of a stage that failed.
@@ -164,7 +168,10 @@ fn evaluate(checked: &Checked, sites: &[Site], id: SiteId) -> Evaluation {
     let result = interpreter::evaluate(checked, def, limits, &mut sandbox);
     match sandbox.io {
         Some(what) => Err(Failure::Io(what)),
-        None => result.map_err(Failure::Stopped),
+        None => result.map_err(|stop| match stop {
+            Stop::OnlyAtRunTime(o) => Failure::OnlyAtRunTime(evaluable::reached(checked, &o)),
+            stop => Failure::Stopped(stop),
+        }),
     }
 }
 
@@ -206,6 +213,19 @@ impl Locator<'_> {
     /// The errors among `diags`, located in the original program.
     fn errors(&self, diags: Vec<Diag>) -> Vec<Diag> {
         diags.into_iter().filter(|d| d.severity == Severity::Error).map(|d| self.locate(d)).collect()
+    }
+
+    /// The failure of `site`, with the code that prevents its evaluation located in the original program.
+    fn failure(&self, failure: Failure, site: &Site) -> Failure {
+        let located = |mut n: NotEvaluable| {
+            n.at = self.location(n.at.0, n.at.1).unwrap_or((site.module, site.span));
+            n
+        };
+        match failure {
+            Failure::NotEvaluable(n) => Failure::NotEvaluable(located(n)),
+            Failure::OnlyAtRunTime(n) => Failure::OnlyAtRunTime(located(n)),
+            failure => failure,
+        }
     }
 
     /// The diagnostic `d` located in the original program: a location the program does not have moves to the first

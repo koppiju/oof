@@ -1,0 +1,41 @@
+//@ run
+// The initial value of a global is not computed by the compiler if it depends on the run of the program: on its
+// arguments, the environment, files, the clock, random bytes or an address. It is computed when the program starts.
+use std.io
+use std.process
+use std.random
+use std.time
+use std.time::{ Instant }
+
+// the program's name
+usize ARGS = process::args().len
+usize ARG_COUNT = process::arg_count()
+// also through a function, and in a type the compiler never computes
+usize doubled(usize n) { n * 2 }
+usize DOUBLED = doubled(process::arg_count())
+[usize] COUNTS = [process::arg_count()]
+@tls usize PER_THREAD = process::arg_count()
+
+usize path_len() { if some(path) = process::env_var("PATH") { path.len } else { 0 } }
+usize PATH_LEN = path_len()
+usize DIR_LEN = process::current_dir().len
+
+i64 STARTED = time::now().unix_secs()
+u64 WAITED = Instant::now().elapsed().ns / 1_000_000_000
+u64 FIRST = random::next()
+u64 SECOND = random::next()
+
+u32 SEVEN = 7
+usize address_of_seven() { &SEVEN as #u32 as usize }
+usize ADDRESS = address_of_seven()
+
+[char] text_of_address() { f"{&SEVEN as #u32}" }
+usize ADDRESS_LEN = text_of_address().len
+
+u8 main() {
+    io::println(f"{ARGS} {ARG_COUNT} {DOUBLED} {COUNTS[0]} {PER_THREAD}")
+    io::println(f"{PATH_LEN == path_len()} {DIR_LEN == process::current_dir().len}")
+    io::println(f"{time::now().unix_secs() - STARTED < 1000} {WAITED < 1000} {FIRST == SECOND}")
+    io::println(f"{ADDRESS == address_of_seven()} {ADDRESS_LEN == text_of_address().len}")
+    0
+}

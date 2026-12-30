@@ -125,14 +125,6 @@ impl<'a> Machine<'a> {
             "oofrt_term_leave_raw" => Ok(Val::Scalar(0)),
             // standard input is all there from the start: input (or its end) is always ready
             "oofrt_term_wait_input" => Ok(Val::Scalar(1)),
-            // the C library functions of the runtime's system table (`rt.sys`): `rt.decimal` passes a validated,
-            // zero-terminated number and no end pointer (with one, they are foreign code like any other)
-            "strtod" if arg(1) == 0 => self.c_string(Addr(arg(0))).map(|t| Val::Scalar(parse_float::<f64>(&t).to_bits())),
-            "strtof" if arg(1) == 0 => self.c_string(Addr(arg(0))).map(|t| Val::Scalar(u64::from(parse_float::<f32>(&t).to_bits()))),
-            "oofrt_parse_f64" => self.read_text(arg(0), arg(1)).map(|t| Val::Scalar(parse_float::<f64>(&t).to_bits())),
-            "oofrt_parse_f32" => {
-                self.read_text(arg(0), arg(1)).map(|t| Val::Scalar(u64::from(parse_float::<f32>(&t).to_bits())))
-            }
             _ => return None,
         })
     }
@@ -149,7 +141,7 @@ impl<'a> Machine<'a> {
     }
 
     /// The `len` bytes at `text`.
-    fn read_text(&self, text: u64, len: u64) -> Run<Vec<u8>> {
+    pub(super) fn read_text(&self, text: u64, len: u64) -> Run<Vec<u8>> {
         self.mem.read(Addr(text), len).map(<[u8]>::to_vec).or_fault(self)
     }
 
@@ -271,7 +263,7 @@ impl<'a> Machine<'a> {
 /// The float nearest to the decimal number `text` (`oofrt_parse_f64`, `oofrt_parse_f32`, `strtod`, `strtof`: rounded
 /// once, directly to the type; `std` passes only valid numbers), 0 with the sign of the text if it has no nonzero
 /// digit.
-fn parse_float<F: std::str::FromStr + std::ops::Neg<Output = F> + Default>(text: &[u8]) -> F {
+pub(super) fn parse_float<F: std::str::FromStr + std::ops::Neg<Output = F> + Default>(text: &[u8]) -> F {
     let text = String::from_utf8_lossy(text);
     text.parse::<F>().unwrap_or_else(|_| if text.starts_with('-') { -F::default() } else { F::default() })
 }

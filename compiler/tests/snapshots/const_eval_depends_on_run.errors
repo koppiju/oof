@@ -1,0 +1,134 @@
+Error: this value cannot be computed at compile time
+    ╭─[ tests/programs/const_eval_depends_on_run.oof:45:14 ]
+    │
+ 16 │ usize given() { process::arg_count() }
+    │                 ──────────┬─────────  
+    │                           ╰─────────── this reads the command-line arguments
+    │ 
+ 45 │ u0 take([u8; given()] bytes) {}
+    │              ───┬───  
+    │                 ╰───── an array length is computed at compile time
+    │ 
+    │ Help: use a growable array, whose length may be computed at run time, or give a constant length
+    │ 
+    │ Note 1: it calls `given`, which calls `process::arg_count`, which reads the command-line arguments
+    │ 
+    │ Note 2: what only a run of the program has (its arguments, the environment, files, the clock, random numbers, addresses) is not there while the program is compiled
+────╯
+
+Error: this value cannot be computed at compile time
+    ╭─[ tests/programs/const_eval_depends_on_run.oof:46:14 ]
+    │
+ 16 │ usize given() { process::arg_count() }
+    │                 ──────────┬─────────  
+    │                           ╰─────────── this reads the command-line arguments
+    │ 
+ 46 │ u0 hold(Ring[given()] ring) {}
+    │              ───┬───  
+    │                 ╰───── a value given for a const parameter is computed at compile time
+    │ 
+    │ Help: give a constant, or pass the value to a function or field at run time
+    │ 
+    │ Note 1: it calls `given`, which calls `process::arg_count`, which reads the command-line arguments
+    │ 
+    │ Note 2: what only a run of the program has (its arguments, the environment, files, the clock, random numbers, addresses) is not there while the program is compiled
+────╯
+
+Error: the value of `ARGS` cannot be computed at compile time
+    ╭─[ tests/programs/const_eval_depends_on_run.oof:37:21 ]
+    │
+ 37 │ @const usize ARGS = process::args().len
+    │                     ───────┬─┬─────────  
+    │                            ╰───────────── this reads the command-line arguments
+    │                              │           
+    │                              ╰─────────── `@const` asks for the value of `ARGS` at compile time
+    │ 
+    │ Help: remove `@const`: `ARGS` is then computed when the program starts
+    │ 
+    │ Note 1: it calls `process::args`, which reads the command-line arguments
+    │ 
+    │ Note 2: what only a run of the program has (its arguments, the environment, files, the clock, random numbers, addresses) is not there while the program is compiled
+────╯
+
+Error: the value of `STARTED` cannot be computed at compile time
+    ╭─[ tests/programs/const_eval_depends_on_run.oof:38:22 ]
+    │
+ 18 │ i64 yesterday() { time::now().unix_secs() - 86_400 }
+    │                   ─────┬─────  
+    │                        ╰─────── this reads the clock
+    │ 
+ 38 │ @const i64 STARTED = yesterday()
+    │                      ─────┬─────  
+    │                           ╰─────── `@const` asks for the value of `STARTED` at compile time
+    │ 
+    │ Help: remove `@const`: `STARTED` is then computed when the program starts
+    │ 
+    │ Note 1: it calls `yesterday`, which calls `time::now`, which reads the clock
+    │ 
+    │ Note 2: what only a run of the program has (its arguments, the environment, files, the clock, random numbers, addresses) is not there while the program is compiled
+────╯
+
+Error: the value of `ADDRESS` cannot be computed at compile time
+    ╭─[ tests/programs/const_eval_depends_on_run.oof:39:24 ]
+    │
+ 22 │     &x as #u32 as usize
+    │     ─────────┬─────────  
+    │              ╰─────────── this uses the address of an object as a number
+    │ 
+ 39 │ @const usize ADDRESS = address()
+    │                        ────┬────  
+    │                            ╰────── `@const` asks for the value of `ADDRESS` at compile time
+    │ 
+    │ Help: remove `@const`: `ADDRESS` is then computed when the program starts
+    │ 
+    │ Note 1: it calls `address`, which uses the address of an object as a number
+    │ 
+    │ Note 2: what only a run of the program has (its arguments, the environment, files, the clock, random numbers, addresses) is not there while the program is compiled
+────╯
+
+Error: the value of `ORDER` cannot be computed at compile time
+    ╭─[ tests/programs/const_eval_depends_on_run.oof:40:22 ]
+    │
+ 28 │     if &a as #u32 < &b as #u32 { 1 } else { 2 }
+    │        ───────────┬───────────  
+    │                   ╰───────────── this compares the addresses of two objects
+    │ 
+ 40 │ @const usize ORDER = order()
+    │                      ───┬───  
+    │                         ╰───── `@const` asks for the value of `ORDER` at compile time
+    │ 
+    │ Help: remove `@const`: `ORDER` is then computed when the program starts
+    │ 
+    │ Note 1: it calls `order`, which compares the addresses of two objects
+    │ 
+    │ Note 2: what only a run of the program has (its arguments, the environment, files, the clock, random numbers, addresses) is not there while the program is compiled
+────╯
+
+Error: the value of `ROOM` cannot be computed at compile time
+    ╭─[ tests/programs/const_eval_depends_on_run.oof:41:21 ]
+    │
+ 41 │ @const usize ROOM = room()
+    │                     ───┬──  
+    │                        ╰──── `@const` asks for the value of `ROOM` at compile time
+    │ 
+    │ Help: make sure the computation ends, or compute a value that needs fewer steps and less memory
+    │ 
+    │ Note: the evaluation stopped: the program needs more than the interpreter's 1024 MiB of heap
+────╯
+
+Error: this static assertion cannot be evaluated at compile time
+    ╭─[ tests/programs/const_eval_depends_on_run.oof:43:8 ]
+    │
+ 43 │ assert(random::next() != 0)
+    │        ───────┬─┬─────────  
+    │               ╰───────────── this asks the system for random bytes
+    │                 │           
+    │                 ╰─────────── a module-level `assert` is checked at compile time
+    │ 
+    │ Help: check the condition at run time, with `assume` in a function
+    │ 
+    │ Note 1: it calls `random::next`, which asks the system for random bytes
+    │ 
+    │ Note 2: what only a run of the program has (its arguments, the environment, files, the clock, random numbers, addresses) is not there while the program is compiled
+────╯
+

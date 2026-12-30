@@ -7,7 +7,7 @@ use super::scheduler::Task;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
 use crate::interpreter::{Argument, StopFrame};
-use crate::interpreter::limits::{Run, Stop};
+use crate::interpreter::limits::{OnlyAtRunTime, Run, Stop};
 use crate::interpreter::values::Val;
 
 impl Machine<'_> {
@@ -48,6 +48,15 @@ impl Machine<'_> {
         let bytes: Vec<u8> = elements.iter().flat_map(|v| v.to_le_bytes()[..size].to_vec()).collect();
         let at = self.static_bytes(&bytes)?;
         Ok(self.slice_value(ty, at, elements.len() as u64))
+    }
+
+    /// Stops an evaluation at compile time ([`Host::is_compile_time`](crate::interpreter::Host::is_compile_time))
+    /// that is about to learn something only a run of the program has; `what` says what it does ("reads the clock").
+    pub(crate) fn only_at_run_time(&self, what: impl FnOnce() -> &'static str) -> Run<()> {
+        if !self.host.is_compile_time() {
+            return Ok(());
+        }
+        Err(Stop::OnlyAtRunTime(OnlyAtRunTime { what: what(), frames: self.stop_frames() }))
     }
 
     /// The frames active where the last call stopped, outermost first: each function with the statement or

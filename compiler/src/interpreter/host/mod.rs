@@ -7,6 +7,9 @@
 //! environment, a virtual clock and seeded random bytes; the terminal is never one. A program's own `extern "C"`
 //! functions may call a part of the C library (`libc.rs`). Every other extern (of liboof: processes, the network,
 //! links between files; or foreign code) panics as one that "cannot run in the interpreter", with the reason.
+//!
+//! Code that runs while a program is compiled ([`Sandbox`]) has none of this system: only the externs that compute
+//! with the program's own memory (`externs.rs`, `call_computation`) are available to it.
 
 mod externs;
 pub(crate) mod files;
@@ -34,6 +37,15 @@ pub trait Host {
 
     /// Reads up to `buf.len()` bytes of standard input into `buf`; the number read, 0 at its end.
     fn read(&mut self, buf: &mut [u8]) -> usize;
+
+    /// Whether the code runs while a program is compiled. It then stops with [`Stop::OnlyAtRunTime`] before it
+    /// learns anything that only a run of the program has (its arguments, the environment, files, the clock, random
+    /// bytes, addresses): the value computed would be another one than in the program's run.
+    ///
+    /// [`Stop::OnlyAtRunTime`]: super::Stop::OnlyAtRunTime
+    fn is_compile_time(&self) -> bool {
+        false
+    }
 }
 
 /// The process's own console: standard output is buffered and flushed before anything goes to standard error, so
@@ -113,8 +125,9 @@ impl Host for Captured {
     }
 }
 
-/// The host of compile-time evaluation (D238): no input and no output. The first attempt is recorded; the caller of
-/// [`super::evaluate`] reports it as the reason the evaluation failed.
+/// The host of compile-time evaluation: no input and no output, nor anything else of the program's surroundings
+/// ([`Host::is_compile_time`]). The first attempt at input or output is recorded; the caller of [`super::evaluate`]
+/// reports it as the reason the evaluation failed.
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct Sandbox {
     /// what the evaluation tried first ("writing to standard output"), if anything
@@ -133,6 +146,10 @@ impl Host for Sandbox {
     fn read(&mut self, _buf: &mut [u8]) -> usize {
         self.io.get_or_insert("reading standard input");
         0
+    }
+
+    fn is_compile_time(&self) -> bool {
+        true
     }
 }
 

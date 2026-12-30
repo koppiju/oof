@@ -2,6 +2,8 @@
 //!
 //! A run never hangs and never exhausts the host: when a limit is hit, it stops with a message that says which one.
 
+use super::StopFrame;
+
 /// The limits of one run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Limits {
@@ -26,6 +28,15 @@ impl Limits {
     }
 }
 
+/// What a compile-time evaluation needed that only a run of the program has.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnlyAtRunTime {
+    /// what the code does, after "this": "reads the clock"
+    pub what: &'static str,
+    /// the functions active there, outermost first
+    pub frames: Vec<StopFrame>,
+}
+
 /// Why a run stopped before `main` returned normally.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stop {
@@ -46,6 +57,9 @@ pub enum Stop {
     WrongProof(String),
     /// the audit of the link counts failed (`Config::audit_links`): the compiler left a link uncounted
     WrongCount(String),
+    /// the code runs at compile time and needs something only a run of the program has
+    /// ([`Host::is_compile_time`](super::Host::is_compile_time))
+    OnlyAtRunTime(OnlyAtRunTime),
 }
 
 impl Stop {
@@ -55,7 +69,9 @@ impl Stop {
         match self {
             Stop::Exit(code) => *code,
             Stop::Panic(_) => PANIC_STATUS,
-            Stop::Unsupported(_) | Stop::Fault(_) | Stop::Limit(_) | Stop::Deadlock(_) => INTERPRETER_ERROR,
+            Stop::Unsupported(_) | Stop::Fault(_) | Stop::Limit(_) | Stop::Deadlock(_) | Stop::OnlyAtRunTime(_) => {
+                INTERPRETER_ERROR
+            }
             Stop::WrongProof(_) | Stop::WrongCount(_) => WRONG_PROOF_STATUS,
         }
     }
@@ -71,6 +87,7 @@ impl Stop {
             Stop::Deadlock(what) => format!("error: deadlock: {what}\n"),
             Stop::WrongProof(what) => format!("error: wrong static proof: {what}\n"),
             Stop::WrongCount(what) => format!("error: wrong link count: {what}\n"),
+            Stop::OnlyAtRunTime(o) => format!("error: the code {}, which is only possible at run time\n", o.what),
         }
     }
 }

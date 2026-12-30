@@ -482,6 +482,15 @@ impl<'a> Machine<'a> {
         Ok(())
     }
 
+    /// Whether the heap has room for `bytes` more, for an allocation that may fail. At compile time a full heap
+    /// stops the evaluation: how much memory there is, only the run of the program knows.
+    pub(crate) fn heap_has_room(&self, bytes: u64) -> Run<bool> {
+        match self.check_heap(bytes) {
+            Err(stop) if self.host.is_compile_time() => Err(stop),
+            room => Ok(room.is_ok()),
+        }
+    }
+
     /// The panic of the runtime when no memory is left (`oofrt_check_oom`).
     pub(crate) fn out_of_memory(&self) -> Stop {
         self.runtime_panic("out of memory")

@@ -2,6 +2,7 @@
 //! code that prevents it, and gives a hint.
 
 use super::sites::{Site, SiteKind};
+use super::evaluable::NotEvaluable;
 use super::stage::Failure;
 use crate::datastructures::ir::ast::StaticItem;
 use crate::datastructures::span::Span;
@@ -37,6 +38,13 @@ fn needed_because(site: &Site) -> String {
     }
 }
 
+/// `d` with the code that prevents the evaluation: where it is, and the calls that reach it.
+fn prevented(d: Diag, n: &NotEvaluable) -> Diag {
+    let calls = n.chain.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", which calls ");
+    let who = if calls.is_empty() { "the expression".to_string() } else { format!("it calls {calls}, which") };
+    d.label(n.at.0, n.at.1, format!("this {}", n.what)).note(format!("{who} {}", n.what))
+}
+
 /// The value of `site` could not be computed: `failure` says why.
 pub(super) fn failed(site: &Site, failure: &Failure) -> Diag {
     let msg = match &site.kind {
@@ -46,17 +54,29 @@ pub(super) fn failed(site: &Site, failure: &Failure) -> Diag {
     };
     let d = Diag::error(site.module, site.span, msg).local_label(site.span, needed_because(site));
     match failure {
-        Failure::NotEvaluable(n) => {
-            let calls = n.chain.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", which calls ");
-            let who = if calls.is_empty() { "the expression".to_string() } else { format!("it calls {calls}, which") };
-            d.label(n.at.0, n.at.1, format!("this {}", n.what)).note(format!("{who} {}", n.what)).hint(
-                "compile-time evaluation runs only code without `extern` functions, `unsafe`, shared storage, \
+        Failure::NotEvaluable(n) => prevented(d, n).hint(
+            "compile-time evaluation runs only code without `extern` functions, `unsafe`, shared storage, \
                        tasks and globals computed at run time; compute the value without it",
-            )
+        ),
+        Failure::OnlyAtRunTime(n) => {
+            let d = prevented(d, n).note(
+                "what only a run of the program has (its arguments, the environment, files, the clock, random numbers, \
+                 addresses) is not there while the program is compiled",
+            );
+            match &site.kind {
+                SiteKind::Global { name, .. } => {
+                    d.hint(format!("remove `@const`: `{name}` is then computed when the program starts"))
+                }
+                SiteKind::Length => {
+                    d.hint("use a growable array, whose length may be computed at run time, or give a constant length")
+                }
+                SiteKind::ConstArg => d.hint("give a constant, or pass the value to a function or field at run time"),
+                SiteKind::Assert => d.hint("check the condition at run time, with `assume` in a function"),
+            }
         }
         Failure::Stopped(Stop::Limit(msg)) => d
             .note(format!("the evaluation {msg}"))
-            .hint("make sure the computation ends, or compute a value that needs fewer steps"),
+            .hint("make sure the computation ends, or compute a value that needs fewer steps and less memory"),
         Failure::Stopped(Stop::Panic(text)) => d
             .note(format!("the evaluation panicked: {}", panic_message(text)))
             .hint("change the arguments so that the computation does not panic"),

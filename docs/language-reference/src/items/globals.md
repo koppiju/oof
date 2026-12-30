@@ -231,7 +231,13 @@ length or a constant parameter, an integer.
 - tasks and `sync` variables,
 - global variables that can change or are computed when the program starts (it may read constants of every type, such as
   `[]char NAME = "oof"` or a table `[u32; 3] SIZES = [1, 2, 4]`),
-- input and output.
+- input and output,
+- everything that only a run of the program has: its command-line arguments, the environment variables, files, the
+  network, the clock, random numbers from the system, the address of an object as a number, and the amount of free
+  memory.
+
+Only the code that the evaluation reaches counts. A function that reads a file in one case can be evaluated for all
+others.
 
 An evaluation stops with an error after 10,000,000 steps, since it may never end otherwise.
 
@@ -254,11 +260,15 @@ u8 main() {
 
 ```oof,error
 use std.io
+use std.process
 
 u32 noisy() { io::println("hello"); 1 }
 
 @const u32 X = noisy()                      // error: no output while compiling
 u32 Y = noisy()                             // fine: computed when the program starts
+
+@const usize GIVEN = process::arg_count()   // error: every run has its own arguments
+usize COUNT = process::arg_count()          // fine: computed when the program starts
 ```
 
 **Static assertions.** `assert(c)` between the items of a module is checked by the compiler. If `c` is false, the

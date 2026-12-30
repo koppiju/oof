@@ -85,6 +85,15 @@ fn const_eval_errors_name_the_reason() {
     compare("const_eval_errors.errors", &errors);
 }
 
+/// The errors of values computed at compile time that depend on the run of the program: each labels the code that
+/// needs it, names the calls that lead there, and says how to compute the value at run time.
+#[test]
+fn const_eval_errors_name_what_only_a_run_has() {
+    let (_, errors) = check_output("const_eval_depends_on_run.oof", &[]);
+    assert_eq!(errors.matches("Error:").count(), 8, "{errors}");
+    compare("const_eval_depends_on_run.errors", &errors);
+}
+
 /// Values computed at compile time that need each other: one error labels every value of the cycle.
 #[test]
 fn const_eval_cycle_labels_the_whole_cycle() {

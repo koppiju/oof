@@ -12,6 +12,7 @@ use crate::passes::c_parts::OptRepr;
 use crate::interpreter::layout::Member;
 use crate::interpreter::layout::{Class, ScalarTy};
 use crate::interpreter::limits::Run;
+use crate::interpreter::memory::Addr;
 use crate::interpreter::values::{Val, convert, fits, float_bits, float_value, int_value, truncate};
 
 /// The operands of a binary operation with their types: an operand of unknown type (a constant) takes the type of
@@ -64,6 +65,9 @@ impl<'a> Machine<'a> {
         }
         if let (TyKind::Raw { target, .. }, BinOp::Add | BinOp::Sub) = (kind, op) {
             let target = *target;
+            if op == BinOp::Sub && self.is_pointer(bty) {
+                self.order_addresses(a.bits(), b.bits())?;
+            }
             return Ok(Val::Scalar(self.pointer_arith(target, op, a.bits(), b.bits(), bty)));
         }
         let Some(ty) = self.layouts.scalar(aty) else {
@@ -74,6 +78,10 @@ impl<'a> Machine<'a> {
             Class::Float => float_op(op, float_value(a.bits(), ty), float_value(b.bits(), ty), ty),
             Class::Signed | Class::Unsigned if matches!(kind, TyKind::Int(_)) => {
                 self.int_op(op, a.bits(), b.bits(), ty, bty, span)?
+            }
+            Class::Ptr => {
+                self.order_addresses(a.bits(), b.bits())?;
+                plain_op(op, a.bits(), b.bits(), ty)
             }
             _ => plain_op(op, a.bits(), b.bits(), ty),
         };
@@ -142,11 +150,37 @@ impl<'a> Machine<'a> {
         Ok(Some(r))
     }
 
+    /// Whether values of the type `ty` are addresses.
+    fn is_pointer(&mut self, ty: TyId) -> bool {
+        self.layouts.scalar(ty).is_some_and(|s| s.class == Class::Ptr)
+    }
+
+    /// Checks an operation that gives the program the number of the address `addr`: every run places the objects
+    /// elsewhere (only the null address is the same in all).
+    pub(super) fn show_address(&self, addr: u64) -> Run<()> {
+        match Addr(addr).is_null() {
+            true => Ok(()),
+            false => self.only_at_run_time(|| "uses the address of an object as a number"),
+        }
+    }
+
+    /// Checks an operation that orders the addresses `a` and `b` or takes their distance: inside of one object the
+    /// result is a property of the program, between two it depends on where the run places them (the locals share
+    /// one allocation here, so their addresses count as those of different objects). Every object lies above the null
+    /// page.
+    fn order_addresses(&self, a: u64, b: u64) -> Run<()> {
+        let (a, b) = (Addr(a), Addr(b));
+        if a.is_in_null_page() || b.is_in_null_page() || a.alloc() == b.alloc() && a.alloc() != self.mem.stack() {
+            return Ok(());
+        }
+        self.only_at_run_time(|| "compares the addresses of two objects")
+    }
+
     /// C's pointer arithmetic on a raw pointer `a` to `target` (`void *` counts bytes, as in GNU C): `a + n`,
     /// `a - n`, and the distance `a - b` of two pointers in elements (`b` of type `bty`).
     fn pointer_arith(&mut self, target: TyId, op: BinOp, a: u64, b: u64, bty: TyId) -> u64 {
         let size = self.layouts.size(target).max(1);
-        if self.layouts.scalar(bty).is_some_and(|s| s.class == Class::Ptr) {
+        if self.is_pointer(bty) {
             return ((a.wrapping_sub(b) as i64) / size as i64) as u64;
         }
         let n = match self.layouts.scalar(bty) {
@@ -262,6 +296,9 @@ impl<'a> Machine<'a> {
             let t = to_scalar.ok_or_else(|| self.unsupported("a cast to an aggregate"))?;
             return Ok(Val::Scalar(truncate(v.bits(), t)));
         };
+        if matches!(self.layouts.kind(to), TyKind::Int(_)) && self.is_pointer(from) {
+            self.show_address(v.bits())?;
+        }
         match (self.layouts.kind(from), self.layouts.kind(to)) {
             // between an enum and an enum set type: the variant id (D228)
             (TyKind::Enum { def, .. }, TyKind::EnumSet(_)) => {

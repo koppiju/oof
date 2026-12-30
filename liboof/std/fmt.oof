@@ -47,7 +47,7 @@ Formatter text_formatter[C]() { Formatter(unsafe oofrt_text_new(), false) }
 /// of `Fmt` exchanged `f` with the formatter of a print, which has no buffer.
 [C] text_finish[C](Formatter f) {
     mut [C] s = new [C]
-    if f.sink as usize <= LAST_CONSOLE_SINK { return s }
+    if f.sink <= LAST_CONSOLE_SINK as #mut u8 { return s }
     n := unsafe oofrt_text_len(f.sink)
     #C data = unsafe oofrt_text_data(f.sink) as #C
     for i in 0..n { s.push(unsafe *data[i]) }

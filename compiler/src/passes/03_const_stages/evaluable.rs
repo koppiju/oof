@@ -6,12 +6,15 @@
 //!
 //! The check runs on the monomorphized bodies of a stage, so a generic function is checked as instantiated. The
 //! library's own `unsafe` code and its externs are trusted: what of them is unavailable at compile time (input and
-//! output, files, the network) stops the evaluation when it is reached, with the reason (`interpreter::Sandbox`).
+//! output, and everything only a run of the program has, such as its arguments, files and the clock) stops the
+//! evaluation when it is reached, with the reason (`interpreter::Sandbox`; [`reached`] says where).
 
 use crate::datastructures::ir::hir::{ExprKind, Intrinsic};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Typed;
+use crate::driver::Checked;
+use crate::interpreter::{OnlyAtRunTime, StopFrame};
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashSet;
 use crate::utils::items::item_path;
@@ -25,6 +28,23 @@ pub struct NotEvaluable {
     pub at: (ModuleId, Span),
     /// the functions from the evaluated one to the one that does it, as messages name them
     pub chain: Vec<String>,
+}
+
+/// Where the evaluation of `checked` stopped because it needed something of the program's run: in the program's own
+/// code, with the calls that lead from there to the first function of the library.
+pub fn reached(checked: &Checked, stop: &OnlyAtRunTime) -> NotEvaluable {
+    let program = &checked.program;
+    let library = |f: &StopFrame| program.module(program.def(f.function).module).is_library();
+    let entered = stop.frames.iter().position(library).unwrap_or(stop.frames.len());
+    let last = &stop.frames[entered.saturating_sub(1)];
+    let block = &checked.mir.bodies[&last.function].blocks[last.block];
+    let origin = last.statement.map_or(&block.terminator.origin, |i| &block.statements[i].origin);
+    let called = stop.frames.iter().take(entered + 1).skip(1);
+    NotEvaluable {
+        what: stop.what.to_string(),
+        at: (program.def(last.function).module, origin.span),
+        chain: called.map(|f| item_path(program, f.function)).collect(),
+    }
 }
 
 /// Checks that `root` and everything it reaches are const-evaluable (see the module documentation).

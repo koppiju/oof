@@ -40,7 +40,7 @@ use crate::datastructures::expansions::{Expansion, Expansions, Scope};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::ModuleId;
 use crate::driver::Checked;
-use crate::interpreter::{self, Limits, Sandbox};
+use crate::interpreter::{self, Limits, Sandbox, Stop};
 use crate::passes::const_stages::{self, Extended, STEP_LIMIT, Sources};
 use crate::passes::resolver::{Binding, Program};
 use crate::utils::diag::{Diag, Diags, Severity};
@@ -207,7 +207,10 @@ fn run_one(checked: &Checked, program: &Program, request: &Request, i: usize) ->
     if let Some(what) = sandbox.io {
         return Err(Failure::Io(what));
     }
-    let bytes = result.map_err(Failure::Stopped)?;
+    let bytes = result.map_err(|stop| match stop {
+        Stop::OnlyAtRunTime(o) => Failure::OnlyAtRunTime(const_stages::reached(checked, &o)),
+        stop => Failure::Stopped(stop),
+    })?;
     Ok(splice::read(&String::from_utf8_lossy(&bytes)))
 }
 

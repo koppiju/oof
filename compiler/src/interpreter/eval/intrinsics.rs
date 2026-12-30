@@ -45,8 +45,10 @@ impl<'a> Machine<'a> {
             Intrinsic::Reserve => self.reserve(args, dest, site.or(self.frame().last_r_site)),
             Intrinsic::Replace => self.replace(args, dest),
             Intrinsic::Swap => self.swap(args),
-            // the only task is the main thread, which nothing cancels
-            Intrinsic::Cancelled => self.store_result(dest, Val::bool(self.cancelled())),
+            Intrinsic::Cancelled => {
+                self.only_at_run_time(|| "asks whether its task is cancelled")?;
+                self.store_result(dest, Val::bool(self.cancelled()))
+            }
             // the call itself runs them (`calls.rs`): a join may wait
             Intrinsic::Join | Intrinsic::Cancel => unreachable!("joins are calls of their own"),
             // MIR construction lowers them to tests of checks (runtime operations); `ignore` to a leak
@@ -153,6 +155,7 @@ impl<'a> Machine<'a> {
             }
             // the address in hex with the prefix; the target is never read
             TyKind::Raw { .. } => {
+                self.show_address(v.bits())?;
                 let hex = FormatSpec { radix: Radix::Hex, alternate: true, ..*spec };
                 fmt_u64(v.bits(), runtime_spec(&hex).as_ref())
             }
@@ -235,8 +238,12 @@ impl<'a> Machine<'a> {
         let doubled = if cap == 0 { 4 } else if cap > limit / 2 { limit } else { cap * 2 };
         let new_cap = doubled.max(need).min(limit);
         let bytes = new_cap * elem_size;
-        if let Err(stop) = self.check_heap(bytes) {
-            return if fallible { Ok(false) } else { Err(stop) };
+        if fallible {
+            if !self.heap_has_room(bytes)? {
+                return Ok(false);
+            }
+        } else {
+            self.check_heap(bytes)?;
         }
         let old = self.read_member_addr(buf, buffer, Member::Data)?;
         // the relocation check (`oofrt_buffer_grow`), unless hybrid borrow checking proved it
