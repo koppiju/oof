@@ -443,8 +443,12 @@ impl [T: Copy] {
     /// `append` that does not panic when no memory is left: `OutOfMemory`, and the array is unchanged (the room for
     /// all elements is made before the first one is appended).
     pub u0 mut.try_append([]T items) !HeapErr {
-        this.try_reserve(items.len)!
-        for x in items { this.try_push(x)! }
+        // each `push` has room, so none allocates or panics
+        if buffer_reserve(this, items.len) {
+            for x in items { this.push(x) }
+            return
+        }
+        oof HeapErr::OutOfMemory
     }
 }
 
