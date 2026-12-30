@@ -16,7 +16,7 @@
 use crate::datastructures::ir::ast::{self, ImplItem, Item, ItemKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
-use crate::passes::lexer::{Punct, Token, TokenKind, lex};
+use crate::passes::lexer::{FPart, Punct, Token, TokenKind, lex};
 use crate::passes::resolver::{Binding, Program};
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 
@@ -96,7 +96,7 @@ impl Units {
     /// What the text at `span` of `module` refers to (see the module documentation).
     pub(super) fn refs(&self, program: &Program, module: ModuleId, span: Span) -> Refs {
         let src = &program.module(module).source;
-        let (tokens, _) = lex(&src[span.lo..span.hi.min(src.len())]);
+        let tokens = tokens(src, span);
         let mut refs = Refs::default();
         let mut i = 0;
         while i < tokens.len() {
@@ -239,6 +239,24 @@ impl Units {
     }
 }
 
+/// The tokens of the text at `span` of `src`, those in the holes of f-strings included.
+fn tokens(src: &str, span: Span) -> Vec<Token> {
+    let mut found = Vec::new();
+    let mut work = lex(&src[span.lo..span.hi.min(src.len())]).0;
+    work.reverse();
+    while let Some(mut token) = work.pop() {
+        if let TokenKind::FStr(parts) = &mut token.kind {
+            let holes = std::mem::take(parts).into_iter().rev().filter_map(|p| match p {
+                FPart::Hole(hole) => Some(hole.tokens),
+                FPart::Text(_) => None,
+            });
+            holes.for_each(|hole| work.extend(hole.into_iter().rev()));
+        }
+        found.push(token);
+    }
+    found
+}
+
 /// The length in tokens of the path (`a`, `a::b::c`) at the start of `tokens`, if one starts there.
 fn path_len(tokens: &[Token]) -> Option<usize> {
     let is_ident = |i: usize| tokens.get(i).is_some_and(|t| matches!(t.kind, TokenKind::Ident(_)));
@@ -302,7 +320,7 @@ fn type_name(ty: &ast::Type) -> Option<String> {
 
 /// The identifiers in the text at `span` of `src`, each once.
 pub(super) fn idents(src: &str, span: Span) -> Vec<String> {
-    let (tokens, _) = lex(&src[span.lo..span.hi.min(src.len())]);
+    let tokens = tokens(src, span);
     let mut seen = FxHashSet::default();
     let names = tokens.into_iter().filter_map(|t| match t.kind {
         TokenKind::Ident(name) => Some(name),
@@ -313,7 +331,7 @@ pub(super) fn idents(src: &str, span: Span) -> Vec<String> {
 
 /// Whether the text at `span` of `src` contains a call: an identifier directly followed by `(`.
 pub(super) fn has_call(src: &str, span: Span) -> bool {
-    let (tokens, _) = lex(&src[span.lo..span.hi.min(src.len())]);
+    let tokens = tokens(src, span);
     let lparen = |t: &Token| matches!(t.kind, TokenKind::Punct(Punct::LParen));
     tokens.windows(2).any(|w| matches!(w[0].kind, TokenKind::Ident(_)) && lparen(&w[1]))
 }

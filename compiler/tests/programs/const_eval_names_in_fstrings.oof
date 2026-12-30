@@ -1,0 +1,17 @@
+//@ run
+// A constant that is only named in the hole of an f-string is computed first, also in a nested one and in a function.
+use std.io
+
+u32 square(u32 x) { x * x }
+
+@const u32 WIDTH = square(100)
+@const usize DIGITS = f"{WIDTH}".len
+@const usize NESTED = f"[{f"{square(WIDTH)}".to_str()}]".len
+
+usize described() { f"{WIDTH} wide".len }
+@const usize DESCRIBED = described()
+
+u8 main() {
+    io::println(f"{DIGITS} {NESTED} {DESCRIBED}")
+    0
+}
