@@ -1,0 +1,43 @@
+//@ run
+// Compile-time evaluation reads the constants of the program, whatever their type: texts, arrays, structs and
+// constants made of others, also of one that an earlier stage computes. Other globals are not touched, although their
+// initial values may call functions or fail.
+use std.io
+
+[]char NAME = "ports"
+[[]char; 2] WORDS = [NAME, "all"]
+
+usize doubled(usize n) { n * 2 }
+
+usize BASE = doubled(20)
+[usize; 3] SIZES = [1, BASE, 3]
+
+struct Range(usize low, usize high)
+Range RANGE = Range(low: 2, high: BASE)
+
+usize letters() { NAME.len + WORDS[1].len }
+usize size(usize i) { SIZES[i] + RANGE.high - RANGE.low }
+
+@const usize LETTERS = letters()
+@const usize SIZE = size(1)
+
+// constructed by a function when the program starts
+struct Port(u16 number)
+impl Port {
+    @implicit pub Self init(u16 number) {
+        io::println(f"port {number}")
+        Self(number)
+    }
+}
+Port PORT = 80u16
+u32 STARTED = started()
+u32 started() { io::println("started"); 1 }
+
+assert(LETTERS == 8)
+assert(SIZE == 78)
+
+u8 main() {
+    [u8; letters()] buffer = [0; 8]
+    io::println(f"{LETTERS} {SIZE} {buffer.len} {PORT.number} {STARTED}")
+    0
+}

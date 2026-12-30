@@ -62,6 +62,8 @@ pub struct Config {
     pub args: Vec<String>,
     /// the seed of the schedule of the tasks: 0 for round robin, another seed for another interleaving
     pub schedule_seed: u64,
+    /// a global gets its value when the run first names it, instead of all before `main` (compile-time evaluation)
+    pub lazy_globals: bool,
     /// no error traces are recorded (`--no-error-traces`)
     pub no_error_traces: bool,
     /// the claims of the static proofs to test during the run (`--assert-proofs`, [`crate::datastructures::proof_assertions`])
@@ -233,11 +235,11 @@ fn with_machine<'a, R>(
 /// Evaluates the function `def` of `checked`, which takes no arguments, at compile time (D238): deterministic,
 /// within `limits`, with `host` as the console (compile-time evaluation passes a [`Sandbox`], which records input
 /// and output instead of doing them; files, clock and random bytes are the interpreter's own deterministic system,
-/// never the real one). The globals are not initialized (the compile-time evaluable functions read only
-/// the globals whose values are constants). The result is the bytes of the returned value, as a native build lays
+/// never the real one). A global is initialized when it is first read (the compile-time evaluable
+/// functions read only the globals whose values are constants). The result is the bytes of the returned value, as a native build lays
 /// it out (little-endian scalars).
 pub fn evaluate(checked: &Checked, def: DefId, limits: Limits, host: &mut dyn Host) -> Result<Vec<u8>, Stop> {
-    let config = Config { limits, ..Config::default() };
+    let config = Config { limits, lazy_globals: true, ..Config::default() };
     with_machine(checked, &config, host, None, |machine| {
         let (value, _) = machine.call_nested(def, Vec::new(), None)?;
         let ty = checked.mir.bodies[&def].local(RETURN_PLACE).ty;
@@ -252,7 +254,7 @@ pub fn evaluate(checked: &Checked, def: DefId, limits: Limits, host: &mut dyn Ho
 /// [`evaluate`] for a function `def` that returns a growable array of `char`s (`[char]`): the bytes of the text,
 /// read from the interpreter's memory before the machine ends. Generators (D239) return their code this way.
 pub fn evaluate_text(checked: &Checked, def: DefId, limits: Limits, host: &mut dyn Host) -> Result<Vec<u8>, Stop> {
-    let config = Config { limits, ..Config::default() };
+    let config = Config { limits, lazy_globals: true, ..Config::default() };
     with_machine(checked, &config, host, None, |machine| {
         let (value, _) = machine.call_nested(def, Vec::new(), None)?;
         let ty = checked.mir.bodies[&def].local(RETURN_PLACE).ty;

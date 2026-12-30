@@ -1,7 +1,8 @@
 //! Which functions compile-time evaluation runs (D238): those that need nothing of the running program. A function
 //! is *const-evaluable* unless it, or a function it reaches, calls a function of the program declared `extern`, uses
 //! `unsafe` code of the program, uses shared storage (`lock` blocks, `sync` globals) or tasks, or reads a global whose
-//! value is not a constant (a mutable global, or one initialized at run time).
+//! value is not a constant (a mutable global, or one initialized at run time). Of the immutable globals, a stage keeps
+//! those whose initializers are constant expressions (`Typed::statics`), texts and arrays too.
 //!
 //! The check runs on the monomorphized bodies of a stage, so a generic function is checked as instantiated. The
 //! library's own `unsafe` code and its externs are trusted: what of them is unavailable at compile time (input and
@@ -81,7 +82,7 @@ fn forbidden(program: &Program, typed: &Typed, kind: &ExprKind, user: bool) -> O
         {
             Some(format!("reads the global `{}`, which can change while the program runs", name(g)))
         }
-        ExprKind::Static(g) if !typed.static_consts.contains_key(g) => {
+        ExprKind::Static(g) if !typed.statics.contains_key(g) => {
             Some(format!("reads the global `{}`, whose value is only known at run time", name(g)))
         }
         _ => None,

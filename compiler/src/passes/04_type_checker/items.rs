@@ -1,12 +1,13 @@
 //! Item collection (phase 1), checking the bodies of all items (phases 3 and 4) and the rules for `main`
 //! (`docs/language-reference/src/items/index.md`, `docs/language-reference/src/items/functions.md`).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 
 use super::body::BodyCx;
 use super::consts::{ConstScan, InitDeps};
 use super::ctors::CTOR_NAME;
 use super::init_order::runtime_inits;
+use super::reached_bodies::named_fns;
 use super::{Checker, FnInfo, ImplInfo};
 use super::expr::is_builtin_receiver;
 use crate::passes::resolver::Layer;
@@ -399,13 +400,22 @@ impl<'p> Checker<'p> {
     // bodies
     // --------------------------------------------------------------------------------------------
 
-    /// Keeps only the globals whose values are constants (`static_consts`), while compile-time evaluation stages
-    /// (D238): the evaluated functions read no other global, and the initializers of the others may call functions
-    /// the stage does not check.
-    pub(super) fn keep_constant_statics(&mut self) {
-        let consts = &self.static_consts;
-        self.statics.retain(|d, _| consts.contains_key(d));
-        self.init_order.retain(|d| consts.contains_key(d));
+    /// Keeps only the immutable globals whose initializers are constant expressions, while compile-time evaluation
+    /// stages (D238): the evaluated functions read no other global. `reads` are the globals that the constant
+    /// initializers read; one that reads a global without a value yet (it is not among them) is dropped too, and one
+    /// that calls a function (an implicit conversion by a constructor), as the function may do anything.
+    fn keep_constant_statics(&mut self, reads: &InitDeps) {
+        let mut kept = HashSet::new();
+        // a global comes after those that its initializer reads
+        for d in &self.init_order {
+            let (_, item, s) = self.static_items[d];
+            let has_value = reads.get(d).is_some_and(|reads| reads.iter().all(|(read, _)| kept.contains(read)));
+            if has_value && !Self::is_mutable_static(item, s) && named_fns(&self.statics[d].1).is_empty() {
+                kept.insert(*d);
+            }
+        }
+        self.statics.retain(|d, _| kept.contains(d));
+        self.init_order.retain(|d| kept.contains(d));
         self.runtime_inits.clear();
     }
 
@@ -461,6 +471,9 @@ impl<'p> Checker<'p> {
         self.fold_static_consts();
         self.init_order = self.init_order(&deps, &runtime);
         self.runtime_inits = runtime;
+        if self.program.consts.staging {
+            self.keep_constant_statics(&deps);
+        }
     }
 
     /// The finished body with the value `value`, of a function, of the initializer of a global or of a default value,

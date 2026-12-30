@@ -229,7 +229,8 @@ length or a constant parameter, an integer.
 
 - functions of an `extern` block, and `unsafe` code of the program,
 - tasks and `sync` variables,
-- global variables that can change or are computed when the program starts,
+- global variables that can change or are computed when the program starts (it may read constants of every type, such as
+  `[]char NAME = "oof"` or a table `[u32; 3] SIZES = [1, 2, 4]`),
 - input and output.
 
 An evaluation stops with an error after 10,000,000 steps, since it may never end otherwise.

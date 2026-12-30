@@ -143,6 +143,8 @@ pub struct Machine<'a> {
     pub(crate) executors: Vec<scheduler::Executor>,
     /// the running task gave up its turn in the last step (it waits)
     pub(crate) yielded: bool,
+    /// whether a global gets its value when it is first named ([`super::Config::lazy_globals`])
+    pub(crate) lazy_globals: bool,
     /// whether error traces are recorded (`--error-traces`, the default)
     pub(crate) error_traces: bool,
     /// the error trace sites recorded so far, by their numbers
@@ -225,6 +227,7 @@ impl<'a> Machine<'a> {
             scheduler: scheduler::Scheduler::new(config.schedule_seed),
             executors: Vec::new(),
             yielded: false,
+            lazy_globals: config.lazy_globals,
             error_traces: !config.no_error_traces,
             trace_sites: Vec::new(),
             trace_numbers: FxHashMap::default(),

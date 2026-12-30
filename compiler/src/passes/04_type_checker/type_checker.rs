@@ -193,9 +193,6 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.struct_rules();
     cx.check_deferred_obligations();
     cx.check_statics();
-    if program.consts.staging {
-        cx.keep_constant_statics();
-    }
     cx.resolve_test_suts();
     drop(signatures);
     timing::time("bodies", || cx.check_fn_bodies(library));

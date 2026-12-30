@@ -87,7 +87,7 @@ impl Checker<'_> {
 }
 
 /// The functions that `body` names: callees and functions whose address it takes.
-fn named_fns(body: &hir::Body) -> Vec<DefId> {
+pub(super) fn named_fns(body: &hir::Body) -> Vec<DefId> {
     let named = body.exprs.iter().filter_map(|e| match &e.kind {
         hir::ExprKind::Call { callee, .. } | hir::ExprKind::FnRef { def: callee, .. } => Some(*callee),
         _ => None,

@@ -137,7 +137,13 @@ Code derive_listing(&Item item) {
 /// Asserts that the generated code for `declaration`, declared `@impl(Listing)`, contains `expected`.
 #[track_caller]
 fn listed(declaration: &str, expected: &str) {
-    let f = front(&format!("use .describe::{{ Listing }}\n@impl(Listing)\n{declaration}\nu8 main() {{ 0 }}\n"), LISTING);
+    listed_by(LISTING, declaration, expected);
+}
+
+/// [`listed`] with the library module `library`.
+#[track_caller]
+fn listed_by(library: &str, declaration: &str, expected: &str) {
+    let f = front(&format!("use .describe::{{ Listing }}\n@impl(Listing)\n{declaration}\nu8 main() {{ 0 }}\n"), library);
     assert!(errors(&f).is_empty(), "{:#?}", f.diags);
     let e = &f.program.expansions.list[0];
     let generated = &f.program.module(e.module).source[e.region.lo..e.region.hi];
@@ -153,6 +159,21 @@ fn values_of_variants_are_described_with_their_attributes() {
 fn doc_comments_and_default_values_are_described() {
     listed("/// Two\n/// \"lines\".\npub struct P(\n    /// How many.\n    @label(\"n\") u32 n = 1 + 2,\n    u32 m,\n)", "Two\\n\\\"lines\\\".[n u32=1 + 2 nHow many.][m u32 -]");
     listed("/// Two states.\npub enum E(\n    /// On.\n    A(\n        /// Why.\n        [char]),\n    B(u1 b = true),\n)", "Two states.On.[_0 [char] -Why.][b u1=true -]");
+}
+
+#[test]
+fn generators_read_the_constants_of_their_module() {
+    let library = LISTING.replace(
+        "@implements(Listing)",
+        "struct Limits(u32 low, u32 high)\n[]char INTRO = \"fields:\"\n[]char ALIAS = INTRO\n\
+         [[]char; 2] WORDS = [\"one\", \"two\"]\nLimits LIMITS = Limits(1, LAST)\nu32 LAST = 9\n@implements(Listing)",
+    );
+    let library = library.replace(
+        "    mut [char] all = new [char]\n    ty",
+        "    mut [char] all = f\"{ALIAS}{WORDS[1]}{LIMITS.high}\"\n    ty",
+    );
+    assert!(library.contains("WORDS[1]"));
+    listed_by(&library, "pub struct P(u32 n)", "fields:two9[n u32 -]");
 }
 
 #[test]

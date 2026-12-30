@@ -68,7 +68,7 @@ pub(super) fn int_ty_of(types: &Types, ty: TyId) -> Option<IntTy> {
 
 impl<'p> Checker<'p> {
     /// Whether a global variable is mutable (`mut`, `sync` or `@tls`) and thus not a constant.
-    fn is_mutable_static(item: &ast::Item, s: &ast::StaticItem) -> bool {
+    pub(super) fn is_mutable_static(item: &ast::Item, s: &ast::StaticItem) -> bool {
         s.modifier != ast::DeclModifier::None || Self::has_attr(&item.attrs, "tls")
     }
 

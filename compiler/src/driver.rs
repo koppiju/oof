@@ -1174,7 +1174,7 @@ fn interpret_job(job: &Job, args: Vec<String>, schedule_seed: u64, assert_proofs
     // the run that tests the proofs is one of the full instrumentation
     let instrumentation = if assert_proofs { HbcMode::Full } else { job.options.hbc };
     let audit_links = std::env::var_os("OOFC_AUDIT_LINKS").map(|_| instrumentation);
-    let config = crate::interpreter::Config { limits, args, schedule_seed, no_error_traces, proofs, audit_links };
+    let config = crate::interpreter::Config { limits, args, schedule_seed, no_error_traces, proofs, audit_links, lazy_globals: false };
     let mut console = crate::interpreter::Console::default();
     // (the solution to follow the run with is that of the check whose proofs are tested)
     let followed = optimized.and_then(|o| {

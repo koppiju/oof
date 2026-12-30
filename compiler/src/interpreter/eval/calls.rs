@@ -281,15 +281,21 @@ impl<'a> Machine<'a> {
     /// Runs the initializers of one group of globals: the `@tls` ones (`tls`, of the running task) or the others.
     fn init_globals_of(&mut self, tls: bool) -> Run<()> {
         for def in self.globals_in_order(tls) {
-            if self.typed.static_consts.contains_key(&def) || !self.bodies.contains_key(&def) {
-                continue;
-            }
-            let (v, _) = self.call_nested(def, Vec::new(), None)?;
-            let ty = self.global_ty(def);
-            if !self.layouts.is_zst(ty) {
-                let addr = self.global_addr(def)?;
-                self.write(addr, ty, &v)?;
-            }
+            self.init_global(def)?;
+        }
+        Ok(())
+    }
+
+    /// Runs the initializer of the global `def` (none for a folded constant) and stores its value.
+    pub(crate) fn init_global(&mut self, def: DefId) -> Run<()> {
+        if self.typed.static_consts.contains_key(&def) || !self.bodies.contains_key(&def) {
+            return Ok(());
+        }
+        let (v, _) = self.call_nested(def, Vec::new(), None)?;
+        let ty = self.global_ty(def);
+        if !self.layouts.is_zst(ty) {
+            let addr = self.global_addr(def)?;
+            self.write(addr, ty, &v)?;
         }
         Ok(())
     }
