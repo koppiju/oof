@@ -305,6 +305,10 @@ impl<'p> Checker<'p> {
         if let Some((why, hint)) = self.compared_functions_notes(l, r) {
             return self.emit(d.note(why).hint(hint));
         }
+        let d = match self.tuple_names_mismatch(d, r, rt, lt) {
+            Ok(d) => return self.emit(d),
+            Err(d) => d,
+        };
         let implicit = self.implicit_init_operand_note(l, r);
         let d = match (links, implicit) {
             (true, _) => {
@@ -659,6 +663,9 @@ impl<'p> Checker<'p> {
         if self.ext_converts(from, target, true, true) {
             return self.reinterpret(v, target);
         }
+        if let Some(renamed) = self.rename_elements(v, target) {
+            return renamed;
+        }
         // an implicit conversion is also an explicit one
         if self.coerce_rank(v, target).is_some() {
             let c = self.coerce(v, target);
@@ -693,6 +700,9 @@ impl<'p> Checker<'p> {
                     .note("`char` converts only to and from `u8`")
                     .hint("convert through `u8`: `x as u8 as T`"),
                 (_, TyKind::Ext { def, .. }) => self.not_the_original(d, *def, target, v),
+                (TyKind::Tuple(a), TyKind::Tuple(b)) if a.len() == b.len() => d
+                    .note("`as` changes only the names of the elements of a tuple, not their types")
+                    .hint("convert the elements one by one: `(t.0 as T, t.1 as U)`"),
                 _ => d
                     .note("`as` converts between numbers, `char` and `u8`, C-like enums to integers, links to raw \
                            pointers, and between raw pointer types")

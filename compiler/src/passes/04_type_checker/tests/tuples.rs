@@ -21,7 +21,7 @@ fn elements_are_accessed_by_index() {
     ok_main("t := (1u8, 2u8)\nr := &t\nx := r.1");
     let src = "u8 main() { t := (1, 2)\nx := t.2\n0 }";
     err_labeled(src, "no element 2 in the tuple type `(i32, i32)`", &["this tuple has 2 elements"]);
-    err_main("t := (1, 2)\nx := t.first", "no field `first` on the tuple type `(i32, i32)`");
+    err_main("t := (1, 2)\nx := t.first", "no element `first` in the tuple type `(i32, i32)`");
     err_main("t := (1, 2)\nt.0 = 3", "not declared `mut`");
 }
 
@@ -110,4 +110,36 @@ fn tuples_implement_fmt_eq_and_clone_element_wise() {
         "tuples cannot implement `Clone` explicitly",
     );
     ok("trait Show { u0 .show() }\nimpl Show for (A, B) { u0 .show() { } }\nu8 main() { (1, 2).show(); 0 }");
+}
+
+#[test]
+fn elements_with_names() {
+    let t = ok_main("(u32 x, u32 y) p = (1, 2)\nq := (x: 1, y: true)\na := p.x\nb := p.1\nc := (q, p.y)");
+    for (local, ty) in [("p", "(u32 x, u32 y)"), ("q", "(i32 x, u1 y)"), ("a", "u32"), ("b", "u32"), ("c", "((i32 x, u1 y), u32)")] {
+        assert_eq!(local_ty(&t, local), ty);
+    }
+    let labels = &["another element has the name `x`"];
+    err_labeled("u8 main() { p := (x: 1, 2); 0 }", "only some elements of the tuple have names", labels);
+}
+
+#[test]
+fn names_convert_to_none_and_back() {
+    let t = ok_main("(u32 x, u32 y) p = (1, 2)\n(u32, u32) a = p\n(u32 x, u32 y) b = a\nc := p as (u32 k, u32 r)");
+    assert!(has_coercion(&t, Coercion::TupleNames));
+    assert_eq!(local_ty(&t, "c"), "(u32 k, u32 r)");
+    let p = "(u32 x, u32 y) p = (1, 2)\n";
+    err_main(&format!("{p}(u32 k, u32 r) c = p"), "write `as (u32 k, u32 r)`");
+    err_main(&format!("{p}(u32 y, u32 x) c = p"), "the names stand in another order");
+    err_main(&format!("{p}c := p as (u64 x, u64 y)"), "changes only the names of the elements");
+    err_main(&format!("{p}(u32, u32) a = p\n?(u32 x, u32 y) c = a"), "not one inside another type");
+    err_main(&format!("{p}l := [p]\n[](u32, u32) s = l[..]"), "not one inside another type");
+    // the elements of a list literal are converted one by one
+    ok_main(&format!("{p}[](u32, u32) l = [p]"));
+    err_main(&format!("{p}if p == (y: 1u32, x: 2u32) {{}}"), "the names stand in another order");
+    // names of a tuple inside the tuple: with `as` only
+    let pair = "u := (n: (a: 1u32, b: 2u32), k: 3u8)\n";
+    err_main(&format!("{pair}((u32, u32), u8) w = u"), "write `as ((u32, u32), u8)`");
+    ok_main(&format!("{pair}((u32, u32), u8) w = u as ((u32, u32), u8)"));
+    ok_main("?(u32 x, u32 y) o = (1, 2)\n[](u32 x, u32 y) s = [(1, 2), (3, 4)]");
+    err_main(&format!("{p}&(u32, u32) c = &p"), "not one inside another type");
 }

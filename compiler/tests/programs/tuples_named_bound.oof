@@ -1,0 +1,12 @@
+//@ compile-fail: `Show` is implemented for `(u32 x, u32 y)`, but not for `(u32, u32)`
+trait Show { u0 .show() }
+impl Show for (u32 x, u32 y) { u0 .show() {} }
+
+u0 show[T: Show](T t) {
+    t.show()
+}
+
+u8 main() {
+    show((1u32, 2u32))
+    0
+}

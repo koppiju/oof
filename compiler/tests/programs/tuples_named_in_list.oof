@@ -1,0 +1,6 @@
+//@ compile-fail: only a tuple itself is converted implicitly, not one inside another type
+u8 main() {
+    [(u32 x, u32 y)] points = [(1, 2)]
+    [(u32, u32)] pairs = points
+    pairs.len as u8
+}

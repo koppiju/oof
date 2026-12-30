@@ -1,0 +1,9 @@
+//@ compile-fail: the values would silently be swapped
+(u32 width, u32 height) size() {
+    (3, 4)
+}
+
+u8 main() {
+    (u32 height, u32 width) s = size()
+    s.width as u8
+}

@@ -1,0 +1,5 @@
+//@ compile-fail: declare the method in a trait and implement it: `impl Trait for (u32, u8)`
+u8 main() {
+    (1u32, 2u8).show()
+    0
+}

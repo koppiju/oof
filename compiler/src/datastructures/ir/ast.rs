@@ -448,7 +448,8 @@ pub enum TypeKind {
         error_ty: Option<Box<Type>>,
     },
     /// `(A, B, ..)` with at least two elements (D153); `(T)` is `T` itself
-    Tuple(Vec<Type>),
+    /// `names`: the names of the elements (`(u32 x, u32 y)`), one for each or none
+    Tuple { elems: Vec<Type>, names: Vec<Ident> },
     /// `A | B`, `A & B`: the union or intersection of enum set types (D228)
     SetOp { op: SetOp, lhs: Box<Type>, rhs: Box<Type> },
     /// a value given for a const parameter (D164): a literal or an expression of constants and const parameters
@@ -589,7 +590,9 @@ impl Expr {
             ExprKind::Repeat { elem, count } => {
                 TypeKind::Array { elem: Box::new(elem.as_type()?), len: count.clone() }
             }
-            ExprKind::Tuple(elems) => TypeKind::Tuple(elems.iter().map(Expr::as_type).collect::<Option<_>>()?),
+            ExprKind::Tuple { elems, names } if names.is_empty() => {
+                TypeKind::Tuple { elems: elems.iter().map(Expr::as_type).collect::<Option<_>>()?, names: Vec::new() }
+            }
             ExprKind::Paren(inner) => return inner.as_type(),
             _ if self.is_const_arg() => TypeKind::Const(Box::new(self.clone())),
             _ => return None,
@@ -784,7 +787,8 @@ pub enum ExprKind {
     Repeat { elem: Box<Expr>, count: Box<Expr> },
     Paren(Box<Expr>),
     /// `(a, b, ..)`: a tuple value with at least two elements (D153)
-    Tuple(Vec<Expr>),
+    /// `names`: the names of the elements (`(x: 1, y: 2)`), one for each or none
+    Tuple { elems: Vec<Expr>, names: Vec<Ident> },
     Block(Block),
     /// `unsafe { .. }` or `unsafe e`
     Unsafe(Box<Expr>),

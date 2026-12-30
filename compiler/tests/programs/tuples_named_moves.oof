@@ -1,0 +1,42 @@
+//@ run
+// Conversions between tuples with and without names move their elements; links to an element go through its name or its
+// index alike.
+use std.io
+
+struct Noisy(u32 id)
+
+impl Noisy {
+    @implicit
+    pub u0 drop(Self self) {
+        io::println(f"drop {self.id}")
+    }
+}
+
+(Noisy first, *mut u32 second) make(u32 id) {
+    (Noisy(id), new id)
+}
+
+u0 bump((u32 x, u32 y) step, &mut (u32 x, u32 y) p) {
+    a := &mut p.x
+    *a += step.1
+    b := &mut p.1
+    *b += p.0
+}
+
+u8 main() {
+    t := make(1)
+    (Noisy, *mut u32) plain = t
+    (Noisy a, *mut u32 b) other = plain as (Noisy a, *mut u32 b)
+    *other.b += 1
+    io::println(f"{other.a.id} {*other.1}")
+    (Noisy, *mut u32) direct = make(2)
+    io::println(f"{direct.0.id}")
+
+    mut p := (x: 1u32, y: 2u32)
+    bump((5, 10), &mut p)
+    io::println(f"{p}")
+    ?(u32, u32) none_yet = none
+    pairs := if some(q) = none_yet { q } else { p }
+    io::println(f"{pairs}")
+    0
+}

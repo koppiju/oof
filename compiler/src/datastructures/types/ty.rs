@@ -1,5 +1,8 @@
 //! Semantic types and the type interner.
 
+use std::ops::Deref;
+use std::sync::Arc;
+
 use super::def::DefId;
 use crate::datastructures::capabilities::Caps;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
@@ -96,6 +99,85 @@ pub struct InferVar(pub u32);
 pub const PRIMITIVE_TYPE_NAMES: [&str; 16] =
     ["u0", "u1", "char", "u8", "u16", "u32", "u64", "usize", "i8", "i16", "i32", "i64", "isize", "f32", "f64", "never"];
 
+/// The element types of a tuple type, which it can be used as, and the names of the elements: `(u32, u1)` or
+/// `(u32 x, u32 y)`.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct TupleTy {
+    elems: Vec<TyId>,
+    /// one name for each element, or `None` if the elements have no names
+    names: Option<Arc<[String]>>,
+}
+
+impl TupleTy {
+    pub fn unnamed(elems: Vec<TyId>) -> TupleTy {
+        TupleTy { elems, names: None }
+    }
+
+    /// The tuple type of the `elems` with the `names`, one for each or none.
+    pub fn new(elems: Vec<TyId>, names: Vec<String>) -> TupleTy {
+        debug_assert!(names.is_empty() || names.len() == elems.len());
+        TupleTy { elems, names: (!names.is_empty()).then(|| names.into()) }
+    }
+
+    /// A tuple type with the names of this one and other element types.
+    pub fn with_elems(&self, elems: Vec<TyId>) -> TupleTy {
+        TupleTy { elems, names: self.names.clone() }
+    }
+
+    /// The names of the elements; none for an unnamed tuple type.
+    pub fn names(&self) -> &[String] {
+        self.names.as_deref().unwrap_or_default()
+    }
+
+    /// The name that stands for the element `index` in conditions and messages: its name, or its index.
+    pub fn shown_name(&self, index: usize) -> String {
+        self.names().get(index).cloned().unwrap_or_else(|| index.to_string())
+    }
+
+    /// The index of the element that `name` denotes: `0`, `1`, .. or its name.
+    pub fn index_of(&self, name: &str) -> Option<usize> {
+        let index = name.parse().ok().filter(|i| *i < self.elems.len());
+        index.or_else(|| self.names().iter().position(|n| n == name))
+    }
+
+    /// Whether `other` has as many elements, with the same names.
+    pub fn same_shape(&self, other: &TupleTy) -> bool {
+        self.elems.len() == other.elems.len() && self.names == other.names
+    }
+
+    /// Whether a value of this type may become one of the type `other` without `as`, as far as the names decide it:
+    /// not if both have names, and different ones.
+    pub fn names_fit(&self, other: &TupleTy) -> bool {
+        self.names.is_none() || other.names.is_none() || self.names == other.names
+    }
+}
+
+impl Deref for TupleTy {
+    type Target = [TyId];
+
+    fn deref(&self) -> &[TyId] {
+        &self.elems
+    }
+}
+
+impl IntoIterator for TupleTy {
+    type Item = TyId;
+    type IntoIter = std::vec::IntoIter<TyId>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.elems.into_iter()
+    }
+}
+
+impl<'a> IntoIterator for &'a TupleTy {
+    type Item = &'a TyId;
+    type IntoIter = std::slice::Iter<'a, TyId>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.elems.iter()
+    }
+}
+
 /// The kinds of types. Component types are referenced by their interned ids.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum TyKind {
@@ -124,7 +206,8 @@ pub enum TyKind {
     /// `(A, B, ..)` with at least two elements (D153): a structural product type, laid out like a struct of the
     /// elements. Only the type checker sees it: monomorphization replaces it by a struct of its own
     /// ([`super::sigs::StructSig::is_tuple`]).
-    Tuple(Vec<TyId>),
+    /// The elements may have names, `(A x, B y)`, which are part of the type.
+    Tuple(TupleTy),
     Optional(TyId),
     /// `*T` (`mutable: false`, the target is read-only and everything reached through it is frozen) and `*mut T`
     /// (`mutable: true`). The mutability is a property of the type, not of the place holding the owner; it only
@@ -173,7 +256,7 @@ impl TyKind {
             TyKind::Struct { args, .. } | TyKind::Enum { args, .. } | TyKind::Ext { args, .. } => args.clone(),
             TyKind::EnumSet(set) => set.values.clone(),
             TyKind::Result { ok, err } => vec![*ok, *err],
-            TyKind::Tuple(elems) => elems.clone(),
+            TyKind::Tuple(elems) => elems.to_vec(),
             TyKind::Array { elem: t, .. }
             | TyKind::Optional(t)
             | TyKind::Owner { target: t, .. }

@@ -597,13 +597,11 @@ impl Checker<'_> {
                         path.push(TermStep::Field { index: index as u32, name: name.name.clone() });
                         Ok((b, path, fty))
                     }
-                    TyKind::Tuple(elems) => {
-                        let Some((index, &ety)) = name.name.parse::<usize>().ok().and_then(|i| elems.get(i).map(|e| (i, e)))
-                        else {
-                            return self.no_field(name, ty);
-                        };
-                        path.push(TermStep::Field { index: index as u32, name: name.name.clone() });
-                        Ok((b, path, ety))
+                    TyKind::Tuple(tuple) => {
+                        let Some(index) = tuple.index_of(&name.name) else { return self.no_field(name, ty) };
+                        // `p.0` and `p.x` are the same place
+                        path.push(TermStep::Field { index: index as u32, name: tuple.shown_name(index) });
+                        Ok((b, path, tuple[index]))
                     }
                     _ => self.no_field(name, ty),
                 }

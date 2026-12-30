@@ -1271,7 +1271,7 @@ fn stored_parts(rel: &TypeRel, t: TyId) -> Vec<(Option<u32>, TyId)> {
             variants.iter().flat_map(|v| v.fields.iter().copied()).collect()
         }
         TyKind::EnumSet(set) => set.values.clone(),
-        TyKind::Tuple(elems) => elems.clone(),
+        TyKind::Tuple(elems) => elems.to_vec(),
         TyKind::Result { ok, err } => vec![*ok, *err],
         TyKind::Array { elem: x, .. } | TyKind::Buffer(x) | TyKind::Future(x) | TyKind::Sync { inner: x, .. } => vec![*x],
         // (the heap object may be a link itself, `*mut &T`, that no field of a struct holds)

@@ -1,0 +1,6 @@
+//@ compile-fail: use the same names in both types, or build the tuple anew from its elements
+u8 main() {
+    pair := (points: [(x: 1u32, y: 2u32)], key: 3u8)
+    ([(u32, u32); 1], u8) plain = pair
+    plain.1
+}

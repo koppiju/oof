@@ -1,16 +1,15 @@
 //! Types (`types/index.md`).
 
+use super::tuples::{ONE_ELEMENT, SAME_NAME, SOME_NAMED};
 use super::{PResult, ParseError, Parser, Snapshot};
-
-/// The error for `char[]`.
-const TRAILING_BRACKETS: &str = "`[]` after a type: array types are written with the brackets first";
 use crate::datastructures::ir::ast::{FnTypeParam, GenericParam, Ident, Path, SetOp, Type, TypeKind};
 use crate::passes::lexer::{Keyword, Punct, TokenKind};
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::span::Span;
-
 use crate::datastructures::types::ty::PRIMITIVE_TYPE_NAMES;
 
+/// The error for `char[]`.
+const TRAILING_BRACKETS: &str = "`[]` after a type: array types are written with the brackets first";
 
 impl Parser {
     /// True if the current token can start a type.
@@ -137,11 +136,7 @@ impl Parser {
                 TypeKind::Raw { mutable, own, target: Box::new(self.unary_ty()?) }
             }
             TokenKind::Punct(Punct::LBracket) => self.bracketed()?,
-            TokenKind::Punct(Punct::LParen) => match self.delimited(false, |p| p.parenthesized())? {
-                // `(T)` is `T` itself
-                Parenthesized::One(ty) => return Ok(ty),
-                Parenthesized::Tuple(elems) => TypeKind::Tuple(elems),
-            },
+            TokenKind::Punct(Punct::LParen) => return self.delimited(false, |p| p.parenthesized_type()),
             TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum) => return self.misplaced_type_declaration(),
             TokenKind::Punct(Punct::At) | TokenKind::Keyword(Keyword::Unsafe | Keyword::Fn) => self.fn_type()?,
             TokenKind::Keyword(Keyword::SelfType) if !self.nth_is(1, Punct::ColonColon) => {
@@ -169,10 +164,10 @@ impl Parser {
         Ok(Type { kind, span: self.span_from(lo) })
     }
 
-    /// Whether the type parsed since `s` is complete: its only errors are `[]` after a type, which the parser skips
-    /// (so that `char[] x = ..` is still recognized as a declaration).
+    /// Whether the type parsed since `s` is complete: its only errors are `[]` after a type, which the parser skips,
+    /// and wrong names in tuple types (so that `char[] x = ..` is still recognized as a declaration).
     pub(super) fn type_parsed_since(&self, s: Snapshot) -> bool {
-        self.errors_since(s).iter().all(|e| e.msg == TRAILING_BRACKETS)
+        self.errors_since(s).iter().all(|e| [TRAILING_BRACKETS, SOME_NAMED, SAME_NAME, ONE_ELEMENT].contains(&e.msg.as_str()))
     }
 
     /// Reports and skips `[]` after the type `elem` (`char[] x`, as in C or Java): the brackets of array types come
@@ -251,29 +246,6 @@ impl Parser {
             self.expect(Punct::RBracket)?;
             Ok(TypeKind::Buffer(elem))
         }
-    }
-
-    /// `( T )` or a tuple type `( T, T {, T} [,] )` (D153).
-    fn parenthesized(&mut self) -> PResult<Parenthesized> {
-        let open = self.expect(Punct::LParen)?;
-        if self.at(Punct::RParen) {
-            let span = Span::new(open.lo, self.bump().hi);
-            self.error_hint(
-                "`()` is not a type: the type without values is `u0`",
-                span,
-                "write `u0`; a tuple type has at least two elements, `(A, B)`",
-            );
-            return Ok(Parenthesized::One(u0_at(span)));
-        }
-        let mut elems = vec![self.ty()?];
-        while self.eat(Punct::Comma) && !self.at(Punct::RParen) {
-            elems.push(self.ty()?);
-        }
-        self.expect(Punct::RParen)?;
-        Ok(match elems.len() {
-            1 => Parenthesized::One(elems.pop().expect("one element")),
-            _ => Parenthesized::Tuple(elems),
-        })
     }
 
     /// Whether capability qualifiers of a function type start `offset` tokens ahead (D170): one or more `@name`
@@ -470,7 +442,7 @@ pub(super) fn implicit_u0(at: usize) -> Type {
 }
 
 /// The type `u0` at `span`.
-fn u0_at(span: Span) -> Type {
+pub(super) fn u0_at(span: Span) -> Type {
     let path = Path { segments: vec![Ident { name: "u0".to_string(), span }], span };
     Type { kind: TypeKind::Path { path, args: vec![] }, span }
 }
@@ -497,7 +469,7 @@ pub fn looks_like_type(ty: &Type) -> bool {
         | TypeKind::Sync(t) => looks_like_type(t),
         TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => looks_like_type(target),
         TypeKind::Slice { elem, .. } => looks_like_type(elem),
-        TypeKind::Tuple(elems) => elems.iter().all(looks_like_type),
+        TypeKind::Tuple { elems, .. } => elems.iter().all(looks_like_type),
         TypeKind::SetOp { lhs, rhs, .. } => looks_like_type(lhs) && looks_like_type(rhs),
         TypeKind::Const(_) => false,
         TypeKind::InferredErrors => false,
@@ -508,13 +480,6 @@ pub fn looks_like_type(ty: &Type) -> bool {
 pub(super) fn set_op(op: SetOp, lhs: Type, rhs: Type, span: Span) -> Type {
     Type { kind: TypeKind::SetOp { op, lhs: Box::new(lhs), rhs: Box::new(rhs) }, span }
 }
-
-/// A type in parentheses: one type, or the elements of a tuple type.
-enum Parenthesized {
-    One(Type),
-    Tuple(Vec<Type>),
-}
-
 
 /// `ty` in source syntax, for messages (array lengths and function types are abbreviated).
 pub(super) fn type_text(ty: &Type) -> String {
@@ -539,7 +504,13 @@ pub(super) fn type_text(ty: &Type) -> String {
         TypeKind::Array { elem, .. } => format!("[{}; ..]", type_text(elem)),
         TypeKind::Buffer(t) => format!("[{}]", type_text(t)),
         TypeKind::Sync(t) => format!("sync {}", type_text(t)),
-        TypeKind::Tuple(elems) => format!("({})", elems.iter().map(type_text).collect::<Vec<_>>().join(", ")),
+        TypeKind::Tuple { elems, names } => {
+            let mut elems: Vec<String> = elems.iter().map(type_text).collect();
+            for (elem, name) in elems.iter_mut().zip(names) {
+                elem.push_str(&format!(" {}", name.name));
+            }
+            format!("({})", elems.join(", "))
+        }
         TypeKind::Fn { .. } => "fn ..".into(),
         TypeKind::SetOp { op, lhs, rhs } => format!("{} {} {}", type_text(lhs), op.symbol(), type_text(rhs)),
         TypeKind::Const(_) => "..".into(),

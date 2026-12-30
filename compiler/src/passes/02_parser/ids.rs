@@ -194,7 +194,7 @@ impl Renumber<'_> {
             | TypeKind::Sync(t) => self.ty(t),
             TypeKind::Link { target, .. } | TypeKind::Raw { target, .. } => self.ty(target),
             TypeKind::Slice { elem, .. } => self.ty(elem),
-            TypeKind::Tuple(elems) => self.types(elems),
+            TypeKind::Tuple { elems, .. } => self.types(elems),
             TypeKind::Fn { ret, params, error_ty, .. } => {
                 self.ty(ret);
                 for p in params {
@@ -305,7 +305,7 @@ impl Renumber<'_> {
             | ExprKind::OptChain(e)
             | ExprKind::OptBind(e)
             | ExprKind::Typeof(e) => self.expr(e),
-            ExprKind::List(elems) | ExprKind::Tuple(elems) => {
+            ExprKind::List(elems) | ExprKind::Tuple { elems, .. } => {
                 for e in elems {
                     self.expr(e);
                 }

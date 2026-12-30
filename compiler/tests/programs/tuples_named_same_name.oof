@@ -1,0 +1,4 @@
+//@ compile-fail: two elements of the tuple have the same name
+(u32 x, u32 x) pair() { (1, 2) }
+
+u8 main() { pair().0 as u8 }

@@ -179,7 +179,7 @@ impl Mono<'_> {
             TyKind::Param { .. } => found = true,
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
                 parts.extend(self.adt_origin.get(def).map(|(_, args)| args.clone()).unwrap_or_default());
-                parts.extend(self.tuple_origin.get(def).cloned().unwrap_or_default());
+                parts.extend(self.tuple_origin.get(def).into_iter().flatten());
                 parts.extend(self.wrapper_sets.get(def).map(|set| set.values.clone()).unwrap_or_default());
             }
             _ => {}

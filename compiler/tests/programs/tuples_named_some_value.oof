@@ -1,0 +1,5 @@
+//@ compile-fail: give this element a name, too (write it before the value: `x: 1`)
+u8 main() {
+    p := (x: 1, 2)
+    p.0
+}

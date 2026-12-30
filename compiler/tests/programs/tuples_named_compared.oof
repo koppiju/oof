@@ -1,0 +1,6 @@
+//@ compile-fail: the names stand in another order
+u8 main() {
+    size := (width: 1u32, height: 2u32)
+    turned := (height: 1u32, width: 2u32)
+    if size == turned { 1 } else { 0 }
+}

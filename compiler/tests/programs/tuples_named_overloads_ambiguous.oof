@@ -1,0 +1,9 @@
+//@ compile-fail: ambiguous call to `swapped`
+// Without names in the argument, two parameters with names fit equally well.
+u0 swapped((u32 x, u32 y) _p) {}
+u0 swapped((u32 y, u32 x) _p) {}
+
+u8 main() {
+    swapped((1, 2))
+    0
+}

@@ -1,0 +1,5 @@
+//@ compile-fail: remove the name `x`: `(e)` is the value `e` itself
+u8 main() {
+    p := (x: 1)
+    p
+}

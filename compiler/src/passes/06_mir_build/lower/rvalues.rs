@@ -123,7 +123,7 @@ impl Builder<'_, '_> {
                 Rvalue::Use(Operand::Const(Const::None { ty }))
             }
             Coercion::LinkWeaken | Coercion::Freeze | Coercion::Reinterpret | Coercion::Unify | Coercion::SetWiden | Coercion::Precondition
-            | Coercion::DropCapabilities => {
+            | Coercion::DropCapabilities | Coercion::TupleNames => {
                 Rvalue::Use(self.operand(x))
             }
             Coercion::WrapSome => Rvalue::Some(self.operand(x)),

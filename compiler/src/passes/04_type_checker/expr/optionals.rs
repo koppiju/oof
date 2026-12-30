@@ -318,7 +318,7 @@ impl Checker<'_> {
                 let field = self.structs.get(&def)?.fields.iter().find(|f| f.name == name)?.ty;
                 Some(self.types.subst(field, &args))
             }
-            TyKind::Tuple(elems) => elems.get(name.parse::<usize>().ok()?).copied(),
+            TyKind::Tuple(tuple) => Some(tuple[tuple.index_of(name)?]),
             _ => None,
         }
     }

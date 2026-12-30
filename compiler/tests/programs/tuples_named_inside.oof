@@ -1,0 +1,22 @@
+//@ run
+// `as` also renames the elements of the tuples inside a tuple, and moves every element once.
+use std.io
+
+struct Noisy(u32 id)
+
+impl Noisy {
+    @implicit
+    pub u0 drop(Self self) {
+        io::println(f"drop {self.id}")
+    }
+}
+
+u8 main() {
+    pair := (item: (id: Noisy(1), count: new 2u32), key: ((1u8, 'c'), "x"))
+    other := pair as ((Noisy x, *mut u32 y) m, ((u8 i, char c) l, &[char; 1] t) o)
+    *other.m.y += 1
+    io::println(f"{other.m.x.id} {*other.0.1} {other.o.l} {other.o.0.c} {other.1.t}")
+    plain := other as ((Noisy, *mut u32), ((u8, char), &[char; 1]))
+    io::println(f"{plain.0.0.id} {plain.1}")
+    0
+}

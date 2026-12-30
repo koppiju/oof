@@ -1,0 +1,5 @@
+//@ compile-fail: only some elements of the tuple have names
+u8 main() {
+    (u32 x, u32) p = (1, 2)
+    p.0 as u8
+}

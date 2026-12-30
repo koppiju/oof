@@ -10,6 +10,7 @@
 //! - `items.rs`: items (functions, structs, `use`, ...), attributes, generic parameters,
 //! - `nested_types.rs`: structs and enums declared as the type of a struct field,
 //! - `types.rs`: types,
+//! - `tuples.rs`: tuple types and tuple values,
 //! - `expr.rs`: expressions (Pratt parser for the operators of `expr/operators.md`),
 //! - `stmt.rs`: blocks and statements (type-first declarations are recognized by backtracking),
 //! - `pat.rs`: patterns,
@@ -37,6 +38,7 @@ mod spawn;
 mod stmt;
 mod sync;
 mod templates;
+mod tuples;
 mod types;
 
 #[cfg(test)]
@@ -50,6 +52,7 @@ use crate::datastructures::ir::ast;
 use crate::passes::lexer::{lex, Keyword, Punct, Token, TokenKind};
 use crate::datastructures::span::Span;
 use crate::utils::diag::Fix;
+use crate::utils::fx_hash::FxHashMap;
 use crate::utils::timing;
 
 /// A syntax error, reported like a diagnostic of the later passes.
@@ -215,9 +218,31 @@ pub(super) struct Snapshot {
     depth: u32,
 }
 
-pub(super) struct Parser {
+impl Snapshot {
+    /// The index of the token it was taken at.
+    pub(super) fn pos(self) -> usize {
+        self.pos
+    }
+}
+
+/// The tokens being parsed, the position in them and what the parser remembers about positions. A hole of an f-string
+/// has tokens of its own, whose positions start at 0 again, so all of this changes together ([`Parser::within`]).
+struct Input {
     tokens: Vec<Token>,
     pos: usize,
+    /// the token positions tried by [`Parser::at_type_with_element_names`], and whether such a type starts there: trying
+    /// them again for every enclosing bracket would take exponential time
+    named_tuple_types: FxHashMap<usize, bool>,
+}
+
+impl Input {
+    fn new(tokens: Vec<Token>) -> Input {
+        Input { tokens, pos: 0, named_tuple_types: FxHashMap::default() }
+    }
+}
+
+pub(super) struct Parser {
+    input: Input,
     errors: Vec<ParseError>,
     depth: u32,
     /// whether line breaks end statements here (false inside `( )` and `[ ]`)
@@ -255,8 +280,7 @@ impl Parser {
             tokens.push(Token { kind: TokenKind::Eof, loc: Span::new(end, end), newline_before: false });
         }
         Parser {
-            tokens,
-            pos: 0,
+            input: Input::new(tokens),
             errors: lex_errors
                 .into_iter()
                 .map(|e| ParseError { labels: e.labels, ..ParseError::with_hint(e.msg, e.loc, &e.hint) })
@@ -285,18 +309,18 @@ impl Parser {
     // --------------------------------------------------------------------------------------------
 
     pub(super) fn token(&self, offset: usize) -> &Token {
-        let i = (self.pos + offset).min(self.tokens.len() - 1);
-        &self.tokens[i]
+        let i = (self.input.pos + offset).min(self.input.tokens.len() - 1);
+        &self.input.tokens[i]
     }
 
     /// All tokens of the source.
     pub(super) fn tokens(&self) -> &[Token] {
-        &self.tokens
+        &self.input.tokens
     }
 
     /// The index of the current token.
     pub(super) fn position(&self) -> usize {
-        self.pos
+        self.input.pos
     }
 
     pub(super) fn peek(&self) -> &TokenKind {
@@ -314,7 +338,7 @@ impl Parser {
 
     /// End of the previous token (start of the current one at the beginning of input).
     pub(super) fn prev_hi(&self) -> usize {
-        if self.pos == 0 { self.span().lo } else { self.tokens[(self.pos - 1).min(self.tokens.len() - 1)].loc.hi }
+        if self.input.pos == 0 { self.span().lo } else { self.input.tokens[(self.input.pos - 1).min(self.input.tokens.len() - 1)].loc.hi }
     }
 
     /// The span from `lo` to the end of the previous token.
@@ -330,7 +354,7 @@ impl Parser {
     pub(super) fn bump(&mut self) -> Span {
         let span = self.span();
         if !self.at_eof() {
-            self.pos += 1;
+            self.input.pos += 1;
         }
         span
     }
@@ -456,6 +480,14 @@ impl Parser {
         self.expect_ident()
     }
 
+    /// Runs `f` on `tokens` (the tokens of a hole of an f-string) instead of those of the source.
+    pub(super) fn within<T>(&mut self, tokens: Vec<Token>, f: impl FnOnce(&mut Parser) -> T) -> T {
+        let outer = std::mem::replace(&mut self.input, Input::new(tokens));
+        let result = f(self);
+        self.input = outer;
+        result
+    }
+
     fn expect_eof(&mut self) -> PResult<()> {
         if self.at_eof() { Ok(()) } else { Err(self.unexpected("end of input")) }
     }
@@ -510,7 +542,7 @@ impl Parser {
     /// The innermost delimiter (`(`, `[` or `{`) before the current token that is not closed yet, labelled.
     fn unclosed_delimiter(&self) -> Option<(Span, String)> {
         let mut depth = 0usize;
-        for t in self.tokens[..self.pos].iter().rev() {
+        for t in self.input.tokens[..self.input.pos].iter().rev() {
             match t.kind {
                 TokenKind::Punct(Punct::RParen | Punct::RBracket | Punct::RBrace) => depth += 1,
                 TokenKind::Punct(p @ (Punct::LParen | Punct::LBracket | Punct::LBrace)) => {
@@ -526,11 +558,11 @@ impl Parser {
     }
 
     pub(super) fn snapshot(&self) -> Snapshot {
-        Snapshot { pos: self.pos, errors: self.errors.len(), depth: self.depth }
+        Snapshot { pos: self.input.pos, errors: self.errors.len(), depth: self.depth }
     }
 
     pub(super) fn restore(&mut self, s: Snapshot) {
-        self.pos = s.pos;
+        self.input.pos = s.pos;
         self.errors.truncate(s.errors);
         self.depth = s.depth;
     }
@@ -580,7 +612,7 @@ impl Parser {
     ///
     /// Returns true if it stopped before a `}` at depth 0.
     pub(super) fn recover(&mut self, stops: &[Punct], items: bool) -> bool {
-        let start = self.pos;
+        let start = self.input.pos;
         let mut depth = 0usize;
         loop {
             match self.peek().clone() {
@@ -608,8 +640,8 @@ impl Parser {
                     self.bump();
                     return false;
                 }
-                _ if depth == 0 && items && self.pos != start && self.at_item_start() => return false,
-                _ if depth == 0 && self.pos != start && self.token(0).newline_before => return false,
+                _ if depth == 0 && items && self.input.pos != start && self.at_item_start() => return false,
+                _ if depth == 0 && self.input.pos != start && self.token(0).newline_before => return false,
                 _ => {
                     self.bump();
                 }

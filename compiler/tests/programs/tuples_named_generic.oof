@@ -1,0 +1,52 @@
+//@ run
+// Tuples with names in generic code, type arguments, aliases, struct fields and traits.
+use std.io
+
+use (T low, T high) as Bounds[T]
+
+struct Span(
+    Bounds[u32] at,
+    u8 kind,
+)
+
+struct Stack[T]([T] items)
+
+impl Stack[T] {
+    pub Self new_empty() {
+        Self([])
+    }
+
+    pub u0 mut.add(T x) {
+        this.items.push(x)
+    }
+}
+
+(B second, A first) turned[A, B]((A, B) p) {
+    a, b := p;
+    (b, a)
+}
+
+T same[T](T x) {
+    x
+}
+
+trait Area { u32 .area() }
+
+impl Area for (u32 width, u32 height) {
+    u32 .area() {
+        this.width * this.1
+    }
+}
+
+u8 main() {
+    s := Span((3, 9), 1)
+    io::println(f"{s.at.high - s.at.0} {s.at}")
+    t := turned((x: 1u32, y: 'c'))
+    io::println(f"{t} {t.first} {same((k: 1u8, r: 2u8)).r}")
+    mut st := Stack[(u32 x, u32 y)]::new_empty()
+    st.add((1, 2))
+    st.add((x: 3, y: 4))
+    io::println(f"{st.items[1].y}")
+    io::println(f"{(width: 3u32, height: 4u32).area()}")
+    0
+}

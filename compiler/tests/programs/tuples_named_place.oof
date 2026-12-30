@@ -1,0 +1,9 @@
+//@ compile-fail: the precondition `q.x < 4` of `at` never holds here
+u8 at(&[u8; 4] a, (usize x, usize y) p: p.x < 4) {
+    a[p.0]
+}
+
+u8 main() {
+    q := (x: 9usize, y: 1usize)
+    at(&[1u8, 2, 3, 4], q)
+}

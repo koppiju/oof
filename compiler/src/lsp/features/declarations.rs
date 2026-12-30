@@ -158,7 +158,7 @@ impl<'a> Walk<'a> {
             | ExprKind::Typeof(e)
             | ExprKind::Cast { expr: e, .. }
             | ExprKind::Field { base: e, .. } => self.expr(e),
-            ExprKind::List(elems) | ExprKind::Tuple(elems) => self.exprs(elems),
+            ExprKind::List(elems) | ExprKind::Tuple { elems, .. } => self.exprs(elems),
             ExprKind::Repeat { elem: a, count: b }
             | ExprKind::Binary { lhs: a, rhs: b, .. }
             | ExprKind::In { elem: a, seq: b, .. }

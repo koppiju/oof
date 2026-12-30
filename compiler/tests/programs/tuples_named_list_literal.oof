@@ -1,0 +1,19 @@
+//@ run
+// The elements of a list literal are converted one by one, so that their names may differ from those of the slice.
+use std.io
+
+u32 sum([](u32, u32) pairs) {
+    mut total := 0u32
+    for p in pairs {
+        total += p.0 * 10 + p.1
+    }
+
+    total
+}
+
+u8 main() {
+    p := (x: 1u32, y: 2u32)
+    [](u32 a, u32 b) points = [(3, 4), (a: 5, b: 6)]
+    io::println(f"{points[1].b} {sum([p, (3, 4)])} {points[0]}")
+    0
+}

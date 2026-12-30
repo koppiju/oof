@@ -1,0 +1,72 @@
+//@ run
+// Overloads that differ in the names of tuple elements: the names of the argument win, whatever its literals become;
+// then a tuple gets names or loses them; everything else is compared as for other arguments.
+use std.io
+
+u0 pair((u32 x, u32 y) _p) {
+    io::println("(u32 x, u32 y)")
+}
+
+u0 pair((u32, u32) _p) {
+    io::println("(u32, u32)")
+}
+
+u0 wide((u32 x, u32 y) _p) {
+    io::println("(u32 x, u32 y)")
+}
+
+u0 wide((u64, u64) _p) {
+    io::println("(u64, u64)")
+}
+
+u0 signed((i32, i32) _p) {
+    io::println("(i32, i32)")
+}
+
+u0 signed((u8 a, u8 b) _p) {
+    io::println("(u8 a, u8 b)")
+}
+
+u0 swapped((u32 x, u32 y) _p) {
+    io::println("(u32 x, u32 y)")
+}
+
+u0 swapped((u32 y, u32 x) _p) {
+    io::println("(u32 y, u32 x)")
+}
+
+u0 maybe((u32, u32) _p) {
+    io::println("(u32, u32)")
+}
+
+u0 maybe(?(u32 x, u32 y) _p) {
+    io::println("?(u32 x, u32 y)")
+}
+
+u0 nested(((u32 x, u32 y) at, u8 kind) _p) {
+    io::println("((u32 x, u32 y) at, u8 kind)")
+}
+
+u0 nested(((u32 x, u32 y), u8) _p) {
+    io::println("((u32 x, u32 y), u8)")
+}
+
+u8 main() {
+    pair((x: 1, y: 2))
+    pair((1, 2))
+    pair((x: 1u32, y: 2u32))
+    pair((k: 1, r: 2))
+    wide((x: 1, y: 2))
+    wide((x: 1u64, y: 2u64))
+    signed((a: 1, b: 2))
+    signed((1, 2))
+    signed((k: 1, r: 2))
+    swapped((x: 1, y: 2))
+    swapped((y: 1, x: 2))
+    maybe((x: 1u32, y: 2u32))
+    maybe(none)
+    at := (x: 1u32, y: 2u32)
+    nested((at: at, kind: 1))
+    nested((at, 1))
+    0
+}

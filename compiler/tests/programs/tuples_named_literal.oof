@@ -1,0 +1,5 @@
+//@ compile-fail: write the names of the expected type, in its order, or no names
+u8 main() {
+    (u32 x, u32 y) p = (y: 2, x: 1)
+    p.x as u8
+}

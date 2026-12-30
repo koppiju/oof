@@ -408,7 +408,7 @@ impl<'a> Walker<'a, '_> {
             | ast::TypeKind::Link { target: t, .. }
             | ast::TypeKind::Slice { elem: t, .. }
             | ast::TypeKind::Raw { target: t, .. } => self.ty(t),
-            ast::TypeKind::Tuple(elems) => elems.iter().for_each(|t| self.ty(t)),
+            ast::TypeKind::Tuple { elems, .. } => elems.iter().for_each(|t| self.ty(t)),
             ast::TypeKind::Fn { ret, params, error_ty, .. } => {
                 self.ty(ret);
                 for p in params {
@@ -654,7 +654,7 @@ impl<'a> Walker<'a, '_> {
             | K::OptChain(x)
             | K::OptBind(x)
             | K::Typeof(x) => self.expr(x),
-            K::List(xs) | K::Tuple(xs) => self.exprs(xs),
+            K::List(xs) | K::Tuple { elems: xs, .. } => self.exprs(xs),
             K::Repeat { elem, count } => self.exprs([&**elem, &**count]),
             K::Block(b) => self.block(b),
             K::Loop { body, invariant, measure } => {

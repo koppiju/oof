@@ -1,0 +1,9 @@
+//@ compile-fail: convert the tuple first: `(size as (u32, u8)).show()`
+trait Show { u0 .show() }
+impl Show for (A, B) { u0 .show() {} }
+
+u8 main() {
+    size := (width: 1u32, height: 2u8)
+    size.show()
+    0
+}

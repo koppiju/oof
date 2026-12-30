@@ -277,7 +277,7 @@ impl<'p> Checker<'p> {
         match (c, self.kind_of(ty)) {
             (Ctor::Some, TyKind::Optional(inner)) => vec![inner],
             (Ctor::Some, _) => vec![self.common.error],
-            (Ctor::Tuple, TyKind::Tuple(elems)) => elems,
+            (Ctor::Tuple, TyKind::Tuple(elems)) => elems.to_vec(),
             (Ctor::Def(d), TyKind::Enum { args, .. }) => {
                 let fields = self.variant_sig(d).map(|(_, v)| v.fields).unwrap_or_default();
                 fields.into_iter().map(|f| self.types.subst(f, &args)).collect()

@@ -1,0 +1,14 @@
+//@ compile-fail: the precondition `q.0 <= q.1` of `between` is not known to hold here
+// The error names the elements of the tuple that is passed, which has no `q.low`.
+u32 between((u32 low, u32 high) p: p.low <= p.high) {
+    p.high - p.low
+}
+
+@static
+u32 unnamed((u32, u32) q) {
+    between(q)
+}
+
+u8 main() {
+    unnamed((3, 5)) as u8
+}

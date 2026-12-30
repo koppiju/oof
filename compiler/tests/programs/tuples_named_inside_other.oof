@@ -1,0 +1,6 @@
+//@ compile-fail: write `as ((u32, u32), u8)`
+u8 main() {
+    pair := (point: (x: 1u32, y: 2u32), key: 3u8)
+    ((u32, u32), u8) plain = pair
+    plain.1
+}

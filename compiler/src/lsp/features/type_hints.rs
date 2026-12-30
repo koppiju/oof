@@ -108,7 +108,7 @@ impl FileView<'_> {
             | (TypeKind::Slice { elem: w, .. }, TyKind::Slice { elem: t, .. })
             | (TypeKind::Array { elem: w, .. }, TyKind::Array { elem: t, .. })
             | (TypeKind::Sync(w), TyKind::Sync { inner: t, .. }) => self.missing_type_args(w, t, hints),
-            (TypeKind::Tuple(ws), TyKind::Tuple(ts)) if ws.len() == ts.len() => {
+            (TypeKind::Tuple { elems: ws, .. }, TyKind::Tuple(ts)) if ws.len() == ts.len() => {
                 ws.iter().zip(ts).for_each(|(w, t)| self.missing_type_args(w, t, hints));
             }
             _ => {}

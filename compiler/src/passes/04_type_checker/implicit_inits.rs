@@ -20,7 +20,7 @@ use crate::datastructures::ir::ast::{self, NodeId};
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::datastructures::types::ty::{TupleTy, TyId, TyKind};
 use crate::utils::diag::{Diag, Fix};
 
 /// An `@implicit init` of a struct or enum type, instantiated for the type arguments of the target type.
@@ -157,10 +157,15 @@ impl<'p> Checker<'p> {
         fitting.into_iter().zip(keys).filter(|(_, k)| *k == Some(best)).map(|(i, _)| i).collect()
     }
 
+    /// Whether the tuple literal `e` may take the element types and names of `to` one by one.
+    fn element_names_fit(&self, e: ExprId, to: &TupleTy) -> bool {
+        matches!(self.types.kind(self.ety(e)), TyKind::Tuple(from) if from.len() == to.len() && from.names_fit(to))
+    }
+
     /// Whether the checked list element `e` converts to `to`; a tuple literal element by element.
     fn element_converts(&mut self, e: ExprId, to: TyId) -> bool {
         if let (ExprKind::Tuple(parts), TyKind::Tuple(tys)) = (self.ex(e).kind.clone(), self.kind_of(to))
-            && parts.len() == tys.len()
+            && self.element_names_fit(e, &tys)
         {
             return parts.into_iter().zip(tys).all(|(p, t)| self.element_converts(p, t));
         }
@@ -225,7 +230,7 @@ impl<'p> Checker<'p> {
     /// `(u32, [char])`).
     pub(super) fn coerce_element(&mut self, e: ExprId, to: TyId) -> ExprId {
         if let (ExprKind::Tuple(parts), TyKind::Tuple(tys)) = (self.ex(e).kind.clone(), self.kind_of(to))
-            && parts.len() == tys.len()
+            && self.element_names_fit(e, &tys)
         {
             let parts = parts.into_iter().zip(tys).map(|(p, t)| self.coerce_element(p, t)).collect();
             return self.add_derived_expr(ExprKind::Tuple(parts), to, e);

@@ -1,0 +1,5 @@
+//@ compile-fail: a similar name exists: `width`
+u8 main() {
+    s := (width: 3u8, height: 4u8)
+    s.widht
+}

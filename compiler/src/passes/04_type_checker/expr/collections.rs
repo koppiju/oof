@@ -230,9 +230,9 @@ impl<'p> Checker<'p> {
             TyKind::Link { target, .. } if self.is_text_array(target) => {
                 self.types.intern(TyKind::Buffer(self.common.char))
             }
-            TyKind::Tuple(tys) => {
-                let tys = tys.into_iter().map(|t| self.owned_text(t)).collect();
-                self.types.intern(TyKind::Tuple(tys))
+            TyKind::Tuple(tuple) => {
+                let tys = tuple.iter().map(|t| self.owned_text(*t)).collect();
+                self.types.intern(TyKind::Tuple(tuple.with_elems(tys)))
             }
             _ => ty,
         }

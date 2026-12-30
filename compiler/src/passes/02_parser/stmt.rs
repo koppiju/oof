@@ -38,7 +38,7 @@ impl Parser {
             if self.ends_unclosed_block(open) {
                 return Ok(Block { id: DUMMY_ID, stmts, tail, span: self.span_from(lo), arrow: false });
             }
-            let start = self.pos;
+            let start = self.input.pos;
             match self.element() {
                 Ok(Element::Stmt(s)) => stmts.push(s),
                 Ok(Element::Tail(e)) => {
@@ -49,7 +49,7 @@ impl Parser {
                 Err(Fatal) if self.at_item_after_unclosed_block() => {}
                 Err(Fatal) => {
                     self.recover(&[Punct::Semi], false);
-                    if self.pos == start && !self.at(Punct::RBrace) {
+                    if self.input.pos == start && !self.at(Punct::RBrace) {
                         self.bump();
                     }
                 }

@@ -393,6 +393,10 @@ impl<'p> Checker<'p> {
         };
         let msg = format!("the trait bound `{}: {}` is not satisfied", ts, tr);
         let d = Diag::error(ob.module, ob.span, msg).note(required);
+        if let Some((renamed, tr)) = self.renamed_tuple_with(ob.ty, |_, tr| tr == ob.trait_) {
+            let hint = format!("convert the tuple with `as {}`, or implement the trait for `{ts}`, too", self.ty_str(renamed));
+            return Some(d.note(self.renamed_tuple_note(renamed, tr, &ts)).hint(hint));
+        }
         Some(self.explain_unmet(d, ob.ty, ob.trait_).unwrap_or_else(|d| d.note(note)))
     }
 

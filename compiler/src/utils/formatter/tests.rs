@@ -337,3 +337,19 @@ fn types_declared_inside_a_struct_break_like_top_level_ones() {
     let generic = "impl Tree[T]::Node { &T .get() { &this.value } }\n";
     assert_eq!(fmt(generic), generic);
 }
+
+#[test]
+fn tuples_with_names() {
+    let src = "( u32 q,u32 r ) divide(u32 a) {\n(q:a,r : 2)\n}\n\nu0 f() {\n( u32 x,u32 y ) p=( x:1,y:2 )\n}\n";
+    let expected = "(u32 q, u32 r) divide(u32 a) {\n    (q: a, r: 2)\n}\n\nu0 f() {\n    (u32 x, u32 y) p = (x: 1, y: 2)\n}\n";
+    assert_eq!(fmt(src), expected);
+}
+
+/// The names of tuple elements stay with their types and values, also in a function that is written over several lines.
+#[test]
+fn tuples_with_names_in_a_short_function() {
+    let src = "(u32 low,u32 high) f(u32 a) { (low:a,high:a+1) }\n";
+    let expected = "(u32 low, u32 high) f(u32 a) {\n    (low: a, high: a + 1)\n}\n";
+    let config = Config { rules: vec![RuleConfig::new(rules::rule("short-functions").unwrap())], ..Config::default() };
+    assert_eq!(fmt_with(src, &config), expected);
+}

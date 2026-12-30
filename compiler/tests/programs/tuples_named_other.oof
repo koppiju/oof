@@ -1,0 +1,9 @@
+//@ compile-fail: to give the elements the new names by their position, write `as (u32 k, u32 r)`
+u32 sum((u32 k, u32 r) p) {
+    p.k + p.r
+}
+
+u8 main() {
+    p := (x: 1u32, y: 2u32)
+    sum(p) as u8
+}

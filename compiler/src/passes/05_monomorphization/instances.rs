@@ -7,7 +7,7 @@ use crate::datastructures::types::conditions::{CondExpr, Term};
 use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use crate::datastructures::types::display::{ItemName, render_ty, with_type_args};
 use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, StructSig, VariantSig};
-use crate::datastructures::types::ty::{EnumSetTy, FnTy, TyId, TyKind};
+use crate::datastructures::types::ty::{EnumSetTy, FnTy, TupleTy, TyId, TyKind};
 use crate::utils::diag::Diag;
 
 impl Mono<'_> {
@@ -53,9 +53,9 @@ impl Mono<'_> {
                 let len = self.concrete_len(len);
                 TyKind::Array { elem: self.instantiate_types(elem), len }
             }
-            TyKind::Tuple(elems) => {
-                let elems: Vec<TyId> = elems.iter().map(|e| self.instantiate_types(*e)).collect();
-                TyKind::Struct { def: self.tuple_struct(elems), args: vec![] }
+            TyKind::Tuple(tuple) => {
+                let elems = tuple.iter().map(|e| self.instantiate_types(*e)).collect();
+                TyKind::Struct { def: self.tuple_struct(tuple.with_elems(elems)), args: vec![] }
             }
             TyKind::Optional(t) => TyKind::Optional(self.instantiate_types(t)),
             TyKind::Owner { mutable, target } => TyKind::Owner { mutable, target: self.instantiate_types(target) },
@@ -78,15 +78,18 @@ impl Mono<'_> {
         self.typed.types.intern(new)
     }
 
-    /// The struct that represents the tuple type with the concrete element types `elems` (D153), created on first
-    /// use: it is named like the tuple type (`(u32, u1)`), its fields `0`, `1`, .. are the elements, and it is a
-    /// copy type if every element is. It has no destructor: destroying it destroys the elements, and the rules for
+    /// The struct that represents the tuple type `tuple` with concrete element types, created on first use: it is
+    /// named like the tuple type (`(u32, u1)`), its fields are the elements, named like them or `0`, `1`, .., and it
+    /// is a copy type if every element is. It has no destructor: destroying it destroys the elements, and the rules for
     /// linear elements apply to them as to the fields of any struct.
-    pub(super) fn tuple_struct(&mut self, elems: Vec<TyId>) -> DefId {
-        if let Some(d) = self.tuple_structs.get(&elems) {
+    pub(super) fn tuple_struct(&mut self, tuple: TupleTy) -> DefId {
+        if let Some(d) = self.tuple_structs.get(&tuple) {
             return *d;
         }
-        let shown: Vec<String> = elems.iter().map(|e| self.ty_display(*e)).collect();
+        let mut shown: Vec<String> = tuple.iter().map(|e| self.ty_display(*e)).collect();
+        for (elem, name) in shown.iter_mut().zip(tuple.names()) {
+            elem.push_str(&format!(" {name}"));
+        }
         // tuple types belong to no module: the struct is attributed to the root module
         let def = Def {
             kind: DefKind::Struct,
@@ -97,12 +100,12 @@ impl Mono<'_> {
             span: Span::new(0, 0),
         };
         let inst = self.program.defs.add(def);
-        self.tuple_structs.insert(elems.clone(), inst);
-        self.tuple_origin.insert(inst, elems.clone());
+        self.tuple_structs.insert(tuple.clone(), inst);
+        self.tuple_origin.insert(inst, tuple.clone());
         let mut fields = Vec::new();
-        let types: Vec<TyId> = elems.iter().map(|e| self.value_ty(*e)).collect();
+        let types: Vec<TyId> = tuple.iter().map(|e| self.value_ty(*e)).collect();
         for (i, &ty) in types.iter().enumerate() {
-            let name = i.to_string();
+            let name = tuple.shown_name(i);
             let field = Def { kind: DefKind::Field, name: name.clone(), parent: Some(inst), ..self.program.def(inst).clone() };
             let def = self.program.defs.add(field);
             fields.push(FieldSig { def, name, ty, is_pub: true, cond: None });
@@ -171,7 +174,8 @@ impl Mono<'_> {
         let inner = |t: &TyId| self.type_depth(*t);
         1 + match self.typed.types.kind(ty) {
             TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => {
-                let args = self.adt_origin.get(def).map(|(_, args)| args).or_else(|| self.tuple_origin.get(def));
+                let of_tuple = || self.tuple_origin.get(def).map(|tuple| &**tuple);
+                let args = self.adt_origin.get(def).map(|(_, args)| args.as_slice()).or_else(of_tuple);
                 args.map(|args| args.iter().map(inner).max().unwrap_or(0)).unwrap_or(0)
             }
             TyKind::Array { elem: t, .. }

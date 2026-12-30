@@ -135,7 +135,7 @@ fn header_names<'t>(ty: &'t ast::Type, at: Position<'t>, out: &mut Vec<HeaderNam
             args.iter().enumerate().for_each(|(i, a)| header_names(a, Some(Some((path, i))), out));
         }
         // the elements of a tuple type are like type arguments: `impl Show for (A, B)`
-        K::Tuple(args) => args.iter().for_each(|a| header_names(a, Some(None), out)),
+        K::Tuple { elems: args, .. } => args.iter().for_each(|a| header_names(a, Some(None), out)),
         // the element type of a sequence type and the payload of an optional are like type arguments: `impl []T: Eq`,
         // `impl Eq for ?T: Eq`
         K::Array { elem: t, .. } | K::Buffer(t) | K::Slice { elem: t, .. } | K::Optional(t) => {

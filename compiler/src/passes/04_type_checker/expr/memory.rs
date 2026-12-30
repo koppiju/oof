@@ -473,7 +473,7 @@ impl<'p> Checker<'p> {
                 let usize = self.common.usize;
                 self.add_expr(ExprKind::Intrinsic { kind: Intrinsic::Len, args: vec![b] }, usize, span, origin)
             }
-            TyKind::Tuple(elems) => self.tuple_element(b, &elems, name, span, origin),
+            TyKind::Tuple(tuple) => self.tuple_element(b, &tuple, name, span, origin),
             TyKind::Error => self.error_expr(span, origin),
             TyKind::Raw { .. } => {
                 let ts = self.ty_str(bt);

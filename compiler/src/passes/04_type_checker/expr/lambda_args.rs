@@ -39,7 +39,7 @@ pub(super) fn as_lambda(e: &ast::Expr) -> Option<(&[ast::LambdaParam], &ast::Exp
 /// Whether the form of `e` alone excludes that its value is a function: a link, a literal, text or a list.
 fn is_never_function(e: &ast::Expr) -> bool {
     use ast::ExprKind as K;
-    matches!(unparen(e).kind, K::Link { .. } | K::Lit(_) | K::FStr(_) | K::List(_) | K::Repeat { .. } | K::Tuple(_))
+    matches!(unparen(e).kind, K::Link { .. } | K::Lit(_) | K::FStr(_) | K::List(_) | K::Repeat { .. } | K::Tuple { .. })
 }
 
 impl<'p> Checker<'p> {

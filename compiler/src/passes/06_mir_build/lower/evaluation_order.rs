@@ -353,11 +353,13 @@ fn path_base(hir: &Body, e: ExprId) -> Option<ExprId> {
     }
 }
 
-/// The variable a place expression starts from.
+/// The variable that a place expression, or a tuple with other element names, starts from.
 fn root_local(hir: &Body, e: ExprId) -> Option<LocalId> {
     match hir.expr(e).kind {
         ExprKind::Local(l) => Some(l),
         ExprKind::Index { base, .. } => root_local(hir, base),
+        // (no step of a path: a part of the converted tuple is taken out of its value, for which the whole tuple is read)
+        ExprKind::Coerce { kind: Coercion::TupleNames, expr } => root_local(hir, expr),
         _ => root_local(hir, path_base(hir, e)?),
     }
 }

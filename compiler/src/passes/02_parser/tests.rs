@@ -26,7 +26,13 @@ fn ty_str(t: &Type) -> String {
         TypeKind::Link { mutable, target } => format!("&{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
         TypeKind::Slice { mutable, elem } => format!("[]{}{}", if *mutable { "mut " } else { "" }, ty_str(elem)),
         TypeKind::Sync(t) => format!("sync {}", ty_str(t)),
-        TypeKind::Tuple(elems) => format!("({})", elems.iter().map(ty_str).collect::<Vec<_>>().join(", ")),
+        TypeKind::Tuple { elems, names } => {
+            let mut elems: Vec<String> = elems.iter().map(ty_str).collect();
+            for (elem, name) in elems.iter_mut().zip(names) {
+                elem.push_str(&format!(" {}", name.name));
+            }
+            format!("({})", elems.join(", "))
+        }
         TypeKind::Raw { own: true, target, .. } => format!("#own {}", ty_str(target)),
         TypeKind::Raw { mutable, target, .. } => format!("#{}{}", if *mutable { "mut " } else { "" }, ty_str(target)),
         TypeKind::Fn { caps, is_unsafe, ret, params, error_ty } => {
@@ -155,7 +161,13 @@ fn sx(e: &Expr) -> String {
         ExprKind::List(es) => format!("[{}]", es.iter().map(sx).collect::<Vec<_>>().join(", ")),
         ExprKind::Repeat { elem, count } => format!("[{}; {}]", sx(elem), sx(count)),
         ExprKind::Paren(e) => format!("(paren {})", sx(e)),
-        ExprKind::Tuple(es) => format!("(tuple {})", es.iter().map(sx).collect::<Vec<_>>().join(" ")),
+        ExprKind::Tuple { elems, names } => {
+            let mut elems: Vec<String> = elems.iter().map(sx).collect();
+            for (elem, name) in elems.iter_mut().zip(names) {
+                *elem = format!("{}={elem}", name.name);
+            }
+            format!("(tuple {})", elems.join(" "))
+        }
         ExprKind::Block(b) => block_sx(b),
         ExprKind::Unsafe(e) => format!("(unsafe {})", sx(e)),
         ExprKind::Unary { op, operand } => {
@@ -2725,4 +2737,59 @@ fn a_nested_type_has_the_type_parameters_of_its_struct() {
     let ItemKind::Struct(node) = &items[1].kind else { panic!("{items:#?}") };
     let params: Vec<(&str, usize)> = node.generics.iter().map(|g| (g.name.name.as_str(), g.bounds.len())).collect();
     assert_eq!(params, [("K", 0), ("V", 1)]);
+}
+
+/// The search for names in a type starts at every bracket, but parses nothing twice for each of them.
+#[test]
+fn nested_array_types_in_brackets_take_no_exponential_time() {
+    let nested = (0..60).fold("0".to_string(), |inner, _| format!("a[[x; {inner}]]"));
+    let (_, errors) = parse_module(&format!("u8 main() {{ {nested} }}"));
+    assert!(errors.is_empty(), "{errors:?}");
+}
+
+#[test]
+fn the_holes_of_f_strings_are_parsed_on_their_own() {
+    // the same tokens at the same positions of holes, of nested f-strings and of the file mean different things
+    let holes = ["a[(i)]", "f[(u8 a, u32 b)](1)", "a[(i + 1) - 1]", "f[[(u8 a, u8 b); 3]](1)"];
+    let alone = holes.map(e);
+    for (i, first) in holes.iter().enumerate() {
+        for (k, second) in holes.iter().enumerate() {
+            let both = e(&format!(r#"f"{{{first}}}{{{second}}}""#));
+            assert!(both.contains(&alone[i]) && both.contains(&alone[k]), "{both}");
+            let nested = e(&format!(r#"f"{{{first}}}{{f"{{{second}}}"}}{{{first}}}""#));
+            assert!(nested.contains(&alone[i]) && nested.contains(&alone[k]), "{nested}");
+        }
+        // the tokens of the file before and after the f-string
+        let file = body(&format!(r#"{first}; f"{{{first}}}"; {first}"#));
+        assert_eq!(file.matches(&alone[i]).count(), 3, "{file}");
+    }
+}
+
+#[test]
+fn tuples_with_names() {
+    assert_eq!(t("(u32 x, [u8] y,)"), "(u32 x, [u8] y)");
+    // the result of a function type with names, and its parameters
+    assert_eq!(t("fn (u32 q, u32 r) (u32 a, u32 b)"), "fn (u32 q, u32 r) (u32 a, u32 b)");
+    assert_eq!(e("(x: 1, y: a + 2)"), "(tuple x=1 y=(+ a 2))");
+    assert_eq!(e("f((x: 1, y: 2), z: 3)"), "(call f (tuple x=1 y=2) z:3)");
+    // declarations, values and lambdas at the start of a statement
+    assert_eq!(body("(u32 x, u32 y) p = (1, 2)"), "{(local None (u32 x, u32 y) p (tuple 1 2))}");
+    assert_eq!(body("(a, b)"), "{tail (tuple a b)}");
+    assert_eq!(body("(x: a, y: b)"), "{tail (tuple x=a y=b)}");
+    assert!(body("(u32 x, u32 y) => x + y").starts_with("{tail (lambda"));
+    // type arguments
+    assert_eq!(e("f[(u32 x, u32 y)](1)"), "(call f::[(u32 x, u32 y)] 1)");
+    assert_eq!(e("f[[(u32 x, u32 y)]](1)"), "(call f::[[(u32 x, u32 y)]] 1)");
+    assert_eq!(fn_bodies("(u32 q, u32 r) divide(u32 a) { (a, a) }"), ["{tail (tuple a a)}"]);
+}
+
+#[test]
+fn errors_in_the_names_of_tuples() {
+    let errors = |src: &str| module_errors(&format!("u0 f() {{ {src} }}"));
+    let error = |msg: &str, at: &str| vec![(msg.to_string(), at.to_string())];
+    assert_eq!(errors("(u32 x, u32) p = q"), error("only some elements of the tuple have names", "u32"));
+    assert_eq!(errors("p := (x: 1, 2)"), error("only some elements of the tuple have names", "2"));
+    assert_eq!(errors("(u32 x, u32 x) p = q"), error("two elements of the tuple have the same name", "x"));
+    assert_eq!(errors("(u32 x) p = q"), error("a tuple has at least two elements", "(u32 x)"));
+    assert_eq!(errors("p := (x: 1)"), error("a tuple has at least two elements", "(x: 1)"));
 }

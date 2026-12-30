@@ -29,12 +29,12 @@ impl Mono<'_> {
         let recv = self.receiver_place(b, self_ty);
         let mut w = FieldWriter { stmts: Vec::new(), pieces: Vec::new(), values: Vec::new() };
         match self.typed.types.kind(self_ty).clone() {
-            TyKind::Struct { def, .. } if self.tuple_origin.contains_key(&def) => {
+            TyKind::Struct { def, .. } if let Some(tuple) = self.tuple_origin.get(&def).cloned() => {
                 w.pieces.push(Piece::Text(b"(".to_vec()));
                 for (i, (f, written)) in self.fields_as_written(def).into_iter().enumerate() {
-                    if i > 0 {
-                        w.pieces.push(Piece::Text(b", ".to_vec()));
-                    }
+                    let sep = if i == 0 { "" } else { ", " };
+                    let label = tuple.names().get(i).map(|name| format!("{name}: ")).unwrap_or_default();
+                    w.pieces.push(Piece::Text(format!("{sep}{label}").into_bytes()));
                     let place = b.expr(ExprKind::Field { base: recv, field: Some(f.def), index: i as u32 }, f.ty);
                     self.write_value(b, &mut w, place, written);
                 }

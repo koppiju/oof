@@ -347,6 +347,9 @@ pub enum Coercion {
     /// diagnostics) and, for a list literal passed as a new growable array, its allocations as those of the literal
     /// (for the capability check and its reports)
     ImplicitInit,
+    /// a tuple to the tuple type with the same element types and other names of the elements, or none
+    /// (`(u32 x, u32 y)` → `(u32, u32)`); the layout is the same
+    TupleNames,
     /// `T` → `?T`
     WrapSome,
     /// `none` to a specific optional type, `never` to any type

@@ -1,0 +1,5 @@
+//@ compile-fail: a tuple has at least two elements
+u8 main() {
+    (u8 x) p = 1
+    p
+}

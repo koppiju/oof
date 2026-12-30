@@ -1,0 +1,81 @@
+//@ run
+// Tuples with names in globals, errors, conditions, loops, enums, optionals and tasks.
+use std.io
+use std.thread
+
+(u32 x, u32 y) ORIGIN = (0, 0)
+(u8, char) PLAIN = (n: 1, c: 'a')
+
+enum E(BAD)
+enum Shape(Line((u32 x, u32 y), (u32 x, u32 y)), Dot)
+
+(u32 x, u32 y) checked(u32 a) !E {
+    (u32, u32) t = (a, a)
+    if a > 5 {
+        oof E::BAD
+    }
+
+    t
+}
+
+usize ordered((usize x, usize y) p: p.x <= p.y) {
+    p.1 - p.0
+}
+
+u32 get([]u32 a, (usize i, usize j) p) {
+    (usize, usize) q = p
+    if p.i < a.len { a[q.0] } else { 0 }
+}
+
+u32 get2([]u32 a, (usize, usize) p) {
+    if p.0 < a.len {
+        (usize i, usize j) q = p
+        a[q.i]
+    } else { 0 }
+}
+
+(usize i, u32 v) largest([]u32 a) {
+    mut (usize i, u32 v) best = (0, 0)
+    for i in 0..a.len {
+        if a[i] > best.v {
+            best = (i, a[i])
+        }
+    }
+
+    best
+}
+
+(u32 a, u32 b) add_all([](u32 a, u32 b) ps) {
+    mut sum := (a: 0u32, b: 0u32)
+    for p in ps {
+        sum.a += p.0;
+        sum.1 += p.b
+    }
+
+    sum
+}
+
+u8 main() {
+    io::println(f"{ORIGIN} {ORIGIN.x} {PLAIN}")
+    c := checked(3)!!
+    io::println(f"{c.y} {ordered((2, 5))} {ordered((x: 1, y: 1))}")
+    io::println(f"{get([1, 2], (1, 0))} {get2([1, 2], (i: 1, j: 0))} {largest([3, 9, 2])}")
+    p := (1u32, 2u32)
+    r := if c.x > 2 { c } else { p }
+    s := if c.x > 2 { p } else { c }
+    io::println(f"{r} {s}")
+    [(usize i, u32 sq)] squares = for i in 0..3 { (i, i as u32 * 2) }
+    io::println(f"{squares}")
+    io::println(f"{add_all([(1, 2), (3, 4)])}")
+    ?(u32 x, u32 y) o = (1, 2)
+    if some(v) = o {
+        io::println(f"{v.x}")
+    }
+
+    l := Shape::Line((1, 2), (x: 3, y: 4))
+    match &l { Shape::Line(a, b) => io::println(f"{a.x} {b.1}"), Shape::Dot => {} }
+    t := thread::spawn { (lo: 1u32, hi: c.y) }
+    j := t->join()
+    io::println(f"{j.hi} {sizeof((u8 a, u32 b))}")
+    0
+}

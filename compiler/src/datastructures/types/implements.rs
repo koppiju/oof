@@ -263,7 +263,7 @@ fn provides_clone<W: TraitWorld>(w: &mut W, ty: TyId, clone: DefId) -> bool {
             TyKind::Owner { target, .. } => implements(w, target, clone),
             _ => false,
         },
-        TyKind::Tuple(elems) => all_implement(w, elems, clone),
+        TyKind::Tuple(elems) => all_implement(w, elems.to_vec(), clone),
         _ => is_derived(w, ty, clone),
     }
 }
@@ -311,7 +311,7 @@ pub fn is_fmt_member<W: TraitWorld>(w: &mut W, ty: TyId, fmt: DefId) -> bool {
 /// (D143), and tuples of such types (D153).
 fn provides_eq<W: TraitWorld>(w: &mut W, ty: TyId, eq: DefId) -> bool {
     match w.kind_of(ty) {
-        TyKind::Tuple(elems) => all_implement(w, elems, eq),
+        TyKind::Tuple(elems) => all_implement(w, elems.to_vec(), eq),
         _ => is_derived(w, ty, eq),
     }
 }
@@ -422,7 +422,7 @@ pub fn affinity<W: TraitWorld>(w: &mut W, ty: TyId) -> Affinity {
         | TyKind::Array { elem: t, .. }
         | TyKind::Result { ok: t, .. } => affinity(w, t),
         // linear if an element is linear (D153)
-        TyKind::Tuple(elems) => common_affinity(w, elems),
+        TyKind::Tuple(elems) => common_affinity(w, elems.to_vec()),
         // a value of one of the members
         TyKind::EnumSet(set) => {
             let atoms = set.atoms.iter().map(|a| w.enum_ty(*a)).collect();

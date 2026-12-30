@@ -20,6 +20,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   of the type `Opt[T]`. **Breaking:** if an item in scope has the same name, for example a global `NONE`, such an
   argument is ambiguous now, as it already was in all other calls. Write `Opt::NONE` for the variant, or rename the
   item.
+- The elements of a tuple can have names: `(u32 quotient, u32 rest) divide(..)`, `(x: 1, y: 2)` and `p.x` next to `p.0`.
+  Tuples with and without names convert into each other; `p as (u32 k, u32 r)` renames the elements by position.
 - An extension type is called like a constructor to make a value: `fs::Path("a/b")`, `Meters(100)`, `Stack(numbers)`.
   This is the conversion with `as` and allowed where that is; `5 as Meters` works now, too. If the type is made from a
   struct or an enum, the call takes the arguments of its constructors, as before.

@@ -83,7 +83,7 @@ impl<M: TypeMatcher> Matching<'_, M> {
             (TyKind::Struct { def: d1, args: a1 }, TyKind::Struct { def: d2, args: a2 })
             | (TyKind::Enum { def: d1, args: a1 }, TyKind::Enum { def: d2, args: a2 })
             | (TyKind::Ext { def: d1, args: a1 }, TyKind::Ext { def: d2, args: a2 }) => d1 == d2 && self.all(&a1, &a2),
-            (TyKind::Tuple(ps), TyKind::Tuple(az)) => self.all(&ps, &az),
+            (TyKind::Tuple(ps), TyKind::Tuple(az)) => ps.same_shape(&az) && self.all(&ps, &az),
             (TyKind::Result { ok: p, err: q }, TyKind::Result { ok: a, err: b }) => self.ty(p, a) && self.ty(q, b),
             (TyKind::Array { elem: p, len: lp }, TyKind::Array { elem: a, len: la }) => self.len(lp, la) && self.ty(p, a),
             (TyKind::Optional(p), TyKind::Optional(a))

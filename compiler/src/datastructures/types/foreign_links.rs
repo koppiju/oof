@@ -141,7 +141,7 @@ fn with_parts(kind: TyKind, new: Vec<TyId>) -> TyKind {
         TyKind::Array { len, .. } => TyKind::Array { elem: next(), len },
         TyKind::Optional(_) => TyKind::Optional(next()),
         TyKind::Future(_) => TyKind::Future(next()),
-        TyKind::Tuple(elems) => TyKind::Tuple(elems.iter().map(|_| next()).collect()),
+        TyKind::Tuple(elems) => TyKind::Tuple(elems.with_elems(elems.iter().map(|_| next()).collect())),
         TyKind::Result { .. } => TyKind::Result { ok: next(), err: next() },
         TyKind::Enum { def, args } => TyKind::Enum { def, args: args.iter().map(|_| next()).collect() },
         TyKind::EnumSet(mut set) => {

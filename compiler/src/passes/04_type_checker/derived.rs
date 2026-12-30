@@ -366,7 +366,7 @@ impl<'p> Checker<'p> {
         match self.kind_of(ty) {
             TyKind::Slice { elem, .. } if is_one_of(&[l.fmt, l.eq, l.ord]) => vec![elem],
             TyKind::Array { elem, .. } | TyKind::Buffer(elem) if is_one_of(&[l.fmt, l.eq, l.ord, l.clone]) => vec![elem],
-            TyKind::Tuple(elems) if is_one_of(&[l.fmt, l.eq, l.clone]) => elems,
+            TyKind::Tuple(elems) if is_one_of(&[l.fmt, l.eq, l.clone]) => elems.to_vec(),
             TyKind::Optional(payload) if is_one_of(&[l.fmt]) => vec![payload],
             TyKind::Owner { target, .. } if is_one_of(&[l.fmt, l.clone]) => vec![target],
             TyKind::Ext { .. } if !self.may_have_own_impl(ty, tr) => self.ext_repr(ty).into_iter().collect(),

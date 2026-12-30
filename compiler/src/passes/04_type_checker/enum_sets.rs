@@ -335,7 +335,7 @@ impl<'p> Checker<'p> {
             TyKind::Optional(t) | TyKind::Array { elem: t, .. } | TyKind::Buffer(t) | TyKind::Owner { target: t, .. } => {
                 vec![t]
             }
-            TyKind::Tuple(elems) => elems,
+            TyKind::Tuple(elems) => elems.to_vec(),
             TyKind::Struct { def, args } => {
                 let fields: Vec<TyId> = self.structs.get(&def).iter().flat_map(|s| s.fields.iter().map(|f| f.ty)).collect();
                 fields.into_iter().map(|f| self.types.subst(f, &args)).collect()

@@ -20,7 +20,7 @@ use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::matching::TypeMatcher;
 use crate::datastructures::types::sigs::{EnumSig, ExtSig, FieldSig, StructSig, VariantSig};
-use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind, Types};
+use crate::datastructures::types::ty::{EnumSetTy, TupleTy, TyId, TyKind, Types};
 
 impl Mono<'_> {
     /// The type of the values of the type `ty`, which has no type parameters: concrete, with every `ext` type replaced
@@ -47,7 +47,7 @@ impl Mono<'_> {
     pub(super) fn fields_as_written(&mut self, def: DefId) -> Vec<(FieldSig, TyId)> {
         let fields = self.typed.structs.get(&def).map(|s| s.fields.clone()).unwrap_or_default();
         let written = match self.tuple_origin.get(&def) {
-            Some(elems) => elems.clone(),
+            Some(tuple) => tuple.to_vec(),
             None => self.parts_as_written(def, |m, d| m.generic_structs.get(&d).map(StructSig::member_types)),
         };
         let types: Vec<TyId> = match written.is_empty() {
@@ -156,7 +156,7 @@ impl ValueTypes<'_> {
 pub(super) struct WrittenTypes<'a> {
     types: &'a mut Types,
     instances: &'a HashMap<DefId, (DefId, Vec<TyId>)>,
-    tuples: &'a HashMap<DefId, Vec<TyId>>,
+    tuples: &'a HashMap<DefId, TupleTy>,
     wrappers: &'a HashMap<DefId, EnumSetTy>,
 }
 
@@ -171,7 +171,7 @@ impl TypeMatcher for WrittenTypes<'_> {
             TyKind::Struct { def, .. } if let Some((def, args)) = self.instances.get(&def) => {
                 TyKind::Struct { def: *def, args: args.clone() }
             }
-            TyKind::Struct { def, .. } if let Some(elems) = self.tuples.get(&def) => TyKind::Tuple(elems.clone()),
+            TyKind::Struct { def, .. } if let Some(tuple) = self.tuples.get(&def) => TyKind::Tuple(tuple.clone()),
             TyKind::Enum { def, .. } if let Some((def, args)) = self.instances.get(&def) => {
                 TyKind::Enum { def: *def, args: args.clone() }
             }

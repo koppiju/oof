@@ -199,7 +199,11 @@ fn ty_name(t: &Typed, ty: TyId) -> String {
         TyKind::Array { elem, len: ArrayLen::Known(len) } => format!("[{}; {}]", ty_name(t, *elem), len),
         TyKind::Array { elem, len: ArrayLen::Generic(len) } => format!("[{}; {}]", ty_name(t, *elem), ty_name(t, *len)),
         TyKind::ConstValue(v) => v.render(),
-        TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| ty_name(t, *e)).collect::<Vec<_>>().join(", ")),
+        TyKind::Tuple(tuple) => {
+            let name = |index| tuple.names().get(index).map_or(String::new(), |name| format!(" {name}"));
+            let elems = tuple.iter().enumerate().map(|(i, e)| ty_name(t, *e) + &name(i));
+            format!("({})", elems.collect::<Vec<_>>().join(", "))
+        }
         TyKind::Future(i) => format!("Future[{}]", ty_name(t, *i)),
         TyKind::Sync { writable, inner } => format!("{}sync {}", if *writable { "mut " } else { "" }, ty_name(t, *inner)),
         TyKind::Struct { .. } => "struct".into(),

@@ -175,7 +175,7 @@ impl<'p> Checker<'p> {
             K::List(xs) => self.check_list(xs, ex, span, origin),
             K::Repeat { elem, count } => self.check_repeat(elem, count, ex, span, origin),
             K::Paren(inner) => self.check_expr_kind(inner, ex),
-            K::Tuple(elems) => self.check_tuple(elems, ex, span, origin),
+            K::Tuple { elems, names } => self.check_tuple(elems, names, ex, span, origin),
             K::Block(b) => self.check_block(b, ex),
             K::Unsafe(inner) => {
                 self.b.unsafe_depth += 1;

@@ -100,7 +100,13 @@ pub fn render_ty_aliased(
             let (l, r) = (operand(lhs), operand(rhs));
             format!("{l} {} {r}", op.binop().symbol())
         }
-        TyKind::Tuple(elems) => format!("({})", elems.iter().map(|e| r(*e)).collect::<Vec<_>>().join(", ")),
+        TyKind::Tuple(tuple) => {
+            let mut shown: Vec<String> = tuple.iter().map(|e| r(*e)).collect();
+            for (elem, name) in shown.iter_mut().zip(tuple.names()) {
+                elem.push_str(&format!(" {name}"));
+            }
+            format!("({})", shown.join(", "))
+        }
         TyKind::Optional(t) => match r(t) {
             // `??` is an operator
             inner if inner.starts_with('?') => format!("?({inner})"),
@@ -146,6 +152,7 @@ pub fn render_ty_aliased(
 
 #[cfg(test)]
 mod tests {
+    use super::super::ty::TupleTy;
     use super::*;
 
     /// Renders type `0` of `kinds` (`TyId(i)` has the kind `kinds[i]`; `DefId(0)` is named `Map`).
@@ -165,6 +172,9 @@ mod tests {
         assert_eq!(render(&[map, param("K"), param("V")]), "Map[K, V]");
         let slice = TyKind::Slice { mutable: true, elem: TyId(1) };
         let owner = TyKind::Owner { mutable: true, target: TyId(3) };
-        assert_eq!(render(&[slice, TyKind::Tuple(vec![TyId(2), TyId(3)]), owner, TyKind::Bool]), "[]mut (*mut u1, u1)");
+        let elems = vec![TyId(2), TyId(3)];
+        let pair = |tuple| render(&[slice.clone(), TyKind::Tuple(tuple), owner.clone(), TyKind::Bool]);
+        assert_eq!(pair(TupleTy::unnamed(elems.clone())), "[]mut (*mut u1, u1)");
+        assert_eq!(pair(TupleTy::new(elems, vec!["x".into(), "y".into()])), "[]mut (*mut u1 x, u1 y)");
     }
 }

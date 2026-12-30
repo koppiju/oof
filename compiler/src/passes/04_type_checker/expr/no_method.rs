@@ -70,11 +70,30 @@ impl Checker<'_> {
                 name.name
             ))
             .hint(format!("implement {unmet} for `{ts}`, or declare the method in an `impl {ts}` block"))
+        } else if matches!(kind, TyKind::Tuple(_)) {
+            self.tuple_method_hint(d, ty, &name.name, has_args, receiver)
         } else {
             d.note(format!("the methods of `{ts}` are declared in its `impl` blocks and in the traits it implements"))
                 .hint(format!("check the spelling, or declare the method in an `impl {ts}` block"))
         };
         self.emit(d);
+    }
+
+    /// The note and hint for a method `name` (called with arguments if `has_args`) that the tuple type `ty` of the receiver
+    /// at `receiver` lacks: a tuple with other element names may have it.
+    fn tuple_method_hint(&mut self, d: Diag, ty: TyId, name: &str, has_args: bool, receiver: Span) -> Diag {
+        let ts = self.ty_str(ty);
+        let in_scope = self.traits_in_scope();
+        let has_method = |c: &mut Self, tr| in_scope.contains(&tr) && c.trait_member(tr, name).is_some();
+        if let Some((renamed, tr)) = self.renamed_tuple_with(ty, has_method) {
+            let (text, target) = (self.source_text(receiver), self.ty_str(renamed));
+            let args = if has_args { ".." } else { "" };
+            return d
+                .note(self.renamed_tuple_note(renamed, tr, &ts))
+                .hint(format!("convert the tuple first: `({} as {target}).{name}({args})`", text.trim()));
+        }
+        d.note(format!("the methods of the tuple type `{ts}` are those of the traits that are implemented for it"))
+            .hint(format!("check the spelling, or declare the method in a trait and implement it: `impl Trait for {ts}`"))
     }
 
     /// A trait that is not in scope here, has a method `name` and is implemented for `ty` (the first by declaration

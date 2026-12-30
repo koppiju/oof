@@ -396,7 +396,7 @@ impl Types {
                 // an undefined result stays an expression: the conditions of the item report it
                 return self.const_expr(op, lhs, rhs).unwrap_or_else(|_| self.intern(TyKind::ConstExpr { op, lhs, rhs }));
             }
-            TyKind::Tuple(elems) => TyKind::Tuple(elems.iter().map(|e| m(self, *e)).collect()),
+            TyKind::Tuple(t) => TyKind::Tuple(t.with_elems(t.iter().map(|e| m(self, *e)).collect())),
             TyKind::EnumSet(set) if !set.values.is_empty() => {
                 let mut values: Vec<TyId> = set.values.iter().map(|v| m(self, *v)).collect();
                 values.sort();
@@ -477,8 +477,8 @@ impl Types {
             TyKind::Struct { args, .. }
             | TyKind::Enum { args, .. }
             | TyKind::Ext { args, .. }
-            | TyKind::Tuple(args)
             | TyKind::EnumSet(super::ty::EnumSetTy { values: args, .. }) => args.iter().for_each(|a| self.visit_ty(*a, f)),
+            TyKind::Tuple(elems) => elems.iter().for_each(|e| self.visit_ty(*e, f)),
             TyKind::Result { ok: a, err: b } | TyKind::ConstExpr { lhs: a, rhs: b, .. } => {
                 self.visit_ty(*a, f);
                 self.visit_ty(*b, f);

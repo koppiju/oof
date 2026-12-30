@@ -553,7 +553,7 @@ impl<'p> Checker<'p> {
                 self.lengths_may_overlap(*lx, *ly) && self.may_overlap(*x, *y)
             }
             (TyKind::Tuple(xs), TyKind::Tuple(ys)) => {
-                xs.len() == ys.len() && xs.iter().zip(ys).all(|(x, y)| self.may_overlap(*x, *y))
+                xs.same_shape(ys) && xs.iter().zip(ys).all(|(x, y)| self.may_overlap(*x, *y))
             }
             (TyKind::Owner { mutable: mx, target: x }, TyKind::Owner { mutable: my, target: y })
             | (TyKind::Link { mutable: mx, target: x }, TyKind::Link { mutable: my, target: y })

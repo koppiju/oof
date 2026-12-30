@@ -1,0 +1,5 @@
+//@ compile-fail: the elements of this tuple have no names
+u8 main() {
+    s := (3u8, 4u8)
+    s.x
+}

@@ -633,13 +633,7 @@ impl Parser {
         self.expect(Punct::LParen)?;
         let mut args = Vec::new();
         while !self.at(Punct::RParen) {
-            let name = if self.at_ident() && self.nth_is(1, Punct::Colon) {
-                let name = self.expect_ident()?;
-                self.bump();
-                Some(name)
-            } else {
-                None
-            };
+            let name = self.element_label()?;
             let value = self.expr()?;
             args.push(Arg { name, value });
             if !self.eat(Punct::Comma) {
@@ -700,7 +694,8 @@ impl Parser {
             p.expect(Punct::LBracket)?;
             let mut args = Vec::new();
             while !p.at(Punct::RBracket) {
-                args.push(if p.at_type_only_start() { BracketArg::Type(p.ty()?) } else { BracketArg::Expr(p.expr()?) });
+                let is_type = p.at_type_only_start() || p.at_type_with_element_names();
+                args.push(if is_type { BracketArg::Type(p.ty()?) } else { BracketArg::Expr(p.expr()?) });
                 if !p.eat(Punct::Comma) {
                     break;
                 }
@@ -931,7 +926,6 @@ impl Parser {
         Ok(mk(ExprKind::Unreachable { reason }, self.span_from(lo)))
     }
 
-    /// `( e )` with line breaks insignificant inside.
     /// The parts of an f-string: the tokens of every hole are parsed as an expression of their own.
     fn fstring_parts(&mut self, parts: Vec<FPart>) -> Vec<FStrPart> {
         let mut out = Vec::new();
@@ -939,9 +933,8 @@ impl Parser {
             match part {
                 FPart::Text(t) => out.push(FStrPart::Text(t)),
                 FPart::Hole(hole) => {
-                    let outer = (std::mem::replace(&mut self.tokens, hole.tokens), std::mem::replace(&mut self.pos, 0));
-                    let expr = self.delimited(false, |p| p.expr().and_then(|e| p.expect_eof().map(|_| e)));
-                    (self.tokens, self.pos) = outer;
+                    let whole = |p: &mut Parser| p.expr().and_then(|e| p.expect_eof().map(|_| e));
+                    let expr = self.within(hole.tokens, |p| p.delimited(false, whole));
                     if let Ok(expr) = expr {
                         out.push(FStrPart::Hole { expr: Box::new(expr), spec: hole.spec });
                     }
@@ -951,6 +944,7 @@ impl Parser {
         out
     }
 
+    /// `( e )` with line breaks insignificant inside.
     fn paren_expr(&mut self) -> PResult<Expr> {
         self.delimited(false, |p| {
             p.expect(Punct::LParen)?;
@@ -958,30 +952,6 @@ impl Parser {
             p.expect(Punct::RParen)?;
             Ok(inner)
         })
-    }
-
-    /// `( e )` or a tuple `( e, e {, e} [,] )` (D153).
-    fn paren_or_tuple(&mut self) -> PResult<ExprKind> {
-        let open = self.expect(Punct::LParen)?;
-        let first = self.expr()?;
-        if !self.at(Punct::Comma) {
-            self.expect(Punct::RParen)?;
-            return Ok(ExprKind::Paren(Box::new(first)));
-        }
-        let mut elems = vec![first];
-        while self.eat(Punct::Comma) && !self.at(Punct::RParen) {
-            elems.push(self.expr()?);
-        }
-        let close = self.expect(Punct::RParen)?;
-        if elems.len() == 1 {
-            self.error_hint(
-                "a tuple has at least two elements",
-                Span::new(open.lo, close.hi),
-                "remove the `,`: `(e)` is the value `e` itself",
-            );
-            return Ok(ExprKind::Paren(Box::new(elems.pop().expect("one element"))));
-        }
-        Ok(ExprKind::Tuple(elems))
     }
 
     /// `[]`, `[a, b, c]`, `[e; n]`
@@ -1115,7 +1085,7 @@ impl Parser {
             return Ok(mk(ExprKind::Oof { error, abort }, self.span_from(lo)));
         }
         let operand = self.expr()?;
-        let last_is_bangbang = self.pos > 0 && self.tokens[self.pos - 1].kind == TokenKind::Punct(Punct::BangBang);
+        let last_is_bangbang = self.input.pos > 0 && self.input.tokens[self.input.pos - 1].kind == TokenKind::Punct(Punct::BangBang);
         let (operand, abort) =
             if last_is_bangbang { peel_trailing_unwrap(operand, self.prev_hi()) } else { (operand, false) };
         let kind = ExprKind::Oof { error: OofTarget::Value(Box::new(operand)), abort };
@@ -1330,12 +1300,12 @@ impl Parser {
         self.expect(Punct::LBrace)?;
         let mut arms = Vec::new();
         while !self.at(Punct::RBrace) && !self.at_eof() {
-            let start = self.pos;
+            let start = self.input.pos;
             match self.match_arm() {
                 Ok(arm) => arms.push(arm),
                 Err(Fatal) => {
                     self.recover(&[Punct::Comma], false);
-                    if self.pos == start {
+                    if self.input.pos == start {
                         self.bump();
                     }
                 }

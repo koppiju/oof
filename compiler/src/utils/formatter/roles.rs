@@ -269,7 +269,7 @@ fn is_without_value(e: &Expr) -> bool {
 fn operands(kind: &ExprKind) -> Vec<&Expr> {
     let values = |args| Vec::from_iter(<[Arg]>::iter(args).map(|a| &a.value));
     match kind {
-        ExprKind::List(elems) | ExprKind::Tuple(elems) => elems.iter().collect(),
+        ExprKind::List(elems) | ExprKind::Tuple { elems, .. } => elems.iter().collect(),
         ExprKind::Repeat { elem: a, count: b }
         | ExprKind::Binary { lhs: a, rhs: b, .. }
         | ExprKind::Assign { place: a, value: b, .. }

@@ -44,7 +44,7 @@ impl Parser {
         }
         let (mut items, mut asserts) = (Vec::new(), Vec::new());
         while !self.at_eof() {
-            let start = self.pos;
+            let start = self.input.pos;
             if self.at_static_assert() {
                 if let Ok(a) = self.static_assert() {
                     asserts.push(a);
@@ -62,12 +62,12 @@ impl Parser {
                     self.nested_items.clear();
                     self.enclosing_structs.clear();
                     // a `}` left over by the failed item belongs to it
-                    if self.recover(&[Punct::Semi], true) && self.pos != start {
+                    if self.recover(&[Punct::Semi], true) && self.input.pos != start {
                         self.bump();
                     }
                 }
             }
-            if self.pos == start {
+            if self.input.pos == start {
                 // e.g. a stray `}`: the error has been reported, skip the token
                 self.bump();
             }
@@ -259,14 +259,14 @@ impl Parser {
             if self.ends_unclosed_block(open) {
                 return Ok(items);
             }
-            let start = self.pos;
+            let start = self.input.pos;
             match self.item(Ctx::Member) {
                 Ok(item) => items.push(item),
                 Err(Fatal) => {
                     self.recover(&[Punct::Semi], true);
                 }
             }
-            if self.pos == start && !self.at(Punct::RBrace) {
+            if self.input.pos == start && !self.at(Punct::RBrace) {
                 self.bump();
             }
         }
@@ -1172,7 +1172,9 @@ impl Parser {
 fn first_occurrence(ty: &Type, name: &str) -> Option<Span> {
     match &ty.kind {
         // the elements of a tuple type are like type arguments: `impl Show for (A, B)`
-        TypeKind::Path { args, .. } | TypeKind::Tuple(args) => args.iter().find_map(|a| first_occurrence_in(a, name)),
+        TypeKind::Path { args: types, .. } | TypeKind::Tuple { elems: types, .. } => {
+            types.iter().find_map(|t| first_occurrence_in(t, name))
+        }
         _ => None,
     }
 }
@@ -1183,7 +1185,9 @@ fn first_occurrence_in(ty: &Type, name: &str) -> Option<Span> {
         TypeKind::Path { path, args } if args.is_empty() && path.segments.len() == 1 && path.segments[0].name == name => {
             Some(ty.span)
         }
-        TypeKind::Path { args, .. } | TypeKind::Tuple(args) => args.iter().find_map(|a| first_occurrence_in(a, name)),
+        TypeKind::Path { args: types, .. } | TypeKind::Tuple { elems: types, .. } => {
+            types.iter().find_map(|t| first_occurrence_in(t, name))
+        }
         TypeKind::Array { elem: t, .. }
         | TypeKind::Optional(t)
         | TypeKind::Owner { target: t, .. }

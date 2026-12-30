@@ -192,7 +192,7 @@ fn parts(kind: &ExprKind) -> Vec<Part<'_>> {
         | ExprKind::Repeat { elem: a, count: b }
         | ExprKind::In { elem: a, seq: b, .. } => vec![Once(a), Once(b)],
         ExprKind::Range { lo, hi, .. } => lo.as_deref().into_iter().chain(hi.as_deref()).map(Once).collect(),
-        ExprKind::List(es) | ExprKind::Tuple(es) => es.iter().map(Once).collect(),
+        ExprKind::List(es) | ExprKind::Tuple { elems: es, .. } => es.iter().map(Once).collect(),
         ExprKind::FStr(parts) => parts
             .iter()
             .filter_map(|p| match p {

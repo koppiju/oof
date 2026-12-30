@@ -1,0 +1,52 @@
+//@ run
+// A tuple that gets other names is read where it stands, before the arguments to its right change it.
+use std.io
+
+struct Noisy(u32 id)
+
+impl Noisy {
+    @implicit
+    pub u0 drop(Self self) {
+        io::println(f"drop {self.id}")
+    }
+}
+
+u32 grow(&mut (u32 x, u32 y) p) {
+    p.x += 10;
+    p.y += 10;
+    p.x
+}
+
+u0 show((u32, u32) a, u32 n, (u32 k, u32 j) b) {
+    io::println(f"{a} {n} {b}")
+}
+
+u0 both((Noisy, Noisy) a, (Noisy k, Noisy j) b) {
+    io::println(f"{a.0.id} {b.j.id}")
+}
+
+u8 main() {
+    mut p := (x: 1u32, y: 2u32)
+    show(p, grow(&mut p), p as (u32 k, u32 j))
+    show(p, {
+        p = (0, 0);
+        1
+    }, p as (u32 k, u32 j))
+    [(u32, u32)] list = [p, {
+        p.x = 100;
+        p
+    }, p]
+    io::println(f"{list}")
+
+    mut n := (x: Noisy(1), y: Noisy(2))
+    both(n, {
+        n = (Noisy(3), Noisy(4));
+        n as (Noisy k, Noisy j)
+    })
+
+    // only one element of the converted tuple is used, but all of it moves
+    m := (id: 7u32, x: Noisy(8))
+    pair := (m.id, (m as (u32 k, Noisy j)).k)
+    io::println(f"{pair}")
+    0
+}

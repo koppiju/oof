@@ -1,0 +1,17 @@
+//@ run
+// The type with named elements in one hole of an f-string says nothing about the brackets in the others, in nested
+// f-strings and in the code around them.
+use std.io
+
+u32 size[T](T a) {
+    sizeof(T) as u32
+}
+
+u8 main() {
+    a := [1u32, 2]
+    i := 1usize
+    io::println(f"{a[(i)]} {size[(u8 a, u32 b)]((1, 2))}")
+    io::println(f"{size[(u8 a, u32 b)]((1, 2))} {a[(i + 1) - 1]}")
+    io::println(f"{a[(i)]} {f"{size[(u8 a, u32 b)]((1, 2))} {a[(i)]}".to_str()} {size[(u8 a, u8 b)]((1, 2))}")
+    0
+}

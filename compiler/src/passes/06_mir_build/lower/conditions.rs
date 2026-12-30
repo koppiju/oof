@@ -298,7 +298,7 @@ impl Builder<'_, '_> {
         let place_of = |j: u32| ops.get(j as usize).and_then(Operand::place).cloned();
         let cond = instantiate(c, &place_of);
         let texts: Vec<String> = args.iter().map(|a| self.arg_text(*a)).collect();
-        let text = c.render(&|b| match b {
+        let text = self.named_as_passed(c, args).render(&|b| match b {
             TermBase::Arg(j) => texts.get(*j as usize).cloned().unwrap_or_default(),
             TermBase::Global(d) => self.tcx.program.def(*d).name.clone(),
             TermBase::Var | TermBase::Result => String::new(),
@@ -317,6 +317,43 @@ impl Builder<'_, '_> {
         {
             *check = Some(site);
         }
+    }
+
+    /// The precondition `c` with the elements of a tuple argument named as in the tuple that is passed: for a parameter
+    /// `(u32 x, u32 y) p`, a tuple `q` without names is asked for `q.0`, since there is no `q.x`.
+    fn named_as_passed(&self, c: &CondExpr, args: &[ExprId]) -> CondExpr {
+        c.map_terms(&mut |base, path, ty| {
+            let passed = base.arg().and_then(|j| self.renamed_tuple(*args.get(j)?));
+            let path = passed.map_or_else(|| path.to_vec(), |tuple| self.steps_in(tuple, path));
+            Term::Place { base: *base, path, ty }
+        })
+    }
+
+    /// The type of the tuple that `e` gives other element names; `None` if it does no such thing.
+    fn renamed_tuple(&self, e: ExprId) -> Option<TyId> {
+        match self.hir.expr(e).kind {
+            hir::ExprKind::Coerce { kind: hir::Coercion::TupleNames, expr } => {
+                Some(self.renamed_tuple(expr).unwrap_or_else(|| self.ty(expr)))
+            }
+            _ => None,
+        }
+    }
+
+    /// The steps `path` from a value of the type `ty`, with the names that its fields have there.
+    fn steps_in(&self, mut ty: TyId, path: &[TermStep]) -> Vec<TermStep> {
+        let mut named = path.to_vec();
+        for step in &mut named {
+            ty = match (step, self.kind(ty)) {
+                (TermStep::Field { index, name }, TyKind::Struct { def, .. }) => {
+                    let field = &self.tcx.typed.structs[def].fields[*index as usize];
+                    name.clone_from(&field.name);
+                    field.ty
+                }
+                (TermStep::Deref, TyKind::Link { target, .. } | TyKind::Owner { target, .. }) => *target,
+                _ => break,
+            };
+        }
+        named
     }
 
     /// Stores the arguments `ops[j]` for `j` in `used` that are constants into temporaries (of type `ty_of(j)`), so

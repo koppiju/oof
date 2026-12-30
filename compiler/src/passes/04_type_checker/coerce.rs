@@ -21,13 +21,16 @@ pub(super) const RANK_LINK: u8 = 1;
 pub(super) const RANK_WIDEN: u8 = 2;
 /// an untyped integer literal taking a floating point type: an integer type is preferred for it
 pub(super) const RANK_INT_AS_FLOAT: u8 = 3;
+/// a tuple whose elements get names, or lose them; its elements have one of the ranks above, which is added. A target with
+/// the names of the tuple is preferred, whatever literals in it become: no element gets another meaning there.
+pub(super) const RANK_NAMES: u8 = 4;
 /// `T` → `?T`, `none` → `?T`
-pub(super) const RANK_WRAP: u8 = 4;
+pub(super) const RANK_WRAP: u8 = RANK_NAMES + RANK_INT_AS_FLOAT + 1;
 /// `[T; N]`, `&[T; N]` → `[T]`: allocates and copies, so every other conversion is preferred
-pub(super) const RANK_ALLOC: u8 = 5;
+pub(super) const RANK_ALLOC: u8 = RANK_WRAP + 1;
 /// a call of an `@implicit` constructor (`implicit_inits.rs`): runs code of its own, so every built-in conversion is
 /// preferred
-pub(super) const RANK_IMPLICIT: u8 = 6;
+pub(super) const RANK_IMPLICIT: u8 = RANK_ALLOC + 1;
 
 /// Whether a conversion may allocate a new growable array (`growable.rs`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -113,7 +116,7 @@ impl<'p> Checker<'p> {
                 self.unify(*x, *y, report)
             }
             // so are the elements of tuples (a tuple value is converted element-wise where it is built, D153)
-            (TyKind::Tuple(xs), TyKind::Tuple(ys)) if xs.len() == ys.len() => {
+            (TyKind::Tuple(xs), TyKind::Tuple(ys)) if xs.same_shape(ys) => {
                 let mut rank = RANK_EXACT;
                 for (x, y) in xs.iter().zip(ys) {
                     rank = rank.max(self.unify(*x, *y, report)?);
@@ -480,6 +483,12 @@ impl<'p> Checker<'p> {
             }
             _ => {}
         }
+        // `(T x, U y)` → `(T, U)` and back
+        if let (TyKind::Tuple(a), TyKind::Tuple(b)) = (&fk, &tk)
+            && let Some(rank) = self.tuple_names_convert(a, b, false, commit)
+        {
+            return Some((mk(self, Coercion::TupleNames, e), RANK_NAMES + rank));
+        }
         // `[T; N]`, `&[T; N]` → `[T]`, a new growable array
         if let (TyKind::Buffer(elem), Allocating::Allowed) = (&tk, allocating)
             && let Some(source) = self.growable_source(e, from, *elem, commit)
@@ -743,7 +752,7 @@ impl<'p> Checker<'p> {
             Ok(d) => return self.diags.push(d),
             Err(d) => d,
         };
-        let mut d = match self.implicit_init_mismatch(d, e, to) {
+        let d = match self.implicit_init_mismatch(d, e, to) {
             Ok(d) => {
                 let d = match self.expectation_source(span) {
                     Some(l) => d.with_label(l),
@@ -757,9 +766,16 @@ impl<'p> Checker<'p> {
             let d = self.conversion_function_hint(d, e, f);
             return self.diags.push(d);
         }
+        let d = match self.tuple_names_mismatch(d, e, from, to) {
+            Ok(d) => {
+                let source = self.expectation_source(span);
+                return self.diags.push(source.into_iter().fold(d, Diag::with_label));
+            }
+            Err(d) => d,
+        };
         let source = self.expectation_source(span);
         let hinted = notes.iter().any(|n| n.starts_with("hint: "));
-        d = notes.into_iter().fold(d, Diag::note);
+        let mut d = notes.into_iter().fold(d, Diag::note);
         // a literal has no type yet that could be declared
         let declarable = !matches!(fk, TyKind::IntVar(_) | TyKind::FloatVar(_));
         if let Some(l) = &source {

@@ -60,7 +60,7 @@ use crate::datastructures::types::generics::GenericItems;
 use crate::datastructures::types::goals::Goals;
 use crate::datastructures::types::implements::{ImplIndex, ImplInstance};
 use crate::datastructures::types::sigs::{EnumSig, StructSig, Typed};
-use crate::datastructures::types::ty::{EnumSetTy, TyId};
+use crate::datastructures::types::ty::{EnumSetTy, TupleTy, TyId};
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 
@@ -113,10 +113,10 @@ struct Mono<'a> {
     adt_instances: HashMap<(DefId, Vec<TyId>), DefId>,
     /// instance → `(generic struct or enum, type arguments)`
     adt_origin: HashMap<DefId, (DefId, Vec<TyId>)>,
-    /// the element types of a tuple type → the struct that represents it (D153)
-    tuple_structs: HashMap<Vec<TyId>, DefId>,
+    /// a tuple type with concrete element types → the struct that represents it
+    tuple_structs: HashMap<TupleTy, DefId>,
     /// the struct of a tuple type → its element types
-    tuple_origin: HashMap<DefId, Vec<TyId>>,
+    tuple_origin: HashMap<DefId, TupleTy>,
     /// the atoms and the other members of an enum set type that holds values → its wrapper enum (D228, D249,
     /// [`value_sets`])
     set_wrappers: HashMap<EnumSetTy, DefId>,

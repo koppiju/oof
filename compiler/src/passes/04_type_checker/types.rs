@@ -5,7 +5,7 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::consts::ArrayLen;
-use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind, Types};
+use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TupleTy, TyId, TyKind, Types};
 use super::infer::InferTable;
 use crate::passes::lexer::IntSuffix;
 use crate::datastructures::types::display::{ItemName, render_ty, render_ty_aliased};
@@ -104,7 +104,7 @@ impl<'p> Checker<'p> {
                 let inner = self.lower_ty(inner);
                 self.types.optional(inner)
             }
-            K::Tuple(elems) => {
+            K::Tuple { elems, names } => {
                 let elems = elems
                     .iter()
                     .map(|e| {
@@ -113,7 +113,8 @@ impl<'p> Checker<'p> {
                         ty
                     })
                     .collect();
-                self.types.intern(TyKind::Tuple(elems))
+                let names = names.iter().map(|n| n.name.clone()).collect();
+                self.types.intern(TyKind::Tuple(TupleTy::new(elems, names)))
             }
             K::Owner { mutable, target } => match self.lower_pointee(target, *mutable) {
                 // the capability to write shared storage is part of its type (`TyKind::Sync`)
@@ -405,7 +406,7 @@ impl<'p> Checker<'p> {
             TyKind::Param { .. } => return self.param_num_class(ty).is_none(),
             TyKind::Link { .. } | TyKind::Slice { .. } => return true,
             TyKind::Array { elem: t, .. } | TyKind::Optional(t) | TyKind::Result { ok: t, .. } => vec![t],
-            TyKind::Tuple(elems) => elems,
+            TyKind::Tuple(elems) => elems.to_vec(),
             TyKind::Ext { .. } => self.ext_repr(ty).into_iter().collect(),
             TyKind::Struct { def, args } => {
                 let sig = self.structs.get(&def);

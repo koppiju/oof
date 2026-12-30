@@ -1,0 +1,6 @@
+//@ compile-fail: changes only the names of the elements of a tuple, not their types
+u8 main() {
+    p := (x: 1u32, y: 2u32)
+    q := p as (u64 x, u64 y)
+    q.x as u8
+}
