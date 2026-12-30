@@ -1,0 +1,18 @@
+// POSITIVE: The assignment clears an array through a link that one of its elements holds.
+use std.io
+
+struct Leaf(i64 id)
+impl Leaf { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+
+struct Node([Kid] kids, ?*Leaf leaf, i64 n)
+struct Kid(?&mut Node up, ?*Leaf leaf)
+
+Node make() { Node(new [Kid(none, some(new Leaf(1)))], some(new Leaf(2)), 0) }
+
+u8 main() {
+    mut a := make()
+    a.kids[0].up = some(&mut a)
+    a.kids[0].up?!.kids = new [Kid]
+    io::println(f"{a.kids.len}")
+    0
+}

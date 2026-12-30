@@ -1,0 +1,36 @@
+//@ panic: runtime check N0001 in show failed: the guard changed the matched value: it does not match the pattern of the arm any more
+// NEGATIVE: The guard assigns two fields at once. The destructors of the old values run after both writes, and one of
+// them empties the matched optional.
+use std.io
+
+struct Item(i64 id)
+impl Item { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+
+struct Eraser(?&mut Slot s, i64 id)
+impl Eraser { @implicit pub u0 drop(Self self) { io::println(f"erase {self.id}")
+        if some(s) = self.s { s.item = none } } }
+
+struct Slot(?*Item item, i64 n)
+
+i64 consume(*Item item) { item.id }
+
+struct Two(*Eraser a, *Eraser b)
+
+u1 swap_tools(&mut Two t) {
+    t.a, t.b = new Eraser(none, 3), new Eraser(none, 4)
+    true
+}
+
+u0 show(&mut Slot s, &mut Two t) {
+    match s.item {
+        some(item) if swap_tools(t) => io::println(f"item {consume(item)}"),
+        _ => io::println("none"),
+    }
+}
+
+u8 main() {
+    mut s := Slot(some(new Item(7)), 1)
+    mut t := Two(new Eraser(none, 1), new Eraser(some(&mut s), 2))
+    show(&mut s, &mut t)
+    0
+}

@@ -1,0 +1,61 @@
+//@ run
+// A worklist of shared links into payloads of enums: what a shared link reaches is frozen, so neither the builtin
+// operations on the array nor a function given the array can change a variant.
+use std.io
+use std.collections
+struct Item([Node] nodes, u32 id)
+enum Node(One(Item item), Nothing)
+struct Walk([&Item] todo, usize seen)
+impl Walk {
+    ?&Item mut.next() { this.seen += 1; this.todo.pop() }
+}
+
+usize count(&Item root) {
+    mut todo := new [&Item]
+    todo.push(root)
+    mut n := 0usize
+    while some(item) = todo.pop() {
+        n += 1
+        for i in 0..item.nodes.len {
+            if Node::One(inner) = &item.nodes[i] { todo.push(&inner) }
+        }
+    }
+    n
+}
+
+u32 sum([&Item] items) {
+    mut s := 0u32
+    for i in &items { s += i.id }
+    s
+}
+
+u32 breadth_first(&Item root) {
+    mut todo := collections::Deque[&Item]()
+    todo.push_back(root)
+    mut order := 0u32
+    while some(item) = todo.pop_front() {
+        order = order * 10 + item.id
+        for i in 0..item.nodes.len {
+            if Node::One(inner) = &item.nodes[i] { todo.push_back(&inner) }
+        }
+    }
+    order
+}
+
+u8 main() {
+    leaf := Node::One(Item(new [Node], 3u32))
+    inner := Node::One(Item(new [leaf], 2u32))
+    root := Item(new [inner, Node::Nothing, Node::One(Item(new [Node], 4u32))], 1u32)
+    io::println(f"{count(&root)} {breadth_first(&root)}")
+    mut todo := new [&Item]
+    for n in &root.nodes {
+        if Node::One(item) = n { todo.push(&item) }
+    }
+    mut other := new [&Item]
+    swap(&mut todo, &mut other)
+    other.push(other[0])
+    mut w := Walk(other.clone(), 0usize)
+    while w.next() != none { }
+    io::println(f"{todo.len} {other.len} {sum(other)} {w.seen}")
+    0
+}

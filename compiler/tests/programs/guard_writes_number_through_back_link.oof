@@ -1,0 +1,23 @@
+// POSITIVE: The guard writes a number beside the matched optional through a link back to its owner.
+use std.io
+
+struct Leaf(i64 id)
+impl Leaf { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+
+struct Node([Kid] kids, ?*Leaf leaf, i64 n)
+struct Kid(?&mut Node up, ?*Leaf leaf)
+
+i64 consume(*Leaf l) { l.id }
+
+Node make() { Node(new [Kid(none, some(new Leaf(1)))], some(new Leaf(2)), 0) }
+
+u8 main() {
+    mut a := make()
+    a.kids[0].up = some(&mut a)
+    match a.leaf {
+        some(l) if { a.kids[0].up?!.n = 5
+            a.n == 5 } => io::println(f"leaf {consume(l)} {a.n}"),
+        _ => io::println("none"),
+    }
+    0
+}

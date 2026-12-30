@@ -1,0 +1,16 @@
+//@ compile-fail: calling `clear` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// The callee takes over the object that stores the enum, writes the enum in place and gives the object back.
+use std.io
+struct Item([u64] nodes)
+enum Node(One(Item item), Nothing)
+struct Obj(Node node, u32 id)
+*mut Obj clear(*mut Obj o) { o.node = Node::Nothing; o }
+u8 main() {
+    mut o := new Obj(Node::One(Item(new [7u64])), 1u32)
+    mut ?&Item k = none
+    if Node::One(x) = &o.node { k = some(&x) }
+    p := clear(o)
+    io::println(f"{p.id}")
+    if some(x) = k { io::println(f"{x.nodes[0]}") }
+    0
+}

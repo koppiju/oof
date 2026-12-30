@@ -1,0 +1,16 @@
+//@ run
+// The mutable link in the struct leads to a counter, not to an enum: the callee may write only that.
+use std.io
+struct Item([u64] nodes)
+enum Node(One(Item item), Nothing)
+struct Walk([&Item] todo, &mut u32 seen)
+u0 step(&mut Walk w) { *w.seen += 1; discard w.todo.pop() }
+u8 main() {
+    n := Node::One(Item(new [7u64]))
+    mut seen := 0u32
+    mut w := Walk(new [&Item], &mut seen)
+    if Node::One(x) = &n { w.todo.push(&x); w.todo.push(&x) }
+    step(&mut w)
+    if some(i) = w.todo.pop() { io::println(f"{i.nodes[0]} {*w.seen}") }
+    0
+}

@@ -1,0 +1,28 @@
+//@ panic: runtime check B0003 in main failed: index 0 out of range for length 0
+// NEGATIVE: The guard clears the array that holds the matched optional, through a link of an element back to the
+// owner of the array.
+use std.io
+
+struct Leaf(i64 id)
+impl Leaf { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+
+struct Node([Kid] kids, ?*Leaf leaf, i64 n)
+struct Kid(?&mut Node up, ?*Leaf leaf)
+
+i64 consume(*Leaf l) { l.id }
+
+Node make() { Node(new [Kid(none, some(new Leaf(1)))], some(new Leaf(2)), 0) }
+
+u1 clear(&mut Node a) {
+    a.kids[0].up?!.kids = new [Kid]
+    true
+}
+u8 main() {
+    mut a := make()
+    a.kids[0].up = some(&mut a)
+    match a.kids[0].leaf {
+        some(l) if clear(&mut a) => io::println(f"leaf {consume(l)}"),
+        _ => io::println("none"),
+    }
+    0
+}

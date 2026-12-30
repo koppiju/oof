@@ -1,0 +1,15 @@
+//@ compile-fail: calling `clear` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// The callee takes over the array whose elements are the enums and writes one of them in place.
+use std.io
+struct Item([u64] nodes)
+enum Node(One(Item item), Nothing)
+[Node] clear([Node] v) { mut w := v; w[0] = Node::Nothing; w }
+u8 main() {
+    v := new [Node::One(Item(new [7u64]))]
+    mut ?&Item k = none
+    if Node::One(x) = &v[0] { k = some(&x) }
+    w := clear(v)
+    io::println(f"{w.len}")
+    if some(x) = k { io::println(f"{x.nodes[0]}") }
+    0
+}

@@ -1,0 +1,21 @@
+//@ compile-fail: calling `renew` (which may write the enum) may change the variant of an enum while `p` links into its payload
+// NEGATIVE: A called function overwrites a value whose destructor changes the variant of an enum while a link into
+// its payload is used.
+use std.io
+
+enum J(Num(usize n), Obj([]char t))
+struct D(?&mut J j, i64 id)
+impl D { @implicit pub u0 drop(Self self) { if some(j) = self.j { *j = J::Obj("text") } } }
+
+u0 renew(&mut D d) { *d = D(none, 2) }
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+
+u8 main() {
+    mut j := J::Num(3)
+    mut d := D(some(&mut j), 1)
+    p := num(&mut j)?!
+    renew(&mut d)
+    *p = 99999
+    if J::Obj(t) = &j { io::println(f"{t[0]}") }
+    0
+}

@@ -1,0 +1,24 @@
+//@ compile-fail: cannot assign to `a.kids` in a guard of the `match` on `a.kids[0].leaf`
+// NEGATIVE: The guard assigns the array that holds the matched optional.
+use std.io
+
+struct Leaf(i64 id)
+impl Leaf { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+
+struct Node([Kid] kids, ?*Leaf leaf, i64 n)
+struct Kid(?&mut Node up, ?*Leaf leaf)
+
+i64 consume(*Leaf l) { l.id }
+
+Node make() { Node(new [Kid(none, some(new Leaf(1)))], some(new Leaf(2)), 0) }
+
+u8 main() {
+    mut a := make()
+    a.kids[0].up = some(&mut a)
+    match a.kids[0].leaf {
+        some(l) if { a.kids = new [Kid]
+            true } => io::println(f"leaf {consume(l)}"),
+        _ => io::println("none"),
+    }
+    0
+}

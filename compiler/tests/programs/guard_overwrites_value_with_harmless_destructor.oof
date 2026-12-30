@@ -1,0 +1,28 @@
+// POSITIVE: The guard overwrites a variable whose destructor changes nothing of the matched value.
+use std.io
+
+struct Item(i64 id)
+impl Item { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+
+struct Eraser(?&mut Slot s, i64 id)
+impl Eraser { @implicit pub u0 drop(Self self) { io::println(f"erase {self.id}")
+        if some(s) = self.s { s.item = none } } }
+
+struct Slot(?*Item item, i64 n)
+
+i64 consume(*Item item) { item.id }
+
+u1 swap_tool(&mut Eraser tool) {
+    *tool = Eraser(none, 2)
+    true
+}
+
+u8 main() {
+    s := Slot(some(new Item(7)), 1)
+    mut tool := Eraser(none, 1)
+    match s.item {
+        some(item) if swap_tool(&mut tool) => io::println(f"item {consume(item)}"),
+        _ => io::println("none"),
+    }
+    0
+}

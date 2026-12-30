@@ -1,0 +1,24 @@
+//@ compile-fail: overwriting `a.kids[..].up?!.kids` destroys its old value, but a temporary link, `l` may still link into it and are used afterwards
+// NEGATIVE: The guard clears the array that holds the matched value while the binding links into it.
+use std.io
+
+struct Leaf(i64 id)
+impl Leaf { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+
+struct Node([Kid] kids, ?*Leaf leaf, i64 n)
+struct Kid(?&mut Node up, ?*Leaf leaf)
+
+i64 consume(*Leaf l) { l.id }
+
+Node make() { Node(new [Kid(none, some(new Leaf(1)))], some(new Leaf(2)), 0) }
+
+u8 main() {
+    mut a := make()
+    a.kids[0].up = some(&mut a)
+    match &mut a.kids[0].leaf {
+        some(l) if { a.kids[0].up?!.kids = new [Kid]
+            true } => io::println(f"leaf {l.id}"),
+        _ => io::println("none"),
+    }
+    0
+}

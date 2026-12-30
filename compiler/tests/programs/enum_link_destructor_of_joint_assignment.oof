@@ -1,0 +1,21 @@
+//@ compile-fail: destroying a temporary value (whose destructor may write the enum) may change the variant of an enum while `p` links into its payload
+// NEGATIVE: A destructor that runs at the end of a joint assignment changes the variant of an enum while a link into
+// its payload is used.
+use std.io
+
+enum J(Num(usize n), Obj([]char t))
+struct D(?&mut J j, i64 id)
+impl D { @implicit pub u0 drop(Self self) { if some(j) = self.j { *j = J::Obj("text") } } }
+
+struct Two(*D a, *D b)
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+
+u8 main() {
+    mut j := J::Num(3)
+    mut t := Two(new D(none, 1), new D(some(&mut j), 2))
+    p := num(&mut j)?!
+    t.a, t.b = new D(none, 3), new D(none, 4)
+    *p = 99999
+    if J::Obj(x) = &j { io::println(f"{x[0]}") }
+    0
+}

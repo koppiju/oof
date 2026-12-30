@@ -1,0 +1,19 @@
+//@ compile-fail: destroying `_g` (whose destructor may write the enum) may change the variant of an enum while `k` links into its payload
+// The destructor writes the enum through the mutable link its value holds.
+use std.io
+struct Item([u64] nodes)
+enum Node(One(Item item), Nothing)
+struct Guard(&mut Node n)
+impl Guard {
+    @implicit pub u0 drop(Self self) { *self.n = Node::Nothing }
+}
+u8 main() {
+    mut n := Node::One(Item(new [7u64]))
+    mut ?&Item k = none
+    {
+        _g := Guard(&mut n)
+        if Node::One(x) = _g.n { k = some(&x) }
+    }
+    if some(x) = k { io::println(f"{x.nodes[0]}") }
+    0
+}

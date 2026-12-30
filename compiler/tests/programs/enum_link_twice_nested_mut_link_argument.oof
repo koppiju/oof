@@ -1,0 +1,18 @@
+//@ compile-fail: calling `kill` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// The enum is two mutable links away from the value the callee is given.
+use std.io
+struct Item([u64] nodes)
+enum Node(One(Item item), Nothing)
+struct S(&mut Node n)
+struct T(&mut S s)
+u0 kill(T t) { *t.s.n = Node::Nothing }
+u8 main() {
+    mut n := Node::One(Item(new [7u64]))
+    mut s := S(&mut n)
+    t := T(&mut s)
+    mut ?&Item k = none
+    if Node::One(x) = t.s.n { k = some(&x) }
+    kill(t)
+    if some(x) = k { io::println(f"{x.nodes[0]}") }
+    0
+}

@@ -1,0 +1,21 @@
+//@ compile-fail: destroying a temporary value (whose destructor may write the enum) may change the variant of an enum while `p` links into its payload
+// NEGATIVE: The overwritten struct holds an enum and a value whose destructor changes the variant of another enum
+// while a link into the payload of that one is used.
+use std.io
+
+enum J(Num(usize n), Obj([]char t))
+struct D(?&mut J j, i64 id)
+impl D { @implicit pub u0 drop(Self self) { if some(j) = self.j { *j = J::Obj("text") } } }
+
+struct Box(J j, D d)
+?&mut usize num(&mut J j) { match j { J::Num(mut n) => some(&mut n), _ => none } }
+
+u8 main() {
+    mut j := J::Num(3)
+    mut b := Box(J::Num(1), D(some(&mut j), 1))
+    p := num(&mut j)?!
+    b = Box(J::Num(2), D(none, 2))
+    *p = 99999
+    if J::Obj(t) = &j { io::println(f"{t[0]}") }
+    0
+}

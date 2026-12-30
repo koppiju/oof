@@ -1,0 +1,16 @@
+//@ compile-fail: calling `clear` (which may write the enum) may change the variant of an enum while `k` links into its payload
+// A worklist of mutable links gives the callee write access to the enums below the linked structs.
+use std.io
+struct Item([u64] nodes)
+enum Node(One(Item item), Nothing)
+struct Tree([Node] nodes)
+u0 clear(&mut [&mut Tree] todo) { todo[0].nodes[0] = Node::Nothing }
+u8 main() {
+    mut t := Tree(new [Node::One(Item(new [7u64]))])
+    mut todo := new [&mut t]
+    mut ?&Item k = none
+    if Node::One(x) = &todo[0].nodes[0] { k = some(&x) }
+    clear(&mut todo)
+    if some(x) = k { io::println(f"{x.nodes[0]}") }
+    0
+}

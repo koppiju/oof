@@ -1,0 +1,34 @@
+//@ panic: runtime check N0001 in show failed: the guard changed the matched value: it does not match the pattern of the arm any more
+// NEGATIVE: The guard overwrites another variable, and the destructor of its old value empties the matched optional.
+use std.io
+
+struct Item(i64 id)
+impl Item { @implicit pub u0 drop(Self self) { io::println(f"drop {self.id}") } }
+
+struct Eraser(?&mut Slot s, i64 id)
+impl Eraser { @implicit pub u0 drop(Self self) { io::println(f"erase {self.id}")
+        if some(s) = self.s { s.item = none } } }
+
+struct Slot(?*Item item, i64 n)
+
+i64 consume(*Item item) { item.id }
+
+u1 swap_tool(&mut Eraser tool) {
+    *tool = Eraser(none, 2)
+    true
+}
+
+u0 show(&mut Slot s, &mut Eraser tool) {
+    match s.item {
+        some(item) if swap_tool(tool) => io::println(f"item {consume(item)}"),
+        _ => io::println("none"),
+    }
+}
+
+u8 main() {
+    mut s := Slot(some(new Item(7)), 1)
+    mut tool := Eraser(some(&mut s), 1)
+    show(&mut s, &mut tool)
+    io::println("end")
+    0
+}

@@ -1,0 +1,18 @@
+//@ compile-fail: may change the variant of an enum while `k` links into its payload
+// Clearing the optional destroys the guard, whose destructor writes the enum through its mutable link.
+use std.io
+struct Item([u64] nodes)
+enum Node(One(Item item), Nothing)
+struct Guard(&mut Node n)
+impl Guard {
+    @implicit pub u0 drop(Self self) { *self.n = Node::Nothing }
+}
+u8 main() {
+    mut n := Node::One(Item(new [7u64]))
+    mut ?&Item k = none
+    mut ?Guard g = some(Guard(&mut n))
+    if some(h) = &g { if Node::One(x) = h.n { k = some(&x) } }
+    g = none
+    if some(x) = k { io::println(f"{x.nodes[0]}") }
+    0
+}
