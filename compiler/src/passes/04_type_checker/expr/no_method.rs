@@ -33,14 +33,19 @@ impl Checker<'_> {
             _ => None,
         };
         let d = self.err(name.span, format!("no method `{}` on type `{ts}`", name.name)).with_label_opt(declared);
+        let is_text = self.is_text(ty);
         let is_sequence = matches!(kind, TyKind::Array { .. } | TyKind::Slice { .. } | TyKind::Buffer(_));
         let d = match self.former_int_method(d, ty, name) {
             Ok(d) => return self.emit(d),
             Err(d) => d,
         };
+        let d = match if is_text { self.former_text_method(d, name) } else { Err(d) } {
+            Ok(d) => return self.emit(d),
+            Err(d) => d,
+        };
         let d = if name.name == "len" && is_sequence {
             d.hint("`len` is a field: write `x.len`")
-        } else if let Some(ext) = self.is_text(ty).then(|| self.text_ext_with_method(&name.name)).flatten() {
+        } else if let Some(ext) = is_text.then(|| self.text_ext_with_method(&name.name)).flatten() {
             self.convert_text_hint(d, ext, &name.name, has_args, receiver)
         } else if let Some(tr) = self.unimported_trait_with_method(ty, &name.name) {
             self.import_trait_hint(d, tr, &name.name, &ts)
@@ -276,7 +281,7 @@ impl Checker<'_> {
     }
 
     /// Whether `ty` is text: an array, slice or growable array of `char`.
-    fn is_text(&mut self, ty: TyId) -> bool {
+    pub(in crate::passes::type_checker) fn is_text(&mut self, ty: TyId) -> bool {
         match self.kind_of(ty) {
             TyKind::Array { elem, .. } | TyKind::Slice { elem, .. } | TyKind::Buffer(elem) => {
                 self.kind_of(elem) == TyKind::Char

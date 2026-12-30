@@ -35,7 +35,7 @@ How f-strings are written is described under [Literals](../lexical/literals.md#f
 | `out.write(..)` in an implementation of [`Fmt`](#implementing-fmt) | written directly to `out` |
 | where a `[char]` is expected | becomes a new text |
 | where a `[]char` or `&[char]` is expected | becomes a new text in a [temporary](index.md#places-and-values) |
-| `f"..".len`, `f"..".find('-')` | the field or method of a new text |
+| `f"..".len`, `f"..".trim()` | the field or method of a new text |
 | `f"..".to_str()` | a new text, where no type is expected |
 
 The functions of `io` also take a single value: `io::println(x)` is `io::println(f"{x}")`.

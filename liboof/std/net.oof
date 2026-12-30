@@ -314,7 +314,7 @@ impl IpAddr {
     /// The IPv4 or IPv6 address written in `text` (see `Ipv4Addr::parse` and `Ipv6Addr::parse`); `Invalid` for
     /// anything else.
     pub IpAddr parse([]char text) !NetErr {
-        if some(_) = text.find_char(':') { return IpAddr::V6(Ipv6Addr::parse(text)!) }
+        if text.contains(&':') { return IpAddr::V6(Ipv6Addr::parse(text)!) }
         IpAddr::V4(Ipv4Addr::parse(text)!)
     }
 
@@ -382,7 +382,7 @@ impl SocketAddr {
     /// The address written in `text`: `1.2.3.4:80`, `[::1]:80` or `[fe80::1%2]:80` (a numeric scope id); `Invalid`
     /// for anything else. Host names are not resolved here: see `resolve`.
     pub Self parse([]char text) !NetErr {
-        colon := text.rfind_char(':') else oof::Invalid
+        colon := text.last_index_of(&':') else oof::Invalid
         port := decimal(text, arith::add_wrap(colon, 1), text.len, 65535, true) else oof::Invalid
         if colon > text.len { oof::Invalid }
         host := text[..colon]
@@ -397,7 +397,7 @@ impl SocketAddr {
         inner := host[1..end]
         mut u32 scope = 0
         mut usize ip_end = inner.len
-        if some(p) = inner.find_char('%') {
+        if some(p) = inner.index_of(&'%') {
             scope = decimal(inner, arith::add_wrap(p, 1), inner.len, 0xffff_ffff, true) else oof::Invalid
             ip_end = p
         }

@@ -17,10 +17,10 @@ char hex(u8 v) { if v < 10 { return ('0' as u8 + v) as char }
  if v < 16 { return ('a' as u8 + v - 10) as char }
  '?' }
 
-usize after([]char t) { colon := t.find_char(':') else return 0
+usize after([]char t) { colon := t.index_of(&':') else return 0
  t[colon + 1..].len }
 
-usize before_last([]char t) { slash := t.rfind_char('/') else 0
+usize before_last([]char t) { slash := t.last_index_of(&'/') else 0
  t[..slash + 1].len }
 
 usize steps([]char t) { mut i := 0usize

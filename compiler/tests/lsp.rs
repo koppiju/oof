@@ -2225,7 +2225,7 @@ fn completion_offers_every_method_of_every_receiver() {
         ("    q := f.", &["to_str", "abs", "is_nan"]),
         ("    q := ch.", &["to_str", "is_space"]),
         ("    q := arr.", &["len", "to_str", "sort", "contains", "to_array"]),
-        ("    q := sl.", &["len", "to_str", "trim", "find_char"]),
+        ("    q := sl.", &["len", "to_str", "trim", "position", "index_of", "copy"]),
         ("    q := nums.", &["len", "to_str", "binary_search"]),
         ("    q := text.", &["len", "push", "pop", "to_str", "clone", "trim", "append"]),
         ("    q := grow.", &["len", "push", "swap_remove", "to_str", "sort", "clear"]),

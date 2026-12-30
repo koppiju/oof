@@ -32,6 +32,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   are gone, and `std.num` no longer exports the type `Overflowing`. The `value` of their result looked like the exact one but
   was silently wrong after an overflow. Use `x.try_add(y)` and the other `try_` methods, or `x.wrapping_add(y)`; the functions
   `add_overflow`, `sub_overflow` and `mul_overflow` of `cix.arith` still return the wrapped result with an overflow flag.
+- **Breaking:** a method that returns a position in a text is called `position`, as for slices, and `find` returns the element.
+  `t.find("=")` is now `t.position("=")`; `t.find_char(c)` and `t.rfind_char(c)` are gone, since `t.index_of(&c)` and
+  `t.last_index_of(&c)` of every slice do the same. The compiler names the new method for each of the old ones.
 - The compiler, `poof` and compiled programs run on Windows (x86-64). `tools/install/install.ps1` installs Rust, LLVM-MinGW and
   z3 if they are missing, and then `oofc`, `poof` and the VS Code extension. Paths may be written with `/` or `\`, and
   `Path` knows drives (`C:/data`) and network shares; programs get paths back with `/`. Not available on Windows: Unix

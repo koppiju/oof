@@ -4,7 +4,7 @@
 // methods need no `use`.
 //
 // These methods allocate, since they return new growable arrays that the caller owns: `split`, `lines`, `copy`,
-// `concat`, `to_upper`, `to_lower`, `replace`, `repeat` and `join`. All others only look at the text (`find`,
+// `concat`, `to_upper`, `to_lower`, `replace`, `repeat` and `join`. All others only look at the text (`position`,
 // `contains`) or return a part of it (`trim`).
 //
 // Characters are bytes; Unicode belongs to `std.utf` (planned). Compare text with `==` and `<`. Numbers are parsed with
@@ -16,9 +16,10 @@ use std.array
 
 /// Looking at text. Nothing here allocates; the trimmed texts are slices of the text.
 impl []char {
-    /// The first index at which `needle` occurs, or `none`; an empty `needle` occurs at 0.
+    /// The first index at which `needle` occurs, or `none`; an empty `needle` occurs at 0. The index of a single `char` is
+    /// that of every slice, `index_of(&c)` and `last_index_of(&c)`.
     @pure
-    pub ?usize .find([]char needle) {
+    pub ?usize .position([]char needle) {
         s := *this
         for i in 0..s.len {
             rest := s[i..]
@@ -28,31 +29,9 @@ impl []char {
         if needle.len == 0 { 0 } else { none }
     }
 
-    /// The first index of the byte `c`, or `none`.
-    @pure
-    pub ?usize .find_char(char c) {
-        s := *this
-        for i in 0..s.len {
-            if s[i] == c { return i }
-        }
-        none
-    }
-
-    /// The last index of the byte `c`, or `none`.
-    @pure
-    pub ?usize .rfind_char(char c) {
-        s := *this
-        mut usize i = s.len
-        while i > 0 {
-            i -= 1
-            if i < s.len && s[i] == c { return i }
-        }
-        none
-    }
-
     /// Whether `needle` occurs in the text.
     @pure
-    pub u1 .contains([]char needle) { this.find(needle) != none }
+    pub u1 .contains([]char needle) { this.position(needle) != none }
 
     /// The text without leading white space (see `is_space`). A slice of the text: it lives as long as the text.
     @pure

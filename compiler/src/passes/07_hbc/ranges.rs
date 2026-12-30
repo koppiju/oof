@@ -18,8 +18,8 @@
 //! *Optional payloads.* A stable local of an optional integer type (`?usize`) has an interval too: it holds the
 //! payload whenever the local holds one (for `none` any interval is right; the analysis uses the point 0). It comes
 //! from `some(x)`, copies and calls (the summary of a function returning `?usize` is the hull of the payloads it
-//! returns: `find_char` returns indices below a length), and it is read only through the payload projection
-//! (`c := t.find_char(':') else ..` makes `c + 1` safe). The whole optional is never an operand of comparisons or
+//! returns: `index_of` returns indices below a length), and it is read only through the payload projection
+//! (`c := t.index_of(&':') else ..` makes `c + 1` safe). The whole optional is never an operand of comparisons or
 //! arithmetic; a write into it (to its payload) ends its interval.
 //! Everything else has the range of its type. Three kinds of facts connect branches with intervals ([`State`]):
 //!

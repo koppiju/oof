@@ -518,6 +518,19 @@ fn removed_integer_methods_name_what_to_write_instead() {
     assert_eq!(d.hints(), vec![hint]);
 }
 
+/// A position in text is found by `position` and, for a single `char`, by the methods of every slice: the calls of the
+/// former methods say so.
+#[test]
+fn removed_text_methods_name_what_to_write_instead() {
+    let src = "u8 main() {\n t := \"a:b\"\n i := t.find_char(':') else 0\n i as u8\n}\n";
+    let d = error_with(src, "no method `find_char` on type `[char; 3]`");
+    assert_eq!(d.hints(), vec!["write `t.index_of(&c)`, or `t.position(\":\")` for a text"]);
+    let src = "u8 main() {\n t := \"a:b\"\n i := t.find(\":\") else 0\n i as u8\n}\n";
+    let d = error_with(src, "mismatched types");
+    assert!(d.hints().contains(&"rename the method to `position`"), "{:?}", d.hints());
+    assert!(d.fixed(src).contains("t.position(\":\")"), "{}", d.fixed(src));
+}
+
 /// Calls of the byte-level heap functions that the typed `sal.heap` replaced (D229) say what replaced them: `free` is
 /// renamed by a fix, a call of `alloc` or `realloc` written the old way explains the new signature.
 #[test]

@@ -535,18 +535,18 @@ fn ranges_lengths_leave_room() {
     assert_eq!(checked("u32 f([]u8 a) { a.len as u32 + 1 }"), vec![Add]);
 }
 
-/// The payload of an optional integer local: `find_char` returns an index below a length.
+/// The payload of an optional integer local: `index_of` returns an index below a length.
 #[test]
 fn ranges_payloads_of_optionals() {
-    assert!(proven("usize f([]char t) { c := t.find_char(':') else return 0\n c + 1 }"));
-    assert!(proven("usize f([]char t) { c := t.rfind_char('/') else 0\n c + 1 }"));
+    assert!(proven("usize f([]char t) { c := t.index_of(&':') else return 0\n c + 1 }"));
+    assert!(proven("usize f([]char t) { c := t.last_index_of(&'/') else 0\n c + 1 }"));
     assert!(proven("?usize g(u8 x) { if x > 3 { return none }\n some(x as usize) }\nusize f(u8 x) { c := g(x) else 0\n c + 1 }"));
     // a payload that may be anything
     let any_payload = "?usize g(usize x) { some(x) }\n";
     assert_eq!(checked(&format!("{any_payload}usize f(usize x) {{ c := g(x) else return 0\n c + 1 }}")), vec![Add]);
     assert_eq!(
         checked(&format!(
-            "{any_payload}usize f([]char t, usize x) {{ mut o := t.find_char(':')\n o = g(x)\n c := o else return 0\n c + 1 }}"
+            "{any_payload}usize f([]char t, usize x) {{ mut o := t.index_of(&':')\n o = g(x)\n c := o else return 0\n c + 1 }}"
         )),
         vec![Add]
     );

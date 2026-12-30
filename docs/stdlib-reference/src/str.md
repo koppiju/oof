@@ -9,7 +9,7 @@ u8 main() {
     line := "  name = Ada Lovelace  "
     io::println(line.trim())
     io::println(line.contains("Ada"))
-    io::println(line.find("=") else 0)
+    io::println(line.position("=") else 0)
 
     words := "red,green,blue".split(',')
     io::println(words.join(" + "))
@@ -58,22 +58,15 @@ More methods for text:
 
 Whether `needle` occurs in the text.
 
-### `find` {#find}
+### `position` {#position}
 
 ```oof,item
-@pure pub ?usize .find([]char needle)
+@pure pub ?usize .position([]char needle)
 ```
 
-The position at which `needle` occurs first, or `none`. An empty `needle` occurs at 0.
-
-### `find_char`, `rfind_char` {#find_char}
-
-```oof,item
-@pure pub ?usize .find_char(char c)
-@pure pub ?usize .rfind_char(char c)
-```
-
-The position of the first and of the last `c` in the text, or `none`.
+The position at which `needle` occurs first, or `none`. An empty `needle` occurs at 0. For a single `char`, there are also
+the methods of every slice: `line.index_of(&'=')` returns the first position and `line.last_index_of(&'=')` the last one,
+see [`std.array`](array.md#index_of).
 
 ## Trimming {#trimming}
 

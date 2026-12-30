@@ -135,6 +135,13 @@ const REMOVED_INT_METHODS: &[(&str, &str)] = &[
 const REMOVED_INT_METHOD_WHY: &str = "the `overflowing_` methods of the integer types were removed: the `value` of \
                                       their result was the wrapped one, which looks like the exact result";
 
+/// The methods of text (`std.str`) that were removed, each with what is written now: text has the methods of every slice
+/// for a single element.
+const REMOVED_TEXT_METHODS: &[(&str, &str)] = &[
+    ("find_char", "`t.index_of(&c)`, or `t.position(\":\")` for a text"),
+    ("rfind_char", "`t.last_index_of(&c)`"),
+];
+
 /// Why a renamed method of the integer types is not found.
 const RENAMED_INT_METHOD_WHY: &str = "the methods of the integer types that return `none` instead of panicking were \
                                       renamed after the `try_` convention of the standard library: `checked_add` is \
@@ -197,6 +204,33 @@ impl Checker<'_> {
                 .hint(format!("write `{now}, or `x.{}` for `none` on overflow", name.name.replace("overflowing", "try")))),
             None => Err(d),
         }
+    }
+}
+
+impl Checker<'_> {
+    /// `d`, the error that text has no method `name`, with what to write instead if text had it; `Err(d)` unchanged
+    /// otherwise.
+    pub(super) fn former_text_method(&self, d: Diag, name: &ast::Ident) -> Result<Diag, Diag> {
+        match REMOVED_TEXT_METHODS.iter().find(|(old, _)| *old == name.name) {
+            Some((old, now)) => Ok(d
+                .note(format!("`{old}` was removed: text has the methods of every slice for a single element"))
+                .hint(format!("write {now}"))),
+            None => Err(d),
+        }
+    }
+
+    /// Adds to the first error of a call of the method `name` on a value of type `ty` (the errors from index `before`
+    /// on) that `find` with a text is `position` now: `find` takes a function, on text as on every slice.
+    pub(super) fn note_text_find(&mut self, ty: TyId, name: &ast::Ident, args: &[ast::Arg], before: usize) {
+        let takes_fn = matches!(args, [arg] if matches!(arg.value.kind, ast::ExprKind::Lambda { .. }));
+        if name.name != "find" || takes_fn || self.diags.list.len() == before || !self.is_text(ty) {
+            return;
+        }
+        let fix = Fix::replace("rename the method to `position`", name.span, "position");
+        let d = self.diags.list.remove(before);
+        let why = "`find` returns the first element for which a function holds; the position of a text in a text is \
+                   returned by `position`";
+        self.diags.list.insert(before, d.note(why).fix(fix));
     }
 }
 

@@ -147,7 +147,12 @@ impl<'p> Checker<'p> {
                 _ => {}
             }
             match self.lookup_method(ty, &name.name) {
-                MethodLookup::Inherent(methods) => return self.call_inherent_method(methods, recv, &m, args, ex, span, origin),
+                MethodLookup::Inherent(methods) => {
+                    let before = self.diags.list.len();
+                    let call = self.call_inherent_method(methods, recv, &m, args, ex, span, origin);
+                    self.note_text_find(ty, name, args, before);
+                    return call;
+                }
                 MethodLookup::Trait(member) => return self.call_trait_method(member, recv, &m, args, ex, span, origin),
                 MethodLookup::Ambiguous(members) => {
                     self.report_ambiguous_trait_fn(&name.name, &members, name.span);
