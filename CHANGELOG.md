@@ -93,6 +93,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   | `random::u64_value()`, `random::try_u64_value()` | `random::next()`, `random::try_next()` |
   | `time::unix_secs()`, `time::unix_nanos()` | `time::now().unix_secs()`, `time::now().unix_nanos()` |
 
+- **Breaking:** `rng.below(n)` requires `n > 0`, because there is no number below 0; it returned 0 before. In return, its
+  result is below `n`, so `names[rng.below(names.len as u64) as usize]` needs no bounds check.
 - **Breaking:** the methods `overflowing_add`, `overflowing_sub`, `overflowing_mul` and `overflowing_pow` of the integer types
   are gone, and `std.num` no longer exports the type `Overflowing`. The `value` of their result looked like the exact one but
   was silently wrong after an overflow. Use `x.try_add(y)` and the other `try_` methods, or `x.wrapping_add(y)`; the functions
@@ -119,7 +121,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Functions of the standard library state what they guarantee about their results, and the compiler uses it in the calling
   program: `to_array`, `copy`, `to_upper` and `to_lower` return as many elements as they are given, `concat` at least as many
   as its first text has, `split` at least one part. `copy_from`, `swap_with` and `io::stdin().read(buf)` return at most the
-  length of the slices, and `rng.below(n)` at most `n`. Checks such as the bounds check of
+  length of the slices. Checks such as the bounds check of
   `upper[i]` after `upper := s.to_upper()` disappear.
 - More of these guarantees: `xs.map(f)` returns as many elements as `xs` has, `xs.filter(f)`, `xs.count(f)` and `xs.count(&x)`
   at most as many, and `s.trim()`, `s.trim_start()` and `s.trim_end()` a text that is not longer than `s`.

@@ -128,8 +128,10 @@ The next number of the sequence. All `u64` values except 0 are equally likely; 0
 ### `below` {#rng-below}
 
 ```oof,item
-pub u64 mut.below(u64 n) ensure below <= n
+pub u64 mut.below(u64 n: n > 0) ensure below < n
 ```
 
-A number in `0..n`: `rng.below(6)` is one of 0 to 5. For `n == 0` the result is 0. The numbers are almost equally
-likely; the deviation is below `n / 2^64`, which only matters for a very large `n`.
+A number in `0..n`: `rng.below(6)` is one of 0 to 5. There is no number below 0, so `n` must not be 0; the
+compiler proves this or checks it. As the result is below `n`, `names[rng.below(names.len as u64) as usize]` needs no
+bounds check. The numbers are almost equally likely; the deviation is below `n / 2^64`, which only matters for a very
+large `n`.

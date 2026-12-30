@@ -62,9 +62,6 @@ impl Rng {
         x
     }
 
-    /// A number in `0..n`, almost uniform (the bias is below `n / 2^64`); 0 for `n == 0`.
-    pub u64 mut.below(u64 n) ensure below <= n {
-        if n == 0 { return 0 }
-        this.next() % n
-    }
+    /// A number in `0..n`, almost uniform (the bias is below `n / 2^64`).
+    pub u64 mut.below(u64 n: n > 0) ensure below < n { this.next() % n }
 }

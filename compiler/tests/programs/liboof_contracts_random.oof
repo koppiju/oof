@@ -1,20 +1,25 @@
 //@ run
 //@ report: 0 checks, 0 bookkeeping operations
-// The postcondition of `Rng.below` of `std.random`: the result is at most the bound, so subtracting it needs no check.
+// The postcondition of `Rng.below` of `std.random`: the result is below the bound, so subtracting it and
+// indexing with it need no check.
 use std.io
 use std.random::Rng
 
 /// A random split of `total` into two parts.
-(u64, u64) split(&mut Rng rng, u64 total) {
+(u64, u64) split(&mut Rng rng, u64 total: total > 0) {
     left := rng.below(total)
     (left, total - left)
 }
 
+/// A random element of `xs`.
+u32 pick(&mut Rng rng, []u32 xs: xs.len > 0) { xs[rng.below(xs.len as u64) as usize] }
+
 u8 main() {
     mut rng := Rng::seeded(1)
-    for total in [0u64, 1, 6, u64::MAX] {
+    for total in [1u64, 2, 6, u64::MAX] {
         a, b := split(&mut rng, total)
         io::println(a +% b == total)
     }
+    io::println(pick(&mut rng, [7, 7, 7]))
     0
 }
