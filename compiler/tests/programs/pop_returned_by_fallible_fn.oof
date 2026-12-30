@@ -1,0 +1,37 @@
+//@ run
+// The optional that `pop` gives is the result of a function that can fail: it is stored next to the error, for an empty
+// array and for one with elements (the address of the result was known in one of the two cases only).
+use std.io
+
+struct Failed()
+
+?u32 number(&mut [u32] values, u1 fails) !Failed {
+    if fails { oof Failed() }
+    values.pop()
+}
+
+?[char] text(&mut [[char]] values, u1 fails) !Failed {
+    if fails { oof Failed() }
+    values.pop()
+}
+
+?(u8, u64) pair(&mut [(u8, u64)] values, u1 fails) !Failed {
+    if fails { oof Failed() }
+    values.pop()
+}
+
+u8 main() {
+    mut numbers := new [7u32]
+    mut texts := new ["seven".copy()]
+    mut pairs := new [(7u8, 70u64)]
+    for _ in 0..2 {
+        io::println(f"{number(&mut numbers, false)!!} {text(&mut texts, false)!!} {pair(&mut pairs, false)!!}")
+    }
+
+    discard number(&mut numbers, true) catch _e {
+        io::println("failed")
+        none
+    }
+
+    0
+}

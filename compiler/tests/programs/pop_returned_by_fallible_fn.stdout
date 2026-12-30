@@ -1,0 +1,3 @@
+some(7) some(seven) some((7, 70))
+none none none
+failed

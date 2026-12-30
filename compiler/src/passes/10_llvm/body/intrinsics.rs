@@ -331,12 +331,13 @@ impl Ll<'_, '_> {
         let p = self.place(f, p)?;
         let (buf, buffer, elem, _) = self.buffer_handle(f, p)?;
         let len = self.load_member(f, &buf, buffer, "len", Scalar::I64);
+        // before the branch: both cases store the result
+        let d = self.place(f, dest)?;
+        let dty = d.sized().filter(|t| !self.cx.is_zst(*t));
         let empty = f.b.value(Scalar::I1, format!("icmp eq i64 {}, 0", len.text));
         let (none, some, done) = (f.b.fresh_label("pop.none"), f.b.fresh_label("pop.some"), f.b.fresh_label("pop.done"));
         f.b.cond_br(&empty, &none, &some);
         f.b.label(&none);
-        let d = self.place(f, dest)?;
-        let dty = d.sized().filter(|t| !self.cx.is_zst(*t));
         if let Some(dty) = dty {
             self.store_none(f, dty, &d.addr);
         }
