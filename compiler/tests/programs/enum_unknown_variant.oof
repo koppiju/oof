@@ -1,0 +1,7 @@
+//@ compile-fail: the enum `Shape::Kind` has no variant or function `ROUND`
+struct Shape[T](enum Kind(FLAT, SOLID(T height)) kind)
+
+u8 main() {
+    discard Shape[u8]::Kind::ROUND
+    0
+}

@@ -18,6 +18,9 @@ use crate::passes::resolver::{Binding, item_import_of};
 use crate::utils::diag::{Diag, Fix, Label};
 use crate::utils::suggest::closest;
 
+/// How many variants of an enum an error about an unknown one lists.
+const LISTED_VARIANTS: usize = 6;
+
 /// `d`, an error about the unknown name `bool` at its primary location, explaining that the boolean type is spelled
 /// `u1` (`docs/language-reference/src/types/primitive.md`), with the fix.
 fn renamed_bool(d: Diag) -> Diag {
@@ -164,6 +167,9 @@ impl<'p> Checker<'p> {
                 None => d.hint(otherwise),
             };
         }
+        if let Some(of) = self.enum_of_unknown(path) {
+            return self.unknown_variant_explained(d, of, &path.segments[path.segments.len() - 1].name);
+        }
         let name = path.segments[path.segments.len() - 1].name.as_str();
         if name == "bool" {
             return renamed_bool(d);
@@ -173,12 +179,37 @@ impl<'p> Checker<'p> {
         self.suggestion_hint(d, name, names, otherwise)
     }
 
+    /// `d`, the error about a path that ends in `name` behind the enum `of`, explained: the enum has no such variant.
+    fn unknown_variant_explained(&self, d: Diag, of: DefId, name: &str) -> Diag {
+        let shown = &self.program.def(of).name;
+        let variants: Vec<&str> = self.program.children(of).iter().map(|v| self.program.def(*v).name.as_str()).collect();
+        let listed: Vec<String> = variants.iter().take(LISTED_VARIANTS).map(|v| format!("`{v}`")).collect();
+        let more = if variants.len() > LISTED_VARIANTS { ", .." } else { "" };
+        let d = d
+            .with_label(self.def_label(of, format!("`{shown}` is declared here")))
+            .note(format!("the enum `{shown}` has no variant or function `{name}`"));
+        match closest(name, variants) {
+            Some(similar) => d.hint(format!("a similar name exists: `{shown}::{similar}`")),
+            None => d.hint(format!("name one of its variants: {}{more}", listed.join(", "))),
+        }
+    }
+
     /// The struct whose member the unknown `path` was to name: `A` of `A::Hh`.
     fn outer_of_unknown(&self, path: &ast::Path) -> Option<DefId> {
+        self.type_before_last(path).filter(|d| self.program.def(*d).kind == DefKind::Struct)
+    }
+
+    /// The enum whose variant or function the unknown `path` was to name: `Color` of `Color::Rde`.
+    fn enum_of_unknown(&self, path: &ast::Path) -> Option<DefId> {
+        self.type_before_last(path).filter(|d| self.program.def(*d).kind == DefKind::Enum)
+    }
+
+    /// The item that `path` without its last segment names.
+    fn type_before_last(&self, path: &ast::Path) -> Option<DefId> {
         let (_, outer) = path.segments.split_last().filter(|(_, outer)| !outer.is_empty())?;
         let outer = ast::Path { segments: outer.to_vec(), span: path.span };
         match self.program.resolve_path_seeing(self.module, &self.privileged, &outer)? {
-            Binding::Def(d) if self.program.def(d).kind == DefKind::Struct => Some(d),
+            Binding::Def(d) => Some(d),
             _ => None,
         }
     }
