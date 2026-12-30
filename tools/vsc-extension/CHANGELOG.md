@@ -20,6 +20,9 @@
   `"[oof]": { "editor.formatOnSave": false }`. Needs a poof with `poof fmt --stdin`.
 - *(preview)* In a poof project, editors indent `.oof` files by the `indent` of the table `[fmt]` in `poof.toml` (4 spaces
   if it is not set), also right after the file is changed. No settings file is written.
+- *(preview)* `.oof` files have a ruler where `poof fmt` breaks lines: at the `line-length` of the table `[fmt]` in the
+  `poof.toml` of the opened folder, or at column 120. A length other than 120 is written to `.vscode/settings.json`, unless
+  you have set `editor.rulers` for oof yourself.
 - *(preview)* Setting `oof.inferredAttributes` (default `codelens`), passed to the language server: shows the
   attributes the compiler infers for each function that it does not declare as a code lens above the function
   (`inferred: @pure | @nopanic | … | insert all`), where clicking an attribute writes it on a line of its own above

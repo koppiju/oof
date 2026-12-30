@@ -72,6 +72,13 @@ In a poof project, VS Code indents `.oof` files as [`poof fmt`](../../poof-refer
 `indent` of the table `[fmt]` in `poof.toml`, or by 4 spaces if it is not set. This takes precedence over the setting
 `editor.tabSize`, and your settings files stay unchanged.
 
+### Ruler {#ruler}
+
+A vertical line shows where [`poof fmt`](../../poof-reference/book/formatting.html#line-length) breaks lines: at column 120, or
+at the `line-length` of the table `[fmt]` in the `poof.toml` of the opened folder. If this is not 120, the extension writes it to
+`.vscode/settings.json` of the folder, because VS Code has no other way to set a ruler. It never changes a value that you have
+set yourself. To hide the line, put `"[oof]": { "editor.rulers": [] }` into your settings.
+
 ## Vim and Neovim
 
 The package in `tools/vim-extension` recognizes `.oof` files, colours and indents them. Its `README.md` describes the
