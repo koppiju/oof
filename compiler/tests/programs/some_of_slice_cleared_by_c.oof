@@ -1,0 +1,18 @@
+//@ run
+// A slice that foreign code set to a null pointer and the length 0 is an empty slice: `some` of it is not `none`, and
+// the slice itself still passes the null pointer on to foreign code.
+use std.io
+
+extern "C" { #mut u8 memset(#mut u8 p, i32 v, usize n) }
+
+struct Parts([]u8 bytes, u64 tail)
+
+u8 main() {
+    mut parts := Parts([], 1)
+    unsafe { discard memset(&mut parts as #mut Parts as #mut u8, 0, 8) }
+    io::println(f"{some(parts.bytes) != none} {parts.bytes.len} {parts.bytes as #u8 as usize}")
+    mut ?[]u8 kept = none
+    unsafe { *(&mut kept as #mut ?[]u8) = some(parts.bytes) }
+    io::println(f"{kept != none}")
+    0
+}

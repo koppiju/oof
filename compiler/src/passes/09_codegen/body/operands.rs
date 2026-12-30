@@ -1,7 +1,7 @@
 //! C expressions of operands and constants, and of optional values.
 
 use super::{FnCx, PlaceTy};
-use crate::datastructures::ir::mir::{Const, Operand};
+use crate::datastructures::ir::mir::{Const, Operand, Place};
 use crate::datastructures::types::def::DefKind;
 use crate::datastructures::types::ty::{FloatTy, TyId, TyKind};
 use crate::passes::codegen::{Cx, EMPTY_BUFFER};
@@ -143,7 +143,7 @@ impl Cx<'_> {
     }
 
     /// C expression of `some(val)` of the optional type `opt`.
-    pub(super) fn some_expr(&mut self, opt: TyId, val: &str) -> String {
+    fn some_expr(&mut self, opt: TyId, val: &str) -> String {
         match self.kind(opt).clone() {
             TyKind::Optional(inner) => match self.opt_repr(inner) {
                 OptRepr::Ptr | OptRepr::Fat => val.to_string(),
@@ -158,6 +158,33 @@ impl Cx<'_> {
             },
             _ => val.to_string(),
         }
+    }
+
+    /// C statement after a value of type `ty` was stored in `dst`, which may be the payload of an optional: a slice
+    /// that points nowhere gets the address of the runtime's static empty buffer. A slice without elements may have a
+    /// null pointer (the empty list `[]`, a view of a growable array that never allocated, a slice from C), and a null
+    /// pointer is how `none` of `?[]T` is stored: without this, the optional would read as `none`. The buffer has no
+    /// header and the slice no elements, so nothing is counted against it or read or written through it.
+    pub(super) fn payload_written(&self, dst: &str, ty: TyId) -> String {
+        match self.kind(ty) {
+            TyKind::Slice { .. } => format!(" if (!({dst}).ptr) ({dst}).ptr = (void *)&{EMPTY_BUFFER};"),
+            _ => String::new(),
+        }
+    }
+
+    /// [`Self::payload_written`] after a store to the place `place` of the program, whose C lvalue is `dst`.
+    pub(super) fn place_written(&self, place: &Place, dst: &str, ty: Option<TyId>) -> String {
+        ty.filter(|_| place.may_be_payload()).map_or_else(String::new, |ty| self.payload_written(dst, ty))
+    }
+
+    /// C statement `dst = some(val)` of the optional type `opt`.
+    pub(super) fn store_some(&mut self, dst: &str, opt: TyId, val: &str) -> String {
+        let some = self.some_expr(opt, val);
+        let kept = match self.kind(opt) {
+            TyKind::Optional(inner) => self.payload_written(dst, *inner),
+            _ => String::new(),
+        };
+        format!("{dst} = {some};{kept}")
     }
 
     /// C condition testing whether an optional value expression holds `some`.

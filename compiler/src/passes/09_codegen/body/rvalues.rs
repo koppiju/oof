@@ -27,7 +27,7 @@ impl Cx<'_> {
             return String::new();
         }
         let dst = d.expr.clone();
-        match rv {
+        let code = match rv {
             Rvalue::Use(op) => {
                 let v = self.operand(f, op, Some(dty));
                 format!("{dst} = {v};")
@@ -54,8 +54,7 @@ impl Cx<'_> {
                     _ => None,
                 };
                 let v = if self.is_zst_operand(f, op) { String::new() } else { self.operand(f, op, inner) };
-                let e = self.some_expr(dty, &v);
-                format!("{dst} = {e};")
+                self.store_some(&dst, dty, &v)
             }
             Rvalue::Aggregate(kind, ops) => self.aggregate(f, &dst, dty, kind, ops),
             Rvalue::Repeat(op, n) => self.repeat(f, Dest { expr: &dst, ty: dty }, op, *n),
@@ -86,7 +85,8 @@ impl Cx<'_> {
             }
             Rvalue::Failure(error, exit) => self.failure(f, Dest { expr: &dst, ty: dty }, error, *exit, origin),
             Rvalue::Discriminant(p) => self.discriminant(f, Dest { expr: &dst, ty: dty }, p),
-        }
+        };
+        code + &self.place_written(place, &dst, Some(dty))
     }
 
     /// `dst = &raw place`: the address of the place's storage.

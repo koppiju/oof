@@ -125,11 +125,14 @@ impl Ll<'_, '_> {
         if let Some(ty) = d.sized().filter(|t| !self.cx.is_zst(*t)) {
             let cty = self.cx.cty(ty);
             params.push((format!("{cty} *"), "d".to_string()));
-            values.push(d.addr);
+            values.push(d.addr.clone());
             let _ = write!(code, " *d = *({cty} *)oofrt_task_result(t);");
         }
         code.push_str(" oofrt_task_free(t);");
         self.helper_owned(f, &params, &code, &values);
+        if let Some(ty) = d.sized().filter(|_| dest.may_be_payload()) {
+            self.payload_written(f, &d.addr, ty);
+        }
         Ok(())
     }
 

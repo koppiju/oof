@@ -1,0 +1,15 @@
+globals: true true true true
+ranges: true true true
+methods: true true false
+iterator: 4
+generic: true
+tuple: true, struct: true
+enum: true
+task: true
+pop: true true true false
+mutable: true
+in an optional: true
+no fields: true true
+text: true true
+equal: true false
+length: 0

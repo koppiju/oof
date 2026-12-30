@@ -1,0 +1,68 @@
+//@ run
+// An optional that holds a slice without elements is `some`, wherever the slice comes from: results in tuples, structs
+// and enums, globals, iterators, methods, generic code, tasks, arrays of slices, comparisons, elements without fields.
+use std.io
+use std.thread
+
+struct Empty()
+struct Bag([[i64]] rows)
+impl Bag {
+    ?[]i64 .row(usize i) { if i < this.rows.len { this.rows[i][..] } else { none } }
+}
+struct Rows(&[[i64]] rows, usize at)
+impl Iterator[[]i64] for Rows {
+    ?[]i64 mut.next() {
+        if this.at >= this.rows.len { return none }
+        this.at += 1
+        some(this.rows[this.at - 1][..])
+    }
+}
+struct Wide(?[]i64 row, u64 a, u64 b, u64 c)
+struct Fixed(?[]u8 bytes, ?&[u8] list)
+enum Cell(Row(?[]i64 row), Number(i64 n))
+
+?[]i64 NO_NUMBERS = some([])
+?[]char NO_TEXT = some("")
+Fixed FIXED = Fixed(some([]), some([]))
+
+?T same[T](?T x) { x }
+(?[]i64, u8) in_tuple(&[i64] v) { (v[..], 1) }
+Wide in_struct([]i64 s) { Wide(s, 1, 2, 3) }
+?[]i64 in_task([]i64 s) { some(s) }
+?[]char text(&[char] t) { some(t[..]) }
+?[]char borrowed([]char t) { some(t) }
+
+u8 main() {
+    none_yet := new [i64]
+    full := new [1i64, 2]
+    io::println(f"globals: {NO_NUMBERS != none} {NO_TEXT != none} {FIXED.bytes != none} {FIXED.list != none}")
+    io::println(f"ranges: {some(none_yet[0..0]) != none} {some(none_yet[0..]) != none} {some(full[2..]) != none}")
+    bag := Bag(new [new [i64], new [1i64], new [i64]])
+    io::println(f"methods: {bag.row(0) != none} {bag.row(1) != none} {bag.row(3) != none}")
+    mut n := 0usize
+    for r in Rows(&bag.rows, 0usize) { n += 1 + r.len }
+    io::println(f"iterator: {n}")
+    io::println(f"generic: {same[[]i64](none_yet[..]) != none}")
+    io::println(f"tuple: {in_tuple(&none_yet).0 != none}, struct: {in_struct(none_yet[..]).row != none}")
+    match Cell::Row(none_yet[..]) {
+        Cell::Row(row) => io::println(f"enum: {row != none}"),
+        Cell::Number(_) => {}
+    }
+    task := thread::spawn in_task(none_yet[..])
+    io::println(f"task: {task->join() != none}")
+    mut slices := new [none_yet[..], full[..], none_yet[..]]
+    io::println(f"pop: {slices.pop() != none} {slices.pop() != none} {slices.pop() != none} {slices.pop() != none}")
+    mut changed := new [i64]
+    {
+        ?[]mut i64 m = some(&mut changed)
+        io::println(f"mutable: {m != none}")
+    }
+    ?[i64] owned = some(new [i64])
+    if some(v) = &owned { io::println(f"in an optional: {some(v[..]) != none}") }
+    empties := new [Empty]
+    io::println(f"no fields: {some(empties[..]) != none} {some([Empty()][..0]) != none}")
+    io::println(f"text: {text(&new [char]) != none} {borrowed(f"") != none}")
+    io::println(f"equal: {NO_NUMBERS == some(none_yet[..])} {same[[]i64](none) == some(none_yet[..])}")
+    io::println(f"length: {bag.row(0)?.len else 99}")
+    0
+}

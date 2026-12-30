@@ -97,9 +97,9 @@ impl Cx<'_> {
                     let ecty = self.cty(elem);
                     format!("(({ecty} *)({buf}).data)[--({buf}).len]")
                 };
-                let some = self.some_expr(dty, &val);
+                let some = self.store_some(&d.expr, dty, &val);
                 let dec = if self.is_zst(elem) { format!("({buf}).len--; ") } else { String::new() };
-                format!("if (({buf}).len == 0) {} = {none}; else {{ {check}{dec}{} = {some}; }}", d.expr, d.expr)
+                format!("if (({buf}).len == 0) {} = {none}; else {{ {check}{dec}{some} }}", d.expr)
             }
             Intrinsic::Replace => {
                 let (Some(l), Some(v)) = (args.first(), args.get(1)) else { return "/* malformed replace */".into() };
@@ -115,7 +115,7 @@ impl Cx<'_> {
                 let vv = self.operand(f, v, Some(target));
                 let store = if dest_zst { String::new() } else { format!("{} = *p; ", d.expr) };
                 let p = self.link_address(lty.unwrap_or(target), &lv);
-                format!("{{ {tcty} v = {vv}; {tcty} *p = ({tcty} *){p}; {store}*p = v; }}")
+                format!("{{ {tcty} v = {vv}; {tcty} *p = ({tcty} *){p}; {store}*p = v;{} }}", self.payload_written("*p", target))
             }
             Intrinsic::Join | Intrinsic::Cancel => self.join(f, i, args, d),
             Intrinsic::Cancelled => format!("{} = oofrt_cancelled();", d.expr),
@@ -139,7 +139,8 @@ impl Cx<'_> {
                 let vb = self.operand(f, b, aty);
                 let (pa, pb) = (self.link_address(aty.unwrap_or(target), &va), self.link_address(aty.unwrap_or(target), &vb));
                 // One declarator per declaration: in `T* *pa, *pb` the second pointer would only be a `T*`.
-                format!("{{ {tcty} *pa = ({tcty} *){pa}; {tcty} *pb = ({tcty} *){pb}; {tcty} t = *pa; *pa = *pb; *pb = t; }}")
+                let kept = self.payload_written("*pa", target) + &self.payload_written("*pb", target);
+                format!("{{ {tcty} *pa = ({tcty} *){pa}; {tcty} *pb = ({tcty} *){pb}; {tcty} t = *pa; *pa = *pb; *pb = t;{kept} }}")
             }
         }
     }

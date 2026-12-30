@@ -124,7 +124,9 @@ impl Cx<'_> {
         let dty = self.place_ty(&d);
         let dest_zst = dty.map(|t| self.is_zst(t)).unwrap_or(true);
         let callee_expr = match callee {
-            Callee::Intrinsic { kind, site } => return self.intrinsic(f, *kind, *site, args, &d, origin),
+            Callee::Intrinsic { kind, site } => {
+                return self.intrinsic(f, *kind, *site, args, &d, origin) + &self.place_written(dest, &d.expr, dty);
+            }
             Callee::Spawn(s) => return self.spawn(f, s, args, &d, origin),
             Callee::Fn(def) => self.fn_name(*def),
             Callee::Indirect(op) => {
@@ -155,7 +157,10 @@ impl Cx<'_> {
         };
         vals.extend((0..flags).map(|i| lent_expr(lent.get(i).unwrap_or(&Lent::No))));
         let call = format!("{callee_expr}({})", vals.join(", "));
-        if dest_zst { format!("{call};") } else { format!("{} = {call};", d.expr) }
+        if dest_zst {
+            return format!("{call};");
+        }
+        format!("{} = {call};{}", d.expr, self.place_written(dest, &d.expr, dty))
     }
 
     /// The type of the error `error` of a panic if it is held as a value (D228), not as a variant id.
