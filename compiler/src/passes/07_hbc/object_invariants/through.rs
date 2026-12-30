@@ -20,8 +20,10 @@ use crate::datastructures::ir::mir::{
     Statement, StatementKind, Terminator, TerminatorKind,
 };
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::ty::TyKind;
 use crate::passes::hbc::dataflow::loop_heads;
-use crate::passes::hbc::summaries::runs_destructors;
+use crate::passes::hbc::lifetime::{Asked, FrameLinks};
+use crate::passes::hbc::summaries::{Summaries, runs_destructors};
 use crate::passes::mir_build::successors;
 use crate::passes::hbc::types::TypeRel;
 use crate::utils::fx_hash::FxHashMap;
@@ -30,7 +32,7 @@ use crate::utils::fx_hash::FxHashMap;
 const MAX_CALLEE_BLOCKS: usize = 24;
 const MAX_ADDED_BLOCKS: usize = 160;
 /// The copies of loops (of callees that search) with which a body is executed; with more, only the searches it
-/// calls directly are copied ([`Through::without_loops`]).
+/// calls directly are copied ([`Builder::without_loops`]).
 const MAX_SEARCH_COPIES: usize = 6;
 /// How many calls deep callees are executed through.
 const MAX_DEPTH: usize = 3;
@@ -44,12 +46,54 @@ pub(super) struct Through {
     /// for every block of a copy, the function it is a block of (the innermost callee); `None` for the body's own
     /// blocks
     pub copied_from: Vec<Option<DefId>>,
+    /// the variables that may be linked where each block starts and before each statement that runs destructors. (Not
+    /// the structs: the window check follows a struct in a variable as an object, which a link may lead to like to any
+    /// other)
+    pub frame_links: FrameLinks,
     /// the loop heads, once they were asked for ([`Through::heads`])
     heads: OnceLock<Vec<bool>>,
     /// the quiet loops, once they were asked for ([`Through::quiet_loops`])
     quiet: OnceLock<BTreeMap<usize, Vec<usize>>>,
     /// the body is executed in pieces ([`Through::cut_at_joins`])
     in_pieces: bool,
+}
+
+/// What the bodies are built of as they are executed.
+#[derive(Clone, Copy)]
+pub(super) struct Builder<'a, 't> {
+    pub rel: &'a TypeRel<'t>,
+    pub bodies: &'a FxHashMap<DefId, Body>,
+    pub summaries: &'a Summaries,
+}
+
+impl Builder<'_, '_> {
+    /// The body of `d` as it is, with every call a window end.
+    pub(super) fn plain(&self, d: DefId) -> Through {
+        self.linked(Through::plain(&self.bodies[&d]))
+    }
+
+    /// The body with a copy of every callee that can be executed through ([`fits`]); the copies are those of the
+    /// callees' bodies as they are executed themselves, a few calls deep.
+    pub(super) fn through(&self, d: DefId) -> Through {
+        self.linked(Through::nested(self.rel, &self.bodies[&d], self.bodies, &mut vec![d], true))
+    }
+
+    /// [`Builder::through`] without the callees that are themselves executed with copies of searches (a body whose
+    /// copies of searches make too many paths). A search that the body calls directly is still executed through:
+    /// one copy per call, where the nested ones multiply — and what a removal proves depends on the searches it
+    /// calls itself.
+    pub(super) fn without_loops(&self, d: DefId) -> Through {
+        self.linked(Through::nested(self.rel, &self.bodies[&d], self.bodies, &mut vec![d], false))
+    }
+
+    /// The body with the variables that may be linked in it ([`Through::frame_links`]).
+    fn linked(&self, through: Through) -> Through {
+        let body = through.followed();
+        let by_name = |l: Local| !matches!(self.rel.kind(body.locals[l.0 as usize].ty), TyKind::Struct { .. });
+        let asked = Asked { variable: &by_name, before: &|st| runs_destructors(self.rel, &body, st) };
+        let frame_links = FrameLinks::of(self.rel, &body, self.summaries, &asked);
+        Through { frame_links, ..through }
+    }
 }
 
 impl Through {
@@ -140,30 +184,26 @@ impl Through {
         heads
     }
 
-    /// The body as it is, with every call a window end.
-    pub(super) fn plain(body: &Body) -> Through {
+    /// The body as it is, with every call a window end (without its links).
+    fn plain(body: &Body) -> Through {
         Through {
             body: body.clone(),
             calls: BTreeMap::new(),
             copied_from: vec![None; body.blocks.len()],
+            frame_links: FrameLinks::default(),
             heads: OnceLock::new(),
             quiet: OnceLock::new(),
             in_pieces: false,
         }
     }
 
-    /// The body with a copy of every callee that can be executed through ([`fits`]); the copies are those of the
-    /// callees' bodies as they are executed themselves, a few calls deep.
-    pub(super) fn of(rel: &TypeRel, body: &Body, bodies: &FxHashMap<DefId, Body>) -> Through {
-        Through::nested(rel, body, bodies, &mut vec![body.owner], true)
-    }
-
-    /// [`Through::of`] without the callees that are themselves executed with copies of searches (a body whose
-    /// copies of searches make too many paths). A search that the body calls directly is still executed through:
-    /// one copy per call, where the nested ones multiply — and what a removal proves depends on the searches it
-    /// calls itself.
-    pub(super) fn without_loops(rel: &TypeRel, body: &Body, bodies: &FxHashMap<DefId, Body>) -> Through {
-        Through::nested(rel, body, bodies, &mut vec![body.owner], false)
+    /// The body as the path runs through it: at a call that is executed through, it goes on in the copy.
+    fn followed(&self) -> Body {
+        let mut body = self.body.clone();
+        for (call, copy) in &self.calls {
+            body.blocks[*call].terminator.kind = TerminatorKind::Goto(BlockId(*copy as u32));
+        }
+        body
     }
 
     /// Whether a (quiet) loop is executed in a copy: a callee that searches is executed through.
@@ -188,7 +228,7 @@ impl Through {
         self.heads().iter().zip(&self.copied_from).filter(|(h, from)| **h && from.is_some()).count()
     }
 
-    /// [`Through::of`] for a body that is reached through the calls of `stack` (which ends with its function).
+    /// [`Builder::through`] for a body that is reached through the calls of `stack` (which ends with its function).
     /// `loops`: callees with quiet loops are executed through too.
     fn nested(rel: &TypeRel, body: &Body, bodies: &FxHashMap<DefId, Body>, stack: &mut Vec<DefId>, loops: bool) -> Through {
         let mut out = Through::plain(body);

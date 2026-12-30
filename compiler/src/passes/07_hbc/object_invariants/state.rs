@@ -927,16 +927,11 @@ pub(super) struct Rare {
     /// one of them may have written does not hold what it held at the start of the window either
     /// ([`Window::lose_cells`](super::window::Window::lose_cells)).
     pub cells_lost: Shared<BTreeSet<CellWrite>>,
-    /// the locals a link to which may exist that the state does not see: nothing is known about their values. At the
-    /// start of a window these are the `exposed` locals and those a live holder links to (`linker`); a link that
-    /// is created in the window adds its local.
+    /// the variables a link to which may exist that the state does not see: nothing is known about their values. At the
+    /// start of a window these are the ones that are not shown to be linked by nothing
+    /// ([`FrameLinks`](crate::passes::hbc::lifetime::FrameLinks)); a link that is created in the window adds its
+    /// variable.
     pub linked: Shared<BTreeSet<Local>>,
-    /// holder → variable: the holder held a link to the variable when the window started, and holds it still if
-    /// it was not written since
-    pub linker: Shared<BTreeMap<Local, Local>>,
-    /// the variables a link to which went where the state does not follow it for good: into an object, a cell, a
-    /// call, or storage that is lost. Kept from window to window.
-    pub exposed: Shared<BTreeSet<Local>>,
     /// The values stored in this window as elements of arrays the state does not know (through a link or a slice
     /// of unknown origin), with the struct type their owner type points to: the array may be a field of an object,
     /// which then owns the stored object.
@@ -1031,40 +1026,11 @@ impl State {
         State { holding: holding.into(), rare: rare.into(), ..State::default() }
     }
 
-    /// The state the next window starts in (of a body with `locals` locals). A variable a link was taken of is
-    /// lost in it only while such a link may exist: one that was exposed, or that a holder which still holds a
-    /// value links to. (Every link to a variable is created by a statement of the function and is a value of the
-    /// state from then on, until it is exposed or its holder is overwritten or dies.)
-    pub(super) fn next_window(&self, locals: usize) -> State {
-        let real = |l: &Local| (l.0 as usize) < locals;
-        let target = |v: &V| match v {
-            V::At(Slot::Local(l)) if real(l) => Some(*l),
-            _ => None,
-        };
-        let mut exposed: BTreeSet<Local> = self.rare.exposed.iter().copied().filter(real).collect();
-        // links in objects and cells are followed no further
-        let stored = self.objs.iter().filter(|o| !o.dead).flat_map(|o| o.init.values().chain(o.cur.values()));
-        let in_cells = self.locals.iter().filter(|(l, _)| !real(l)).map(|(_, v)| v);
-        exposed.extend(stored.chain(in_cells).filter_map(target));
-        let mut linker = BTreeMap::new();
-        for h in self.holding.iter().filter(real) {
-            let links = match self.locals.get(&h) {
-                Some(v) => target(v),
-                None => self.rare.linker.get(&h).copied(),
-            };
-            if let Some(l) = links {
-                linker.insert(h, l);
-            }
-        }
-        // a link in a holder that is exposed itself may be copied without the state seeing it
-        while let Some(l) = linker.iter().find(|(h, l)| exposed.contains(h) && !exposed.contains(l)).map(|(_, l)| *l) {
-            exposed.insert(l);
-        }
-        let linked = exposed.iter().copied().chain(linker.values().copied()).collect();
+    /// The state the next window starts in, at a point where a link to the variables `linked` may exist: they are lost
+    /// in it.
+    pub(super) fn next_window(&self, linked: BTreeSet<Local>) -> State {
         let mut next = State { viewed: self.viewed, window: self.window + 1, ..State::start((*self.holding).clone(), linked) };
-        let rare = &mut *next.rare;
-        (rare.linker, rare.exposed) = (linker.into(), exposed.into());
-        rare.let_go = self.rare.let_go;
+        next.rare.let_go = self.rare.let_go;
         next
     }
 
@@ -1126,9 +1092,6 @@ impl State {
 
     /// Marks the slot as lost, and what it holds as escaped. Whether that was news.
     fn mark_lost(&mut self, slot: Slot) -> bool {
-        if let Slot::Local(l) = slot {
-            self.rare.exposed.insert(l);
-        }
         if self.rare.lost.contains(&slot) {
             return false;
         }

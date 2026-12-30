@@ -1,0 +1,47 @@
+//@ run
+//@ report: 1 check (1 stack), 0 bookkeeping operations, 0 unsafe contexts, in 1 function; 31 of 32 runtime operations eliminated statically
+// A copied link `s` to `h` ends at its last use: a call after that cannot change `h`, so `h.tail = none` holds across
+// it, and the destruction of the list needs no check.
+use std.io
+
+struct Node(i64 key, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    Self create() { List(none, none) }
+    u0 mut.put(i64 key) {
+        n := new Node(key, none, none)
+        n.next = this.head
+        if some(h) = &mut n.next { h.prev = &mut *n } else { this.tail = &mut *n }
+        this.head = n
+    }
+    i64 .last() { if some(t) = this.tail { t.key } else { 0 - 1 } }
+}
+
+u0 rec(u32 n) { if n > 0 { rec(n - 1) } }
+
+u0 clear(&mut List a, &mut List other, u32 n) {
+    mut h := a
+    s := { r := &mut h
+        rec(1)
+        r }
+    rec(1)
+    s.tail = none
+    rec(1)
+    h.tail = none
+    rec(1)
+    h.head = none
+}
+
+u8 main() {
+    mut a := List::create()
+    mut c := List::create()
+    a.put(7)
+    c.put(3)
+    c.put(8)
+    clear(&mut a, &mut c, 1)
+    io::println(f"{c.last()}")
+    c.put(9)
+    io::println(f"{c.last()} {a.last()}")
+    0
+}

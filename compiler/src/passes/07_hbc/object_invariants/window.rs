@@ -63,6 +63,7 @@ use crate::datastructures::ir::mir::{
 use crate::datastructures::span::Span;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::hbc::facts::is_transparent;
+use crate::passes::hbc::lifetime::FrameLinks;
 use crate::passes::hbc::summaries::{destroyed_places, runs_destructors};
 use crate::passes::hbc::transient_links::{statement_mentions, terminator_mentions};
 use crate::passes::hbc::types::TypeRel;
@@ -364,6 +365,8 @@ struct Window<'r> {
     heads: &'r [bool],
     /// the quiet loops among them, by their heads, with their blocks ([`Through::quiet_loops`])
     quiet: &'r BTreeMap<usize, Vec<usize>>,
+    /// the variables that may be linked at each point where a window may start ([`Through::frame_links`])
+    frame_links: &'r FrameLinks,
     /// some copy of a callee has a loop ([`Through::has_loops`])
     loop_copies: bool,
     /// the function each block of a copy is a block of ([`Through::copied_from`])
@@ -417,6 +420,7 @@ impl<'r> Window<'r> {
             calls: &through.calls,
             heads: through.heads(),
             quiet: through.quiet_loops(rel),
+            frame_links: &through.frame_links,
             loop_copies: through.has_loops(),
             copied_from: &through.copied_from,
             current: std::cell::Cell::new(0),
@@ -519,7 +523,7 @@ impl Window<'_> {
             self.arrive_at_head(at)
         } else {
             if self.joins.get(at.block) == Some(&true) {
-                self.cut(&mut at.st);
+                self.cut(at.block, &mut at.st);
             }
             Ok(Arrival::GoesOn)
         }
@@ -607,7 +611,7 @@ impl Window<'_> {
         }
         let viewed = view.map(|v| Fact::View(self.body.owner, b, v)).or(st.viewed);
         self.sync(&State { viewed, ..self.unnamed_passed(*seen_as) }, "at a loop head");
-        **st = st.next_window(self.body.locals.len());
+        **st = st.next_window(self.linked_at(b));
         st.rare.pending.assume = facts;
         st.rare.pending.assume_fields = fields;
         st.rare.pending.assume_ix = ix_facts;
@@ -660,7 +664,7 @@ impl Window<'_> {
                 Ok(true) => {}
                 Ok(false) => {
                     self.sync(&at.st, "before a destructor runs");
-                    *at.st = at.st.next_window(body.locals.len());
+                    *at.st = at.st.next_window(self.linked_before((b, i)));
                     at.st.synced_at = Some((b, i));
                 }
                 Err(stop) => return at.stopped(stop, false),
@@ -734,7 +738,18 @@ impl Window<'_> {
         st
     }
 
-    /// Ends the window at the join a path has arrived at in `st` (in a body that is executed in pieces), and
+    /// The variables that may be linked where block `b` starts, as far as the state follows them by name
+    /// ([`Through::frame_links`]).
+    fn linked_at(&self, b: usize) -> BTreeSet<Local> {
+        self.frame_links.at_block(b).clone()
+    }
+
+    /// The variables that may be linked before the statement `at`, which runs destructors.
+    fn linked_before(&self, at: (usize, usize)) -> BTreeSet<Local> {
+        self.frame_links.before(at).expect("asked about every statement that runs destructors").clone()
+    }
+
+    /// Ends the window at the join `b` a path has arrived at in `st` (in a body that is executed in pieces), and
     /// starts the next one there.
     ///
     /// The join is a sync point like a loop head that has no facts and no view: the state is judged as it is there
@@ -745,9 +760,9 @@ impl Window<'_> {
     ///
     /// That is what a cut costs, and what bounds the paths: those that are cut at a join go on from one state (or
     /// few, [`blank`]), where they doubled before.
-    fn cut(&mut self, st: &mut State) {
+    fn cut(&mut self, b: usize, st: &mut State) {
         self.sync(&self.unnamed_passed(st.clone()), "at a join of the many paths");
-        *st = st.next_window(self.body.locals.len());
+        *st = st.next_window(self.linked_at(b));
     }
 
     /// Whether the local is one of the body as it is executed.
@@ -977,26 +992,7 @@ impl Window<'_> {
                     if let Some(copy) = self.calls.get(&b) {
                         return Ok(vec![(*copy, st.clone())]);
                     }
-                    // (a link to a variable that is passed to the call may be kept anywhere — but a link to a bag
-                    // only in a variable of the callee: it is given up when the call returns, [`super::bags`])
-                    let mut st = st.clone();
-                    for a in args {
-                        let (Operand::Copy(p) | Operand::Move(p)) = a else { continue };
-                        if self.passes_bag(p) {
-                            if matches!(a, Operand::Move(_)) {
-                                st.holding.remove(&p.local);
-                            }
-                            continue;
-                        }
-                        let passed = match st.locals.get(&p.local) {
-                            Some(V::At(Slot::Local(l))) => Some(*l),
-                            Some(_) => None,
-                            None => st.rare.linker.get(&p.local).copied(),
-                        };
-                        st.rare.exposed.extend(passed);
-                    }
-                    let st = &st;
-                    let mut next = st.next_window(self.body.locals.len());
+                    let mut next = st.next_window(self.linked_at(target.0 as usize));
                     // (a variable that is moved into the call holds nothing afterwards)
                     for a in args {
                         if let Operand::Move(p) = a

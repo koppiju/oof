@@ -729,14 +729,14 @@ impl Hbc<'_, '_> {
         // (an invariant of a type speaks about storage written as that type)
         let has_invariants = rel.reinterpreted().is_empty();
         if settings.follow && has_invariants {
-            *self.followed = object_invariants::Followed::of(rel, &mut mir.bodies).map(Box::new);
+            *self.followed = object_invariants::Followed::of(rel, &mut mir.bodies, &summaries).map(Box::new);
         }
         // on the full instrumentation: every retain and view registration that may kill a fact is still there
         let invariants = match settings.object_invariants && has_invariants {
             true => timing::time("object invariants", || {
                 // (with the ownership checks that are left, for the window check to judge)
                 let open = ownership.iter().filter(|(_, v)| matches!(v, Verdict::Residual(_))).map(|(id, _)| *id);
-                object_invariants::infer(rel, &mut mir.bodies, open.collect())
+                object_invariants::infer(rel, &mut mir.bodies, &summaries, open.collect())
             }),
             false => object_invariants::Invariants::default(),
         };

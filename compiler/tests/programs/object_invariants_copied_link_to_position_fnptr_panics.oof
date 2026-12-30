@@ -1,0 +1,76 @@
+//@ panic: runtime check L0001 in drop_at failed: the object is destroyed or relocated while links to it still exist
+// NEGATIVE: A link to the position `i` (passed to a function pointer) changes it between the read of the entry and
+// its removal from the index: another entry is removed, so the check of the destroyed entry stays.
+use std.io
+
+struct Entry(i64 key, ?*mut Entry next, ?&mut Entry prev)
+struct Cache([[&mut Entry]] buckets, ?*mut Entry head, ?&mut Entry tail)
+
+impl Cache {
+    Self create() {
+        mut buckets := new [[&mut Entry]]
+        for _ in 0..4 { buckets.push(new [&mut Entry]) }
+        Cache(buckets, none, none)
+    }
+    usize .bucket_of(i64 key) { (key as usize) % this.buckets.len }
+    ?&mut Entry mut.lookup(i64 key) {
+        for e in this.buckets[this.bucket_of(key)] { if e.key == key { return e } }
+        none
+    }
+    ?*mut Entry mut.detach(&mut Entry e) {
+        mut rest := e.next
+        if some(r) = &mut rest { r.prev = e.prev } else { this.tail = e.prev }
+        mut ?*mut Entry owner = none
+        if some(p) = e.prev {
+            owner = p.next
+            p.next = rest
+        } else {
+            owner = this.head
+            this.head = rest
+        }
+        e.prev = none
+        owner
+    }
+    u0 mut.put(i64 key) {
+        if some(_) = this.lookup(key) { return }
+        entry := new Entry(key, none, none)
+        b := this.bucket_of(key)
+        this.buckets[b].push(&mut *entry)
+        entry.next = this.head
+        if some(h) = &mut entry.next { h.prev = &mut *entry } else { this.tail = &mut *entry }
+        this.head = entry
+    }
+    i64 .read_all() {
+        mut s := 0i64
+        for b in 0..this.buckets.len { for i in 0..this.buckets[b].len { s += this.buckets[b][i].key } }
+        s
+    }
+}
+
+u0 rec(u32 n) { if n > 0 { rec(n - 1) } }
+
+u0 seti(&mut usize p, usize v) { *p = v }
+u0 drop_at(&mut Cache h, usize b0, usize i0) {
+    b := b0
+    mut i := i0
+    fn u0(&mut usize, usize) g = seti
+    r := &mut i
+    rec(1)
+    p := { r }
+    rec(1)
+    if i >= h.buckets[b].len { return }
+    e := h.buckets[b][i]
+    g(p, 1)
+    discard h.buckets[b].swap_remove(i)
+    discard h.detach(e)
+}
+
+u8 main() {
+    mut c := Cache::create()
+    c.put(3)
+    c.put(7)
+    c.put(11)
+    drop_at(&mut c, 3, 0)
+    io::println(f"{c.read_all()}")
+    0
+}

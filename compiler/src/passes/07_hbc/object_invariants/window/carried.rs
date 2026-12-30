@@ -23,7 +23,6 @@ impl Window<'_> {
                 && *l != destination.local
                 && !moved(*l)
                 && !st.rare.linked.contains(l)
-                && !st.rare.exposed.contains(l)
                 && !st.rare.lost.contains(&Slot::Local(*l))
         };
         let dead = st.locals.keys().filter(|l| !st.holding.contains(l) && self.link_parameter(*l));

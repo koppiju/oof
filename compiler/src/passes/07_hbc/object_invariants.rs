@@ -111,8 +111,10 @@
 //! A write through a link to storage without a struct (`*slot = y` with `slot: &mut ?*mut Node`) names no field.
 //! The window check follows such a link: of unknown origin, it points to a field of exactly that type of some
 //! object, to a variable of the function a link was taken of, or to a *cell* (storage that is no field: a
-//! variable of a caller, an element), and each case is executed. [`scan`] keeps dropping the candidates about
-//! fields that only overlap with such storage.
+//! variable of a caller, an element), and each case is executed. Whether a link to a variable may exist where a
+//! window starts is not for the window to know, which names no link of an earlier one: the link-flow analysis says it
+//! ([`FrameLinks`](super::lifetime::FrameLinks)), for the body with the copies of the callees. [`scan`] keeps
+//! dropping the candidates about fields that only overlap with such storage.
 //!
 //! `swap` on two slots that hold pointers to structs is followed the same way ([`swap`]): the window executes the
 //! call as a statement, after deciding whether its two links name one slot, two elements of one array, or two
@@ -192,6 +194,7 @@ mod writes;
 use std::collections::{BTreeSet, HashMap};
 
 use super::entry_points::entry_points;
+use super::summaries::Summaries;
 use super::types::{TySet, TypeRel};
 use crate::datastructures::ir::mir::RETURN_PLACE;
 use crate::datastructures::ir::mir::{
@@ -2158,13 +2161,19 @@ fn link_target(rel: &TypeRel, t: TyId) -> Option<TyId> {
 /// The invariants of the program (see the module documentation), with the checks they prove; `ownership`: the
 /// ownership checks to judge. `OOFC_TRACE_INVARIANTS` prints the candidates that are dropped, with the reason, and
 /// those that are proven.
-pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, ownership: FxHashSet<InstrId>) -> Invariants {
+pub(crate) fn infer(
+    rel: &TypeRel,
+    bodies: &mut FxHashMap<DefId, Body>,
+    summaries: &Summaries,
+    ownership: FxHashSet<InstrId>,
+) -> Invariants {
     #[cfg(test)]
     LAST_PROVEN.with(|last| last.borrow_mut().clear());
     let ownership = std::sync::Arc::new(ownership);
     // (the inference sees a `replace` on a slot as the moves it is, the bodies are unchanged behind it: [`lower`])
     let lowered = timing::time("lower", || lower::Lowered::of(rel, bodies));
     let bodies = lowered.bodies();
+    let builder = through::Builder { rel, bodies, summaries };
     let trace = trace().is_some();
     let started = std::time::Instant::now();
     if timing::time("scan", || scan::unsupported(rel, bodies)) {
@@ -2177,7 +2186,7 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, ownershi
     // windows: only those it may prove in fewer states (they are judged in the copies) than their own windows do.
     let solve_timed = |windowless: bool| {
         let _phase = timing::phase(if windowless { "solve with windowless callees" } else { "solve" });
-        let mut solved = solve(rel, bodies, true, windowless, trace)?;
+        let mut solved = solve(builder, true, windowless, trace)?;
         timing::note(|| format!("{} rounds", solved.rounds));
         solved.proven.ownership_asked = ownership.clone();
         timing::time("prove destructions", || prove_destructions(rel, bodies, &mut solved, trace));
@@ -2339,13 +2348,13 @@ impl std::fmt::Debug for Followed {
 
 impl Followed {
     /// The solution for the program, if anything can be claimed.
-    pub(crate) fn of(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>) -> Option<Followed> {
+    pub(crate) fn of(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, summaries: &Summaries) -> Option<Followed> {
         let lowered = lower::Lowered::of(rel, bodies);
         let bodies = lowered.bodies();
         if scan::unsupported(rel, bodies) {
             return None;
         }
-        let Solved { proven, executed, .. } = solve(rel, bodies, false, false, trace().is_some())?;
+        let Solved { proven, executed, .. } = solve(through::Builder { rel, bodies, summaries }, false, false, trace().is_some())?;
         Some(Followed { proven, executed })
     }
 
@@ -2371,8 +2380,8 @@ struct Solved {
 /// The greatest set of candidates and facts that every body re-establishes when it assumes them: all candidates
 /// first, then without what fails, until nothing fails. `through`: small callees are executed through
 /// ([`through`]); without it every body is executed as it is. `None` if nothing can be claimed.
-fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: bool, trace: bool) -> Option<Solved> {
-    let mut fixpoint = Fixpoint::new(rel, bodies, through, rescue, trace);
+fn solve(builder: through::Builder, through: bool, rescue: bool, trace: bool) -> Option<Solved> {
+    let mut fixpoint = Fixpoint::new(builder, through, rescue, trace);
     let mut proven = loop {
         match fixpoint.round() {
             Round::Again => {}
@@ -2388,8 +2397,7 @@ fn solve(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, through: bool, rescue: 
 
 /// The state of the fixpoint of [`solve`] between its rounds.
 struct Fixpoint<'a, 't> {
-    rel: &'a TypeRel<'t>,
-    bodies: &'a FxHashMap<DefId, Body>,
+    builder: through::Builder<'a, 't>,
     /// whether functions that every caller executes through may lose their windows ([`solve`]'s `rescue`)
     rescue: bool,
     trace: bool,
@@ -2442,13 +2450,8 @@ enum Round {
 impl<'a, 't> Fixpoint<'a, 't> {
     /// The fixpoint before its first round: all candidates but those [`scan`] poisons, every body executed as
     /// `through` says.
-    fn new(
-        rel: &'a TypeRel<'t>,
-        bodies: &'a FxHashMap<DefId, Body>,
-        through: bool,
-        rescue: bool,
-        trace: bool,
-    ) -> Fixpoint<'a, 't> {
+    fn new(builder: through::Builder<'a, 't>, through: bool, rescue: bool, trace: bool) -> Fixpoint<'a, 't> {
+        let through::Builder { rel, bodies, .. } = builder;
         let mut live = candidates(rel, bodies);
         let mut dropped: Vec<Dropped> = Vec::new();
         let holders = std::sync::Arc::new(holder_fields(rel, bodies));
@@ -2488,9 +2491,9 @@ impl<'a, 't> Fixpoint<'a, 't> {
         let as_executed = |d: &DefId| {
             cancel::checkpoint();
             match (through, searches) {
-                (true, true) => through::Through::of(rel, &bodies[d], bodies),
-                (true, false) => through::Through::without_loops(rel, &bodies[d], bodies),
-                (false, _) => through::Through::plain(&bodies[d]),
+                (true, true) => builder.through(*d),
+                (true, false) => builder.without_loops(*d),
+                (false, _) => builder.plain(*d),
             }
         };
         let executed: FxHashMap<DefId, through::Through> = all_defs.iter().map(|d| (*d, as_executed(d))).collect();
@@ -2512,8 +2515,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
         let entries = entries(rel, bodies);
         let inlined = std::sync::Arc::new(inlined_callees(&defs, &executed, entries.as_ref()));
         Fixpoint {
-            rel,
-            bodies,
+            builder,
             rescue,
             trace,
             live,
@@ -2541,7 +2543,8 @@ impl<'a, 't> Fixpoint<'a, 't> {
 
     /// One round: every body whose outcome is not known for what is left is checked; then what fails is dropped.
     fn round(&mut self) -> Round {
-        let (rel, bodies, rescue, trace) = (self.rel, self.bodies, self.rescue, self.trace);
+        let (builder, rescue, trace) = (self.builder, self.rescue, self.trace);
+        let through::Builder { rel, bodies, .. } = builder;
         let Fixpoint {
             live, dropped: dropped_all, holders, indexes, defs, slots, types, writes, executed, contracts, dependencies,
             outcomes, baseline, exploded, direct_only, rounds, entries, inlined, windowless, windowless_wanted, ..
@@ -2588,10 +2591,10 @@ impl<'a, 't> Fixpoint<'a, 't> {
             // (copies of searches multiply the paths: without them first — or as it is, if that fails no more)
             if outcome.given_up && executed[d].has_loops() {
                 // (a body that is executed that way already is not built again)
-                let built = (!direct_only.contains(d)).then(|| through::Through::without_loops(rel, &bodies[d], bodies));
+                let built = (!direct_only.contains(d)).then(|| builder.without_loops(*d));
                 let checked = window::check(rel, built.as_ref().unwrap_or(&executed[d]), &assumed);
                 if !checked.given_up {
-                    let plain = through::Through::plain(&bodies[d]);
+                    let plain = builder.plain(*d);
                     let plainly = window::check(rel, &plain, &assumed);
                     let no_more = !plainly.given_up
                         && plainly.failed.iter().all(|(c, _)| checked.failed.iter().any(|(x, _)| x == c))
@@ -2625,7 +2628,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
                 && !executed[d].calls.is_empty()
             {
                 let (plain, as_it_is) = as_it_is.unwrap_or_else(|| {
-                    let plain = through::Through::plain(&bodies[d]);
+                    let plain = builder.plain(*d);
                     let outcome = window::check(rel, &plain, &assumed);
                     (plain, outcome)
                 });
@@ -2634,7 +2637,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
                 let lost_facts: Vec<Fact> =
                     outcome.failed_facts.iter().copied().filter(|f| !as_it_is.failed_facts.contains(f)).collect();
                 let less = (!lost.is_empty() || !lost_facts.is_empty())
-                    && Baseline::keeps(baseline, rel, bodies, &lost, &lost_facts);
+                    && Baseline::keeps(baseline, builder, &lost, &lost_facts);
                 if outcome.given_up || less {
                     if trace {
                         let why = if outcome.given_up { "given up" } else { "establishes less" };
@@ -2758,13 +2761,12 @@ impl<'a, 't> Baseline<'a, 't> {
     /// without running the remaining rounds.
     fn keeps(
         baseline: &mut Option<Baseline<'a, 't>>,
-        rel: &'a TypeRel<'t>,
-        bodies: &'a FxHashMap<DefId, Body>,
+        builder: through::Builder<'a, 't>,
         lost: &[Candidate],
         lost_facts: &[Fact],
     ) -> bool {
         let baseline = baseline
-            .get_or_insert_with(|| Baseline::Running(Box::new(Fixpoint::new(rel, bodies, false, false, false))));
+            .get_or_insert_with(|| Baseline::Running(Box::new(Fixpoint::new(builder, false, false, false))));
         loop {
             match baseline {
                 Baseline::Running(fixpoint) => {

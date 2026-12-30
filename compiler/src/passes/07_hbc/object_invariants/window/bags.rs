@@ -24,12 +24,6 @@ impl Window<'_> {
         self.inv.set.iter().filter_map(at).collect()
     }
 
-    /// Whether the place is a variable that holds a link to a bag: passed to a call, the link stays in the
-    /// callee's variables ([`super::super::bags`]).
-    pub(super) fn passes_bag(&self, p: &Place) -> bool {
-        p.whole_local().is_some_and(|l| self.inv.indexes.bags.of_link(self.rel, self.body.locals[l.0 as usize].ty).is_some())
-    }
-
     /// Whether the call of the intrinsic `kind` is a push or a pop on a bag.
     pub(super) fn bag_op(&self, kind: Intrinsic, args: &[Operand]) -> bool {
         let array = args.first().and_then(Operand::place).and_then(|p| self.rel.place_ty(&self.body.locals, p));

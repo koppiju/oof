@@ -1,0 +1,43 @@
+//@ run
+//@ report: 2 checks (2 stack), 0 bookkeeping operations, 0 unsafe contexts, in 2 functions; 31 of 33 runtime operations eliminated statically
+// A function that is given a link to `h` and keeps nothing of it leaves no link behind: what is known of `h`
+// afterwards holds across later calls, and the destruction of the list needs no check.
+use std.io
+
+struct Node(i64 key, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head, ?&mut Node tail)
+
+impl List {
+    Self create() { List(none, none) }
+    u0 mut.put(i64 key) {
+        n := new Node(key, none, none)
+        n.next = this.head
+        if some(h) = &mut n.next { h.prev = &mut *n } else { this.tail = &mut *n }
+        this.head = n
+    }
+    i64 .last() { if some(t) = this.tail { t.key } else { 0 - 1 } }
+}
+
+u0 rec(u32 n) { if n > 0 { rec(n - 1) } }
+
+u0 clear(&mut List a, &mut List other, u32 n) {
+    mut h := a
+    rec1(&mut h, 1)
+    h.tail = none
+    rec(1)
+    h.head = none
+}
+
+u0 rec1(&mut &mut List p, u32 n) { if n > 0 { rec1(p, n - 1) } else { p.tail = none } }
+u8 main() {
+    mut a := List::create()
+    mut c := List::create()
+    a.put(7)
+    c.put(3)
+    c.put(8)
+    clear(&mut a, &mut c, 1)
+    io::println(f"{c.last()}")
+    c.put(9)
+    io::println(f"{c.last()} {a.last()}")
+    0
+}

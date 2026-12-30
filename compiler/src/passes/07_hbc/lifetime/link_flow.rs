@@ -785,6 +785,12 @@ impl<'r> LinkFlow<'r> {
         LinkFlow { pin_in_place: true, pinned_results: Some(pinned_results), ..self }
     }
 
+    /// The analysis for which every raw pointer gives access to its target, also a contained one
+    /// ([`contained_pointers`]).
+    pub(super) fn following_addresses(self) -> LinkFlow<'r> {
+        LinkFlow { contained: BTreeSet::new(), ..self }
+    }
+
     /// The analysis that reports the lifetime checks reading the header of a local ([`Self::inspecting`]).
     pub fn inspecting(self) -> LinkFlow<'r> {
         LinkFlow { inspecting: true, ..self }
@@ -1873,6 +1879,13 @@ impl<'r> LinkFlow<'r> {
         out
     }
 
+    /// The locals into whose frame storage some holder or carrier may link.
+    pub(super) fn linked_frames(&self, s: &Pts) -> BTreeSet<Local> {
+        let mut out = BTreeSet::new();
+        self.for_each_chunk(s, |links| out.extend(links.frames.keys()));
+        out
+    }
+
     /// Whether some holder or carrier may contain a link into the region of `root`.
     pub(super) fn links_into(&self, s: &Pts, root: Root) -> bool {
         let mut found = false;
@@ -2126,7 +2139,7 @@ impl<'r> LinkFlow<'r> {
         s
     }
 
-    fn block(&self, b: usize, s: &mut Pts, ev: &mut dyn FnMut(Event)) {
+    pub(super) fn block(&self, b: usize, s: &mut Pts, ev: &mut dyn FnMut(Event)) {
         let bb = &self.body.blocks[b];
         for st in &bb.statements {
             self.statement(s, &st.kind, ev);

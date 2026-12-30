@@ -16,15 +16,13 @@ use crate::datastructures::types::ty::TyId;
 use crate::utils::fx_hash::FxHashMap;
 
 /// The part of a state without objects that is hashed: the values of the locals, the locals that hold a value,
-/// those a link was taken of or may be taken of, the facts still to be assumed, the view the path is behind, and
+/// those that may be linked, the facts still to be assumed, the view the path is behind, and
 /// whether an owner was stored.
 #[derive(PartialEq, Eq, Hash)]
 struct Blank {
     locals: Vec<(Local, V)>,
     holding: Vec<Local>,
     linked: Vec<Local>,
-    linker: Vec<(Local, Local)>,
-    exposed: Vec<Local>,
     assume: Vec<Rel>,
     assume_none: Vec<(Local, u32)>,
     assume_transit: Vec<Local>,
@@ -109,8 +107,6 @@ fn parts(st: &State) -> (Blank, Known) {
         cells,
         cells_lost,
         linked,
-        linker,
-        exposed,
         blind,
         unseen_free,
         moved_unnamed,
@@ -129,8 +125,6 @@ fn parts(st: &State) -> (Blank, Known) {
         locals: locals.iter().map(|(l, v)| (l, *v)).collect(),
         holding: holding.iter().collect(),
         linked: linked.iter().copied().collect(),
-        linker: linker.iter().map(|(h, l)| (*h, *l)).collect(),
-        exposed: exposed.iter().copied().collect(),
         assume: assume.clone(),
         assume_none: assume_none.clone(),
         assume_transit: assume_transit.clone(),

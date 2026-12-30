@@ -128,6 +128,7 @@
 //! - `parked.rs`: links a callee stores behind one parameter and may read back through another one,
 //! - `header_free.rs`: header-free locals,
 //! - `derived.rs`: holders whose links are derived from one another (which cannot point below one another),
+//! - `frame_links.rs`: which variables may be linked at a point,
 //! - `outside.rs`: which of these holders still cannot link into an old value when it is destroyed,
 //! - `region_flow.rs`, `regions.rs`: links into heap storage owned by locals (regions), their summaries and the
 //!   tracking of the places inspected by checks,
@@ -146,6 +147,7 @@
 mod dangling_elements;
 mod derived;
 mod explain;
+mod frame_links;
 mod header_free;
 mod link_counts;
 mod link_flow;
@@ -163,6 +165,7 @@ pub(crate) mod thread_locals;
 mod verdicts;
 
 pub(crate) use self::explain::moved_from_variable;
+pub(crate) use self::frame_links::{Asked, FrameLinks};
 pub(crate) use self::header_free::{LocalLinks, local_links};
 pub(crate) use self::link_counts::{
     Retains, buffer_roots, destruction_roots, group_inspected, isolated_ty, isolation_roots, link_target_roots,
