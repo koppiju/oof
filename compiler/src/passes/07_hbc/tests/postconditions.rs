@@ -176,3 +176,39 @@ fn generic_postconditions() {
     proven(&program(size, "usize f([]u8 xs: xs.len > 2) { at_least(size(xs)) }"));
     rejected(&program(size, "usize f([]u8 xs) { at_least(size(xs)) }"), UNPROVEN);
 }
+
+// ---- the length of the slice a method is called with ----
+
+/// A trait with methods for slices, whose postconditions speak about `this.len`.
+const SLICE_METHODS: &str = "trait Counts {\n usize .n(fn u1 (&u32) p)\n}\n\
+    impl Counts for []u32 {\n usize .n(fn u1 (&u32) p) ensure n <= this.len {\n s := *this\n mut usize k = 0\n \
+    for i in 0..s.len ensure k <= i { if p(&s[i]) { k += 1 } }\n k }\n}\n\
+    usize at_most(usize n, usize m: n <= m) { n }\n";
+
+/// `this.len` in the postcondition of a method of `[]T` is the length at the start of the call: no function it calls
+/// can change that, also one behind a pointer.
+#[test]
+fn slice_methods_speak_about_the_length_at_the_start() {
+    proven(&program(SLICE_METHODS, ""));
+    proven(&program(SLICE_METHODS, "usize f([]u32 xs, fn u1 (&u32) p) { at_most(xs.n(p), xs.len) }"));
+    proven(&program(SLICE_METHODS, "usize f([]u32 xs) { mut k := 0u32\n at_most(xs.n(x => { k +|= 1\n k > 2 }), xs.len) }"));
+}
+
+/// After the call, the variable the method was called with may hold another slice.
+#[test]
+fn a_slice_replaced_during_the_call_has_another_length() {
+    let replaced = |call: &str| format!("usize f([]u32 xs) {{ mut []u32 s = xs\n {call} }}");
+    proven(&program(SLICE_METHODS, &replaced("at_most(s.n(x => true), s.len)")));
+    rejected(&program(SLICE_METHODS, &replaced("n := s.n(x => { s = xs[..0]\n true })\n at_most(n, s.len)")), "precondition");
+    rejected(&program(SLICE_METHODS, &replaced("n := s.n(x => true)\n s = xs[..0]\n at_most(n, s.len)")), "precondition");
+}
+
+/// The length of a slice in a local survives a call of an unknown function while only shared links lead to the local.
+#[test]
+fn lengths_behind_shared_links_survive_unknown_calls() {
+    let with = |body: &str| format!("usize f([]u32 xs, fn u0 () g, fn u0 (&[]u32) h) {{ mut []u32 s = xs\n {body} }}");
+    proven(&program(SLICE_METHODS, &with("r := &s\n n := s.len\n g()\n at_most(n, r.len)")));
+    proven(&program(SLICE_METHODS, &with("n := s.len\n h(&s)\n at_most(n, s.len)")));
+    rejected(&program(SLICE_METHODS, &with("n := s.len\n c := () => { s = xs[..0] }\n c()\n at_most(n, s.len)")), "precondition");
+    rejected(&program(SLICE_METHODS, "usize f(&[]u32 s, fn u0 () g) { n := s.len\n g()\n at_most(n, s.len) }"), "precondition");
+}

@@ -331,7 +331,9 @@ The postcondition must be true at every normal end of the function: at the end o
 not where the function fails with an error. The compiler proves it there, and a caller may rely on it.
 
 - The parameters stand for their values at the start of the call. What a link leads to is read at the end:
-  `ensure this.len > 0` speaks about the object after the call.
+  `ensure this.len > 0` speaks about the object after the call. There is one exception: in a method of a slice type
+  `[]T`, `this.len` is the length at the start, as for a parameter `[]T s`. The method works on the slice that it is
+  called with, also if a function that it calls assigns another slice to the caller's variable.
 - If the function fails with an error, callers learn nothing. Currently, they also learn nothing from the success of a
   function that *can* fail, and nothing from a call through a function pointer.
 - A function without a body cannot have a postcondition.

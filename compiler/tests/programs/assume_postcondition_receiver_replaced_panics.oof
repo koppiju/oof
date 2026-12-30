@@ -1,0 +1,23 @@
+//@ panic: the assumed condition `w == size(*this)` does not hold
+// Only `this.len` in the postcondition of a method of a slice type is the length at the start of the call. Everything
+// else that the condition reads through `this` is read at the end, with `assume` as with `ensure`.
+use std.io
+
+@pure usize size([]u32 s) { s.len }
+
+trait W {
+    usize .w(fn u0 () f)
+}
+impl W for []u32 {
+    usize .w(fn u0 () f) assume w == size(*this) && w <= this.len { n := this.len; f(); n }
+}
+
+[u32; 5] BIG = [1, 2, 3, 4, 5]
+[u32; 1] SMALL = [9]
+
+u8 main() {
+    mut s := BIG[..]
+    n := s.w(() => { s = SMALL[..] })
+    io::println(n)
+    0
+}

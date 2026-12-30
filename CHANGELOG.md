@@ -90,6 +90,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   as its first text has, `split` at least one part. `copy_from`, `swap_with` and `io::stdin().read(buf)` return at most the
   length of the slices, and `rng.below(n)` at most `n`. Checks such as the bounds check of
   `upper[i]` after `upper := s.to_upper()` disappear.
+- More of these guarantees: `xs.map(f)` returns as many elements as `xs` has, `xs.filter(f)`, `xs.count(f)` and `xs.count(&x)`
+  at most as many, and `s.trim()`, `s.trim_start()` and `s.trim_end()` a text that is not longer than `s`.
+- `xs.map(f)`, `xs.filter(f)` and `xs.count(f)` visit the elements of the slice they are called with, also if `f` assigns
+  another slice to the variable `xs`. Before, they went on with the new slice.
+- In the postcondition of a method of a slice type, `this.len` is the length at the start of the call. The length of a slice
+  stays known where only shared links to it exist, also after a call through a function pointer.
 - Conditions can call `len` and `is_empty` of `Map`, `Set`, `Deque` and `Heap`: `f(&Map[u32, u32] m: m.len() > 0)`.
 - For a value that must be consumed, the error suggests functions that cannot fail first: `c->wait()` before
   `c->try_wait()` for a `Child`.

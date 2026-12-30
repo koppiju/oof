@@ -1,0 +1,21 @@
+//@ run
+// `this.len` in a postcondition that is checked with `assume` is the length at the start of the call: the condition holds
+// although the function replaces the slice in the variable of the caller.
+use std.io
+
+trait W {
+    usize .w(fn u0 () f)
+}
+impl W for []u32 {
+    usize .w(fn u0 () f) assume w <= this.len && w + 1 > (*this).len { n := this.len; f(); n }
+}
+
+[u32; 5] BIG = [1, 2, 3, 4, 5]
+[u32; 1] SMALL = [9]
+
+u8 main() {
+    mut s := BIG[..]
+    io::println(s.w(() => { s = SMALL[..] }))
+    io::println(s.w(() => {}))
+    0
+}

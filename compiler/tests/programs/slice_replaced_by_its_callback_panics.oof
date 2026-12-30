@@ -1,0 +1,13 @@
+//@ panic: index 4 out of range for length 1
+// The result of `map` is as long as the slice was at the start of the call, not as the one in the variable now.
+use std.io
+
+[u32; 5] BIG = [1, 2, 3, 4, 5]
+[u32; 1] SMALL = [9]
+
+u8 main() {
+    mut s := BIG[..]
+    m := s.map(x => { s = SMALL[..]; *x })
+    if m.len > 0 { io::println(s[m.len - 1]) }
+    0
+}

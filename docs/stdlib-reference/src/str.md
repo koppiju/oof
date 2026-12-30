@@ -73,9 +73,9 @@ see [`std.array`](array.md#index_of).
 ### `trim`, `trim_start`, `trim_end` {#trim}
 
 ```oof,item
-@pure pub []char .trim()
-@pure pub []char .trim_start()
-@pure pub []char .trim_end()
+@pure pub []char .trim() ensure trim.len <= this.len
+@pure pub []char .trim_start() ensure trim_start.len <= this.len
+@pure pub []char .trim_end() ensure trim_end.len <= this.len
 ```
 
 The text without white space at both ends, at the start or at the end. White space is what

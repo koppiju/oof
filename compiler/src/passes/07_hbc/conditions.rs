@@ -38,6 +38,9 @@
 //! change are left out for it, as the destructors at the end run after it ([`decide_obligation`]). After a call of a
 //! function with a postcondition that cannot fail, the postcondition holds over the destination and the arguments
 //! ([`postcondition_facts`]): what the arguments reach is read after the call, as the callee read it at its return.
+//! Only `this.len` of a method of a slice type is the length at the start
+//! ([`TyCx::receiver_len_at_start`](crate::passes::mir_build::ty_cx::TyCx::receiver_len_at_start)), so what a
+//! postcondition says about it is a fact where the call cannot have replaced that slice.
 //!
 //! *Calls of `@pure` functions* (D213) are values of their arguments ([`facts`] says when a fact about one ends). A
 //! precondition that calls one is not evaluated at the start of the function: its facts are added to the entry state
@@ -90,7 +93,7 @@ use super::summaries::runs_destructors;
 use super::types::TypeRel;
 use crate::datastructures::instrumentation::{Reason, SolverProof, SolverProofKind, SolverSettings, UnprovenClaim};
 use crate::datastructures::ir::mir::{
-    Body, Callee, CondObligation, InstrId, InvariantSite, Local, ObligationReason, Operand, Place, Statement,
+    Body, Callee, CondObligation, InstrId, InvariantSite, Local, ObligationReason, Operand, Place, Projection, Statement,
     StatementKind, TerminatorKind,
 };
 use crate::datastructures::span::Span;
@@ -444,8 +447,8 @@ fn transfer(cx: &Facts, b: usize, s: &State) -> Edges<State> {
         statement(cx, &mut s, st);
     }
     cx.terminator(&mut s, &bb.terminator.kind);
-    if let TerminatorKind::Call { callee: Callee::Fn(g), args, destination, .. } = &bb.terminator.kind {
-        let post = postcondition_facts(cx, &s, *g, args, destination);
+    if let TerminatorKind::Call { callee: callee @ Callee::Fn(g), args, destination, .. } = &bb.terminator.kind {
+        let post = postcondition_facts(cx, &s, (callee, *g), args, destination);
         s.extend(post);
     }
     match &bb.terminator.kind {
@@ -467,17 +470,32 @@ fn transfer(cx: &Facts, b: usize, s: &State) -> Edges<State> {
 /// a function that cannot fail (an error return establishes nothing, and the result is not split by outcome here).
 /// A conjunct is left out if it reads an argument that is no place or constant, a value that owns memory moved into
 /// the callee (the callee may have changed or freed it), or an argument the destination overlaps (`x = f(x)`: the
-/// argument's value is gone). Of a postcondition written with `assume`, a conjunct that reads a link target or a
-/// global or calls a function is left out as well (see the module documentation). The arithmetic of a postcondition
+/// argument's value is gone); so is one about the length that the slice of the receiver had at the start of the
+/// call, where the call may have assigned another slice to its place since then. Of a postcondition written with
+/// `assume`, a conjunct that reads a link target or a global or calls a function is left out as well (see the module
+/// documentation). The arithmetic of a postcondition
 /// that holds is defined — a proof showed it ([`terms::resolve`]), and the check of one written with `assume`
 /// computes with overflow checks — so its conjuncts with arithmetic are facts as well
 /// ([`terms::defined_arithmetic_facts`]). A fact about a value the write of the result may change is dropped: the
 /// postcondition speaks of the value at the return (`l = dec(p)` where `p` may point to `l`).
-fn postcondition_facts(cx: &Facts, s: &State, g: DefId, args: &[Operand], destination: &Place) -> Vec<facts::Fact> {
+fn postcondition_facts(
+    cx: &Facts,
+    s: &State,
+    (callee, g): (&Callee, DefId),
+    args: &[Operand],
+    destination: &Place,
+) -> Vec<facts::Fact> {
     let Some(sig) = cx.rel.tcx.typed.fns.get(&g) else { return Vec::new() };
     let Some(post) = sig.postcondition.as_ref().filter(|_| sig.error_ty.is_none()) else { return Vec::new() };
     let written = cx.normalize(s, destination);
     let overwritten = |t: &Term<Place>| matches!(t, Term::Place { base, path, .. } if cx.normalize(s, &base.with_steps(path)).may_overlap(&written));
+    let slice_method = cx.rel.tcx.receiver_len_at_start(sig);
+    let resized = |base: &TermBase, path: &[TermStep], t: &Term<Place>| {
+        let slice = |link: &Place| cx.normalize(s, &link.project(Projection::Deref));
+        slice_method
+            && base.is_receiver_len(path)
+            && !matches!(t, Term::Place { base, .. } if cx.length_survives_call(callee, &slice(base)))
+    };
     let mut out = Vec::new();
     let direct = |c: &CondExpr| {
         let mut direct = !c.has_calls();
@@ -494,7 +512,8 @@ fn postcondition_facts(cx: &Facts, s: &State, g: DefId, args: &[Operand], destin
                 TermBase::Result => Some(Term::Place { base: destination.clone(), path: path.to_vec(), ty }),
                 TermBase::Global(d) => Some(Term::Place { base: Place::global(*d), path: path.to_vec(), ty }),
                 TermBase::Arg(i) => {
-                    args.get(*i as usize).and_then(|a| argument_term(cx, a, path, ty)).filter(|t| !overwritten(t))
+                    let term = args.get(*i as usize).and_then(|a| argument_term(cx, a, path, ty));
+                    term.filter(|t| !overwritten(t) && !resized(base, path, t))
                 }
                 TermBase::Var => None,
             };

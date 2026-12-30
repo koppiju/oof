@@ -182,6 +182,12 @@ impl TermBase {
             _ => None,
         }
     }
+
+    /// Whether the place `path` from here is `this.len` of a method of a sequence type, whose receiver is a link to the
+    /// sequence.
+    pub fn is_receiver_len(&self, path: &[TermStep]) -> bool {
+        *self == TermBase::Arg(0) && path == [TermStep::Deref, TermStep::Len]
+    }
 }
 
 /// A step from a place to a part of it.

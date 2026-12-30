@@ -433,6 +433,17 @@ impl<'a> TypeRel<'a> {
         *write(&self.shared_writes) = Some(writes);
     }
 
+    /// The sequence whose elements a slice of `place` consists of: a slice of a part of the slice `s` or of the
+    /// growable array `v` is taken of its element storage, `(*s)[lo..hi]` or `(*v)[lo..hi]`; one of an array, of the
+    /// array itself.
+    pub fn sliced_sequence(&self, locals: &[LocalDecl], place: &Place) -> Place {
+        let mut handle = place.clone();
+        let is_sequence = |t: TyId| matches!(self.kind(t), TyKind::Buffer(_) | TyKind::Slice { .. });
+        let of_handle = handle.projection.pop() == Some(Projection::Deref)
+            && self.place_ty(locals, &handle).is_some_and(is_sequence);
+        if of_handle { handle } else { place.clone() }
+    }
+
     /// The locals of `body` that may change through links without an assignment naming them
     /// ([`super::shared_writes::SharedWrites::writable`]); before the writers are known, every local a link, slice or
     /// raw address is taken of.

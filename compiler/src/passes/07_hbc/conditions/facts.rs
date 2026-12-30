@@ -73,6 +73,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use super::super::element_origins::stores_elements;
 use super::super::summaries::{destroyed_places, runs_destructors};
 use super::super::known_results::{KnownResult, known_result};
+use super::super::access::foreign::Definitions;
 use super::super::lengths::{Lengths, Resize, replaces};
 use super::super::elements::Elements;
 use super::super::ranges::ResultRanges;
@@ -355,8 +356,12 @@ pub(crate) struct Facts<'r> {
     pub body: &'r Body,
     /// locals that a `mut` link or raw address is taken of: they may change through links
     addressed: FxHashSet<Local>,
-    /// locals that any link or raw address is taken of: links may read them
+    /// locals into whose own storage any link or raw address is taken ([`Lengths::addressed`]): links may read them (a
+    /// link to an element of a slice, `&s[i]`, does not lead to the local `s`)
     linked: FxHashSet<Local>,
+    /// the parameters that hold the links the caller passed at all times: they lead to storage that existed before the
+    /// call, never into a local of the body
+    caller_links: FxHashSet<Local>,
     /// what may change the lengths of the body's sequences (the rules of the bounds analysis)
     lengths: Lengths<'r>,
     /// the midpoints of unsigned values the body computes
@@ -379,12 +384,14 @@ pub(crate) struct Facts<'r> {
 
 impl<'r> Facts<'r> {
     pub fn new(rel: &'r TypeRel<'r>, body: &'r Body) -> Facts<'r> {
+        let lengths = Lengths::new(rel, body);
         Facts {
             rel,
             body,
             addressed: rel.writable_through_links(body),
-            linked: rel.addressed_locals(body),
-            lengths: Lengths::new(rel, body),
+            caller_links: caller_links(rel, body),
+            linked: lengths.addressed().iter().copied().collect(),
+            lengths,
             midpoints: Midpoints::new(rel, body),
             axioms: axioms(rel, body),
             joint_writes: joint_writes(body),
@@ -706,19 +713,32 @@ impl<'r> Facts<'r> {
     /// The values a write to the (normalized) place `p` may overwrite directly: those at places that overlap it
     /// ([`overlaps_storage`]), and — for a direct write to storage that links may point to (a global, a local whose
     /// address is taken, also by a shared link) — those that a link with an unknown target reads
-    /// ([`TypeRel::write_may_reach`]): `*r` of a link `r` returned by a call may be the written place.
+    /// ([`TypeRel::write_may_reach`]): `*r` of a link `r` returned by a call may be the written place. The target of a
+    /// link that the caller passed is no local of the body ([`Facts::outside`]).
     fn overwritten_by(&self, p: &Place) -> impl Fn(&Val) -> bool + '_ {
         let written = (!p.has_explicit_deref() && self.linkable(p)).then(|| self.rel.place_ty(&self.body.locals, p));
+        let in_frame = p.global.is_none() && p.projection.iter().all(|x| matches!(x, Projection::Field(_)));
         let p = p.clone();
         move |v: &Val| {
             let reached = |q: &Place| {
                 written.is_some_and(|w| w.is_none_or(|w| self.rel.write_may_reach(&self.body.locals, q, w)))
+                    && !(in_frame && self.outside(q))
             };
             match v {
                 Val::Len(q) => replaces(&p, q) || reached(q),
                 v => v.place().is_some_and(|q| overlaps_storage(q, &p) || reached(q)),
             }
         }
+    }
+
+    /// Whether `q` lies in the target of a link that the caller passed, itself (`*this`, `(*p).x`) and not behind
+    /// another pointer or in the elements of an array: storage that no local of the body shares.
+    fn outside(&self, q: &Place) -> bool {
+        let [Projection::Deref, rest @ ..] = q.projection.as_slice() else { return false };
+        q.global.is_none()
+            && self.caller_links.contains(&q.local)
+            && rest.iter().all(|x| matches!(x, Projection::Field(_)))
+            && self.lengths.pointer_steps(q) == 1
     }
 
     /// Whether the place holds a link (not an owner: the target of an owner ends with it).
@@ -1075,14 +1095,27 @@ impl<'r> Facts<'r> {
 
             // `a[..]`: the slice has the length of the sequence (of the growable array whose element storage `*a`
             // it is taken of)
-            Rvalue::SliceOf { place, lo: Operand::Const(Const::Int { value: 0, .. }), hi: None, .. } => {
-                let seq = self.lengths.sequence_of_link(place).unwrap_or_else(|| place.clone());
-                let (Some(slice), Some(len)) = (self.len_val(s, dest), self.len_val(s, &seq)) else {
-                    return Vec::new();
-                };
-                vec![Fact::same(slice, len)]
-            }
+            Rvalue::SliceOf { place, lo, hi, .. } => self.part_facts(s, dest, place, lo, hi.as_ref()),
             _ => Vec::new(),
+        }
+    }
+
+    /// The facts about the length of the slice `dest = place[lo..hi]`. Its bounds are checked, or were proven, so
+    /// `lo <= hi <= len(place)` holds after it: the slice is no longer than the sequence and than `hi`; from the start
+    /// of the sequence, it is as long as `hi`, or as the sequence without a `hi`.
+    fn part_facts(&self, s: &State, dest: &Place, place: &Place, lo: &Operand, hi: Option<&Operand>) -> Vec<Fact> {
+        let sequence = self.rel.sliced_sequence(&self.body.locals, place);
+        let Some(slice) = self.len_val(s, dest) else { return Vec::new() };
+        let le = |b: Val| Fact::Le { a: slice.clone(), b, k: 0, strict: false };
+        let (len, end) = (self.len_val(s, &sequence), hi.and_then(|hi| self.val(s, hi)));
+        let from_start = matches!(lo, Operand::Const(Const::Int { value: 0, .. }));
+        match (hi, from_start) {
+            (None, true) => len.map(|len| Fact::same(slice, len)).into_iter().collect(),
+            (Some(_), true) => {
+                let end = end.map(|end| Fact::same(slice.clone(), end));
+                end.into_iter().chain(len.map(le)).collect()
+            }
+            _ => [len, end].into_iter().flatten().map(le).collect(),
         }
     }
 
@@ -1367,11 +1400,16 @@ impl<'r> Facts<'r> {
         }
     }
 
+    /// Whether the length of the sequence at `q` is the same after a call of `callee` as before it.
+    pub fn length_survives_call(&self, callee: &Callee, q: &Place) -> bool {
+        !self.volatile_length(q) || self.lengths.survives_call(callee, q)
+    }
+
     /// The facts a call of `callee` may invalidate: those of [`Self::kill_volatile`], except the lengths and values
     /// the callee's write summary keeps ([`Lengths::survives_call`], [`Lengths::value_survives_call`]).
     fn kill_at_call(&self, s: &mut State, callee: &Callee) {
         let changed = |v: &Val| match v {
-            Val::Len(q) => self.volatile_length(q) && !self.lengths.survives_call(callee, q),
+            Val::Len(q) => !self.length_survives_call(callee, q),
             v => v.place().is_some_and(|q| self.volatile(q) && !self.lengths.value_survives_call(callee, q)),
         };
         kill(s, &self.ending(&changed, &|_| false, true), &|l| self.addressed.contains(&l));
@@ -1547,6 +1585,17 @@ fn axioms(rel: &TypeRel, body: &Body) -> Vec<(Place, CondExpr<Place>)> {
 fn overlaps_storage(q: &Place, p: &Place) -> bool {
     let rest = p.projection.get(q.projection.len()..).unwrap_or_default();
     q.may_overlap(p) && !rest.contains(&Projection::Deref)
+}
+
+/// The parameters of `body` that are links and keep the value passed: nothing writes them, and no link leads to them.
+fn caller_links(rel: &TypeRel, body: &Body) -> FxHashSet<Local> {
+    let is_link = |l: &Local| matches!(rel.kind(body.local(*l).ty), TyKind::Link { .. });
+    let links: Vec<Local> = body.args().filter(is_link).collect();
+    if links.is_empty() {
+        return FxHashSet::default();
+    }
+    let definitions = Definitions::new(body);
+    links.into_iter().filter(|l| definitions.fixed_param(*l)).collect()
 }
 
 /// The facts without those about values that `dead` selects, as [`kill`] leaves them.

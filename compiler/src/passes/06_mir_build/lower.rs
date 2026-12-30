@@ -315,6 +315,10 @@ pub(crate) struct Builder<'a, 'b> {
     /// for a postcondition written with `assume`: the places its check reads for the result and the `mut`
     /// parameters it reads (their copies from the start)
     post_bound: Vec<(LocalId, Place)>,
+    /// what `this.len` in the postcondition of a method of a slice type means: the length at the start of the call
+    receiver_len: Option<Local>,
+    /// whether the check of the postcondition is being lowered ([`Builder::len_at_start`])
+    checks_postcondition: bool,
     /// the expressions whose values the function returns at its end ([`Builder::collect_tail_leaves`]): the
     /// postcondition is an obligation after each
     tail_leaves: HashSet<ExprId>,
@@ -379,6 +383,8 @@ pub(crate) fn lower_body(
         assumed_tests: None,
         postcondition: None,
         post_bound: Vec::new(),
+        receiver_len: None,
+        checks_postcondition: false,
         tail_leaves: HashSet::new(),
         errors: Vec::new(),
         joint_writes: Vec::new(),

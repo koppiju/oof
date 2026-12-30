@@ -35,7 +35,7 @@ impl []char {
 
     /// The text without leading white space (see `is_space`). A slice of the text: it lives as long as the text.
     @pure
-    pub []char .trim_start() {
+    pub []char .trim_start() ensure trim_start.len <= this.len {
         s := *this
         for lo in 0..s.len {
             if !is_space(s[lo]) { return s[lo..] }
@@ -45,7 +45,7 @@ impl []char {
 
     /// The text without trailing white space. A slice of the text.
     @pure
-    pub []char .trim_end() {
+    pub []char .trim_end() ensure trim_end.len <= this.len {
         s := *this
         mut usize hi = s.len
         while 0 < hi && hi <= s.len {
@@ -59,7 +59,10 @@ impl []char {
     /// The text without leading and trailing white space. A slice of the text, nothing is copied: `"  a b ".trim()` is
     /// `"a b"`.
     @pure
-    pub []char .trim() { this.trim_start().trim_end() }
+    pub []char .trim() ensure trim.len <= this.len {
+        s := *this
+        s.trim_start().trim_end()
+    }
 }
 
 /// Making new text. Each method returns a new `[char]` or a list of them, owned by the caller; the receiver is only read.

@@ -15,8 +15,10 @@
 //!   (D214), the postcondition is an obligation over the return place and the parameters, before the scopes are
 //!   exited (their places are still there). At the end of the body it follows every expression in tail position
 //!   (`Builder::collect_tail_leaves`). A `mut` parameter it reads is copied at the start: the postcondition
-//!   means the value it had then. A postcondition written with `assume` (D-2026-12-21j) is checked there instead
-//!   (`Builder::assume_with`), over the same places; its obligation is only tried (`ObligationReason::Assumed`).
+//!   means the value it had then. So is the length `this.len` of a method of a slice type
+//!   ([`TyCx::receiver_len_at_start`](crate::passes::mir_build::ty_cx::TyCx::receiver_len_at_start)). A postcondition
+//!   written with `assume` (D-2026-12-21j) is checked there instead (`Builder::assume_with`), over the same places; its
+//!   obligation is only tried (`ObligationReason::Assumed`).
 //! - After every write to a variable with a condition (D148) — an initialization, an assignment to it or to a part
 //!   of it, a write through a link that stands for it (the binding of a `lock`, a capture; [`VarCond::derefs`]) — the
 //!   condition is an obligation; for a local it is then a fact as well. The type checker makes sure there are no other
@@ -49,11 +51,13 @@ impl Builder<'_, '_> {
     }
 
     /// Prepares the obligation of the function's postcondition: copies the `mut` parameters it reads at the start
-    /// (the type checker allows only those of copy types there).
+    /// (the type checker allows only those of copy types there), and the length of the slice that a method of a slice
+    /// type is called with.
     pub(super) fn prepare_postcondition(&mut self) {
         let Some(sig) = self.tcx.typed.fns.get(&self.owner) else { return };
         let Some(post) = sig.postcondition.clone() else { return };
         let offset = usize::from(sig.receiver.is_some());
+        let slice_method = self.tcx.receiver_len_at_start(sig);
         let params: Vec<(bool, TyId)> = sig.params.iter().map(|p| (p.mutable, p.ty)).collect();
         let mut at_start: Vec<(u32, Local)> = Vec::new();
         for i in referenced_args(&post.expr) {
@@ -63,8 +67,14 @@ impl Builder<'_, '_> {
                 at_start.push((i as u32, copy));
             }
         }
+        let reads_len = |base: &TermBase, path: &[TermStep]| slice_method && base.is_receiver_len(path);
+        let reads_receiver = referenced_args(&post.expr).contains(&0) || self.hir.post_check.is_some();
+        let len_at_start = (slice_method && reads_receiver).then(|| self.current_receiver_len());
         let ret = self.ret_value.clone();
         let cond = post.expr.map_terms(&mut |base, path, ty| {
+            if let Some(len) = len_at_start.filter(|_| reads_len(base, path)) {
+                return Term::Place { base: Place::local(len), path: Vec::new(), ty };
+            }
             let place = match base {
                 TermBase::Arg(i) => Place::local(at_start.iter().find(|(j, _)| j == i).map_or(Local(i + 1), |(_, c)| *c)),
                 TermBase::Result => ret.clone(),
@@ -78,12 +88,27 @@ impl Builder<'_, '_> {
             Some(_) => ObligationReason::Assumed { sites: Vec::new() },
             None => ObligationReason::Return { func, declared: (self.tcx.def_module(self.owner), post.span) },
         };
+        self.receiver_len = len_at_start;
         self.postcondition = Some(CondObligation { cond, text: post.text, reason, written: Vec::new() });
         if let Some((result, _)) = self.hir.post_check {
             let params = at_start.iter().map(|(i, copy)| (self.hir.params[*i as usize], Place::local(*copy)));
             self.post_bound = std::iter::once((result, ret)).chain(params).collect();
         }
         self.collect_tail_leaves(self.hir.value);
+    }
+
+    /// The current length of the slice that `this` links to.
+    fn current_receiver_len(&mut self) -> Local {
+        let len = self.temp(self.tcx.typed.common.usize);
+        self.assign(Place::local(len), Rvalue::Len(Place::local(Local(1)).project(Projection::Deref)));
+        len
+    }
+
+    /// The local with the length that the sequence `p` had at the start of the call, if the check of a postcondition
+    /// is lowered that means this length by `p.len`: the one of `this` in a method of a slice type.
+    pub(super) fn len_at_start(&self, p: &Place) -> Option<Local> {
+        let of_receiver = *p == Place::local(Local(1)).project(Projection::Deref);
+        self.receiver_len.filter(|_| self.checks_postcondition && of_receiver)
     }
 
     /// The obligation of the postcondition at a normal return, if the function has one; if it is written with
@@ -96,7 +121,9 @@ impl Builder<'_, '_> {
         };
         let at = self.assumed_obligation(o.cond, o.text);
         let bound = std::mem::take(&mut self.post_bound);
+        self.checks_postcondition = true;
         let sites = self.assume_with(check, &bound);
+        self.checks_postcondition = false;
         self.post_bound = bound;
         self.set_assumed_sites(at, sites);
     }

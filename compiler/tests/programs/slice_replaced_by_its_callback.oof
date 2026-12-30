@@ -1,0 +1,23 @@
+//@ run
+// `map`, `filter` and `count` work on the slice they are called with, also if the function assigns another slice to the
+// variable: they visit all its elements. What the variable holds after the call keeps its bounds checks.
+use std.io
+
+[u32; 5] BIG = [1, 2, 3, 4, 5]
+[u32; 1] SMALL = [9]
+
+u8 main() {
+    mut s := BIG[..]
+    doubled := s.map(x => { s = SMALL[..]; *x * 2 })
+    io::println(f"{doubled} {s}")
+    s = BIG[..]
+    odd := s.filter(x => { s = SMALL[..]; *x % 2 == 1 })
+    io::println(f"{odd} {s}")
+    s = BIG[..]
+    all := s.count(x => { s = SMALL[..]; true })
+    io::println(f"{all} {s}")
+    // longer than before: the new elements are not visited
+    mut t := SMALL[..]
+    io::println(f"{t.map(x => { t = BIG[..]; *x })} {t}")
+    0
+}

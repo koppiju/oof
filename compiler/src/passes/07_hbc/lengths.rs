@@ -11,7 +11,10 @@
 //!   reached through a dereference, is a global, or is a growable array or a slice in a local whose own storage is
 //!   linked. The handle of a growable array in a local that no link points into changes only by writes to the local,
 //!   and the length of a slice is part of its value, which changes only by writes to the slice: through the local,
-//!   or through a link to it ([`Lengths::volatile`]). An array in the elements of another one (`w[1]`) goes with the
+//!   or through a link to it ([`Lengths::volatile`]). A shared link allows no such write, so a local that only shared
+//!   links are taken of (the slice a method of `[]T` gets as `this`) keeps its lengths, unless unsafe code of the
+//!   function may write through shared links ([`TypeRel::writable_through_links`]) or the storage is shared-mutable
+//!   ([`Lengths::shares_storage`]). An array in the elements of another one (`w[1]`) goes with the
 //!   value of the outer one when it moves: links may lead to it that were taken of the local it was in before, or by
 //!   the code it came from ([`super::element_origins`]).
 //! - `push` and `pop` run no code of the program and change the length of their own array only; through a link (or in
@@ -33,8 +36,9 @@ pub(crate) struct Lengths<'r> {
     body: &'r Body,
     /// locals whose own storage is linked: they may change through links
     addressed: HashSet<Local>,
-    /// the addressed locals with a link to storage that holds a growable array or a slice: the lengths of the
-    /// sequences in them may change through links ([`Lengths::links_sequence`])
+    /// the addressed locals with a link to storage that holds a growable array or a slice, and with a link that may
+    /// be written through: the lengths of the sequences in them may change through links
+    /// ([`Lengths::links_sequence`])
     resizable: HashSet<Local>,
     /// the locals with elements that links may lead to which were not taken of them
     origins: ElementOrigins,
@@ -51,10 +55,12 @@ impl<'r> Lengths<'r> {
     pub fn without_transient(rel: &'r TypeRel<'r>, body: &'r Body, transient: &HashSet<Local>) -> Lengths<'r> {
         let (addressed, resizable) = (HashSet::new(), HashSet::new());
         let mut lengths = Lengths { rel, body, addressed, resizable, origins: ElementOrigins::default() };
+        let writable = rel.writable_through_links(body);
         for st in body.blocks.iter().flat_map(|bb| &bb.statements) {
             let Some(place) = linked_in_place(rel, body, &st.kind) else { continue };
             lengths.addressed.insert(place.local);
-            if lengths.links_sequence(place) {
+            let written = writable.contains(&place.local) || lengths.shares_storage(&st.kind, place.local);
+            if written && lengths.links_sequence(place) {
                 lengths.resizable.insert(place.local);
             }
         }
@@ -63,6 +69,16 @@ impl<'r> Lengths<'r> {
         lengths.resizable.retain(|l| !transient.contains(l));
         lengths.origins = ElementOrigins::of(rel, body, &lengths.addressed, &lent);
         lengths
+    }
+
+    /// Whether other threads may write the storage of the local `linked` that the statement takes a link to: it is,
+    /// holds or is linked as shared-mutable storage, which is written under its lock although its links are shared ones.
+    fn shares_storage(&self, st: &StatementKind, linked: Local) -> bool {
+        let StatementKind::Assign(dest, rv) = st else { return true };
+        let decl = self.body.local(linked);
+        decl.sync
+            || self.rel.tcx.writably_linked_place(&self.body.locals, dest, rv).is_some()
+            || self.rel.tcx.reaches(decl.ty, false, &|k| matches!(k, TyKind::Sync { .. } | TyKind::Param { .. }))
     }
 
     /// Whether a write through a pointer into `place`, which lies in the frame of a local or in the element storage
@@ -187,7 +203,7 @@ impl<'r> Lengths<'r> {
     }
 
     /// The number of steps of the place that follow a pointer ([`Self::pointer_step`]).
-    fn pointer_steps(&self, p: &Place) -> usize {
+    pub fn pointer_steps(&self, p: &Place) -> usize {
         (0..p.projection.len()).filter(|k| self.pointer_step(p, *k)).count()
     }
 

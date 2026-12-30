@@ -86,7 +86,11 @@ impl Builder<'_, '_> {
             }
             Intrinsic::Len => {
                 let p = self.link_target_place(args[0]);
-                self.assign(dest.clone(), Rvalue::Len(p));
+                let len = match self.len_at_start(&p) {
+                    Some(at_start) => Rvalue::Use(Operand::Copy(Place::local(at_start))),
+                    None => Rvalue::Len(p),
+                };
+                self.assign(dest.clone(), len);
             }
             Intrinsic::Push => {
                 let (buf, v) = self.place_after(self.link_target(args[0]), &args[1..], |this| this.call_arg(args[1]));

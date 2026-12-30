@@ -1,0 +1,48 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations
+// The postconditions of the methods of slices that call a function, and of `trim`: callers index with what they promise,
+// without a check, also where the function is only known at run time.
+use std.io
+
+struct Item(char kind, u32 price)
+
+/// The names of the items beside their prices.
+[(u32, u32)] with_index([]Item items) {
+    prices := items.map(i => i.price)
+    mut out := new [(u32, u32)]
+    mut n := 0u32
+    for i in 0..items.len {
+        out.push((n, prices[i]))
+        n +|= 1
+    }
+    out
+}
+
+/// The elements that `keep` accepts, padded with zeros to the length of `xs`.
+[u32] padded([]u32 xs, fn u1 (&u32) keep) {
+    kept := xs.filter(keep)
+    mut out := xs.to_array()
+    for i in 0..out.len { out[i] = 0 }
+    for i in 0..kept.len { out[i] = kept[i] }
+    out
+}
+
+/// The part of `xs` behind as many elements as `pred` accepts.
+[]u32 behind([]u32 xs, fn u1 (&u32) pred) {
+    xs[xs.count(pred)..]
+}
+
+/// How many characters `trim` removes.
+usize removed([]char line) { line.len - line.trim().len }
+
+u8 main() {
+    items := [Item('a', 5), Item('b', 7), Item('a', 1)]
+    io::println(f"{with_index(items[..])}")
+    xs := [4u32, 9, 2, 7]
+    limit := 5u32
+    io::println(f"{padded(xs[..], x => *x > limit)} {padded(xs[..], x => false)}")
+    io::println(f"{behind(xs[..], x => *x > limit)} {behind(xs[..], x => true).len}")
+    io::println(xs.len - xs.count(&9))
+    io::println(f"{removed("  a b ")} {removed("   ")} {removed("")}")
+    0
+}

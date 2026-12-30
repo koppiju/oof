@@ -82,7 +82,7 @@ The index of the first and of the last element that equals `x`, or `none`.
 ### `count` {#count}
 
 ```oof,item
-@pure pub usize .count(&T x)
+@pure pub usize .count(&T x) ensure count <= this.len
 ```
 
 The number of elements that equal `x`.
@@ -309,7 +309,7 @@ the element to search for, use [`index_of`](#index_of).
 ### `count` with a function {#count_pred}
 
 ```oof,item
-pub usize .count(fn u1 (&T) pred)
+pub usize .count(fn u1 (&T) pred) ensure count <= this.len
 ```
 
 The number of elements for which `pred` holds: `words.count(w => w.len > 4)`. The other [`count`](#count) takes a link
@@ -445,15 +445,15 @@ u8 main() {
 ### `map` {#map}
 
 ```oof,item
-pub [U] .map[U](fn U (&T) f)
+pub [U] .map[U](fn U (&T) f) ensure map.len == this.len
 ```
 
-A new growable array with the result of `f` for every element.
+A new growable array with the result of `f` for every element: it has as many elements as the slice.
 
 ### `filter` {#filter}
 
 ```oof,item
-pub [T] .filter(fn u1 (&T) pred)
+pub [T] .filter(fn u1 (&T) pred) ensure filter.len <= this.len
 ```
 
 A new growable array with clones of the elements for which `pred` holds: `xs.filter(x => *x > 0)`. The elements must

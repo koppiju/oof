@@ -5,7 +5,7 @@ use std::sync::OnceLock;
 use crate::datastructures::ir::mir::{self, Local, Operand, Place, Projection, Rvalue};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::display::render_ty;
-use crate::datastructures::types::sigs::{DestructorOwners, FieldSig, Typed, VariantSig};
+use crate::datastructures::types::sigs::{DestructorOwners, FieldSig, FnSig, Typed, VariantSig};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashSet;
@@ -68,6 +68,15 @@ impl<'a> TyCx<'a> {
 
     pub fn def_module(&self, def: DefId) -> ModuleId {
         items::def_module(self.program, def)
+    }
+
+    /// Whether `this.len` in the postcondition of a function with the signature `sig` is the length at the start of the
+    /// call: in a method of a slice type `[]T` with a shared receiver. Such a method works on the slice it is called
+    /// with, like a function with a parameter `[]T`. It gets a link to it though, and a function it calls may assign
+    /// another slice to the variable the link leads to.
+    pub fn receiver_len_at_start(&self, sig: &FnSig) -> bool {
+        let shared_slice = |t: TyId| matches!(self.kind(t), TyKind::Slice { mutable: false, .. });
+        sig.receiver == Some(false) && sig.self_ty.is_some_and(shared_slice)
     }
 
     /// The source form of a type for diagnostics.

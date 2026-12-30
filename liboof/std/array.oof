@@ -104,12 +104,11 @@ impl []T: Eq {
 
     /// The number of elements equal to `x`.
     @pure
-    pub usize .count(&T x) {
+    pub usize .count(&T x) ensure count <= this.len {
         s := *this
         mut usize n = 0
-        for i in 0..s.len {
-            // at most `s.len` elements are counted, so this never wraps
-            if s[i] == *x { n = arith::add_wrap(n, 1) }
+        for i in 0..s.len ensure n <= i {
+            if s[i] == *x { n += 1 }
         }
         n
     }
@@ -182,10 +181,12 @@ impl []T {
     }
 
     /// The number of elements for which `pred` holds: `words.count(w => w.len > 4)`.
-    pub usize .count(fn u1 (&T) pred) {
+    pub usize .count(fn u1 (&T) pred) ensure count <= this.len {
+        s := *this
         mut usize n = 0
-        // at most `this.len` elements are counted, so this never wraps
-        for &x in *this { if pred(x) { n = arith::add_wrap(n, 1) } }
+        for i in 0..s.len ensure n <= i {
+            if pred(&s[i]) { n += 1 }
+        }
         n
     }
 }
@@ -230,7 +231,10 @@ impl []T {
 /// New arrays made from the elements.
 impl []T {
     /// A new growable array with the result of `f` for every element, in order: `words.map(w => w.len)`.
-    pub [U] .map[U](fn U (&T) f) { for &x in *this => f(x) }
+    pub [U] .map[U](fn U (&T) f) ensure map.len == this.len {
+        s := *this
+        for i in 0..s.len => f(&s[i])
+    }
 }
 
 /// Combining the elements into one value.
@@ -313,9 +317,12 @@ impl []T: int {
 /// Selecting elements.
 impl []T: Clone {
     /// A new growable array with clones of the elements for which `pred` holds, in order: `xs.filter(x => *x > 0)`.
-    pub [T] .filter(fn u1 (&T) pred) {
+    pub [T] .filter(fn u1 (&T) pred) ensure filter.len <= this.len {
+        s := *this
         mut out := new [T]
-        for &x in *this { if pred(x) { out.push(x.clone()) } }
+        for i in 0..s.len ensure out.len <= i {
+            if pred(&s[i]) { out.push(s[i].clone()) }
+        }
         out
     }
 }
