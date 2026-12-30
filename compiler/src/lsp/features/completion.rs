@@ -11,8 +11,8 @@
 use std::collections::BTreeSet;
 
 use lsp_types::{
-    CompletionItem, CompletionItemKind, CompletionItemLabelDetails, Documentation, MarkupContent, MarkupKind, Position,
-    TextEdit,
+    CompletionItem, CompletionItemKind, CompletionItemLabelDetails, Documentation, InsertTextFormat, MarkupContent,
+    MarkupKind, Position, TextEdit,
 };
 
 use crate::datastructures::builtins::{self, Builtin, Owner};
@@ -27,7 +27,9 @@ use crate::passes::type_checker::{QueryReceiver, QueryScope, primitive_assoc_fns
 use crate::utils::items::{STD_THREAD, thread_executor};
 
 use super::FileView;
-use super::context::{BodyAt, PassedReceiver, ReceiverAt, Trigger, dereferenced, is_in_text, name_chain, trigger};
+use super::context::{
+    BodyAt, PassedReceiver, ReceiverAt, Trigger, dereferenced, is_in_text, is_name_char, name_chain, trigger,
+};
 use super::hover::builtin_text;
 use postfix::{Passing, Postfix};
 
@@ -117,13 +119,39 @@ impl FileView<'_> {
             }
             // `oof::E` raises an error of the enclosing function
             Trigger::Path(segments) if segments == ["oof"] => self.raised_error_items(body.as_ref()),
-            Trigger::Path(segments) => self.path_items(&segments),
+            Trigger::Path(segments) => {
+                let first = start - source[..start].chars().rev().take_while(|c| is_name_char(*c) || *c == ':').count();
+                let value = body.is_some() && at_value(&source[..first]);
+                let items = self.path_items(&segments);
+                if value { self.with_conversions(items, &segments) } else { items }
+            }
             Trigger::Name { statement } => {
+                let value = body.is_some() && at_value(&source[..start]);
                 let mut items = self.named_argument_items(start);
                 items.extend(self.scope_items(body.as_ref(), start, statement));
-                items
+                if value { self.with_conversions(items, &[]) } else { items }
             }
         }
+    }
+
+    /// `items` for the names after the path `prefix` where a value is written: an extension type whose call converts a
+    /// value (`Meters(100)`) is inserted with its parentheses.
+    fn with_conversions(&self, items: Vec<CompletionItem>, prefix: &[&str]) -> Vec<CompletionItem> {
+        let program = &self.analysis.program;
+        let converts = |name: &str| {
+            let path = path_of(prefix.iter().copied().chain([name]));
+            let named = program.resolve_path(self.module, &path);
+            matches!(named, Some(Binding::Def(d)) if program.def(d).kind == DefKind::Extension && program.named_target(d).is_none())
+        };
+        let with_call = |item: CompletionItem| match item.kind == Some(CompletionItemKind::STRUCT) && converts(&item.label) {
+            true => CompletionItem {
+                insert_text: Some(format!("{}($1)", item.label)),
+                insert_text_format: Some(InsertTextFormat::SNIPPET),
+                ..item
+            },
+            false => item,
+        };
+        items.into_iter().map(with_call).collect()
     }
 
     /// The postfix items (see [`postfix`]) for the receiver of type `ty` that ends at `end` in `body`, passed as
@@ -568,6 +596,14 @@ impl FileView<'_> {
             self.docs(id).map(|value| Documentation::MarkupContent(MarkupContent { kind: MarkupKind::Markdown, value }));
         CompletionItem { documentation, ..plain_item(&s.name, completion_kind(s.kind), &self.signature(id), rank) }
     }
+}
+
+/// Whether the code `before` a name leaves room only for a value: after `=`, `(`, `,`, an operator or `return`. After
+/// a line break, `as` or `[`, the name may be that of a type.
+fn at_value(before: &str) -> bool {
+    let before = before.trim_end_matches([' ', '\t']);
+    before.ends_with(['=', '(', ',', '+', '-', '*', '/', '%', '<', '>', '|', '!'])
+        || before.strip_suffix("return").is_some_and(|b| !b.ends_with(is_name_char))
 }
 
 /// The path `a::b::c` of the names `segments`, to resolve (without source positions).

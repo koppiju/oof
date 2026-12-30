@@ -2942,6 +2942,41 @@ fn signature_help_shows_the_constructors_of_structs_and_enums() {
     client.shutdown();
 }
 
+#[test]
+fn conversions_into_extension_types_have_signature_help_completion_and_tokens() {
+    let main = uri(&workspace("ext_constructor").join("main.oof"));
+    let program = "ext u64 as Meters\n@copy struct Point(i32 x, i32 y)\nuse Point as Dot\next Point as Spot\nu8 main() {\n";
+    let mut client = Client::start();
+    client.open(&main, program);
+    let call = format!("{program}    m := Meters(");
+    assert_eq!(client.signature_at_end(&main, 2, &call), Some(("Meters(u64 value)".into(), "u64 value".into())));
+    for (version, name) in [(3, "Dot"), (4, "Spot")] {
+        let call = format!("{program}    d := {name}(1, ");
+        let point = Some(("@copy struct Point(i32 x, i32 y)".to_string(), "i32 y".to_string()));
+        assert_eq!(client.signature_at_end(&main, version, &call), point);
+    }
+    // the parentheses are inserted where a value is written, not where a type is
+    let mut inserted = |version: i32, text: &str| {
+        client.change(&main, version, text);
+        let line = text.matches('\n').count();
+        let character = text.rsplit('\n').next().unwrap().len();
+        let params = json!({ "textDocument": { "uri": main }, "position": { "line": line, "character": character } });
+        let items = client.request("textDocument/completion", params);
+        let item = items.as_array().unwrap().iter().find(|i| i["label"] == "Meters").unwrap().clone();
+        item["insertText"].as_str().map(str::to_string)
+    };
+    assert_eq!(inserted(5, &format!("{program}    m := Me")), Some("Meters($1)".into()));
+    assert_eq!(inserted(6, &format!("{program}    Me")), None);
+    assert_eq!(inserted(7, &format!("{program}    m := 5 as Me")), None);
+    let text = format!("{program}    m := Meters(5)\n    discard m\n    0\n}}\n");
+    client.change(&main, 8, &text);
+    assert!(client.hover(&main, &text, "Meters", 1).unwrap().contains("ext u64 as Meters"));
+    let tokens = semantic_tokens(&mut client, &main, &text);
+    let kinds: Vec<_> = tokens.iter().filter(|(t, _, _)| t == "Meters").map(|(_, kind, _)| kind.clone()).collect();
+    assert!(kinds.len() == 2 && kinds[0] == kinds[1], "{kinds:?}");
+    client.shutdown();
+}
+
 /// The edits of a workspace edit as `(uri, start position, new text)`, sorted.
 fn edits(edit: &Value) -> Vec<(String, Value, String)> {
     let mut out = Vec::new();

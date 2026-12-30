@@ -5,7 +5,8 @@
 //! The callee is the name before the `(` of the innermost call that is open at the position: the symbol the name
 //! refers to if the call was checked, otherwise what the name resolves to like completion resolves it (a method of
 //! the receiver, an item of a path, a name in scope). A struct or enum called as `T(..)` shows its constructors
-//! `Self init(..)` (and a struct its field-wise constructor).
+//! `Self init(..)` (and a struct its field-wise constructor); an extension type `Meters(..)` shows the value it
+//! converts.
 
 use lsp_types::{ParameterInformation, ParameterLabel, Position, SignatureHelp, SignatureInformation};
 
@@ -25,11 +26,10 @@ impl FileView<'_> {
     pub fn signature_help(&self, position: Position) -> Option<SignatureHelp> {
         let call = self.open_call_at(self.offset(position)?)?;
         let active = call.active;
-        let shown = |id| signature(&self.signature(id), &self.table().symbol(id).name);
         let builtin = self.called_builtin(&call).and_then(|b| signature(b.declaration, b.name));
         let signatures: Vec<_> = match builtin {
             Some(signature) => vec![signature],
-            None => self.called(&call).into_iter().filter_map(shown).collect(),
+            None => self.called(&call).into_iter().filter_map(|id| self.called_signature(id)).collect(),
         };
         if signatures.is_empty() {
             return None;
@@ -110,9 +110,22 @@ impl FileView<'_> {
         defs.into_iter().filter_map(|d| self.table().of(Entity::Def(d))).filter(callable).collect()
     }
 
+    /// The signature that a call of `id` shows: the declaration of the symbol, or for an extension type, which converts a
+    /// value, one with that value as the parameter.
+    fn called_signature(&self, id: SymbolId) -> Option<SignatureInformation> {
+        let name = &self.table().symbol(id).name;
+        let (SymbolKind::Extension, Entity::Def(def)) = (self.table().symbol(id).kind, self.table().entity(id)) else {
+            return signature(&self.signature(id), name);
+        };
+        let original = self.analysis.typed.as_ref()?.exts.get(&def)?.repr;
+        signature(&format!("{name}({} value)", self.ty_text(original)), name)
+    }
+
     /// The signatures that a call of the symbol `id` may take: those of the constructors `init` for a struct or
-    /// enum (and the field-wise one of a struct, its declaration), otherwise the symbol's own.
+    /// enum (and the field-wise one of a struct, its declaration), otherwise the symbol's own. A type alias, or an
+    /// extension type of a struct or enum, is called like the type it is made from.
     fn constructors(&self, id: SymbolId) -> Vec<SymbolId> {
+        let id = self.type_behind(id);
         let kind = self.table().symbol(id).kind;
         let (SymbolKind::Struct | SymbolKind::Enum, Entity::Def(def)) = (kind, self.table().entity(id)) else {
             return vec![id];
@@ -120,6 +133,20 @@ impl FileView<'_> {
         let inits = self.analysis.program.assoc_fns(def, "init").into_iter();
         let inits = inits.filter_map(|f| self.table().of(Entity::Def(f)));
         (kind == SymbolKind::Struct).then_some(id).into_iter().chain(inits).collect()
+    }
+
+    /// The named type that the type alias or extension type `id` is made from, through further ones; `id` itself if it is
+    /// made from another type, and for all other symbols.
+    fn type_behind(&self, id: SymbolId) -> SymbolId {
+        /// An erroneous program may declare extension types made from each other.
+        const MOST_STEPS: usize = 16;
+        let Entity::Def(def) = self.table().entity(id) else { return id };
+        let target = |def: &DefId| match self.analysis.program.named_target(*def) {
+            Some(Binding::Def(target)) => Some(target),
+            _ => None,
+        };
+        let last = std::iter::successors(Some(def), target).take(MOST_STEPS).last();
+        last.and_then(|def| self.table().of(Entity::Def(def))).unwrap_or(id)
     }
 
     /// The methods named `name` of the receiver that ends at `dot`.
@@ -185,7 +212,7 @@ fn binding_defs(binding: Binding) -> Vec<DefId> {
 /// Whether a symbol of `kind` is called with an argument list.
 fn is_callable(kind: SymbolKind) -> bool {
     use SymbolKind::*;
-    matches!(kind, Function | Method | AssocFn | Struct | Enum | Variant)
+    matches!(kind, Function | Method | AssocFn | Struct | Enum | Variant | TypeAlias | Extension)
 }
 
 /// The `(` of the innermost call open at `offset` and the number of commas between it and `offset` (the index of
