@@ -86,7 +86,8 @@ impl Follower for Following<'_> {
             *self.unfollowed.entry("the run executes other code than the analysis").or_default() += 1;
         }
         let Some((through, points)) = found else { return self.frames.push(Frame::default()) };
-        let window = Window::new(self.rel, through, self.inv);
+        let links = through.known_frame_links().expect("asked for with the solution (`Followed::of`)");
+        let window = Window::new(self.rel, through, links, self.inv);
         let start = Point { block: 0, statement: 0, arrives: true, st: Box::new(window.entry()) };
         let tracks = vec![Track { at: start, names: Names::default() }];
         self.frames.push(Frame { window: Some(window), points, tracks, entered: BTreeMap::new() });

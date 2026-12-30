@@ -46,10 +46,8 @@ pub(super) struct Through {
     /// for every block of a copy, the function it is a block of (the innermost callee); `None` for the body's own
     /// blocks
     pub copied_from: Vec<Option<DefId>>,
-    /// the variables that may be linked where each block starts and before each statement that runs destructors. (Not
-    /// the structs: the window check follows a struct in a variable as an object, which a link may lead to like to any
-    /// other)
-    pub frame_links: FrameLinks,
+    /// the variables that may be linked, once they were asked for ([`Builder::frame_links`])
+    frame_links: OnceLock<FrameLinks>,
     /// the loop heads, once they were asked for ([`Through::heads`])
     heads: OnceLock<Vec<bool>>,
     /// the quiet loops, once they were asked for ([`Through::quiet_loops`])
@@ -69,13 +67,13 @@ pub(super) struct Builder<'a, 't> {
 impl Builder<'_, '_> {
     /// The body of `d` as it is, with every call a window end.
     pub(super) fn plain(&self, d: DefId) -> Through {
-        self.linked(Through::plain(&self.bodies[&d]))
+        Through::plain(&self.bodies[&d])
     }
 
     /// The body with a copy of every callee that can be executed through ([`fits`]); the copies are those of the
     /// callees' bodies as they are executed themselves, a few calls deep.
     pub(super) fn through(&self, d: DefId) -> Through {
-        self.linked(Through::nested(self.rel, &self.bodies[&d], self.bodies, &mut vec![d], true))
+        Through::nested(self.rel, &self.bodies[&d], self.bodies, &mut vec![d], true)
     }
 
     /// [`Builder::through`] without the callees that are themselves executed with copies of searches (a body whose
@@ -83,20 +81,28 @@ impl Builder<'_, '_> {
     /// one copy per call, where the nested ones multiply — and what a removal proves depends on the searches it
     /// calls itself.
     pub(super) fn without_loops(&self, d: DefId) -> Through {
-        self.linked(Through::nested(self.rel, &self.bodies[&d], self.bodies, &mut vec![d], false))
+        Through::nested(self.rel, &self.bodies[&d], self.bodies, &mut vec![d], false)
     }
 
-    /// The body with the variables that may be linked in it ([`Through::frame_links`]).
-    fn linked(&self, through: Through) -> Through {
-        let body = through.followed();
-        let by_name = |l: Local| !matches!(self.rel.kind(body.locals[l.0 as usize].ty), TyKind::Struct { .. });
-        let asked = Asked { variable: &by_name, before: &|st| runs_destructors(self.rel, &body, st) };
-        let frame_links = FrameLinks::of(self.rel, &body, self.summaries, &asked);
-        Through { frame_links, ..through }
+    /// The variables of the body that may be linked where each block starts and before each statement that runs
+    /// destructors. (Not the structs: the window check follows a struct in a variable as an object, which a link may
+    /// lead to like to any other.) They are computed when a window is first checked: most bodies have nothing to check.
+    pub(super) fn frame_links<'t>(&self, through: &'t Through) -> &'t FrameLinks {
+        through.frame_links.get_or_init(|| {
+            let body = through.followed();
+            let by_name = |l: Local| !matches!(self.rel.kind(body.locals[l.0 as usize].ty), TyKind::Struct { .. });
+            let asked = Asked { variable: &by_name, before: &|st| runs_destructors(self.rel, &body, st) };
+            FrameLinks::of(self.rel, &body, self.summaries, &asked)
+        })
     }
 }
 
 impl Through {
+    /// The variables that may be linked, if they were asked for before ([`Builder::frame_links`]).
+    pub(super) fn known_frame_links(&self) -> Option<&FrameLinks> {
+        self.frame_links.get()
+    }
+
     /// Has the body executed in pieces from now on: every join ([`Through::joins`]) ends a window. That is for a
     /// body with too many paths to be executed whole, and it stays that way (the body has no fewer paths when less
     /// is assumed). Only a body that is executed as it is can be cut; one with copies of callees is first executed
@@ -184,13 +190,13 @@ impl Through {
         heads
     }
 
-    /// The body as it is, with every call a window end (without its links).
+    /// The body as it is, with every call a window end.
     fn plain(body: &Body) -> Through {
         Through {
             body: body.clone(),
             calls: BTreeMap::new(),
             copied_from: vec![None; body.blocks.len()],
-            frame_links: FrameLinks::default(),
+            frame_links: OnceLock::new(),
             heads: OnceLock::new(),
             quiet: OnceLock::new(),
             in_pieces: false,
@@ -262,8 +268,8 @@ impl Through {
     /// Appends a copy of `callee` that starts by taking the arguments and ends by storing the result and going on
     /// at `target`. Returns its first block.
     fn splice(&mut self, callee: &Through, args: &[Operand], destination: &Place, target: BlockId, call: &Terminator) -> usize {
-        // (the body has other loops now)
-        (self.heads, self.quiet) = (OnceLock::new(), OnceLock::new());
+        // (the body has other loops and links now)
+        (self.heads, self.quiet, self.frame_links) = (OnceLock::new(), OnceLock::new(), OnceLock::new());
         let locals = self.body.locals.len() as u32;
         // the first block of the copy takes the arguments; the callee's blocks follow it
         let entry = self.body.blocks.len();

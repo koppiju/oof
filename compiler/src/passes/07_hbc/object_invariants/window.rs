@@ -48,7 +48,7 @@ mod unowned;
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::state::{Buf, Content, Contents, Kind, Obj, Open, Slot, StartPart, State, Sym, V, When, Within, is_plain};
-use super::through::Through;
+use super::through::{Builder, Through};
 use super::{
     Candidate, Candidates, Fact, FieldIs, FieldRef, IxFact, Rel, Slots, View, field_count, field_ty, inline_fields,
     inline_struct, is_optional, owner_fields, pointee,
@@ -262,7 +262,8 @@ pub(super) fn given_up(rel: &TypeRel, body: &Body, inv: &Candidates, why: &str) 
 }
 
 /// Checks the body against the candidates `inv` (see [`Outcome`]).
-pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outcome {
+pub(super) fn check(builder: Builder, through: &Through, inv: &Candidates) -> Outcome {
+    let rel = builder.rel;
     let body = &through.body;
     let disturbs = |c: &Candidates| disturbs(rel, body, c);
     let checks = body.blocks.iter().flat_map(|bb| &bb.statements).any(|st| {
@@ -272,7 +273,7 @@ pub(super) fn check(rel: &TypeRel, through: &Through, inv: &Candidates) -> Outco
     if inv.is_empty() || !(disturbs(inv) || checks || inv.contracts.concern(body) || asked()) {
         return Outcome::default();
     }
-    let mut window = Window::new(rel, through, inv);
+    let mut window = Window::new(rel, through, builder.frame_links(through), inv);
     let vacuous = match window.run() {
         Ok(vacuous) => vacuous,
         Err(GaveUp { why, let_go }) => {
@@ -365,7 +366,7 @@ struct Window<'r> {
     heads: &'r [bool],
     /// the quiet loops among them, by their heads, with their blocks ([`Through::quiet_loops`])
     quiet: &'r BTreeMap<usize, Vec<usize>>,
-    /// the variables that may be linked at each point where a window may start ([`Through::frame_links`])
+    /// the variables that may be linked at each point where a window may start ([`Builder::frame_links`])
     frame_links: &'r FrameLinks,
     /// some copy of a callee has a loop ([`Through::has_loops`])
     loop_copies: bool,
@@ -413,14 +414,14 @@ struct HeadFacts {
 
 impl<'r> Window<'r> {
     /// The check of the body `through` against the candidates `inv`, before its first step.
-    fn new(rel: &'r TypeRel<'r>, through: &'r Through, inv: &'r Candidates) -> Window<'r> {
+    fn new(rel: &'r TypeRel<'r>, through: &'r Through, frame_links: &'r FrameLinks, inv: &'r Candidates) -> Window<'r> {
         Window {
             rel,
             body: &through.body,
             calls: &through.calls,
             heads: through.heads(),
             quiet: through.quiet_loops(rel),
-            frame_links: &through.frame_links,
+            frame_links,
             loop_copies: through.has_loops(),
             copied_from: &through.copied_from,
             current: std::cell::Cell::new(0),
@@ -739,7 +740,7 @@ impl Window<'_> {
     }
 
     /// The variables that may be linked where block `b` starts, as far as the state follows them by name
-    /// ([`Through::frame_links`]).
+    /// ([`Builder::frame_links`]).
     fn linked_at(&self, b: usize) -> BTreeSet<Local> {
         self.frame_links.at_block(b).clone()
     }

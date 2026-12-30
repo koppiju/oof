@@ -2189,7 +2189,7 @@ pub(crate) fn infer(
         let mut solved = solve(builder, true, windowless, trace)?;
         timing::note(|| format!("{} rounds", solved.rounds));
         solved.proven.ownership_asked = ownership.clone();
-        timing::time("prove destructions", || prove_destructions(rel, bodies, &mut solved, trace));
+        timing::time("prove destructions", || prove_destructions(builder, &mut solved, trace));
         Some(solved)
     };
     let Some(mut solved) = solve_timed(true) else { return Candidates::default() };
@@ -2237,7 +2237,8 @@ pub(crate) fn last_proven() -> Vec<String> {
 
 /// The destruction checks the invariants of the solution prove ([`Candidates::destructions`]), and the ownership
 /// checks ([`Candidates::ownership`]) of the functions that have a window of their own.
-fn prove_destructions(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, solved: &mut Solved, trace: bool) {
+fn prove_destructions(builder: through::Builder, solved: &mut Solved, trace: bool) {
+    let through::Builder { rel, bodies, .. } = builder;
     let proven = &mut solved.proven;
     if trace {
         for c in &proven.set {
@@ -2251,7 +2252,7 @@ fn prove_destructions(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, solved: &m
     }
     proven.links = LinkClasses::of(rel, bodies, &proven.indexes);
     if trace {
-        report_vacuous(rel, bodies, &solved.executed, &solved.exploded, proven);
+        report_vacuous(builder, &solved.executed, &solved.exploded, proven);
     }
     let windowless = proven.windowless.clone();
     let mut copied: FxHashMap<InstrId, Vec<(DefId, window::Premises)>> = FxHashMap::default();
@@ -2265,9 +2266,9 @@ fn prove_destructions(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, solved: &m
     let defs: Vec<DefId> = super::sorted_defs(bodies).iter().filter(judged).copied().collect();
     // (the checks only read the invariants; what they show is added below, in the order of the functions)
     let outcomes: Vec<window::Outcome> = if trace {
-        defs.iter().map(|d| window::check(rel, &solved.executed[d], proven)).collect()
+        defs.iter().map(|d| window::check(builder, &solved.executed[d], proven)).collect()
     } else {
-        parallel::map(&defs, |d| window::check(rel, &solved.executed[d], proven))
+        parallel::map(&defs, |d| window::check(builder, &solved.executed[d], proven))
     };
     for (d, outcome) in defs.iter().zip(outcomes) {
         if let Some(at) = outcome.let_go {
@@ -2354,7 +2355,10 @@ impl Followed {
         if scan::unsupported(rel, bodies) {
             return None;
         }
-        let Solved { proven, executed, .. } = solve(through::Builder { rel, bodies, summaries }, false, false, trace().is_some())?;
+        let builder = through::Builder { rel, bodies, summaries };
+        let Solved { proven, executed, .. } = solve(builder, false, false, trace().is_some())?;
+        // (a run may enter every function, also those without anything to check)
+        executed.values().for_each(|through| _ = builder.frame_links(through));
         Some(Followed { proven, executed })
     }
 
@@ -2566,7 +2570,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
             !outcomes.contains_key(*d) && !windowless.contains(*d) && !exploded.contains(*d) && !executed[*d].has_many_loops()
         };
         let anew: Vec<DefId> = if trace { Vec::new() } else { defs.iter().filter(checked_anew).copied().collect() };
-        let checks = parallel::map(&anew, |d| window::check(rel, &executed[d], &assumed));
+        let checks = parallel::map(&anew, |d| window::check(builder, &executed[d], &assumed));
         let mut first: FxHashMap<DefId, window::Outcome> = anew.into_iter().zip(checks).collect();
         for d in defs.iter() {
             cancel::checkpoint();
@@ -2584,7 +2588,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
             let mut outcome = match (exploded.contains(d), executed[d].has_many_loops()) {
                 (true, _) => window::given_up(rel, &bodies[d], &assumed, window::TOO_MANY_PATHS),
                 (false, true) => window::given_up(rel, &bodies[d], &assumed, "too many copies of searches"),
-                (false, false) => first.remove(d).unwrap_or_else(|| window::check(rel, &executed[d], &assumed)),
+                (false, false) => first.remove(d).unwrap_or_else(|| window::check(builder, &executed[d], &assumed)),
             };
             // the body as it is with its check, where this round has it already
             let mut as_it_is: Option<(through::Through, window::Outcome)> = None;
@@ -2592,10 +2596,10 @@ impl<'a, 't> Fixpoint<'a, 't> {
             if outcome.given_up && executed[d].has_loops() {
                 // (a body that is executed that way already is not built again)
                 let built = (!direct_only.contains(d)).then(|| builder.without_loops(*d));
-                let checked = window::check(rel, built.as_ref().unwrap_or(&executed[d]), &assumed);
+                let checked = window::check(builder, built.as_ref().unwrap_or(&executed[d]), &assumed);
                 if !checked.given_up {
                     let plain = builder.plain(*d);
-                    let plainly = window::check(rel, &plain, &assumed);
+                    let plainly = window::check(builder, &plain, &assumed);
                     let no_more = !plainly.given_up
                         && plainly.failed.iter().all(|(c, _)| checked.failed.iter().any(|(x, _)| x == c))
                         && plainly.failed_facts.iter().all(|f| checked.failed_facts.contains(f));
@@ -2629,7 +2633,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
             {
                 let (plain, as_it_is) = as_it_is.unwrap_or_else(|| {
                     let plain = builder.plain(*d);
-                    let outcome = window::check(rel, &plain, &assumed);
+                    let outcome = window::check(builder, &plain, &assumed);
                     (plain, outcome)
                 });
                 let lost: Vec<Candidate> =
@@ -2657,7 +2661,7 @@ impl<'a, 't> Fixpoint<'a, 't> {
                 if trace {
                     eprintln!("{}: executed in pieces (too many paths)", rel.tcx.program.def(*d).name);
                 }
-                outcome = window::check(rel, &executed[d], &assumed);
+                outcome = window::check(builder, &executed[d], &assumed);
             }
             if outcome.exploded {
                 exploded.insert(*d);
@@ -2995,16 +2999,16 @@ fn slot_fields(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> FxHashMap<TyId
 /// ([`window::Outcome::vacuous`]). What such a window shows is vacuous, so a hit is a bug in the window check (or a
 /// function that cannot return), never a proof. Functions without a window of their own are left out.
 fn report_vacuous(
-    rel: &TypeRel,
-    bodies: &FxHashMap<DefId, Body>,
+    builder: through::Builder,
     executed: &FxHashMap<DefId, through::Through>,
     exploded: &BTreeSet<DefId>,
     proven: &Candidates,
 ) {
+    let through::Builder { rel, bodies, .. } = builder;
     // (a function without a window of its own is checked in the copies its callers execute)
     for d in super::sorted_defs(bodies).iter().filter(|d| !exploded.contains(d) && !proven.windowless.contains(d)) {
         if let Some(through) = executed.get(d)
-            && window::check(rel, through, proven).vacuous
+            && window::check(builder, through, proven).vacuous
         {
             eprintln!("vacuous window: no path of {} reaches a return", rel.tcx.program.def(*d).name);
         }

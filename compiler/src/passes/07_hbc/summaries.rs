@@ -92,9 +92,10 @@
 //! ordinary escapes — but `departs` and `departs_found` only grow, so this happens once per function, and what
 //! the other summaries recorded from the links lodged until then stays (an over-approximation).
 
-use std::cell::{OnceCell, RefCell};
+use std::cell::OnceCell;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeSet;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 mod effects;
 
@@ -258,8 +259,26 @@ pub(crate) struct Summaries {
     /// `lifetime::regions::analyze` has run, which makes every callee unknown)
     regions: FxHashMap<DefId, RegionSummary>,
     /// the functions whose `uses_metadata` or region summaries were read since [`Summaries::record_reads`] (the
-    /// summaries that change while the analyses that read them run); `None` while the reads are not recorded
-    reads: RefCell<Option<Vec<DefId>>>,
+    /// summaries that change while the analyses that read them run)
+    reads: Reads,
+}
+
+/// The functions whose summaries were read ([`Summaries::record_reads`]); `None` while the reads are not recorded. The
+/// window checks of `object_invariants` read the summaries in several threads (when nothing is recorded).
+#[derive(Debug, Default)]
+struct Reads(Mutex<Option<Vec<DefId>>>);
+
+impl Reads {
+    fn lock(&self) -> MutexGuard<'_, Option<Vec<DefId>>> {
+        // (the list is whole at any time, also after a panic of the thread that had it)
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+impl Clone for Reads {
+    fn clone(&self) -> Reads {
+        Reads(Mutex::new(self.lock().clone()))
+    }
 }
 
 impl Summaries {
@@ -282,19 +301,19 @@ impl Summaries {
     /// the same summaries again gives the same result, so a fixpoint over them repeats only the analyses whose
     /// reads changed.
     pub fn record_reads(&self) {
-        *self.reads.borrow_mut() = Some(Vec::new());
+        *self.reads.lock() = Some(Vec::new());
     }
 
     /// Stops recording: the functions whose summaries were read since recording started ([`Self::record_reads`]).
     pub fn take_reads(&self) -> Vec<DefId> {
-        let mut reads = self.reads.borrow_mut().take().unwrap_or_default();
+        let mut reads = self.reads.lock().take().unwrap_or_default();
         reads.sort_unstable();
         reads.dedup();
         reads
     }
 
     fn read(&self, f: DefId) {
-        if let Some(reads) = self.reads.borrow_mut().as_mut() {
+        if let Some(reads) = self.reads.lock().as_mut() {
             reads.push(f);
         }
     }
@@ -614,7 +633,7 @@ pub(crate) fn compute(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> Summari
         destroys: destroyed_types(rel, bodies),
         uses_metadata: FxHashMap::default(),
         regions: FxHashMap::default(),
-        reads: RefCell::default(),
+        reads: Reads::default(),
     };
     add_noescape_externs(rel, &mut sums);
     let reads: FxHashMap<DefId, BTreeSet<DefId>> = defs.iter().map(|d| (*d, flow_inputs(rel, &bodies[d]))).collect();
