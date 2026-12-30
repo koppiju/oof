@@ -1,0 +1,12 @@
+//@ compile-fail: the `@impl(Fmt)` of `Token` also covers the types declared inside `Token`, such as `Token::Kind`
+struct Operator(u32 id)
+
+@impl(Fmt)
+struct Token(
+    enum Kind(NUMBER(usize), OPERATOR(Operator)) kind,
+    usize location,
+)
+
+u8 main() {
+    0
+}

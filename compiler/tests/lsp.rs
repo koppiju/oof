@@ -1676,6 +1676,32 @@ fn types_declared_inside_a_struct_have_hover_definitions_and_an_outline() {
 }
 
 #[test]
+fn hover_names_the_traits_a_nested_type_gets_from_its_struct() {
+    let main = uri(&workspace("nested_impls").join("main.oof"));
+    let text = "@impl(Fmt, Eq)\nstruct Token(\n    @impl(Eq) enum Kind(NUMBER(u32), END) kind,\n)\nu8 main() { 0 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    let hover = client.hover(&main, text, "Kind", 0).unwrap();
+    assert!(hover.contains("*implements* `Fmt` (from the `@impl` of `Token`)"), "{hover}");
+    client.shutdown();
+}
+
+/// The header of an impl may name a type that does not exist (yet), as while its name is being typed.
+#[test]
+fn an_impl_of_an_unknown_nested_type_is_reported() {
+    let main = uri(&workspace("unknown_nested_type").join("main.oof"));
+    let mut client = Client::start();
+    client.open(&main, NESTED_TYPES);
+    assert!(no_errors(&client.diagnostics(&main)));
+    for (version, header) in (2..).zip(["impl LexerErr::Kin", "impl LexerErr::", "impl Tree[T]::Nod"]) {
+        let text = format!("{NESTED_TYPES}{header} {{ u32 f() {{ 1 }} }}\n");
+        client.change(&main, version, &text);
+        assert!(!no_errors(&client.diagnostics(&main)), "{header}");
+        assert!(client.hover(&main, &text, "Kind", 0).is_some(), "{header}");
+    }
+}
+
+#[test]
 fn completion_offers_the_types_declared_inside_a_struct() {
     let main = uri(&workspace("nested_completion").join("main.oof"));
     let text = NESTED_TYPES;

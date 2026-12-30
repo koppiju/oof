@@ -148,7 +148,7 @@ use crate::datastructures::types::annotations::Annotations;
 use crate::datastructures::types::conditions::Condition;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::foreign_links::Summaries;
-use crate::datastructures::types::generics::{GenericItems, Generics, LangItems, TraitImpl, TraitSig};
+use crate::datastructures::types::generics::{GenericItems, Generics, InheritedImpl, LangItems, TraitImpl, TraitSig};
 use crate::datastructures::types::goals::Goals;
 use crate::datastructures::types::implements::ImplIndex;
 use crate::datastructures::types::sigs::{EnumSig, VariantIds, ExtSig, FnSig, PureUse, StructSig, Typed};
@@ -177,6 +177,7 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.alias_sigs();
     cx.ext_sigs();
     cx.collect_impls();
+    cx.inherit_impl_requests();
     cx.derive_plain_enum_fmt();
     cx.struct_sigs();
     cx.enum_sigs();
@@ -351,6 +352,8 @@ pub(super) struct Checker<'p> {
     derived_hash: HashSet<DefId>,
     /// the structs and enums declared `@impl(Ord)`
     derived_ord: HashSet<DefId>,
+    /// `GenericItems::inherited_impls`
+    inherited_impls: HashMap<DefId, Vec<InheritedImpl>>,
     /// the generators (`@implements(Trait)`) and the `@impl(Trait)` requests for them (D239, `generators.rs`)
     annotations: Annotations,
     /// the names of the helper attributes the program declares (`helper_attrs.rs`)
@@ -461,6 +464,7 @@ impl<'p> Checker<'p> {
             derived_eq: HashSet::new(),
             derived_hash: HashSet::new(),
             derived_ord: HashSet::new(),
+            inherited_impls: HashMap::new(),
             annotations: Annotations::default(),
             helper_names: HashSet::new(),
             helper_decls: Vec::new(),
@@ -503,6 +507,7 @@ impl<'p> Checker<'p> {
             derived_eq: self.derived_eq,
             derived_hash: self.derived_hash,
             derived_ord: self.derived_ord,
+            inherited_impls: self.inherited_impls,
             lang: self.lang,
             ..Default::default()
         };

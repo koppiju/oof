@@ -1,0 +1,8 @@
+Token(kind: Number(5), location: 0) Number(5)
+Token(kind: Operator(Plus), location: 1) Operator(Plus)
+Token(kind: Identifier(ab), location: 2) Identifier(ab)
+Token(kind: Newline, location: 3) Newline
+true false
+true true false Customer(id: 1, address: Address(zip: 10, kind: HOME))
+Outer(plain: plain with A(n: 3), more: More(n: 4)) true
+Tree(root: Node(value: 2.5, side: LEFT)) LEFT false

@@ -13,11 +13,12 @@ use std::collections::HashSet;
 
 use super::Checker;
 use super::affinity::Member;
+use super::structs::TypeDecl;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::display::with_type_args;
-use crate::datastructures::types::generics::{GenericParam, Generics};
+use crate::datastructures::types::generics::{GenericParam, Generics, InheritedImpl};
 use crate::datastructures::types::implements::{TraitWorld, is_fmt_member};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
@@ -33,6 +34,44 @@ struct UnmetDerived {
 }
 
 impl<'p> Checker<'p> {
+    /// The traits that the compiler implements field by field.
+    fn derivable_traits(&self) -> Vec<DefId> {
+        let l = self.lang;
+        [l.clone, l.fmt, l.eq, l.hash, l.ord].into_iter().flatten().collect()
+    }
+
+    /// Applies the `@impl(..)` of every struct to the types declared inside it, at every depth, once the `impl` blocks
+    /// are collected: a trait that the type implements itself, or asks for with its own `@impl(..)`, stays as written.
+    pub(super) fn inherit_impl_requests(&mut self) {
+        for def in self.program.nested_types.all() {
+            for tr in self.derivable_traits() {
+                let around: Vec<DefId> = self.program.nested_types.chain(def).skip(1).collect();
+                let from = around.into_iter().find(|outer| self.impl_requests.contains_key(&(*outer, tr)));
+                let Some(from) = from.filter(|_| !self.implements_itself(def, tr)) else { continue };
+                self.derived_set_mut(tr).expect("a derivable trait").insert(def);
+                self.inherited_impls.entry(def).or_default().push(InheritedImpl { trait_: tr, from });
+            }
+        }
+    }
+
+    /// Whether the struct or enum `def` implements `tr` by its own declaration: `@impl(tr)`, an `impl` block, or
+    /// `Clone` as a copy type.
+    fn implements_itself(&self, def: DefId, tr: DefId) -> bool {
+        let is_copy = matches!(self.type_decl(def), Some(TypeDecl::Copy(_)));
+        let implemented = |ty: TyId| match self.types.kind(ty) {
+            TyKind::Struct { def: d, .. } | TyKind::Enum { def: d, .. } => *d == def,
+            _ => false,
+        };
+        self.impl_requests.contains_key(&(def, tr))
+            || is_copy && Some(tr) == self.lang.clone
+            || self.trait_impls.iter().any(|i| i.trait_ == tr && implemented(i.self_ty))
+    }
+
+    /// The struct whose `@impl(..)` makes the nested type `def` implement `tr`.
+    fn inherits_from(&self, def: DefId, tr: DefId) -> Option<DefId> {
+        self.inherited_impls.get(&def)?.iter().find(|i| i.trait_ == tr).map(|i| i.from)
+    }
+
     /// The set of the structs and enums declared `@impl(tr)`, if the compiler can implement `tr`.
     pub(super) fn derived_set_mut(&mut self, tr: DefId) -> Option<&mut HashSet<DefId>> {
         let l = self.lang;
@@ -46,9 +85,18 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The span of `tr` in the `@impl(..)` of the struct or enum `def`, if it is written there.
+    /// The span of `tr` in the `@impl(..)` of the struct or enum `def`, or of the struct around it whose `@impl(..)`
+    /// covers it.
     fn request_span(&self, def: DefId, tr: Option<DefId>) -> Option<Span> {
-        self.impl_requests.get(&(def, tr?)).copied()
+        let requesting = self.inherits_from(def, tr?).unwrap_or(def);
+        self.impl_requests.get(&(requesting, tr?)).copied()
+    }
+
+    /// `d`, an error about `@impl(tr)` for `def`, with the reason if the `@impl(..)` is written on a struct around it.
+    fn explain_inherited(&self, d: Diag, def: DefId, tr: DefId) -> Diag {
+        let Some(from) = self.inherits_from(def, tr) else { return d };
+        let [name, outer, tn] = [def, from, tr].map(|d| &self.program.def(d).name);
+        d.note(format!("the `@impl({tn})` of `{outer}` also covers the types declared inside `{outer}`, such as `{name}`"))
     }
 
     /// `@impl(Tr)` of the trait `tr` on the struct or enum `def` named `name` with the `members` (fields, or the
@@ -65,13 +113,23 @@ impl<'p> Checker<'p> {
                 true => self.is_derivable_for_some_instance(m.ty, tr),
                 false => self.is_derivable_member(m.ty, tr),
             };
-            if derivable {
+            // a type declared inside the struct that is covered by the same `@impl` is reported itself
+            let reported = match self.kind_of(m.ty) {
+                TyKind::Struct { def: d, .. } | TyKind::Enum { def: d, .. } => self.inherits_from(d, tr).is_some(),
+                _ => false,
+            };
+            if derivable || reported {
                 continue;
             }
             let ts = self.ty_str(m.ty);
             // a sequence implements `Eq` and `Ord` when its elements do: the elements need the impl
             let elem = if generic { None } else { self.innermost_element(m.ty, tr).map(|e| self.ty_str(e)) };
+            let inherited = self.inherits_from(def, tr).is_some();
             let (msg, hint) = match generic {
+                _ if inherited => (
+                    format!("{} of type `{ts}` does not implement `{tn}`", m.desc),
+                    format!("implement `{tn}` for `{}`, or implement it for `{name}` by hand: `{hand_written}`", elem.as_ref().unwrap_or(&ts)),
+                ),
                 true => (
                     format!("{} of type `{ts}` does not implement `{tn}` for any type arguments", m.desc),
                     format!("remove `{tn}` from `@impl` and write the impl by hand: `{hand_written}`"),
@@ -91,6 +149,7 @@ impl<'p> Checker<'p> {
             if let Some(at) = self.request_span(def, Some(tr)) {
                 d = d.local_label(at, format!("`{tn}` is requested here"));
             }
+            let d = self.explain_inherited(d, def, tr);
             let d = if generic {
                 d.note(format!(
                     "whatever the type arguments are, `{ts}` does not implement `{tn}`, so `@impl({tn})` would cover \
@@ -184,9 +243,7 @@ impl<'p> Checker<'p> {
     /// A trait with a method `name` that the declaration of `ty` asks for with `@impl(..)`, but which this instance
     /// does not implement (`b.clone()` for a `Box[S]` with an `S` without `Clone`).
     pub(super) fn unmet_derived_with_method(&mut self, ty: TyId, name: &str) -> Option<DefId> {
-        let l = self.lang;
-        let derivable = [l.clone, l.fmt, l.eq, l.hash, l.ord].into_iter().flatten();
-        derivable.into_iter().find(|tr| self.trait_member(*tr, name).is_some() && self.unmet_derived(ty, *tr).is_some())
+        self.derivable_traits().into_iter().find(|tr| self.trait_member(*tr, name).is_some() && self.unmet_derived(ty, *tr).is_some())
     }
 
     /// [`Checker::explain_unmet`] for the trait `tr` if there is one, else `d` with the `hint`.
@@ -364,6 +421,9 @@ impl<'p> Checker<'p> {
         let at = self.request_span(def, self.lang.clone).unwrap_or(self.program.def(def).span);
         let msg = format!("`Clone` cannot be implemented for `{name}`: it has fields that hold links");
         let mut d = self.err(at, msg);
+        if let Some(clone) = self.lang.clone {
+            d = self.explain_inherited(d, def, clone);
+        }
         for (span, label) in linking {
             d = d.label(self.module, span, label);
         }

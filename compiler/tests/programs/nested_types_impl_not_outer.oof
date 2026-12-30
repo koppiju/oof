@@ -1,0 +1,10 @@
+//@ compile-fail: a value of type `Token` cannot be formatted
+use std.io
+
+struct Token(@impl(Fmt)
+    enum Kind(NUMBER(usize), NEWLINE) kind)
+
+u8 main() {
+    io::println(f"{Token(NEWLINE)}")
+    0
+}

@@ -72,6 +72,13 @@ impl NestedTypes {
         self.inside.get(&of).map_or(&[], Vec::as_slice)
     }
 
+    /// All nested types, each after the structs around it.
+    pub fn all(&self) -> Vec<DefId> {
+        let mut types: Vec<DefId> = self.outer.keys().copied().collect();
+        types.sort();
+        types
+    }
+
     /// The struct that the type `def` is declared in.
     pub fn outer(&self, def: DefId) -> Option<DefId> {
         self.outer.get(&def).copied()

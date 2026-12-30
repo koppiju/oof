@@ -265,6 +265,14 @@ impl LangItems {
     }
 }
 
+/// A trait that the compiler implements for a type declared inside a struct because of the `@impl(..)` of the struct.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct InheritedImpl {
+    pub trait_: DefId,
+    /// the struct with the `@impl(..)`
+    pub from: DefId,
+}
+
 /// The generic part of the front end's output, consumed by monomorphization. After monomorphization, the
 /// program contains no generic items and this table is empty.
 #[derive(Debug, Clone, Default)]
@@ -290,6 +298,9 @@ pub struct GenericItems {
     pub derived_ord: HashSet<DefId>,
     /// the indexes of the type parameters named by `@linear(R)` on a struct or enum, which is as affine as their arguments
     pub linear_params: HashMap<DefId, Vec<usize>>,
+    /// the traits of the sets above that a type declared inside a struct is in because the `@impl(..)` of a struct
+    /// around it asks for them, in the order `Clone`, `Fmt`, `Eq`, `Hash`, `Ord`
+    pub inherited_impls: HashMap<DefId, Vec<InheritedImpl>>,
     pub lang: LangItems,
 }
 

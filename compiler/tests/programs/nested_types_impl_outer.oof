@@ -1,0 +1,79 @@
+//@ run
+// `@impl(..)` on a struct also covers the types declared inside it, at every depth, except for the traits that they
+// implement themselves.
+use std.hash::Hash
+use std.io
+
+@copy
+enum Operator(Plus, Times)
+
+// a variant may have the name of the type of its payload
+@impl(Fmt, Eq)
+pub struct Token(
+    enum Kind(
+        Number(usize),
+        Operator(Operator),
+        Identifier([char]),
+        Newline,
+    ) kind,
+    usize location,
+)
+
+@impl(Fmt, Eq, Clone, Hash, Ord)
+struct Order(
+    struct Customer(
+        u32 id,
+
+        struct Address(
+            u32 zip,
+            enum Kind(HOME, WORK) kind,
+        ) address,
+    ) customer,
+)
+
+// its own `impl` counts, and the types inside it are still covered; its own `@impl` adds to the others
+@impl(Fmt)
+struct Outer(
+    struct Plain(enum Deep(A(u32 n), B) deep) plain,
+    @impl(Eq)
+    struct More(u32 n) more,
+)
+
+impl Fmt for Outer::Plain {
+    u0 .fmt(&mut Formatter out) {
+        out.write("plain with ");
+        this.deep.fmt(out)
+    }
+}
+
+@impl(Fmt, Eq)
+struct Tree[T](struct Node(
+    T value,
+    enum Side(LEFT, RIGHT) side,
+) root)
+
+u8 main() {
+    tokens := [
+        Token(Number(5), 0),
+        Token(Kind::Operator(Operator::Plus), 1),
+        Token(Kind::Identifier("ab".copy()), 2),
+        Token(Newline, 3),
+    ]
+    for t in &tokens {
+        io::println(f"{t} {t.kind}")
+    }
+
+    io::println(f"{tokens[0] == tokens[0]} {tokens[0].kind == tokens[3].kind}")
+
+    a := Order(Customer(1, Address(10, HOME)))
+    b := a.clone()
+    c := Order(Customer(1, Address(10, WORK)))
+    io::println(f"{a == b} {a < c} {a.customer.address == c.customer.address} {b.customer}")
+
+    o := Outer(Plain(Deep::A(3)), More(4))
+    io::println(f"{o} {o.more == Outer::More(4)}")
+
+    t := Tree(Node(2.5, LEFT))
+    io::println(f"{t} {t.root.side} {t == Tree(Node(2.5, RIGHT))}")
+    0
+}

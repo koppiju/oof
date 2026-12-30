@@ -16,6 +16,7 @@ use crate::datastructures::builtins::Builtin;
 use crate::datastructures::ir::hir::ExprKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
+use crate::datastructures::types::def::DefId;
 use crate::testing::space::Space;
 use crate::testing::sut;
 use crate::utils::diag::Diag;
@@ -150,6 +151,11 @@ impl FileView<'_> {
             text.push_str(&format!("\n\n*test inputs*: {}", space.summary()));
         }
         if let Entity::Def(def) = self.table().entity(id)
+            && let Some(inherited) = self.inherited_impls_text(def)
+        {
+            text.push_str(&format!("\n\n{inherited}"));
+        }
+        if let Entity::Def(def) = self.table().entity(id)
             && let Some(attributes) = self.inferred_attributes_text(def)
         {
             text.push_str(&format!("\n\n{attributes}"));
@@ -167,6 +173,22 @@ impl FileView<'_> {
             text.push_str(&docs);
         }
         text
+    }
+
+    /// ``*implements* `Fmt`, `Eq` (from the `@impl` of `Token`)``: the traits that the type `def`, declared inside a
+    /// struct, implements because of the `@impl(..)` of a struct around it.
+    fn inherited_impls_text(&self, def: DefId) -> Option<String> {
+        let program = &self.analysis.program;
+        let inherited = self.analysis.typed.as_ref()?.generic.inherited_impls.get(&def)?;
+        let mut structs: Vec<DefId> = inherited.iter().map(|i| i.from).collect();
+        structs.sort();
+        structs.dedup();
+        let from = |outer: DefId| {
+            let traits = inherited.iter().filter(|i| i.from == outer);
+            let traits: Vec<String> = traits.map(|i| format!("`{}`", program.def(i.trait_).name)).collect();
+            format!("*implements* {} (from the `@impl` of `{}`)", traits.join(", "), program.def(outer).name)
+        };
+        Some(structs.into_iter().map(from).collect::<Vec<_>>().join("\n\n"))
     }
 
     /// Whether the diagnostic `d` is located in this file at `offset`.
