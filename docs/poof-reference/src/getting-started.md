@@ -12,8 +12,8 @@ created the project `hello`
 $ cd hello
 ```
 
-The new directory contains three files: `poof.toml` with the settings, `.gitignore` for the build output, and the program
-`main.oof`:
+The new directory contains three files: [`poof.toml`](poof-toml.md) with the settings and their default values, `.gitignore` for
+the build output, and the program `main.oof`:
 
 ```oof
 use std.process

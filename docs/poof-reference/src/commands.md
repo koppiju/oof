@@ -47,7 +47,8 @@ poof new <path>
 ```
 
 Creates a project in the new directory `<path>`. The project has the name of the directory, which must consist of letters, digits,
-`_` and `-` and begin with a letter or `_`.
+`_` and `-` and begin with a letter or `_`. Its [`poof.toml`](poof-toml.md) contains the most important settings with their default
+values, ready to be changed.
 
 ## `poof init`
 

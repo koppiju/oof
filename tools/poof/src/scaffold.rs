@@ -12,14 +12,45 @@ const HELLO: &str = "use std.process\nuse std.io\n\n\
 // Greets the first command-line argument (`poof run -- oof`), or the world.\n\
 u8 main() {\n    name := process::arg(1) else \"world\"\n    io::println(f\"Hello, {name}!\")\n    0\n}\n";
 
+/// What the `poof.toml` of a new project contains after the `[package]` table: the defaults of the settings that projects
+/// change most, so that they can be seen and edited in place.
+const DEFAULT_SETTINGS: &str = r#"
+# Settings of all modes
+[settings]
+halts = "advice"      # functions that may run forever: "advice", "all" (an error) or "off"
+strict = "off"        # "on": runtime checks that you have not written yourself are errors
+static = "off"        # "on": all runtime checks are errors
+
+# The mode for working on the program, used by default
+[mode.dev]
+report = "new"        # runtime checks shown after a build: "new", "summary", "text" (all) or "off"
+opt-level = 0         # how much the program is optimized: 0 to 3
+debug-info = true     # information for the debugger
+error-traces = true   # errors record the places that pass them on
+
+# The mode for the finished program, used with `--release`
+[mode.release]
+report = "summary"
+opt-level = 2
+debug-info = false
+error-traces = false
+
+# How `poof fmt` formats the source files
+[fmt]
+line-length = 120
+indent = 4
+select = [
+    "trailing-comma",     # a comma after the last item of a list with one item per line
+    "block-spacing",      # a blank line after a block of several lines
+    "f-string-spacing",   # no spaces inside the braces of f-strings
+    # "sort-uses",        # `use` lines in alphabetical order
+    # "blank-lines",      # one blank line between functions and types
+]
+"#;
+
 /// The `poof.toml` of a new project called `name`.
 fn manifest_text(name: &str) -> String {
-    format!(
-        "[package]\nname = \"{name}\"\nroot = \"{DEFAULT_ROOT}\"\n\n\
-         # Compiler settings of every mode, e.g. `report = \"text\"` or `static = \"on\"`.\n[settings]\n\n\
-         # Modes override the settings; `dev` (the default) and `release` are built in. Select one with `--mode`.\n\
-         [mode.release]\n"
-    )
+    format!("[package]\nname = \"{name}\"\nroot = \"{DEFAULT_ROOT}\"\n{DEFAULT_SETTINGS}")
 }
 
 /// `poof new <path>`: creates the directory `path` with a project named after its last component. Refuses an
@@ -102,13 +133,42 @@ fn create(dir: &Path, name: &str) -> i32 {
 
 #[cfg(test)]
 mod tests {
+    use oof::driver::Job;
+    use oof::utils::formatter::rules::RULES;
+
     use super::*;
-    use crate::manifest::Manifest;
+    use crate::manifest::{BUILTIN_MODES, Manifest};
+    use crate::settings::ReportSetting;
 
     #[test]
     fn the_new_manifest_is_valid() {
         let m = Manifest::parse(&manifest_text("hello")).unwrap();
         assert_eq!(m.name, "hello");
         assert_eq!(m.mode_names(), ["dev", "release"]);
+    }
+
+    #[test]
+    fn the_new_manifest_names_every_formatter_rule() {
+        for rule in &RULES {
+            assert!(DEFAULT_SETTINGS.contains(&format!("\"{}\",", rule.name)), "{}", rule.name);
+        }
+    }
+
+    /// The settings of a new project are the defaults: without them, poof does the same in every mode.
+    #[test]
+    fn the_new_manifest_sets_the_defaults() {
+        let new = Manifest::parse(&manifest_text("hello")).unwrap();
+        let bare = Manifest::parse("[package]\nname = \"hello\"\n").unwrap();
+        assert_eq!((&new.root, &new.fmt), (&bare.root, &bare.fmt));
+        // what the settings of `mode` make of a compilation, and what builds print
+        let effect = |manifest: &Manifest, mode: &str| {
+            let settings = manifest.mode(mode).unwrap();
+            let mut job = Job::new("main.oof".into(), None);
+            settings.apply(&mut job);
+            (format!("{job:?}"), settings.report.unwrap_or(ReportSetting::default_for(mode)))
+        };
+        for mode in BUILTIN_MODES {
+            assert_eq!(effect(&new, mode), effect(&bare, mode), "mode `{mode}`");
+        }
     }
 }
