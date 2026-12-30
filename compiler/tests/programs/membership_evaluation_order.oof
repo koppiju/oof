@@ -1,0 +1,38 @@
+//@ run
+// `x in c` evaluates `x` before `c`, and `x` keeps the value it had then (docs/language-reference/src/expr/operators.md,
+// "Membership").
+use std.io
+
+struct Id(u32 n)
+impl Id { @implicit pub u0 drop(Self self) { io::println(f"drop {self.n}") } }
+impl Eq for Id { u1 .eq(&Self o) { this.n == o.n } }
+
+struct Evens(u32 limit)
+impl Evens { u1 .contains(&u32 n) { *n < this.limit && *n % 2 == 0 } }
+
+u32 say(u32 n) { io::print(f"{n} "); n }
+u32 bump(&mut u32 x) { *x += 1; say(*x) }
+char letter(char c) { io::print(f"{c} "); c }
+[]char word([]char w) { io::print(f"{w} "); w }
+Evens evens(u32 limit) { discard say(limit); Evens(limit) }
+[u32] list(u32 n) { discard say(n); new [n, n + 1] }
+Id id(u32 n) { discard say(n); Id(n) }
+
+u8 main() {
+    io::println(f"{say(1) in [say(2), say(3)]}")
+    io::println(f"{say(1) !in [say(2), say(1)]}")
+    io::println(f"{say(4) in list(3)}")
+    io::println(f"{say(2) in say(1)..say(5)}")
+    io::println(f"{letter('o') in word("oof")}")
+    io::println(f"{say(6) in evens(8)} {say(7) !in evens(8)}")
+    mut a := 2u32
+    io::println(f"{a in [bump(&mut a), 9]}")
+    a = 2
+    io::println(f"{bump(&mut a) in [a, 9]}")
+    a = 2
+    io::println(f"{a in [bump(&mut a), 2]}")
+    // the values are destroyed after the test
+    found := id(1) in [id(2), id(1)]
+    io::println(f"{found}")
+    0
+}

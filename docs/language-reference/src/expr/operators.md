@@ -285,7 +285,7 @@ parentheses.
 | a [`Range[T]` value](#range-values) (*since 0.0.9*) | `r.contains(&x)`: the same test, with the end included if `r.inclusive` |
 | any other type | `c.contains(&x)`: the type declares a method `u1 .contains(&T x)` |
 
-`x` is compared by link: it is neither moved nor copied, so `p in points` works for a move type `Point`. Its type
+`x` is evaluated before `c` and is not moved, so `p in points` works for a move type `Point`. Its type
 must match the elements (or the bounds) as for `==`: `5u32 in a` with `a: [i32; 4]` is a type error. Elements are
 compared with `==`, so their type must support it (built in or `Eq`); range bounds are compared with `<`/`>=`
 (built in or `Ord`). A type answers `in` by declaring `contains`, which lets a set or a bit mask do better than a

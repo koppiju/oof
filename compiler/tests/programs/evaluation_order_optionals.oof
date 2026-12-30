@@ -1,0 +1,15 @@
+//@ run
+// An optional of a move type that is an operand is moved before the next operand changes the variable
+// (docs/language-reference/src/expr/index.md, "Evaluation order").
+use std.io
+
+struct Bag([u32] items)
+
+u32 empty(&mut ?Bag b) { *b = none; 7 }
+u32 size(?Bag b, u32 k) { (if some(x) = &b { x.items.len as u32 } else { 0 }) * 10 + k }
+
+u8 main() {
+    mut ?Bag bag = Bag([1, 2])
+    io::println(f"{size(bag, empty(&mut bag))}")
+    0
+}

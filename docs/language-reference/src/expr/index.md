@@ -110,7 +110,7 @@ Evaluation is strictly left to right. In particular:
 - in a call, the callee (and for a method call the receiver) is evaluated first, then the arguments in the order
   in which they are *written* (also with named arguments),
 - the elements of a list literal are evaluated from first to last,
-- in `e[i]`, `e` is evaluated before `i`,
+- in `e[i]`, `e` is evaluated before `i`, unless `e` is a place (see below),
 - a place used in a value context is read at the moment the operand is evaluated, not later.
 
 There are two exceptions:
@@ -123,6 +123,37 @@ There are two exceptions:
 mut u32 a = 1
 b := a + bump(&mut a)      // a is read (1) before bump runs
 ```
+
+The value of an operand is fixed before the next operand is evaluated. A later operand that changes the variable does not
+change it:
+
+```oof
+use std.io
+
+u32 bump(&mut u32 x) { *x += 1; *x }
+
+u8 main() {
+    mut a := 1u32
+    io::println(f"{a * 10 + bump(&mut a)}")      // 1 * 10 + 2
+    io::println(f"{a} {bump(&mut a)} {a}")
+    0
+}
+```
+
+```text
+12
+2 3 3
+```
+
+Four things are no values yet when the next operand is evaluated:
+
+- A link: `f(&a, bump(&mut a))` gives `f` a link to `a`, which has changed by the time `f` reads it.
+- The left side of `a == b` or `a < b` if its type implements `Eq` or `Ord`, by hand or with `@impl`: the comparison is
+  a call with links to both sides, so it reads `a` after `b` has been evaluated.
+- The array in `xs[i]`: it is read after `i`. If `i` is a call that replaces `xs`, the element comes from the new array.
+- The array of a built-in method such as `xs.push(v)`: it is found after `v`.
+
+Two statements are easier to read than one expression that changes and reads the same variable.
 
 Every read of or write to a place is a separate, instantaneous access. A link held across a call does not reserve
 access to its target; the target may be changed by the callee between two accesses. The rules for accesses are

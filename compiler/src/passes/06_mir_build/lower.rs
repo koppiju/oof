@@ -19,6 +19,7 @@
 //! - `places.rs`: places of place expressions, bounds checks,
 //! - `moves.rs`: transfers out of places and the rules for moving out of places reached through links,
 //! - `operands.rs`: constants and operands,
+//! - `evaluation_order.rs`: the values of operands, fixed from left to right,
 //! - `rvalues.rs`: rvalues (value expressions without control flow),
 //! - `instrumentation.rs`: assignments with their bookkeeping (`l`, `o`) and ownership checks (`O`),
 //! - `expr.rs`: the expression dispatcher (`expr_into`) and assignments,
@@ -47,6 +48,7 @@ mod conditions;
 mod concurrency;
 mod control_flow;
 mod errors;
+mod evaluation_order;
 mod expr;
 mod guards;
 mod inner_locks;
@@ -303,6 +305,8 @@ pub(crate) struct Builder<'a, 'b> {
     assumed_tests: Option<Vec<InstrId>>,
     /// errors: moves the language forbids (`moves.rs`) and constructs that cannot be lowered (yet)
     errors: Vec<Diag>,
+    /// the variables the body links mutably, computed when first needed (`evaluation_order.rs`)
+    linked_mutably: Option<HashSet<LocalId>>,
 }
 
 /// Lowers one body (function body or global initializer returning `ret`). Returns the body with unelaborated
@@ -355,6 +359,7 @@ pub(crate) fn lower_body(
         split_results: Default::default(),
         assumed_tests: None,
         errors: Vec::new(),
+        linked_mutably: None,
     };
     b.unit_sink = b.new_local(tcx.typed.common.unit, None, true, span);
     let params: Vec<Local> = (1..=arg_count as u32).map(Local).collect();
