@@ -162,7 +162,7 @@ impl<'a> Cx<'a> {
         }
     }
 
-    /// C expression of the parent or root label (`storage_owner` of `oofrt_buffer_reserve_one`) that new element
+    /// C expression of the parent or root label (`storage_owner` of `oofrt_buffer_reserve`) that new element
     /// storage of a growable array whose handle lies in the root `holder` gets.
     pub(crate) fn storage_owner(&self, holder: &str) -> String {
         match self.forest_word() {

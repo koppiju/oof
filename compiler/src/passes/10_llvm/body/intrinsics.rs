@@ -19,6 +19,15 @@ struct Sink {
     alternate: Value,
 }
 
+/// How the element storage of a growable array grows.
+pub(crate) struct Growth<'r> {
+    pub(crate) elem: TyId,
+    /// the root the array's handle lies in
+    pub(crate) holder: &'r Root,
+    /// the site of the relocation check (`null`: it is proven)
+    pub(crate) site: Value,
+}
+
 impl Ll<'_, '_> {
     /// The intrinsic call `i(args)` storing its result into `dest` (`isite`: the site of the relocation check of
     /// `push` or `pop`, if it was not proven).
@@ -243,7 +252,7 @@ impl Ll<'_, '_> {
     }
 
     /// The site of the relocation check a growable array operation reports (`null` if it was proven).
-    fn relocation_site(&mut self, f: &mut FnLl, isite: Option<InstrId>, origin: Origin) -> Value {
+    pub(crate) fn relocation_site(&mut self, f: &mut FnLl, isite: Option<InstrId>, origin: Origin) -> Value {
         let name = match (isite, f.last_r_site.clone()) {
             (Some(id), _) => Some(self.cx.site(id, f.module, origin.span.lo)),
             (None, last) => last,
@@ -269,10 +278,8 @@ impl Ll<'_, '_> {
             other => other,
         };
         let layout = self.layouts.layout(self.cx, elem);
-        let mut args = vec![buf.clone()];
-        args.extend(self.growth_args(f, elem, &holder, site));
-        self.rt(&mut f.b, "oofrt_buffer_reserve_one", &args);
-        let len = self.load_member(f, &buf, buffer, "len", Scalar::I64);
+        let grow = Growth { elem, holder: &holder, site };
+        let len = self.make_room(f, (&buf, buffer), &Value::int(Scalar::I64, 1), &grow);
         if !zst {
             let data = self.load_member(f, &buf, buffer, "data", Scalar::Ptr);
             let slot = f.b.element(&data, &len, layout.size);
@@ -294,16 +301,32 @@ impl Ll<'_, '_> {
         let site = self.relocation_site(f, isite, origin);
         let extra = self.operand(f, n, Some(self.cx.typed.common.usize))?.scalar()?;
         let mut args = vec![buf, extra];
-        args.extend(self.growth_args(f, elem, &holder, site));
+        args.extend(self.growth_args(f, &Growth { elem, holder: &holder, site }));
         let grown = self.rt(&mut f.b, "oofrt_buffer_try_reserve", &args).expect("a flag");
         self.store_result(f, dest, Op::Scalar(grown))
     }
 
-    /// The arguments of the runtime's growth functions after the handle (and count) for a growable array of `[elem]`
-    /// whose handle lies in `holder`: element size and alignment, header words, storage owner and the relocation
-    /// check `site`. Storage whose header has no ownership parent records no owner, and no relocation check
-    /// inspects storage without header.
-    fn growth_args(&mut self, f: &mut FnLl, elem: TyId, holder: &Root, site: Value) -> [Value; 5] {
+    /// Makes room for `extra` more elements in the growable array of type `buffer` whose handle is at `buf`, and
+    /// returns its length. The runtime is only called where the storage has to grow.
+    pub(crate) fn make_room(&mut self, f: &mut FnLl, (buf, buffer): (&Value, TyId), extra: &Value, growth: &Growth) -> Value {
+        let len = self.load_member(f, buf, buffer, "len", Scalar::I64);
+        let cap = self.load_member(f, buf, buffer, "cap", Scalar::I64);
+        let room = f.b.value(Scalar::I64, format!("sub i64 {}, {}", cap.text, len.text));
+        let full = f.b.value(Scalar::I1, format!("icmp ult i64 {}, {}", room.text, extra.text));
+        let (grow, ready) = (f.b.fresh_label("grow"), f.b.fresh_label("room"));
+        f.b.terminate(format!("br i1 {}, label %{grow}, label %{ready}, !prof !0", full.text));
+        f.b.label(&grow);
+        let mut args = vec![buf.clone(), extra.clone()];
+        args.extend(self.growth_args(f, growth));
+        self.rt(&mut f.b, "oofrt_buffer_reserve", &args);
+        f.b.label(&ready);
+        len
+    }
+
+    /// The arguments of the runtime's growth functions after the handle and the count: element size and alignment,
+    /// header words, storage owner and the relocation check. Storage whose header has no ownership parent records no
+    /// owner, and no relocation check inspects storage without header.
+    fn growth_args(&mut self, f: &mut FnLl, &Growth { elem, holder, ref site }: &Growth) -> [Value; 5] {
         let layout = self.layouts.layout(self.cx, elem);
         let (size, align) = if self.cx.is_zst(elem) { (1, 1) } else { (layout.size, layout.align) };
         let header = self.cx.headers.buffer(elem);
@@ -315,7 +338,7 @@ impl Ll<'_, '_> {
             }
             false => Value::null(),
         };
-        let site = if header.words() > 0 { site } else { Value::null() };
+        let site = if header.words() > 0 { site.clone() } else { Value::null() };
         [
             Value::int(Scalar::I64, size as i128),
             Value::int(Scalar::I64, align as i128),

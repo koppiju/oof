@@ -2082,9 +2082,9 @@ static bool oofrt_buffer_grow(oofrt_buffer *buf, uint64_t extra, size_t elem_siz
     return true;
 }
 
-void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, unsigned header_words,
-                              oofrt_header *storage_owner, const oofrt_site *site) {
-    oofrt_buffer_grow(buf, 1, elem_size, elem_align, header_words, storage_owner, site, false);
+void oofrt_buffer_reserve(oofrt_buffer *buf, uint64_t extra, size_t elem_size, size_t elem_align,
+                          unsigned header_words, oofrt_header *storage_owner, const oofrt_site *site) {
+    oofrt_buffer_grow(buf, extra, elem_size, elem_align, header_words, storage_owner, site, false);
 }
 
 bool oofrt_buffer_try_reserve(oofrt_buffer *buf, uint64_t extra, size_t elem_size, size_t elem_align,

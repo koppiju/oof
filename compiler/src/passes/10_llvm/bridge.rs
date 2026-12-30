@@ -66,7 +66,11 @@ const RUNTIME: &[(&str, &str, &[&str])] = &[
     ("oofrt_root_leave", "void", &["void *"]),
     ("oofrt_forget", "void", &["const void *", "oofrt_header *"]),
     ("oofrt_expose", "void", &["const void *", "size_t", "oofrt_header *"]),
-    ("oofrt_buffer_reserve_one", "void", &["oofrt_buffer *", "size_t", "size_t", "unsigned", "oofrt_header *", "const oofrt_site *"]),
+    (
+        "oofrt_buffer_reserve",
+        "void",
+        &["oofrt_buffer *", "uint64_t", "size_t", "size_t", "unsigned", "oofrt_header *", "const oofrt_site *"],
+    ),
     (
         "oofrt_buffer_try_reserve",
         "bool",

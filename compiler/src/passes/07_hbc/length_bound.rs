@@ -3,7 +3,7 @@
 //!
 //! *Why.* The elements of a sequence lie in one object: a growable array's buffer, a fixed array, or (for a slice) a
 //! part of one of them (oof has no way to build a slice from a raw pointer and a length). A growable array starts
-//! empty and grows only in `oofrt_buffer_reserve_one`, which refuses a capacity above `PTRDIFF_MAX / size` elements
+//! empty and grows only in `oofrt_buffer_reserve`, which refuses a capacity above `PTRDIFF_MAX / size` elements
 //! (an out-of-memory panic), so `len <= cap <= PTRDIFF_MAX` and neither the doubling nor `cap * size` wraps; the
 //! texts formatting writes into are limited to `PTRDIFF_MAX` bytes the same way. A fixed array has a constant
 //! length, and a program with an array type above 2^60 - 1 bytes is rejected (`llvm::type_sizes`; the analyses

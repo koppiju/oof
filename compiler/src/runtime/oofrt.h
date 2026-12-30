@@ -1125,14 +1125,13 @@ static inline void oofrt_check_not_frozen_buffer(const oofrt_buffer *b, size_t e
 }
 #endif
 
-/* ensures capacity for one more element of an array whose storage has a header of `header_words` fields (0: none);
- * checks that no link points into the old storage if it has to be relocated (`site` not NULL; needs a header).
+/* ensures capacity for `extra` more elements of an array whose storage has a header of `header_words` fields (0:
+ * none), growing it to at least double the capacity; panics if no memory is left (`buf` is unchanged then); checks that no link points into the old storage if it has to be relocated (`site` not NULL; needs a header).
  * `storage_owner` is the (tagged) parent or root label the storage gets, see oofrt_storage_parent_of /
  * oofrt_storage_root_of; it is ignored for headers without that field. */
-void oofrt_buffer_reserve_one(oofrt_buffer *buf, size_t elem_size, size_t elem_align, unsigned header_words,
-                              oofrt_header *storage_owner, const oofrt_site *site);
-/* ensures capacity for `extra` more elements like oofrt_buffer_reserve_one (growing to at least double the
- * capacity), but returns false instead of panicking when no memory is left or the storage would exceed PTRDIFF_MAX
+void oofrt_buffer_reserve(oofrt_buffer *buf, uint64_t extra, size_t elem_size, size_t elem_align,
+                          unsigned header_words, oofrt_header *storage_owner, const oofrt_site *site);
+/* ensures capacity for `extra` more elements like oofrt_buffer_reserve, but returns false instead of panicking when no memory is left or the storage would exceed PTRDIFF_MAX
  * bytes; `buf` is unchanged then. The fallible growth of `try_push` / `try_reserve`. */
 bool oofrt_buffer_try_reserve(oofrt_buffer *buf, uint64_t extra, size_t elem_size, size_t elem_align,
                               unsigned header_words, oofrt_header *storage_owner, const oofrt_site *site);

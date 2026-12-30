@@ -845,8 +845,8 @@ int main(void) {
     /* buffers; a view on the storage follows it when it moves */
     oofrt_buffer buf = {0};
     for (int i = 0; i < 100; i++) {
-        oofrt_buffer_reserve_one(&buf, sizeof(int), _Alignof(int), OOFRT_HEADER_WORDS, oofrt_storage_parent_of(NULL),
-                                 &site);
+        oofrt_buffer_reserve(&buf, 1, sizeof(int), _Alignof(int), OOFRT_HEADER_WORDS, oofrt_storage_parent_of(NULL),
+                             &site);
         assert(oofrt_is_storage(oofrt_header_of(buf.data)) && oofrt_owning_root(oofrt_header_of(buf.data)) == NULL);
         ((int *)buf.data)[buf.len++] = i;
     }
@@ -873,8 +873,8 @@ int main(void) {
         assert(*q == 7);
         oofrt_free(q, words);
         for (int i = 0; i < 100; i++) {
-            oofrt_buffer_reserve_one(&buf, sizeof(int), _Alignof(int), words, oofrt_tag_storage(NULL),
-                                     words > 0 ? &site : NULL);
+            oofrt_buffer_reserve(&buf, 1, sizeof(int), _Alignof(int), words, oofrt_tag_storage(NULL),
+                                 words > 0 ? &site : NULL);
             ((int *)buf.data)[buf.len++] = i;
         }
         assert(buf.len == 100 && buf.cap >= 100 && ((int *)buf.data)[0] == 0 && ((int *)buf.data)[99] == 99);
