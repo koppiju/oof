@@ -1,0 +1,33 @@
+//@ run
+// The values on the way to a place are computed from left to right, then the operands, and the place is found last: an
+// operand that changes the array on the way is seen, the indices computed before it stay as they were.
+use std.io
+
+struct Row([i64] cells)
+
+usize say(usize n) {
+    io::println(f"index {n}")
+    n
+}
+
+i64 grow(&mut [Row] rows) {
+    rows.push(Row([7, 8, 9]))
+    io::println(f"rows {rows.len}")
+    9
+}
+
+usize replace_rows(&mut [Row] rows) {
+    *rows = [Row([1, 2]), Row([3, 4])]
+    1
+}
+
+u8 main() {
+    mut [Row] rows = [Row([1, 2, 3]), Row([4, 5, 6])]
+    io::println(f"nested {rows[say(1)].cells[say(2)]}")
+    rows[say(2)].cells.push(grow(&mut rows))
+    io::println(f"pushed {rows[2].cells.len}")
+    io::println(f"new element {rows[1].cells[replace_rows(&mut rows)]}")
+    s := rows[say(0)].cells[say(0)..say(1)]
+    io::println(f"slice {s[0]}")
+    0
+}

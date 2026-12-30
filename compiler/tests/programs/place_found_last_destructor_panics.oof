@@ -1,0 +1,25 @@
+//@ panic: out of range for length
+// The temporary in the condition is destroyed at the end of the condition: its destructor may change the array.
+use std.io
+
+struct Box([i64; 3] a)
+
+@tls mut [Box] boxes = new [Box]
+
+u0 shorten() { boxes = [Box([1, 2, 3])] }
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) {
+        shorten()
+        io::println(f"drop {self.id}")
+    }
+}
+
+u8 main() {
+    boxes = [Box([5, 6, 7]), Box([15, 16, 17])]
+    x := boxes[1].a[if (new Item(1)).id == 1 { 1 } else { 0 }]
+    io::println(f"read {x}")
+    0
+}

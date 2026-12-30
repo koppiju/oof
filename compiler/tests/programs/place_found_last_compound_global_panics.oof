@@ -1,0 +1,19 @@
+//@ panic: out of range for length
+// The target of `+=` is looked up after its index, which has replaced the global array.
+use std.io
+
+struct Box([i64; 3] a)
+
+@tls mut [Box] boxes = new [Box]
+
+usize shorten() {
+    boxes = [Box([1, 2, 3])]
+    2
+}
+
+u8 main() {
+    boxes = [Box([5, 6, 7]), Box([15, 16, 17])]
+    boxes[1].a[shorten()] += 1
+    io::println(f"written {boxes[0].a[2]}")
+    0
+}

@@ -1,0 +1,23 @@
+//@ panic: runtime check A0001 in joined failed: two targets of the `lock` block are the same storage, and the block may write it
+// The index of the second target makes the link `p` point to the other account. After that, the ways of both targets lead to the
+// same object: a panic, and the block doesn't wait for itself.
+struct Account(i64 balance)
+
+usize exchange(&mut &mut sync Account p, &mut &mut sync Account q) {
+    swap(p, q)
+    1
+}
+
+i64 joined(&mut [*mut sync Account] accounts) {
+    mut &mut sync Account p = &mut *(*accounts)[0]
+    mut &mut sync Account q = &mut *(*accounts)[1]
+    lock *p as mut a, *(*accounts)[exchange(&mut p, &mut q)] as mut b {
+        a.balance += b.balance
+        a.balance
+    }
+}
+
+u8 main() {
+    mut [*mut sync Account] accounts = [new Account(1), new Account(2)]
+    joined(&mut accounts) as u8
+}

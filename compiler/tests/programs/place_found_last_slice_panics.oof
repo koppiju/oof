@@ -1,0 +1,15 @@
+//@ panic: out of range for length
+// The array of a slice is looked up after the bounds of the slice.
+use std.io
+
+usize shorten(&mut [[i64]] v) {
+    *v = [[1, 2, 3]]
+    2
+}
+
+u8 main() {
+    mut [[i64]] v = [[5, 6, 7], [15, 16, 17]]
+    s := v[1][0..shorten(&mut v)]
+    io::println(f"slice {s.len}")
+    0
+}

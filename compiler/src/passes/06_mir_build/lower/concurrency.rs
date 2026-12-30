@@ -35,7 +35,9 @@ impl Builder<'_, '_> {
             self.pop_scope();
             return;
         }
-        let places: Vec<(Place, &LockTarget)> = targets.iter().map(|t| (self.lock_target(t, header), t)).collect();
+        let written: Vec<ExprId> = targets.iter().map(|t| t.place).collect();
+        let places: Vec<(Place, &LockTarget)> = self
+            .places_together(&written, |this| targets.iter().map(|t| (this.lock_target(t, header), t)).collect());
         let locks: Vec<(Place, LockMode)> =
             places.iter().filter(|(_, t)| t.sync).map(|(p, t)| (p.clone(), lock_mode(t))).collect();
         let mut acquisition = None;

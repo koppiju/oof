@@ -24,7 +24,7 @@ use crate::datastructures::ir::mir::{Lent, Operand, Place, RtKind, RtOp, RtOpKin
 impl Builder<'_, '_> {
     /// `dest = kind(args)` for a memory predicate `kind` (see the module documentation).
     pub(super) fn predicate_into(&mut self, dest: &Place, kind: Intrinsic, args: &[ExprId]) {
-        let places: Vec<Place> = args.iter().map(|a| self.place(*a)).collect();
+        let places = self.places_together(args, |this| args.iter().map(|a| this.place(*a)).collect::<Vec<_>>());
         let place = |i: usize| places[i].clone();
         let (rt_kind, op) = match kind {
             Intrinsic::Unlinked => (RtKind::LifetimeCheck, RtOpKind::CheckUnlinked { place: place(0) }),

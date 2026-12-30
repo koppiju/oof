@@ -1,0 +1,18 @@
+//@ panic: out of range for length
+// All values on the way to the targets of a `lock` are computed before the targets are looked up.
+use std.io
+
+usize clear(&mut [i64] v) {
+    v.clear()
+    0
+}
+
+u8 main() {
+    mut [i64] v = [5, 6, 7]
+    mut [i64] w = [1]
+    lock v[1] as mut a, w[clear(&mut v)] as mut b {
+        a += b
+        io::println(f"sum {a}")
+    }
+    0
+}

@@ -1,0 +1,29 @@
+//@ panic: out of range for length
+// An implicit conversion calls an `init`: it may change the array on the way to the element.
+use std.io
+
+struct Box([i64; 3] a)
+
+@tls mut [Box] boxes = new [Box]
+
+u0 shorten() { boxes = [Box([1, 2, 3])] }
+
+@copy
+struct Key(i64 v)
+
+impl Key {
+    @implicit
+    Self init(i64 v) {
+        shorten()
+        Self(v)
+    }
+}
+
+usize index(Key k) { k.v as usize }
+
+u8 main() {
+    boxes = [Box([5, 6, 7]), Box([15, 16, 17])]
+    x := boxes[1].a[index(1)]
+    io::println(f"read {x}")
+    0
+}

@@ -1,0 +1,17 @@
+//@ panic: out of range for length
+// The index inside the element is computed before the element is looked up: the array is shorter by then.
+use std.io
+
+struct Box([i64; 3] a)
+
+usize shorten(&mut [Box] v) {
+    *v = [Box([1, 2, 3])]
+    2
+}
+
+u8 main() {
+    mut [Box] v = [Box([5, 6, 7]), Box([15, 16, 17])]
+    x := v[1].a[shorten(&mut v)]
+    io::println(f"read {x}")
+    0
+}

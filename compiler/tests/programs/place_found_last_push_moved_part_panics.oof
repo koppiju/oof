@@ -1,0 +1,18 @@
+//@ panic: unwrapped none
+// Moving a part out of the payload empties the optional: there is no array to push it onto any more.
+use std.io
+
+struct Item(i64 id)
+impl Item {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"drop {self.id}") }
+}
+
+struct Group([*Item] items, *Item last)
+
+u8 main() {
+    ?*mut Group o = some(new Group([new Item(1)], new Item(2)))
+    (*o?!).items.push((*o?!).last)
+    io::println("pushed")
+    0
+}
