@@ -238,7 +238,7 @@ impl Checker<'_> {
         type_args: &[ast::Type],
     ) -> Option<(DefId, Vec<TyId>)> {
         let saved = std::mem::replace(&mut self.module, scope.module);
-        let explicit: Vec<TyId> = self.silently(|this| type_args.iter().map(|t| this.lower_ty(t)).collect());
+        let explicit: Vec<TyId> = self.silently(|this| this.leading_args(path, type_args));
         let found = self.assoc_constant_of_path(path, &explicit);
         self.module = saved;
         let (f, inner) = found?;

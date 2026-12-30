@@ -13,6 +13,7 @@ use super::requests::{Helper, Request};
 use crate::datastructures::ir::ast::{self, ExprKind, ItemKind, Lit, TypeKind, UnOp};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::display::with_type_args;
 use crate::utils::doc_comments::doc_comment;
 
 /// The description of a requesting type: the expression, and the locations its `Span(n)` values stand for.
@@ -74,6 +75,23 @@ impl Writer<'_> {
         &self.source[span.lo..span.hi]
     }
 
+    /// The type `ty` of a field as the user wrote it. A type that the field declares itself (`enum Kind(..) kind`) is
+    /// named by its path, with the type parameters of the struct around it.
+    fn type_text(&self, ty: &ast::Type) -> String {
+        let written = |t: &ast::Type| self.text(t.span).to_string();
+        match &ty.kind {
+            TypeKind::Path { path, args } if ty.is_declared_here() => {
+                let name = path.segments[0].name.clone();
+                let params: Vec<String> = args.iter().map(|a| match &a.kind {
+                    TypeKind::Path { path, .. } => path.segments[0].name.clone(),
+                    _ => written(a),
+                }).collect();
+                if params.is_empty() { name } else { with_type_args(&name, &params.join(", ")) }
+            }
+            _ => written(ty),
+        }
+    }
+
     /// The doc comment of the declaration at `span` with the attributes `attrs`, as a text: `""` if it has none.
     fn doc(&self, attrs: &[ast::Attribute], span: Span) -> String {
         literal(&doc_comment(self.source, attrs, span.lo).unwrap_or_default())
@@ -82,7 +100,7 @@ impl Writer<'_> {
     /// The parts of the description of the type `name` with the parameters `generics`, declared by `item`.
     fn type_parts(&mut self, name: &ast::Ident, generics: &[ast::GenericParam], item: &ast::Item) -> TypeParts {
         let params: Vec<&str> = generics.iter().map(|g| g.name.name.as_str()).collect();
-        let ty = if params.is_empty() { name.name.clone() } else { format!("{}[{}]", name.name, params.join(", ")) };
+        let ty = if params.is_empty() { name.name.clone() } else { with_type_args(&name.name, &params.join(", ")) };
         let generics: Vec<String> = generics
             .iter()
             .map(|g| {
@@ -102,7 +120,7 @@ impl Writer<'_> {
             .iter()
             .enumerate()
             .map(|(i, f)| {
-                let (name, ty) = (source_code(&f.name.name), source_code(self.text(f.ty.span)));
+                let (name, ty) = (source_code(&f.name.name), source_code(&self.type_text(&f.ty)));
                 let default = f.default.as_ref().map(|e| format!("some({})", source_code(self.text(e.span))));
                 let default = default.unwrap_or_else(|| "none".into());
                 let (doc, attrs, span) = (self.doc(&f.attrs, f.span), self.attrs(&f.attrs), self.span(f.name.span));

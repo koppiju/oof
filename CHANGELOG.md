@@ -14,6 +14,12 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   (`while i < text.len && text[i] != ' ' { i += 1 }`), two numbers may move towards each other
   (`while lo < hi { lo += 1; hi -= 1 }`), and a step such as `i +%= 1` counts where it cannot overflow. All loops of the
   runtime written in oof are proven.
+- A struct or an enum can be declared inside a struct, as the type of a field: `struct LexerErr(enum Kind(BAD, EOF) kind)`
+  declares the type `LexerErr::Kind`.
+- A variant can be named without its enum in the arguments of generic calls, too: `unwrap_or(NONE, 7)` for a parameter
+  of the type `Opt[T]`. **Breaking:** if an item in scope has the same name, for example a global `NONE`, such an
+  argument is ambiguous now, as it already was in all other calls. Write `Opt::NONE` for the variant, or rename the
+  item.
 - An extension type is called like a constructor to make a value: `fs::Path("a/b")`, `Meters(100)`, `Stack(numbers)`.
   This is the conversion with `as` and allowed where that is; `5 as Meters` works now, too. If the type is made from a
   struct or an enum, the call takes the arguments of its constructors, as before.

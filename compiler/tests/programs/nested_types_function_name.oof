@@ -1,0 +1,12 @@
+//@ compile-fail: `Lexer` has a type and a function named `Kind`
+struct Lexer(enum Kind(A, B) kind)
+
+impl Lexer {
+    u32 Kind() {
+        1
+    }
+}
+
+u8 main() {
+    0
+}

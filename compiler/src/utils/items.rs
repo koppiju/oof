@@ -3,7 +3,7 @@
 
 use crate::datastructures::ir::ast;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
-use crate::passes::resolver::{Layer, Program};
+use crate::passes::resolver::{Binding, Layer, Program};
 
 /// Path of an item as used in the instrumentation report and in runtime failures, e.g. `List::push_back` or
 /// `main`.
@@ -23,7 +23,7 @@ pub fn item_path(program: &Program, def: DefId) -> String {
                     .iter()
                     .find(|i| i.def == d)
                     .and_then(|i| match &i.self_ty.kind {
-                        ast::TypeKind::Path { path, .. } => path.segments.last().map(|s| s.name.clone()),
+                        ast::TypeKind::Path { path, .. } => impl_type_name(program, i.module, path),
                         _ => None,
                     })
                     .unwrap_or_else(|| data.name.clone());
@@ -42,6 +42,15 @@ pub fn item_path(program: &Program, def: DefId) -> String {
     }
     parts.reverse();
     parts.join("::")
+}
+
+/// The name of the type that the impl header `path` in `module` names, as written but without its module; the full
+/// name (`LexerErr::Kind`) for a type declared inside a struct.
+fn impl_type_name(program: &Program, module: ModuleId, path: &ast::Path) -> Option<String> {
+    match program.resolve_path(module, path) {
+        Some(Binding::Def(d)) if program.nested_types.outer(d).is_some() => Some(program.def(d).name.clone()),
+        _ => path.segments.last().map(|s| s.name.clone()),
+    }
 }
 
 /// The module an item belongs to.

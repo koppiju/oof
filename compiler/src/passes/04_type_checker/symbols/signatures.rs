@@ -4,7 +4,7 @@ use crate::datastructures::types::conditions::{Condition, TermBase};
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
-use crate::datastructures::types::display::{render_ty, render_ty_aliased};
+use crate::datastructures::types::display::{ItemName, render_ty, render_ty_aliased, with_type_args};
 use crate::datastructures::types::sigs::{Destructor, FieldSig, FnSig, Typed, VariantSig};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Program;
@@ -27,12 +27,12 @@ impl<'a> Signatures<'a> {
     pub fn ty(&self, ty: TyId) -> String {
         let (types, aliases) = (&self.typed.types, &self.typed.aliases);
         let alias_of = |t: TyId| aliases.name_of(types, self.module, t);
-        render_ty_aliased(ty, &mut |t| types.kind(t).clone(), &|d| self.program.def(d).name.clone(), &alias_of)
+        render_ty_aliased(ty, &mut |t| types.kind(t).clone(), &|d| ItemName::of(self.program.def(d).name.clone()), &alias_of)
     }
 
     /// `ty` in source syntax without alias names.
     pub fn plain_ty(&self, ty: TyId) -> String {
-        render_ty(ty, &mut |t| self.typed.types.kind(t).clone(), &|d| self.program.def(d).name.clone())
+        render_ty(ty, &mut |t| self.typed.types.kind(t).clone(), &|d| ItemName::of(self.program.def(d).name.clone()))
     }
 
     /// `@copy struct Point(i32 x, i32 y = 0)`, `@linear struct File(i32 fd)`.
@@ -41,7 +41,7 @@ impl<'a> Signatures<'a> {
         let fields = sig.fields.iter().enumerate();
         let fields: Vec<String> = fields.map(|(i, f)| format!("{}{}", self.field_decl(f), self.default(def, i))).collect();
         let (kind, note) = self.affinity(sig.is_copy, sig.destructor);
-        format!("{kind}struct {}{}({}){note}", s.name.name, generics(&s.generics), fields.join(", "))
+        format!("{kind}struct {}({}){note}", type_head(&s.name, &s.generics), fields.join(", "))
     }
 
     /// `@copy enum Color(Red, Green)`.
@@ -49,7 +49,7 @@ impl<'a> Signatures<'a> {
         let Some(sig) = self.typed.enums.get(&def) else { return format!("enum {}", e.name.name) };
         let variants: Vec<&str> = sig.variants.iter().map(|v| v.name.as_str()).collect();
         let (kind, note) = self.affinity(sig.is_copy, sig.destructor);
-        format!("{kind}enum {}{}({}){note}", e.name.name, generics(&e.generics), variants.join(", "))
+        format!("{kind}enum {}({}){note}", type_head(&e.name, &e.generics), variants.join(", "))
     }
 
     /// The attribute of a struct or enum as written (`@copy `, none for an affine type, `@linear `; decided like
@@ -204,11 +204,21 @@ pub(super) fn impl_(source: &str, imp: &ast::ImplItem) -> String {
     }
 }
 
+/// `List[T: Clone]`, `Tree[T]::Node`: the name of a struct or enum with its type parameters.
+fn type_head(name: &ast::Ident, params: &[ast::GenericParam]) -> String {
+    match params {
+        [] => name.name.clone(),
+        _ => with_type_args(&name.name, &generic_list(params)),
+    }
+}
+
 /// `[T: Ord + Clone, U]`, or nothing without type parameters.
 fn generics(params: &[ast::GenericParam]) -> String {
-    if params.is_empty() {
-        return String::new();
-    }
+    if params.is_empty() { String::new() } else { format!("[{}]", generic_list(params)) }
+}
+
+/// `T: Ord + Clone, U`
+fn generic_list(params: &[ast::GenericParam]) -> String {
     let params: Vec<String> = params
         .iter()
         .map(|p| match p.bounds.as_slice() {
@@ -216,7 +226,7 @@ fn generics(params: &[ast::GenericParam]) -> String {
             bounds => format!("{}: {}", p.name.name, bounds.iter().map(path_str).collect::<Vec<_>>().join(" + ")),
         })
         .collect();
-    format!("[{}]", params.join(", "))
+    params.join(", ")
 }
 
 fn modifier(m: ast::DeclModifier) -> &'static str {

@@ -1,0 +1,10 @@
+//@ compile-fail: give the arguments explicitly: `Tree[T]::Leaf`
+struct Tree[T](
+    struct Leaf(u32 id) leaf,
+    T value,
+)
+
+u8 main() {
+    _l := Tree::Leaf(1)
+    0
+}

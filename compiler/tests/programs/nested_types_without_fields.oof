@@ -1,0 +1,4 @@
+//@ compile-fail: the struct `S::Inner` has no fields
+struct S(struct Inner inner)
+
+u8 main() { 0 }

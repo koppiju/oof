@@ -16,7 +16,8 @@ use super::Checker;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::consts::ArrayLen;
-use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
+use crate::datastructures::types::display::with_type_args;
 use crate::datastructures::types::generics::{GenericParam, Generics};
 use crate::datastructures::types::implements;
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -125,12 +126,13 @@ impl<'p> Checker<'p> {
         }
         if tys.len() != g.len() {
             let params: Vec<&str> = g.params.iter().map(|p| p.name.as_str()).collect();
-            let label = self.def_label(def, format!("`{name}[{}]` is declared here", params.join(", ")));
+            let shown = with_type_args(&name, &params.join(", "));
+            let label = self.def_label(def, format!("`{shown}` is declared here"));
             let msg = format!("`{name}` takes {} but {} given", super::plural(g.len(), "type argument"), tys.len());
             let d = self
                 .err(span, msg)
                 .with_label(label)
-                .hint(format!("write `{}[{}]`", name, params.join(", ")));
+                .hint(format!("write `{shown}`"));
             self.emit(d);
             return vec![self.common.error; g.len()];
         }
@@ -286,11 +288,14 @@ impl<'p> Checker<'p> {
             };
             // the type arguments of its impl are those of the receiver: a method call takes only the method's own
             let is_method = self.fns.get(&def).is_some_and(|s| s.receiver.is_some());
+            // a function takes them after its own name, a type declared inside a struct after the struct's
+            let is_type = matches!(self.program.def(def).kind, DefKind::Struct | DefKind::Enum);
             let hint = match is_method && subst[..g.inherited].iter().all(Option::is_some) {
                 true => {
                     let own = all[g.inherited..].join(", ");
                     format!("give the arguments explicitly: `.{}[{own}](..)`", self.program.def(def).name)
                 }
+                false if is_type => format!("give the arguments explicitly: `{}`", with_type_args(&name, &all.join(", "))),
                 false => format!("give the arguments explicitly: `{}[{}]`", name, all.join(", ")),
             };
             let d = self.err(span, msg).with_label(label).note(note).hint(hint);

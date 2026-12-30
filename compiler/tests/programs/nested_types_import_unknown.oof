@@ -1,0 +1,6 @@
+//@ compile-fail: a path in a `use` names a type declared inside a struct; variants and functions of a type are not imported
+use .modules.lexer::LexerErr::at
+
+u8 main() {
+    0
+}

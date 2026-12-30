@@ -1,0 +1,9 @@
+//@ compile-fail: declare `LexerErr::Origin` `pub`
+use .modules.lexer
+
+u8 main() {
+    match lexer::LexerErr::at(3).source() {
+        Origin::FILE => 0,
+        Origin::TEXT => 1,
+    }
+}

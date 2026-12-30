@@ -1,0 +1,12 @@
+//@ compile-fail: a similar name exists: `Tree::Node`
+struct Tree[T](struct Node(T value) root)
+
+impl Tree[T]::Nod {
+    u32 .depth() {
+        1
+    }
+}
+
+u8 main() {
+    0
+}

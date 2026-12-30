@@ -13,6 +13,7 @@ use super::{Instance, Mono};
 use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::generics::{GenericParam, Generics};
+use crate::datastructures::types::display::with_type_args;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::{Diag, Label};
 
@@ -203,7 +204,7 @@ impl Mono<'_> {
     /// `name[args]` of the instance of the generic item `def` with the arguments `args`.
     pub(super) fn instance_display(&self, def: DefId, args: &[TyId]) -> String {
         let shown: Vec<String> = args.iter().map(|a| self.ty_display(*a)).collect();
-        format!("{}[{}]", self.program.def(def).name, shown.join(", "))
+        with_type_args(&self.program.def(def).name, &shown.join(", "))
     }
 
     /// A label at the generic item whose instance is being created, which gave the arguments.

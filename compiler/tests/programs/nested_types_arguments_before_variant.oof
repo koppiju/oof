@@ -1,0 +1,10 @@
+//@ compile-fail: `Tree::Tag` does not take type arguments: they belong to `Tree`
+struct Tree[T](
+    enum Tag(LEFT, RIGHT) tag,
+    T value,
+)
+
+u8 main() {
+    _t := Tree::Tag[u8]::LEFT
+    0
+}

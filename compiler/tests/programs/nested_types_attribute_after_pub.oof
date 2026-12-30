@@ -1,0 +1,4 @@
+//@ compile-fail: attributes stand before `pub`
+struct Lexer(pub @copy enum Kind(A, B) kind)
+
+u8 main() { 0 }

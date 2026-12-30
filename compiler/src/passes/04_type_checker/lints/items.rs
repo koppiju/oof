@@ -6,7 +6,7 @@
 //!
 //! Not reported: `main`, `@test`, `@entry_hook` and generator (`@implements`) functions, the library functions the
 //! compiler calls (`LangItems::functions`), functions of `impl` blocks, traits and `extern` blocks, and names starting
-//! with `_`.
+//! with `_`, and types declared inside a struct (the struct itself is reported).
 
 use super::templates::TemplateNames;
 use super::{Lint, Lints};
@@ -38,6 +38,10 @@ impl Lints<'_> {
             let name = &self.program.def(def).name;
             let is_main = name == "main" && module == self.program.root;
             let called_by_compiler = self.typed.generic.lang.functions().any(|f| f == def);
+            // a type declared inside a struct is used by the field it is declared for
+            if self.program.nested_types.outer(def).is_some() {
+                continue;
+            }
             if is_main || called_by_compiler || name.starts_with('_') || self.allowed(def, Lint::UnusedItem) {
                 continue;
             }

@@ -1,0 +1,13 @@
+//@ compile-fail: cannot find type `Point::Unit` in this scope
+struct Point(u32 x)
+use Point::Unit as Unit
+
+impl Unit {
+    u32 one() {
+        1
+    }
+}
+
+u8 main() {
+    0
+}

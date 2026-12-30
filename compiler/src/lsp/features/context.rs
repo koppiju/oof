@@ -72,11 +72,25 @@ pub(super) fn trigger(source: &str, offset: usize) -> Option<(usize, Trigger<'_>
     Some((start, trigger))
 }
 
-/// The segments of the path `a::b::` that ends at `end` (just after its last `::`).
+/// `text` without the type arguments `[..]` at its end.
+fn without_type_args(text: &str) -> &str {
+    if !text.ends_with(']') {
+        return text;
+    }
+    let mut depth = 0;
+    let open = text.rfind(|c: char| {
+        depth += i32::from(c == ']') - i32::from(c == '[');
+        depth == 0
+    });
+    open.map_or(text, |i| text[..i].trim_end())
+}
+
+/// The segments of the path `a::b::` that ends at `end` (just after its last `::`), without type arguments
+/// (`Tree[u32]::`).
 fn path_before(source: &str, mut end: usize) -> Vec<&str> {
     let mut segments = Vec::new();
     while source[..end].ends_with("::") {
-        let name_end = trimmed(source, end - 2).len();
+        let name_end = without_type_args(trimmed(source, end - 2)).len();
         let start = name_start(source, name_end);
         if start == name_end {
             break;
@@ -469,6 +483,7 @@ mod tests {
         assert_eq!(at_end("a.b ->"), Some((6, Trigger::Move { arrow: 3 })));
         assert_eq!(at_end("x := Color::Re"), Some((12, Trigger::Path(vec!["Color"]))));
         assert_eq!(at_end("util :: Shape ::"), Some((16, Trigger::Path(vec!["util", "Shape"]))));
+        assert_eq!(at_end("x := Tree[[u32]]::No"), Some((18, Trigger::Path(vec!["Tree"]))));
         assert_eq!(at_end("{ re"), Some((2, Trigger::Name { statement: true })));
         assert_eq!(at_end("x := a\n    re"), Some((11, Trigger::Name { statement: true })));
         assert_eq!(at_end("x := re"), Some((5, Trigger::Name { statement: false })));

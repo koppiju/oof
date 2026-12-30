@@ -1,0 +1,9 @@
+//@ compile-fail: 'Lexer::Kind' is declared more than once
+struct Lexer(
+    enum Kind(A) a,
+    enum Kind(B) b,
+)
+
+u8 main() {
+    0
+}

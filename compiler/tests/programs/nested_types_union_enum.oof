@@ -1,0 +1,6 @@
+//@ compile-fail: a union enum cannot be declared as the type of a field
+enum A(X)
+enum B(Y)
+struct S(enum Both = A | B both)
+
+u8 main() { 0 }

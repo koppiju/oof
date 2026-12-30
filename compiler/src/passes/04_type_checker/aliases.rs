@@ -67,6 +67,33 @@ impl<'p> Checker<'p> {
         *self.alias_tys.entry(def).or_insert(ty)
     }
 
+    /// Reports the type aliases and `ext` types `cycle`, each made from a path through the next one and the last from
+    /// one through the first (`use B::X as A`, `use A::Y as B`), once for every cycle.
+    pub(super) fn report_alias_cycle(&mut self, cycle: &[DefId]) {
+        if cycle.iter().any(|d| !self.cyclic_aliases.insert(*d)) {
+            return;
+        }
+        // from the first declaration on, wherever the cycle was entered
+        let first = (0..cycle.len()).min_by_key(|i| cycle[*i]).unwrap_or(0);
+        let cycle: Vec<DefId> = cycle[first..].iter().chain(&cycle[..first]).copied().collect();
+        let def = self.program.def(cycle[0]);
+        let what = if def.kind == DefKind::Extension { "extension type" } else { "type alias" };
+        let names: Vec<String> = cycle.iter().map(|d| format!("`{}`", self.program.def(*d).name)).collect();
+        let through = match names.len() {
+            1 => String::new(),
+            _ => format!(" through {}", names[1..].join(", ")),
+        };
+        let mut d = Diag::error(def.module, def.span, format!("the {what} {} refers to itself{through}", names[0]));
+        for (i, declared) in cycle.iter().enumerate() {
+            let next = &names[(i + 1) % names.len()];
+            d = d.with_label(self.def_label(*declared, format!("the type of {} is looked up in {next}", names[i])));
+        }
+        let d = d
+            .note(format!("a path such as `{}::T` names a member of the type, so that type must be known first", def.name))
+            .hint("start one of the paths with the struct or the module that declares the type");
+        self.emit(d);
+    }
+
     fn report_cyclic_alias(&mut self, def: DefId, named: &ast::NamedType) {
         let (name, module) = (&self.program.def(def).name, self.program.def(def).module);
         let d = match self.program.def(def).kind {

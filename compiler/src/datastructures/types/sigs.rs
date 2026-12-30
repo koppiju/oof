@@ -345,6 +345,9 @@ pub struct Typed {
     /// the test functions (`@test`), in declaration order; the program is built with them only for testing
     /// (`Options::tests`), otherwise they are removed before monomorphization
     pub tests: Vec<DefId>,
+    /// the types declared inside structs that a path names by the last part of their name, since a value of the type
+    /// is expected there (`Kind::EOF` for a `LexerErr::Kind`): by the module and the start of the path
+    pub expected_names: FxHashMap<(ModuleId, usize), DefId>,
     /// the plans of the tests that take inputs (parameters, or globals through `test::any()`): how the runner chooses
     /// them; a test without inputs has none
     pub test_plans: HashMap<DefId, TestPlan>,

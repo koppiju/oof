@@ -1,0 +1,90 @@
+//@ run
+// A type declared inside a generic struct has the type parameters of the struct: `Tree[u32]::Node`.
+use std.io
+
+struct Tree[T](
+    struct Node(
+        T value,
+        usize depth,
+    ) root,
+    ?Node spare,
+)
+
+impl Tree[T] {
+    Node .child(T value) {
+        Node(value, this.root.depth + 1)
+    }
+
+    Node leaf(T value) {
+        Tree::Node(value, 0)
+    }
+}
+
+impl Tree[T]::Node {
+    usize .level() {
+        this.depth
+    }
+
+    &T .get() {
+        &this.value
+    }
+}
+
+impl Tree[u32]::Node {
+    u32 .doubled() {
+        this.value * 2
+    }
+}
+
+// a parameter that a type does not use belongs to it, too
+struct Tagged[T](
+    enum Tag(LEFT, RIGHT) tag,
+    T value,
+)
+
+struct Slot[T](@impl(Fmt, Eq)
+    enum State(EMPTY, FULL(T value)) state, u32 id)
+
+struct Chunks[usize N](
+    struct Chunk([u8; N] data) chunk,
+    u32 id,
+)
+
+struct Sorted[T: Ord](struct Pair(
+    T a,
+    T b,
+) pair)
+
+impl Sorted[T: Ord]::Pair {
+    &T .max() {
+        if this.a < this.b { &this.b } else { &this.a }
+    }
+}
+
+u8 main() {
+    n := Tree[u32]::Node(7, 0)
+    m := Tree::Node(8u32, 1)
+    t := Tree(Node(9u32, 2), none)
+    child := t.child(10)
+    leaf := Tree[u8]::leaf(11)
+    Tree[u16]::Node typed = Node(12, 3)
+    io::println(f"{n.value} {m.level()} {*t.root.get()} {child.level()} {leaf.value} {typed.depth}")
+    io::println(f"{n.doubled()}")
+
+    left := Tagged(LEFT, 2.5)
+    right := Tagged(Tag::RIGHT, 3u8)
+    io::println(f"{left.tag == LEFT} {right.tag == Tagged[u8]::Tag::LEFT} {left.value}")
+
+    full := Slot(State::FULL(4u8), 1)
+    empty := Slot[u8](EMPTY, 2)
+    io::println(f"{full.state} {empty.state} {full.state == empty.state} {full.state:#}")
+    match &full.state {
+        State::EMPTY => {},
+        State::FULL(v) => io::println(f"full: {v}"),
+    }
+
+    c := Chunks(Chunk([1u8, 2, 3]), 5)
+    s := Sorted(Pair(3u32, 4))
+    io::println(f"{c.chunk.data.len} {*s.pair.max()}")
+    0
+}

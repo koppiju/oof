@@ -23,6 +23,7 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::ExprId;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::display::with_type_args;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::passes::type_checker::Checker;
@@ -292,6 +293,6 @@ impl<'p> Checker<'p> {
     /// `Name[T, U]`: the generic type `def` with its type parameters.
     fn generic_spelling(&self, def: DefId) -> String {
         let params: Vec<String> = self.generics_of(def).params.iter().map(|p| p.name.clone()).collect();
-        format!("{}[{}]", self.program.def(def).name, params.join(", "))
+        with_type_args(&self.program.def(def).name, &params.join(", "))
     }
 }

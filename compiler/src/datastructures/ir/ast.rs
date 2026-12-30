@@ -138,8 +138,36 @@ pub enum UseTree {
 #[derive(Debug, Clone, PartialEq)]
 pub struct UseEntry {
     pub attrs: Vec<Attribute>,
+    /// the structs a nested type is declared in, outermost first: `LexerErr` in `LexerErr::Kind`
+    pub outer: Vec<Ident>,
     pub name: Ident,
     pub alias: Option<Ident>,
+}
+
+impl UseEntry {
+    /// The name that the entry binds in the importing module: its alias, or else the last part of its path.
+    pub fn bound(&self) -> &Ident {
+        self.alias.as_ref().unwrap_or(&self.name)
+    }
+
+    /// The name of the item in its own module: `LexerErr::Kind` for a type declared inside a struct.
+    pub fn item_name(&self) -> String {
+        let outer = self.outer.iter().map(|o| format!("{}::", o.name));
+        outer.chain([self.name.name.clone()]).collect()
+    }
+
+    /// The path of the item as written, without attributes and alias.
+    pub fn path_span(&self) -> Span {
+        Span::new(self.outer.first().unwrap_or(&self.name).span.lo, self.name.span.hi)
+    }
+}
+
+impl Type {
+    /// Whether this is the type of a field that declares its type itself (`enum Kind(..) kind`, see [`StructItem`]):
+    /// the type is then written nowhere, and its span is that of the declared name.
+    pub fn is_declared_here(&self) -> bool {
+        matches!(&self.kind, TypeKind::Path { path, .. } if path.segments[0].name.contains("::"))
+    }
 }
 
 /// `<type> as Name[params]` in a `use` or `ext` item (D150): a type expression and the name bound to it. The
@@ -180,6 +208,11 @@ impl GenericParam {
 }
 
 /// A `struct` (`docs/language-reference/src/items/structs.md`): a move type, or a copy type if declared `@copy struct`.
+///
+/// A struct or enum declared as the type of a field (`struct LexerErr(enum Kind(..) kind)`) is an item of its own that
+/// directly follows the outer struct in [`Module::items`]: its `name` is the path below the outer struct
+/// (`LexerErr::Kind`, located at `Kind`), its `generics` are those of the outer struct, and the field has the type of
+/// that name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructItem {
     /// the span of the `copy` modifier of a copy type
@@ -208,10 +241,13 @@ pub struct FieldDef {
     /// `T name = value`: the argument of a construction that leaves the field out
     /// (`docs/language-reference/src/items/structs.md#default-values`)
     pub default: Option<Box<Expr>>,
+    /// the field without its attributes; one that declares its type (`pub enum Kind(..) kind`) only up to the name of
+    /// the type, so that messages do not mark the whole declaration
     pub span: Span,
 }
 
-/// An `enum` (`docs/language-reference/src/items/enums.md`): a move type, or a copy type if declared `@copy enum`.
+/// An `enum` (`docs/language-reference/src/items/enums.md`): a move type, or a copy type if declared `@copy enum`. One
+/// declared as the type of a struct field is described at [`StructItem`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumItem {
     /// the span of the `copy` modifier of a copy type

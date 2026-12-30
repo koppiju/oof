@@ -185,10 +185,10 @@ fn re_exported_items(u: &ast::UseItem) -> Vec<CompletionItem> {
     };
     let from = format!("from {}{dotted}", if u.relative { "." } else { "" });
     let item = |entry: &ast::UseEntry| {
-        let original = declared.iter().find(|i| i.label == entry.name.name).cloned();
-        let original = original
-            .unwrap_or_else(|| plain_item(&entry.name.name, CompletionItemKind::REFERENCE, &from, Rank::Item));
-        bound_as(original, &entry.alias.as_ref().unwrap_or(&entry.name).name)
+        let name = entry.item_name();
+        let original = declared.iter().find(|i| i.label == name).cloned();
+        let original = original.unwrap_or_else(|| plain_item(&name, CompletionItemKind::REFERENCE, &from, Rank::Item));
+        bound_as(original, &entry.bound().name)
     };
     entries.iter().map(item).collect()
 }

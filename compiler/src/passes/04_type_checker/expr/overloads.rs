@@ -11,6 +11,7 @@ use crate::datastructures::ir::hir::{self, ExprId, ExprKind, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::resolver::Binding;
 use crate::passes::type_checker::coerce::{RANK_LINK, RANK_WIDEN};
 use crate::passes::type_checker::Checker;
 use crate::utils::diag::{Diag, Label};
@@ -373,7 +374,8 @@ impl<'p> Checker<'p> {
     /// Checks the arguments of the only candidate, a generic one, inferring its type arguments
     /// (`generics.rs`): an argument whose parameter type is known by the time it is checked is checked against it,
     /// the others are checked without expectation and matched against their parameter types, then converted. Lambdas
-    /// come after all other arguments (`lambda_args.rs`).
+    /// come after all other arguments (`lambda_args.rs`), except for a variant named without its enum
+    /// (`Tagged(LEFT, 7)`): it says nothing about the type arguments and waits for the others.
     /// Returns the arguments (in source order) and the type arguments.
     fn check_generic_args(
         &mut self,
@@ -386,41 +388,24 @@ impl<'p> Checker<'p> {
         let mut subst = g.known.clone();
         let mut ids: Vec<Option<ExprId>> = vec![None; args.len()];
         let mut pending = Vec::new();
-        let mut lambdas = Vec::new();
+        let (mut lambdas, mut waiting) = (Vec::new(), Vec::new());
         for (i, a) in args.iter().enumerate() {
             let pty = cand.params[map[i]].ty;
             if as_lambda(&a.value).is_some() && self.fn_ty_of(pty).is_some() {
                 lambdas.push(i);
-                continue;
+            } else if self.is_name_of_expected_variant(&a.value, pty) && self.subst_known(pty, &subst).is_none() {
+                waiting.push(i);
+            } else {
+                ids[i] = Some(self.check_generic_arg(cand, map[i], a, &mut subst, || pending.push(i)));
             }
-            ids[i] = Some(match self.subst_known(pty, &subst) {
-                Some(t) => {
-                    let because = self.param_label(cand, map[i]);
-                    self.check_coerce_because(&a.value, t, because)
-                }
-                None => {
-                    // an f-string has no type of its own to infer from: it is checked against the parameter type,
-                    // which reports that it may not be text
-                    let id = match is_fstring(&a.value) {
-                        true => {
-                            let because = self.param_label(cand, map[i]);
-                            self.with_source(a.value.span, because, |c| c.check_expr(&a.value, Expect::Hint(pty)))
-                        }
-                        false => self.check_expr(&a.value, Expect::None),
-                    };
-                    if !self.reject_non_function(id, pty, cand, map[i], &mut subst) {
-                        let at = self.ety(id);
-                        self.match_ty(pty, at, &mut subst);
-                        pending.push(i);
-                    }
-                    id
-                }
-            });
         }
         pending.extend(&lambdas);
         let open_result = self.check_lambda_args(cand, g, args, map, lambdas, &mut subst, &mut ids);
         if let Some(expected) = g.expected {
             self.match_expected_result(g, expected, &mut subst, |_| true);
+        }
+        for i in waiting {
+            ids[i] = Some(self.check_generic_arg(cand, map[i], &args[i], &mut subst, || pending.push(i)));
         }
         let ty_args = self.finish_inference(g.owner, subst, open_result, span);
         let mut ids: Vec<ExprId> = ids.into_iter().map(|id| id.expect("every argument is checked")).collect();
@@ -430,6 +415,61 @@ impl<'p> Checker<'p> {
             ids[i] = self.coerce_because(ids[i], t, because);
         }
         (ids, ty_args)
+    }
+
+    /// Checks the argument `arg` for the parameter `param` of the generic candidate `cand`, given the type arguments
+    /// `subst` known so far: against the parameter type if they determine it; otherwise the argument's own type
+    /// determines further type arguments, and the argument is still to be converted (`is_pending`).
+    fn check_generic_arg(
+        &mut self,
+        cand: &Cand,
+        param: usize,
+        arg: &ast::Arg,
+        subst: &mut [Option<TyId>],
+        is_pending: impl FnOnce(),
+    ) -> ExprId {
+        let (pty, value) = (cand.params[param].ty, &arg.value);
+        if let Some(t) = self.subst_known(pty, subst) {
+            let because = self.param_label(cand, param);
+            return self.check_coerce_because(value, t, because);
+        }
+        // an f-string has no type of its own to infer from: it is checked against the parameter type, which reports
+        // that it may not be text
+        let id = match is_fstring(value) {
+            true => {
+                let because = self.param_label(cand, param);
+                self.with_source(value.span, because, |c| c.check_expr(value, Expect::Hint(pty)))
+            }
+            false => self.check_expr(value, Expect::Names(pty)),
+        };
+        if !self.reject_non_function(id, pty, cand, param, subst) {
+            let at = self.ety(id);
+            self.match_ty(pty, at, subst);
+            is_pending();
+        }
+        id
+    }
+
+    /// Whether `e`, an argument for a parameter of type `ty`, can only be a variant without payload of the expected
+    /// enum, whose type arguments it does not tell: a name that means nothing in scope (`LEFT`, `Tag::LEFT`), or the
+    /// variant named with its generic enum (`Opt::NONE`). Every other argument has a type of its own.
+    fn is_name_of_expected_variant(&mut self, e: &ast::Expr, ty: TyId) -> bool {
+        let ast::ExprKind::Path { path, type_args } = &unparen(e).kind else { return false };
+        let enum_ty = match self.kind_of(ty) {
+            TyKind::Optional(inner) => inner,
+            _ => ty,
+        };
+        let TyKind::Enum { def, .. } = self.kind_of(enum_ty) else { return false };
+        if !type_args.is_empty() || self.is_local_path(path) {
+            return false;
+        }
+        match self.lookup_path(path) {
+            None => true,
+            Some(Binding::Def(d)) if path.segments.len() > 1 => {
+                self.program.def(d).parent == Some(def) && self.type_args_in_scope(path).is_none()
+            }
+            Some(_) => false,
+        }
     }
 
     /// Completes the type arguments `subst` inferred from the arguments with the expected type of the result. A type

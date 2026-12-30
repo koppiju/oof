@@ -1,0 +1,83 @@
+//@ run
+// Attributes, implementations, conditions and destructors of types declared inside a struct.
+use std.hash::Hash
+use std.io
+
+@impl(Fmt, Eq, Clone, Hash)
+struct Span(
+    @copy @impl(Fmt, Eq, Hash)
+    struct Pos(
+        u32 line,
+        u32 col,
+    ) lo,
+    Pos hi,
+)
+
+struct Range(
+    struct Bounds(
+        u32 lo,
+        u32 hi: lo <= hi,
+    ) bounds,
+    u32 step: step > 0,
+)
+
+struct Guard(struct Handle(u32 id) handle)
+
+impl Guard::Handle {
+    @implicit
+    pub u0 drop(Self self) {
+        io::println(f"drop {self.id}")
+    }
+}
+
+trait Named {
+    u32 id()
+
+    u32 .twice() {
+        Self::id() * 2
+    }
+}
+
+struct Shape(enum Kind(ROUND, FLAT) kind)
+
+impl Named for Shape::Kind {
+    u32 id() {
+        21
+    }
+}
+
+u32 total[T: Named](&T x) {
+    T::id() + x.twice()
+}
+
+struct IoErr(enum Kind(MISSING, DENIED) kind)
+enum NetErr(TIMEOUT)
+enum AnyErr = IoErr::Kind | NetErr
+use IoErr::Kind as IoKind
+
+u32 read(u32 x) !AnyErr {
+    if x == 0 {
+        oof::IoErr::Kind::DENIED
+    }
+
+    if x == 1 {
+        oof::NetErr::TIMEOUT
+    }
+
+    x
+}
+
+u8 main() {
+    s := Span(Pos(1, 2), Span::Pos(3, 4))
+    io::println(f"{s} {s.lo:#} {s.lo == s.hi} {s == s.clone()}")
+    r := Range(Bounds(1, 5), 2)
+    io::println(f"{r.bounds.hi - r.bounds.lo} {r.step}")
+    g := Guard(Handle(7))
+    io::println(f"{g.handle.id}")
+    k := Shape(FLAT)
+    io::println(f"{total(&k.kind)} {Shape::Kind::id()}")
+    a := read(0) catch e { match e { Kind::DENIED => 1, MISSING => 2, TIMEOUT => 3 } }
+    IoKind missing = IoKind::MISSING
+    io::println(f"{a} {missing}")
+    0
+}

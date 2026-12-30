@@ -1,0 +1,14 @@
+//@ compile-fail: the type alias `Leaf` refers to itself
+struct Tree(struct Node(u32 value) root)
+use Tree::Node as Node
+use Leaf::Kind as Leaf
+
+impl Leaf::Kind {
+    u32 one() {
+        1
+    }
+}
+
+u8 main() {
+    0
+}

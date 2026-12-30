@@ -1,0 +1,15 @@
+//@ run
+// `Kind` names the expected type without an import.
+use std.io
+use .modules.lexer
+
+u8 main() {
+    err := lexer::LexerErr::at(3)
+    io::println(f"{lexer::rank(Kind::INVALID_TOKEN)} {err.kind == Kind::UNEXPECTED_EOF}")
+    match err.kind {
+        Kind::INVALID_TOKEN => io::println("invalid"),
+        Kind::UNEXPECTED_EOF => io::println("eof"),
+    }
+
+    0
+}

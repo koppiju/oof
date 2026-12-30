@@ -5,6 +5,7 @@
 //! `std.meta::splice(parts, holes)`: the text of the content between the holes, and the holes' codes in between.
 
 use super::Expect;
+use super::calls::PathArgs;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::ExprId;
 use crate::datastructures::span::Span;
@@ -56,7 +57,7 @@ impl<'p> Checker<'p> {
         let parts = parts.map(|text| expr(ast::ExprKind::Lit(ast::Lit::Str(text)))).collect();
         let holes = holes.iter().map(|h| h.expr.clone()).collect();
         let args = [ast::ExprKind::List(parts), ast::ExprKind::List(holes)].map(|kind| ast::Arg { name: None, value: expr(kind) });
-        self.call_fns("splice", &[splice], &[], &args, ex, span, origin)
+        self.call_fns("splice", &[splice], &PathArgs::default(), &args, ex, span, origin)
     }
 
     /// The function `std.meta::splice`, if the program loads `std.meta`.

@@ -122,24 +122,24 @@ impl FileView<'_> {
             Trigger::Path(segments) => {
                 let first = start - source[..start].chars().rev().take_while(|c| is_name_char(*c) || *c == ':').count();
                 let value = body.is_some() && at_value(&source[..first]);
-                let items = self.path_items(&segments);
-                if value { self.with_conversions(items, &segments) } else { items }
+                let items = self.path_items(&segments, start);
+                if value { self.with_conversions(items, &segments, start) } else { items }
             }
             Trigger::Name { statement } => {
                 let value = body.is_some() && at_value(&source[..start]);
                 let mut items = self.named_argument_items(start);
                 items.extend(self.scope_items(body.as_ref(), start, statement));
-                if value { self.with_conversions(items, &[]) } else { items }
+                if value { self.with_conversions(items, &[], start) } else { items }
             }
         }
     }
 
-    /// `items` for the names after the path `prefix` where a value is written: an extension type whose call converts a
-    /// value (`Meters(100)`) is inserted with its parentheses.
-    fn with_conversions(&self, items: Vec<CompletionItem>, prefix: &[&str]) -> Vec<CompletionItem> {
+    /// `items` for the names after the path `prefix` where a value is written at `offset`: an extension type whose call
+    /// converts a value (`Meters(100)`) is inserted with its parentheses.
+    fn with_conversions(&self, items: Vec<CompletionItem>, prefix: &[&str], offset: usize) -> Vec<CompletionItem> {
         let program = &self.analysis.program;
         let converts = |name: &str| {
-            let path = path_of(prefix.iter().copied().chain([name]));
+            let path = path_of(prefix.iter().copied().chain([name]), offset);
             let named = program.resolve_path(self.module, &path);
             matches!(named, Some(Binding::Def(d)) if program.def(d).kind == DefKind::Extension && program.named_target(d).is_none())
         };
@@ -172,7 +172,7 @@ impl FileView<'_> {
         if body.is_some_and(|b| b.local_named(first, end).is_some()) {
             return None;
         }
-        let path = path_of(chain.iter().copied());
+        let path = path_of(chain.iter().copied(), end);
         let Some(Binding::Module(m)) = self.analysis.program.resolve_path(self.module, &path) else { return None };
         Some(self.with_separator(self.module_items(m), dot, "::"))
     }
@@ -203,6 +203,9 @@ impl FileView<'_> {
                 items.extend(self.binding_items(&binding).into_iter().map(|item| bound_as(item, name)));
             }
         }
+        // the types declared inside the struct that `offset` belongs to need no prefix there
+        let nested = program.nested_types_at(self.module, Span::new(offset, offset));
+        items.extend(self.def_items(nested.into_iter(), Rank::Item));
         let primitive = |t: &&str| plain_item(t, CompletionItemKind::STRUCT, "primitive type", Rank::Primitive);
         items.extend(PRIMITIVE_TYPE_NAMES.iter().map(primitive));
         let keywords: Vec<&str> = match (body.is_some(), statement) {
@@ -289,7 +292,7 @@ impl FileView<'_> {
             let set = program.def(*id).parent.and_then(|s| self.table().of(Entity::Def(s)));
             if let Some(set) = set {
                 if ambiguous(id) {
-                    item.label = format!("{}::{}", self.table().symbol(set).name, item.label);
+                    item.label = format!("{}::{}", self.qualified_name(set), item.label);
                 }
                 let docs = self.docs(set).map(|d| format!("\n\n{d}")).unwrap_or_default();
                 let value = format!("```oof\n{}\n```{docs}", self.signature(set));
@@ -477,10 +480,11 @@ impl FileView<'_> {
         d.is_pub || d.module == self.module
     }
 
-    /// The items of the path `segments` (`a::b::`): the items of a module, the variants and associated functions of
-    /// an enum, the associated functions of a struct, the variants of an enum set, the associated functions and
-    /// constants of a primitive type.
-    fn path_items(&self, segments: &[&str]) -> Vec<CompletionItem> {
+    /// The items of the path `segments` (`a::b::`) that ends at `offset`: the items of a module, the variants and
+    /// associated functions of an enum, the associated functions of a struct and the types declared inside it, the
+    /// variants of an enum set, the associated functions and constants of a primitive type. A name that nothing in
+    /// scope has may be the last part of the name of a nested type (`Kind::` where a `LexerErr::Kind` is expected).
+    fn path_items(&self, segments: &[&str], offset: usize) -> Vec<CompletionItem> {
         if let [name] = segments
             && let Some(typed) = self.analysis.typed.as_ref()
         {
@@ -493,7 +497,7 @@ impl FileView<'_> {
         }
         let program = &self.analysis.program;
         let typed = self.analysis.typed.as_ref();
-        match program.resolve_path(self.module, &path_of(segments.iter().copied())) {
+        match program.resolve_path(self.module, &path_of(segments.iter().copied(), offset)) {
             Some(Binding::Module(m)) if program.module(m).name == STD_THREAD => {
                 let mut items = self.module_items(m);
                 items.push(plain_item(SPAWN.0, SPAWN.1, SPAWN.2, Rank::Item));
@@ -507,16 +511,26 @@ impl FileView<'_> {
             {
                 self.variant_items(set)
             }
-            Some(Binding::Def(d)) => {
-                // the fields of a struct are not named by paths
-                let children = program.children(d).iter().copied().filter(|c| program.def(*c).kind != DefKind::Field);
-                let is_assoc = |f: &DefId| typed.and_then(|t| fn_sig(t, *f)).is_some_and(|s| s.receiver.is_none());
-                let fns = self.inherent_fns(d).filter(is_assoc);
-                let members: Vec<DefId> = children.chain(fns).filter(|d| self.accessible(*d)).collect();
-                self.def_items(members.into_iter(), Rank::Member)
+            Some(Binding::Def(d)) => self.type_member_items(d),
+            None if let [name] = segments => {
+                let nested = program.nested_types.named(name).into_iter().filter(|d| self.accessible(*d));
+                nested.flat_map(|d| self.type_member_items(d)).collect()
             }
             _ => Vec::new(),
         }
+    }
+
+    /// What a path names in the struct or enum `def`: the types declared inside it, its variants, and its associated
+    /// functions.
+    fn type_member_items(&self, def: DefId) -> Vec<CompletionItem> {
+        let program = &self.analysis.program;
+        let typed = self.analysis.typed.as_ref();
+        let types = program.nested_types.all_inside(def).iter().copied();
+        // the fields of a struct are not named by paths
+        let children = program.children(def).iter().copied().filter(|c| program.def(*c).kind != DefKind::Field);
+        let is_assoc = |f: &DefId| typed.and_then(|t| fn_sig(t, *f)).is_some_and(|s| s.receiver.is_none());
+        let members = types.chain(children).chain(self.inherent_fns(def).filter(is_assoc));
+        self.def_items(members.filter(|d| self.accessible(*d)), Rank::Member)
     }
 
     /// The items of the module `m` that may be named here: all of this module's, the public ones of others. Each
@@ -606,10 +620,11 @@ fn at_value(before: &str) -> bool {
         || before.strip_suffix("return").is_some_and(|b| !b.ends_with(is_name_char))
 }
 
-/// The path `a::b::c` of the names `segments`, to resolve (without source positions).
-fn path_of<'s>(segments: impl Iterator<Item = &'s str>) -> ast::Path {
-    let idents = segments.map(|s| ast::Ident { name: s.to_string(), span: Span::new(0, 0) }).collect();
-    ast::Path { segments: idents, span: Span::new(0, 0) }
+/// The path `a::b::c` of the names `segments`, to resolve as written at `offset`.
+fn path_of<'s>(segments: impl Iterator<Item = &'s str>, offset: usize) -> ast::Path {
+    let span = Span::new(offset, offset);
+    let idents = segments.map(|s| ast::Ident { name: s.to_string(), span }).collect();
+    ast::Path { segments: idents, span }
 }
 
 /// The signature of the function `f`, generic or not.

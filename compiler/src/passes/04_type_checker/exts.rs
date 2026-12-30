@@ -41,7 +41,7 @@ impl<'p> Checker<'p> {
             }
             ast::ExtItem::Entries { entries, .. } => {
                 for entry in entries {
-                    let name = entry.alias.as_ref().unwrap_or(&entry.name);
+                    let name = entry.bound();
                     if let Some(Binding::Def(d)) = self.program.module(module).names.get(&name.name)
                         && self.program.def(*d).kind == DefKind::Extension
                     {
@@ -93,18 +93,19 @@ impl<'p> Checker<'p> {
         let Some(TypeTarget::Entry { module: target_name, .. }) = self.program.type_targets.get(&def) else { return None };
         let target = self.program.module_named(target_name)?;
         let target_name = target_name.clone();
-        let found = self.program.module(target).names.get(&entry.name.name).cloned();
+        let name = entry.item_name();
+        let found = self.program.module(target).names.get(&name).cloned();
         match found {
             Some(b @ Binding::Def(s)) if matches!(self.program.def(s).kind, DefKind::Struct | DefKind::Enum) => {
-                if !self.program.is_exported(target, &entry.name.name, &b) {
-                    let d = self.program.not_exported_error(module, entry.name.span, target, &entry.name.name, &b);
+                if !self.program.is_exported(target, &name, &b) {
+                    let d = self.program.not_exported_error(module, entry.path_span(), target, &name, &b);
                     self.emit(d.note("only public types of another module can be extended"));
                 }
                 Some(s)
             }
             Some(_) => {
                 let d = self
-                    .err(entry.name.span, format!("`{}` is not a struct or enum", entry.name.name))
+                    .err(entry.path_span(), format!("`{}` is not a struct or enum", name))
                     .note("an entry of `ext path::{..}` extends a struct or enum of the module at the path")
                     .hint("extend any other type with `ext <type> as Name`");
                 self.emit(d);
@@ -112,7 +113,7 @@ impl<'p> Checker<'p> {
             }
             None => {
                 let d = self
-                    .err(entry.name.span, format!("module `{target_name}` has no item named `{}`", entry.name.name))
+                    .err(entry.path_span(), format!("module `{target_name}` has no item named `{}`", name))
                     .hint(format!("check the spelling, or declare the type in `{target_name}`"));
                 self.emit(d);
                 None

@@ -9,6 +9,7 @@ use std::fmt::Write as _;
 use super::Cx;
 use crate::datastructures::layout::Metadata;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::display::{ItemName, render_ty};
 use crate::datastructures::types::ty::{FloatTy, IntTy, TyId, TyKind};
 
 /// How `?T` is represented.
@@ -265,9 +266,7 @@ impl<'a> Cx<'a> {
 
     /// `ty` as the program writes it, for messages of the generated code.
     pub(crate) fn ty_text(&self, ty: TyId) -> String {
-        crate::datastructures::types::display::render_ty(ty, &mut |t| self.kind(t).clone(), &|d| {
-            self.program.def(d).name.clone()
-        })
+        render_ty(ty, &mut |t| self.kind(t).clone(), &|d| ItemName::of(self.program.def(d).name.as_str()))
     }
 
     /// C type of a by-value type in a position that does not need its definition yet (function

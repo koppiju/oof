@@ -1,0 +1,4 @@
+Customer(id: 1, address: Address(zip: 12345, kind: WORK)) 12345 true 54321 99
+Order::Customer(id: 1, address: Order::Customer::Address(zip: 12345, kind: Order::Customer::Address::Kind::WORK))
+HOME 2 20 200
+1 2 2

@@ -1636,6 +1636,96 @@ fn document_symbols_are_nested() {
     client.shutdown();
 }
 
+/// A program with types declared inside structs, named with and without their struct.
+const NESTED_TYPES: &str = "struct LexerErr(\n    /// What went wrong.\n    @copy\n    enum Kind(BAD, EOF) kind,\n    \
+    usize at,\n)\nimpl LexerErr {\n    u1 .is_eof() { this.kind == Kind::EOF }\n}\nstruct Tree[T](struct Node(T value) root)\n\
+    u8 main() {\n    err := LexerErr(Kind::BAD, 3)\n    LexerErr::Kind k = LexerErr::Kind::EOF\n    \
+    match err.kind {\n        Kind::BAD => {}\n        EOF => {}\n    }\n    n := Tree[u32]::Node(1)\n    t := Tree(Node(2u8))\n    0\n}\n";
+
+#[test]
+fn types_declared_inside_a_struct_have_hover_definitions_and_an_outline() {
+    let main = uri(&workspace("nested_types").join("main.oof"));
+    let text = NESTED_TYPES;
+    let mut client = Client::start();
+    client.open(&main, text);
+    assert!(no_errors(&client.diagnostics(&main)));
+    // the declaration, the name inside the struct, where the type is expected, the whole path, and a pattern
+    for n in 0..6 {
+        let hover = client.hover(&main, text, "Kind", n).unwrap();
+        assert!(hover.contains("@copy enum LexerErr::Kind(BAD, EOF)"), "{n}: {hover}");
+        assert!(hover.contains("*enum* in `LexerErr`") && hover.contains("What went wrong."), "{n}: {hover}");
+        let definition = client.request("textDocument/definition", at(&main, text, "Kind", n));
+        assert_eq!(definition["range"]["start"], position(text, "Kind", 0), "{n}: {definition}");
+    }
+    let hover = client.hover(&main, text, "EOF", 1).unwrap();
+    assert!(hover.contains("LexerErr::Kind::EOF = 1") && hover.contains("in `LexerErr::Kind`"), "{hover}");
+    for n in 0..3 {
+        let hover = client.hover(&main, text, "Node", n).unwrap();
+        assert!(hover.contains("struct Tree[T]::Node(T value)"), "{n}: {hover}");
+    }
+    assert!(client.hover(&main, text, "n :=", 0).unwrap().contains("Tree[u32]::Node n"));
+
+    let symbols = client.request("textDocument/documentSymbol", json!({ "textDocument": { "uri": main } }));
+    let names = |symbols: &Value| -> Vec<String> {
+        symbols.as_array().unwrap().iter().map(|s| s["name"].as_str().unwrap().to_string()).collect()
+    };
+    assert_eq!(names(&symbols), ["LexerErr", "impl LexerErr", "Tree", "main"]);
+    assert_eq!(names(&symbols[0]["children"]), ["Kind", "kind", "at"]);
+    assert_eq!(names(&symbols[0]["children"][0]["children"]), ["BAD", "EOF"]);
+    client.shutdown();
+}
+
+#[test]
+fn completion_offers_the_types_declared_inside_a_struct() {
+    let main = uri(&workspace("nested_completion").join("main.oof"));
+    let text = NESTED_TYPES;
+    let mut client = Client::start();
+    client.open(&main, text);
+    let mut labels = |needle: &str| -> Vec<String> {
+        let items = client.completions_after(&main, text, needle, 0);
+        items.iter().map(|i| i.split(": ").next().unwrap().to_string()).collect()
+    };
+    assert!(labels("LexerErr::").contains(&"Kind".to_string()));
+    assert_eq!(labels("LexerErr::Kind::"), ["BAD", "EOF"]);
+    assert_eq!(labels("Tree[u32]::"), ["Node"]);
+    // without the struct: inside it, and where the type is expected
+    assert_eq!(labels("== Kind::"), ["BAD", "EOF"]);
+    assert_eq!(labels("LexerErr(Kind::"), ["BAD", "EOF"]);
+    assert!(labels("this.kind == ").contains(&"Kind".to_string()));
+    let outside = labels("err := ");
+    assert!(outside.contains(&"LexerErr::Kind".to_string()) && !outside.contains(&"Kind".to_string()), "{outside:?}");
+    client.shutdown();
+}
+
+#[test]
+fn rename_changes_the_last_part_of_the_name_of_a_nested_type() {
+    let dir = workspace("nested_rename");
+    let (main_path, lexer_path) = (dir.join("main.oof"), dir.join("lexer.oof"));
+    let lexer_text = "pub struct Err(@copy pub enum Kind(BAD, EOF) kind)\nimpl Err::Kind { pub u1 .bad() { *this == Kind::BAD } }\n";
+    std::fs::write(&lexer_path, lexer_text).unwrap();
+    let main = uri(&main_path);
+    let text = "use .lexer::{ Err, Err::Kind }\nu8 main() {\n    e := Err(Kind::EOF)\n    Err::Kind k = e.kind\n    if k.bad() { 1 } else { 0 }\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    assert!(no_errors(&client.diagnostics(&main)));
+    let mut rename = |needle: &str, new_name: &str| {
+        let mut params = at(&main, text, needle, 0);
+        params["newName"] = json!(new_name);
+        let edit = client.request("textDocument/rename", params);
+        edits(&edit).into_iter().map(|(uri, start, _)| (uri, start)).collect::<Vec<_>>()
+    };
+    let lexer = uri(&lexer_path);
+    let expected = |needle: &str| -> Vec<(String, Value)> {
+        let of = |uri: &String, text: &str| -> Vec<(String, Value)> {
+            (0..text.matches(needle).count()).map(|n| (uri.clone(), position(text, needle, n))).collect()
+        };
+        [of(&lexer, lexer_text), of(&main, text)].concat()
+    };
+    assert_eq!(rename("Kind", "Reason"), expected("Kind"));
+    assert_eq!(rename("Err", "LexerErr"), expected("Err"));
+    client.shutdown();
+}
+
 #[test]
 fn half_written_code_keeps_the_symbols_and_diagnostics_of_intact_functions() {
     let main = uri(&workspace("half_written").join("main.oof"));

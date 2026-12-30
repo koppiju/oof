@@ -1,0 +1,79 @@
+//@ run
+// Types declared inside a type that is itself declared inside a struct, recursive ones, and types of the same name in
+// different structs.
+use std.io
+
+struct Order(
+    @impl(Fmt)
+    struct Customer(
+        u32 id,
+
+        @copy @impl(Fmt)
+        struct Address(
+            u32 zip,
+            @copy
+            enum Kind(HOME, WORK) kind,
+        ) address,
+    ) customer,
+    u32 total,
+)
+
+impl Order::Customer {
+    u32 .zip() {
+        this.address.zip
+    }
+}
+
+impl Order::Customer::Address {
+    u1 .is_work() {
+        this.kind == Kind::WORK
+    }
+
+    Address moved(u32 zip) {
+        Address(zip, Kind::HOME)
+    }
+}
+
+struct Phone(@copy
+    enum Kind(MOBILE, HOME) kind)
+
+impl Phone {
+    u32 Kind_count() {
+        2
+    }
+}
+
+impl Phone::Kind {
+    u32 count() {
+        20
+    }
+}
+
+impl Order::Customer::Address::Kind {
+    u32 count() {
+        200
+    }
+}
+
+struct List(
+    struct Node(
+        u32 value,
+        ?*Node next,
+    ) head,
+    usize len,
+)
+
+u8 main() {
+    o := Order(Customer(1, Address(12345, WORK)), 99)
+    home := Order::Customer::Address::moved(54321)
+    io::println(f"{o.customer} {o.customer.zip()} {o.customer.address.is_work()} {home.zip} {o.total}")
+    io::println(f"{o.customer:#}")
+    p := Phone(HOME)
+    io::println(f"{p.kind} {Phone::Kind_count()} {Phone::Kind::count()} {Order::Customer::Address::Kind::count()}")
+    l := List(Node(1, some(new List::Node(2, none))), 2)
+    if some(next) = &l.head.next {
+        io::println(f"{l.head.value} {next.value} {l.len}")
+    }
+
+    0
+}

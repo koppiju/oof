@@ -1,0 +1,4 @@
+//@ compile-fail: `Tree::Node` cannot declare type parameters of its own
+struct Tree[T](struct Node[U](U value) root, T first)
+
+u8 main() { 0 }

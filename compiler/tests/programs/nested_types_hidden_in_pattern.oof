@@ -1,0 +1,14 @@
+//@ compile-fail: cannot find enum variant `Kind::A`
+enum Kind(FIRST, SECOND)
+struct Lexer(enum Kind(A, B) kind)
+
+u8 rank(&Lexer l) {
+    match l.kind {
+        Kind::A => 1,
+        B => 2,
+    }
+}
+
+u8 main() {
+    rank(&Lexer(A))
+}

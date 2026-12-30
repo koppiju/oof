@@ -1,0 +1,12 @@
+//@ compile-fail: `NONE` is ambiguous: it names an item in scope and the variant `Opt::NONE`
+@copy
+enum Opt[T](NONE, SOME(T value))
+Opt[u8] NONE = Opt[u8]::SOME(3)
+
+u32 size[T](Opt[T] option, T other) {
+    sizeof(T) as u32
+}
+
+u8 main() {
+    size(NONE, 1u8) as u8
+}

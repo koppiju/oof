@@ -1931,7 +1931,10 @@ fn use_declarations() {
     let ItemKind::Use(u) = item.kind else { panic!() };
     assert!(matches!(u.tree, UseTree::Items(ref es) if es.len() == 1 && es[0].alias.is_none()));
 
-    assert!(!module_errors("use src.geo::{ shapes::Circle };").is_empty());
+    let ItemKind::Use(u) = only_item("use .lexer::{ LexerErr::Kind as K, Lexer };").kind else { panic!() };
+    let UseTree::Items(entries) = u.tree else { panic!() };
+    assert_eq!((entries[0].item_name().as_str(), entries[0].bound().name.as_str()), ("LexerErr::Kind", "K"));
+    assert_eq!((entries[1].item_name().as_str(), entries[1].bound().name.as_str()), ("Lexer", "Lexer"));
 }
 
 #[test]
@@ -2683,4 +2686,43 @@ fn measures_follow_loop_heads_and_signatures() {
     let module = m("u64 f(u64 n) ensure f <= n decreases n { n }\n");
     let ItemKind::Fn(f) = &module.items[0].kind else { panic!("a function") };
     assert_eq!(f.sig.decreases.as_deref().map(sx).as_deref(), Some("n"));
+}
+
+/// The names of the items of the module `src`, which has no syntax errors.
+fn item_names(src: &str) -> Vec<String> {
+    let name = |item: &Item| match &item.kind {
+        ItemKind::Struct(s) => s.name.name.clone(),
+        ItemKind::Enum(e) => e.name.name.clone(),
+        _ => "?".into(),
+    };
+    m(src).items.iter().map(name).collect()
+}
+
+#[test]
+fn types_declared_inside_a_struct_are_items_named_by_their_path() {
+    let src = "struct A(struct B(enum C(X) c, struct D(u32 n) d) b, enum E(Y) e)\nstruct F(u32 n)";
+    assert_eq!(item_names(src), ["A", "A::B", "A::B::C", "A::B::D", "A::E", "F"]);
+}
+
+#[test]
+fn a_nested_declaration_has_the_attributes_and_visibility_written_before_it() {
+    let src = "struct Err(\n    @copy\n    @name(\"kind\")\n    pub enum Kind(\n        BAD,\n        EOF\n    ) kind,\n    pub usize at\n)";
+    let items = m(src).items;
+    let (ItemKind::Struct(outer), ItemKind::Enum(kind)) = (&items[0].kind, &items[1].kind) else { panic!("{items:#?}") };
+    let names = |attrs: &[Attribute]| -> Vec<String> { attrs.iter().map(|a| a.name.name.clone()).collect() };
+    // `@copy` belongs to the type; an attribute that the language does not know may be a generator's, for the field
+    assert_eq!((names(&items[1].attrs), names(&outer.fields[0].attrs)), (vec!["copy".into()], vec!["name".into()]));
+    assert!(items[1].is_pub && outer.fields[0].is_pub && kind.copy.is_some());
+    // the item starts with its first attribute, like at the top level, and its name is where it is written
+    let text = |s: Span| &src[s.lo..s.hi];
+    assert!(text(items[1].span).starts_with("@copy") && text(items[1].span).ends_with(')'));
+    assert_eq!((text(kind.name.span), text(outer.fields[0].span)), ("Kind", "pub enum Kind"));
+}
+
+#[test]
+fn a_nested_type_has_the_type_parameters_of_its_struct() {
+    let items = m("struct Tree[K, V: Ord](struct Node(K key, V value) root)").items;
+    let ItemKind::Struct(node) = &items[1].kind else { panic!("{items:#?}") };
+    let params: Vec<(&str, usize)> = node.generics.iter().map(|g| (g.name.name.as_str(), g.bounds.len())).collect();
+    assert_eq!(params, [("K", 0), ("V", 1)]);
 }

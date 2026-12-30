@@ -16,7 +16,7 @@ use crate::datastructures::ir::hir::{
     Arm, Cond, ElemAccess, ExprId, ExprKind, ForIter, Intrinsic, Joint, Lit, LocalKind, PatKind, Stmt,
 };
 use crate::datastructures::types::def::DefId;
-use crate::datastructures::types::display::render_ty;
+use crate::datastructures::types::display::{ItemName, render_ty};
 use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::generics::range_fields;
 use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
@@ -44,7 +44,7 @@ impl Mono<'_> {
                 self.write_range(b, &mut w, recv, def);
             }
             TyKind::Struct { def, .. } if self.generic.derived_fmt.contains(&self.generic_def(def)) => {
-                let name = self.program.def(self.generic_def(def)).name.clone();
+                let name = self.write_type_name(b, &mut w, self.generic_def(def));
                 w.pieces.push(Piece::Text(format!("{name}(").into_bytes()));
                 for (i, (f, written)) in self.fields_as_written(def).into_iter().enumerate() {
                     let sep = if i == 0 { "" } else { ", " };
@@ -86,10 +86,7 @@ impl Mono<'_> {
         let field_names = Some(self.generic_def(def)) != self.generic.lang.result;
         self.match_variants(b, place, enum_ty, unit, &mut |this, b, v, links| {
             let mut w = FieldWriter { stmts: Vec::new(), pieces: Vec::new(), values: Vec::new() };
-            if let Some(qualifier) = this.qualifier(b, &enum_name) {
-                w.pieces.push(Piece::Nested);
-                w.values.push(qualifier);
-            }
+            this.write_qualifier(b, &mut w, &enum_name);
             let open = if links.is_empty() { String::new() } else { "(".to_string() };
             w.pieces.push(Piece::Text(format!("{}{open}", v.name).into_bytes()));
             for (i, (link, ty)) in links.iter().enumerate() {
@@ -167,7 +164,7 @@ impl Mono<'_> {
             }
             TyKind::Link { target, .. } => {
                 let name = render_ty(target, &mut |t| self.typed.types.kind(t).clone(), &|d| {
-                    self.program.def(self.generic_def(d)).name.clone()
+                    ItemName::of(self.program.def(self.generic_def(d)).name.as_str())
                 });
                 w.pieces.push(Piece::Text(format!("&{name}").into_bytes()));
                 return;
@@ -313,7 +310,24 @@ impl Mono<'_> {
         self.write_value(b, w, hi.0, bound);
     }
 
-    /// `if out.alt { "Name::" } else { "" }`: the qualifier of a variant of the enum `name` in the alternate form.
+    /// The name to write in front of the fields of the struct `def`. For a type declared inside a struct it is the last
+    /// part of its name (`Pos`), and the alternate form writes the structs around it first (`Span::Pos`).
+    fn write_type_name(&mut self, b: &mut Builder, w: &mut FieldWriter, def: DefId) -> String {
+        let name = self.program.def(def).name.clone();
+        let Some((outer, short)) = name.rsplit_once("::") else { return name };
+        self.write_qualifier(b, w, outer);
+        short.to_string()
+    }
+
+    /// Writes `name::` in the alternate form of the formatter: the enum of a variant, the structs around a type.
+    fn write_qualifier(&mut self, b: &mut Builder, w: &mut FieldWriter, name: &str) {
+        if let Some(qualifier) = self.qualifier(b, name) {
+            w.pieces.push(Piece::Nested);
+            w.values.push(qualifier);
+        }
+    }
+
+    /// `if out.alt { "name::" } else { "" }`.
     fn qualifier(&mut self, b: &mut Builder, name: &str) -> Option<ExprId> {
         let formatter = self.generic.lang.formatter?;
         let alt = self.typed.structs.get(&formatter)?.fields.get(1).map(|f| (f.def, f.ty))?;

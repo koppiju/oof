@@ -15,18 +15,23 @@ use crate::utils::diag::Fix;
 pub(super) struct Reported;
 
 impl Checker<'_> {
-    /// What the path of a value or callee names, with variants of the expected enum named by their bare names. An
-    /// ambiguous name is reported here and taken as the variant, so that checking continues; `Err` after reporting
-    /// a variant name without an expected enum.
+    /// What the path of a value or callee names, with variants of the expected enum named by their bare names and an
+    /// expected nested type by the last part of its name. An ambiguous name is reported here and taken as the
+    /// variant if its type is known, so that checking continues; `Err` after reporting any other name that cannot be
+    /// resolved.
     pub(super) fn value_path(&mut self, path: &ast::Path, ex: Expect) -> Result<Option<Binding>, Reported> {
-        let scoped = self.lookup_path(path);
+        let scoped = self.lookup_expected_path(path, ex.naming_ty());
         let [segment] = path.segments.as_slice() else { return Ok(scoped) };
-        let expected = ex.ty().and_then(|t| self.expected_variant(segment, t));
+        let expected = ex.naming_ty().and_then(|t| self.expected_variant(segment, t));
         match (scoped, expected) {
             (Some(Binding::Def(d)), Some(v)) if d == v => Ok(Some(Binding::Def(v))),
             (Some(other), Some(v)) => {
                 self.ambiguous_variant(segment, &other, v);
-                Ok(Some(Binding::Def(v)))
+                match ex {
+                    // the type arguments of the enum are to come from the variant, which is not known
+                    Expect::Names(_) => Err(Reported),
+                    _ => Ok(Some(Binding::Def(v))),
+                }
             }
             (None, Some(v)) => Ok(Some(Binding::Def(v))),
             (None, None) if self.variant_without_enum(segment) => Err(Reported),
@@ -88,7 +93,7 @@ impl Checker<'_> {
                 let q = self.qualified_variant(o);
                 d = d.fix(Fix::replace(format!("write `{q}` for the other variant"), segment.span, q));
             }
-            None => d = d.note(format!("to mean the other item, rename it or the variant, or write `{variant}`")),
+            None => d = d.note(format!("to mean the other item here, give it another name: `{name}` alone cannot name it where a value of the enum is expected")),
         }
         self.emit(d);
     }

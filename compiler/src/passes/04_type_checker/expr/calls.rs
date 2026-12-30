@@ -27,6 +27,22 @@ use crate::passes::type_checker::ctors::CTOR_NAME;
 use crate::passes::type_checker::types::primitive;
 use crate::passes::type_checker::{Checker, path_str, plural};
 
+/// The leading type arguments of a function that are known from the path naming it.
+#[derive(Debug, Clone, Default)]
+pub(super) struct PathArgs {
+    args: Vec<TyId>,
+    /// whether they are written in the path and so are all of them; otherwise they are those of the type that the
+    /// path names in its own scope (`Self`, a type declared inside a struct), and the function's own are inferred
+    written: bool,
+}
+
+impl PathArgs {
+    /// Those of the type that the path names, `args`.
+    fn of_type(args: Vec<TyId>) -> PathArgs {
+        PathArgs { args, written: false }
+    }
+}
+
 impl<'p> Checker<'p> {
     pub(super) fn check_call(
         &mut self,
@@ -42,12 +58,11 @@ impl<'p> Checker<'p> {
             _ => None,
         };
         if let Some((path, type_args)) = named {
-            if self.misses_alias_args(&path, &type_args) {
+            if self.reject_nested_type_args(&path, &type_args, callee.span) || self.misses_alias_args(&path, &type_args) {
                 return self.reject_call(args, span, origin);
             }
-            let explicit: Option<Vec<TyId>> =
-                (!type_args.is_empty()).then(|| type_args.iter().map(|t| self.lower_ty(t)).collect());
-            if let Some(call) = self.check_named_call(callee, &path, explicit, args, ex, span, origin) {
+            let known = PathArgs { args: self.leading_args(&path, &type_args), written: !type_args.is_empty() };
+            if let Some(call) = self.check_named_call(callee, &path, known, args, ex, span, origin) {
                 return call;
             }
         }
@@ -55,7 +70,7 @@ impl<'p> Checker<'p> {
     }
 
     /// True if `path` is the name of a local variable.
-    fn is_local_path(&self, path: &ast::Path) -> bool {
+    pub(super) fn is_local_path(&self, path: &ast::Path) -> bool {
         path.segments.len() == 1 && self.b.lookup(&path.segments[0].name).is_some()
     }
 
@@ -102,12 +117,13 @@ impl<'p> Checker<'p> {
         &mut self,
         callee: &ast::Expr,
         path: &ast::Path,
-        explicit: Option<Vec<TyId>>,
+        known: PathArgs,
         args: &[ast::Arg],
         ex: Expect,
         span: Span,
         origin: ast::NodeId,
     ) -> Option<ExprId> {
+        let PathArgs { args: leading, written } = known;
         if let [segment] = path.segments.as_slice()
             && let Some(kind) = primitive(&segment.name)
         {
@@ -127,21 +143,21 @@ impl<'p> Checker<'p> {
                 return Some(self.reject_call(args, span, origin));
             }
             let known = fs.first().and_then(|f| self.impl_args_for(*f, ty)).unwrap_or_default();
-            return Some(self.call_fns(&path_str(path), &fs, &known, args, ex, span, origin));
+            return Some(self.call_fns(&path_str(path), &fs, &PathArgs::of_type(known), args, ex, span, origin));
         }
         if let [m, f] = path.segments.as_slice()
             && (m.name == "context" || m.name == "thread" && f.name == "cancelled" && self.names_std_thread())
         {
             return Some(self.call_cancelled(m, f, args, span, origin));
         }
-        if let Some(call) = self.check_self_ctor_call(path, explicit.as_deref(), args, ex, span, origin) {
+        if let Some(call) = self.check_self_ctor_call(path, written.then_some(leading.as_slice()), args, ex, span, origin) {
             return Some(call);
         }
         let name = path_str(path);
         match self.variant_by_path(path, "", callee.span) {
             // a variant with a payload named through a union enum or set alias (`X::V(..)`) builds a value of it
             Ok(Some((id, via))) => {
-                let v = self.call_variant(id, &name, explicit.unwrap_or_default(), args, Expect::None, span, origin);
+                let v = self.call_variant(id, &name, leading, args, Expect::None, span, origin);
                 return Some(self.try_coerce_in_place(v, via).unwrap_or(v));
             }
             Err(()) => return Some(self.reject_call(args, span, origin)),
@@ -155,23 +171,23 @@ impl<'p> Checker<'p> {
                 self.reject_call(args, span, origin)
             }
             Some(Binding::Fns(fs)) => {
-                let known = self.args_of_path(path, &fs, &explicit.unwrap_or_default());
+                let known = PathArgs { args: self.args_of_path(path, &fs, &leading), written };
                 let before = self.diags.list.len();
                 let call = self.call_fns(&name, &fs, &known, args, ex, span, origin);
                 self.note_changed_signature(&fs, before);
                 call
             }
             Some(Binding::Def(d)) => match self.program.def(d).kind {
-                DefKind::Struct => self.call_ctor(d, explicit.unwrap_or_default(), args, ex, span, origin),
-                DefKind::Enum => self.call_enum_ctor(d, explicit.unwrap_or_default(), args, ex, span, origin),
+                DefKind::Struct => self.call_ctor(d, leading, args, ex, span, origin),
+                DefKind::Enum => self.call_enum_ctor(d, leading, args, ex, span, origin),
                 DefKind::Extension => {
-                    self.call_ext(d, explicit.unwrap_or_default(), args, ex, (callee.span, span), origin)
+                    self.call_ext(d, leading, args, ex, (callee.span, span), origin)
                 }
                 DefKind::TypeAlias => {
-                    self.call_alias(d, explicit.unwrap_or_default(), args, ex, (callee.span, span), origin)
+                    self.call_alias(d, leading, args, ex, (callee.span, span), origin)
                 }
                 DefKind::Variant => {
-                    let known = self.args_of_variant_path(path, d, &explicit.unwrap_or_default());
+                    let known = self.args_of_variant_path(path, d, &leading);
                     match self.ext_prefix(path) {
                         // a variant named through an `ext` type is a value of it (D150)
                         Some(ext) => {
@@ -212,7 +228,7 @@ impl<'p> Checker<'p> {
                     self.reject_call(args, span, origin)
                 }
                 Ok(None) => {
-                    self.report_unknown_function(path, callee.span);
+                    self.report_unknown_function(path, ex, callee.span);
                     self.reject_call(args, span, origin)
                 }
                 Err(()) => self.reject_call(args, span, origin),
@@ -240,11 +256,15 @@ impl<'p> Checker<'p> {
     }
 
     /// Reports that the callee `path` (written at `span`) names no function, with the hint that fits it.
-    fn report_unknown_function(&mut self, path: &ast::Path, span: Span) {
+    fn report_unknown_function(&mut self, path: &ast::Path, ex: Expect, span: Span) {
         if let Some(d) = self.sibling_in_default(&path_str(path), span) {
             return self.emit(d);
         }
         let d = self.err(span, format!("cannot find function `{}` in this scope", path_str(path)));
+        let d = match self.hidden_nested_type(d, path, ex.naming_ty()) {
+            Ok(explained) => return self.emit(explained),
+            Err(d) => d,
+        };
         let d = match (self.type_member_of_module(path), self.retired_rename(path)) {
             (Some(member), _) => self.type_member_hint(d, path, span, member),
             (None, Some(rename)) => rename.explain(d, span),
@@ -314,20 +334,27 @@ impl<'p> Checker<'p> {
         {
             return value;
         }
-        self.call_fns(&path_str(path), fs, &known, &[], ex, span, origin)
+        self.call_fns(&path_str(path), fs, &PathArgs::of_type(known), &[], ex, span, origin)
     }
 
     /// `T::f` for a type `T` (a type parameter, `Self`, a primitive type, or a non-generic struct or enum) and a function `f` of a
     /// trait usable for `T` (`docs/language-reference/src/expr/calls.md#associated-functions`): the trait member and the type.
     /// `Err` after reporting an ambiguity.
     fn type_path_trait_fn(&mut self, path: &ast::Path) -> Result<Option<(DefId, TyId)>, ()> {
-        let [ty_name, f] = path.segments.as_slice() else { return Ok(None) };
-        let ty = if ty_name.name == "Self" {
+        let [ty_path @ .., f] = path.segments.as_slice() else { return Ok(None) };
+        let ty = if let [ty_name] = ty_path
+            && ty_name.name == "Self"
+        {
             self.self_ty
-        } else if let Some(p) = self.lookup_param(&ty_name.name) {
+        } else if let [ty_name] = ty_path
+            && let Some(p) = self.lookup_param(&ty_name.name)
+        {
             Some(p)
+        } else if ty_path.is_empty() {
+            None
         } else {
-            match self.program.lookup(self.module, &ty_name.name) {
+            let ty_path = ast::Path { segments: ty_path.to_vec(), span: path.span };
+            match self.lookup_path(&ty_path) {
                 Some(Binding::Def(d)) if !self.item_generics.contains_key(&d) => match self.program.def(d).kind {
                     DefKind::Struct => Some(self.types.intern(TyKind::Struct { def: d, args: vec![] })),
                     DefKind::Enum => Some(self.types.intern(TyKind::Enum { def: d, args: vec![] })),
@@ -335,7 +362,7 @@ impl<'p> Checker<'p> {
                     _ => None,
                 },
                 Some(_) => None,
-                None => primitive(&ty_name.name).map(|kind| self.types.intern(kind)),
+                None => primitive(&path_str(&ty_path)).map(|kind| self.types.intern(kind)),
             }
         };
         let Some(ty) = ty else { return Ok(None) };
@@ -581,7 +608,7 @@ impl<'p> Checker<'p> {
         &mut self,
         name: &str,
         fs: &[DefId],
-        known: &[TyId],
+        known: &PathArgs,
         args: &[ast::Arg],
         ex: Expect,
         span: Span,
@@ -603,11 +630,11 @@ impl<'p> Checker<'p> {
         let fs = self.check_visible_fns(name, fs, span, first);
         let fs: Vec<DefId> = fs.into_iter().filter(|f| self.fns.contains_key(f)).collect();
         let mut cands: Vec<Cand> = Vec::new();
-        for (f, known) in self.fns_of_instance(name, &fs, known, span) {
-            if !known.is_empty() {
-                self.check_explicit_count(f, known.len(), span);
+        for (f, leading) in self.fns_of_instance(name, &fs, &known.args, span) {
+            if known.written {
+                self.check_explicit_count(f, leading.len(), span);
             }
-            cands.push(self.cand_of(f, true, &known, ex));
+            cands.push(self.cand_of(f, true, &leading, ex));
         }
         if cands.is_empty() && !fs.is_empty() {
             return self.reject_call(args, span, origin);

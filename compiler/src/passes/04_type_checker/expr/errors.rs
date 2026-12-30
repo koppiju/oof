@@ -645,7 +645,7 @@ impl<'p> Checker<'p> {
         } else {
             match self.variant_by_path(path, "oof::", path.span) {
                 Ok(Some((id, _))) => id,
-                Ok(None) if let Some(v) = self.numbered_variant(path) => v,
+                Ok(None) if let Some(v) = self.numbered_variant(path, self.b.error_ty) => v,
                 Ok(None) => {
                     self.error_hint(
                         path.span,
@@ -799,7 +799,7 @@ impl<'p> Checker<'p> {
                     }
                 }
             }
-            _ => match self.lookup_path(path) {
+            _ => match self.lookup_expected_path(path, own) {
                 Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Variant => Some(d),
                 _ => None,
             },

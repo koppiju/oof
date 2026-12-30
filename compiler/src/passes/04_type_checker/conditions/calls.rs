@@ -83,7 +83,7 @@ impl Checker<'_> {
             return self.not_in_fragment(callee, scope, "calls a value that is not a function");
         };
         self.no_calls_in_types(callee.span, scope)?;
-        let explicit: Vec<TyId> = type_args.iter().map(|t| self.lower_ty(t)).collect();
+        let explicit = self.leading_args(path, type_args);
         let name = path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::");
         match self.lookup_path(path) {
             Some(Binding::Fns(fs)) => {

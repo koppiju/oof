@@ -1,0 +1,7 @@
+//@ compile-fail: name the type with its struct: `Lexer::Kind`
+struct Lexer(enum Kind(A, B) kind)
+
+u8 main() {
+    _k := Kind::A
+    0
+}

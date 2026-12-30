@@ -8,16 +8,16 @@ use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TyId, TyKind, Types};
 use super::infer::InferTable;
 use crate::passes::lexer::IntSuffix;
-use crate::datastructures::types::display::{render_ty, render_ty_aliased};
+use crate::datastructures::types::display::{ItemName, render_ty, render_ty_aliased};
 use crate::datastructures::types::implements;
 use crate::passes::resolver::{Binding, Program};
 use crate::datastructures::span::Span;
 use crate::utils::diag::Fix;
 
 /// The name of an item, qualified with its module if `qualified`.
-fn def_name(program: &Program, def: DefId, qualified: bool) -> String {
+fn def_name(program: &Program, def: DefId, qualified: bool) -> ItemName {
     let d = program.def(def);
-    if qualified { format!("{}::{}", program.module(d.module).display_name(), d.name) } else { d.name.clone() }
+    ItemName { module: qualified.then(|| program.module(d.module).display_name().to_string()), name: d.name.clone() }
 }
 
 /// The primitive type named `name` (`docs/language-reference/src/types/primitive.md`).
@@ -215,7 +215,20 @@ impl<'p> Checker<'p> {
                 return self.types.intern(TyKind::Future(inner));
             }
         }
-        let binding = self.program.resolve_path_seeing(self.module, &self.privileged, path);
+        if self.reject_nested_type_args(path, args, t.span) {
+            return self.common.error;
+        }
+        let binding = self.lookup_path(path);
+        if args.is_empty()
+            && let Some(Binding::Def(def)) = binding
+            && let Some(args) = self.type_args_in_scope(path)
+        {
+            // a type declared inside a generic struct, named without the struct
+            return match self.program.def(def).kind {
+                DefKind::Enum => self.types.intern(TyKind::Enum { def, args }),
+                _ => self.types.intern(TyKind::Struct { def, args }),
+            };
+        }
         if let Some(Binding::Def(d)) = binding
             && Some(d) == self.lang.result
             && let [ok, err] = args
@@ -271,6 +284,10 @@ impl<'p> Checker<'p> {
                 self.common.error
             }
             None => {
+                if let Some(cycle) = self.program.alias_cycle(self.module, path) {
+                    self.report_alias_cycle(&cycle);
+                    return self.common.error;
+                }
                 let d = self.err(t.span, format!("cannot find type `{}` in this scope", path_str(path)));
                 let d = self.unknown_name_hint(d, path, "declare the type, or import its module with `use`");
                 self.emit(d);

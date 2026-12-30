@@ -34,6 +34,7 @@ mod moved_modules;
 mod destructors;
 mod layers;
 mod library;
+mod nested_types;
 mod parsed;
 mod prelude_index;
 mod scope;
@@ -48,6 +49,7 @@ pub use library::{
 };
 use prelude_index::PreludeIndex;
 
+pub use nested_types::NestedTypes;
 pub use sources::{DiskSources, Overlay, SourceProvider};
 pub use unloaded_traits::{ImplTarget, UnloadedTrait};
 
@@ -134,6 +136,8 @@ pub enum TypeTarget {
 #[derive(Default)]
 struct Resolving {
     open: Vec<DefId>,
+    /// the first cycle found: every definition is made from a path through the next one, the last from the first
+    cycle: Option<Vec<DefId>>,
 }
 
 /// Whose private items a path sees: those of the module it is written in, and those of the modules `privileged`.
@@ -158,6 +162,8 @@ pub struct Program {
     pub node_defs: FxHashMap<(ModuleId, NodeId), DefId>,
     /// struct → fields, enum → variants
     pub children: FxHashMap<DefId, Vec<DefId>>,
+    /// the types declared inside structs, and where they are named without the struct
+    pub nested_types: NestedTypes,
     pub impls: Vec<ImplInfo>,
     /// type alias or `ext` type → the type it is made from (D150; lowered by the type checker)
     pub type_targets: FxHashMap<DefId, TypeTarget>,
@@ -213,7 +219,7 @@ fn import_span(module: &ModuleData, name: &str) -> Option<Span> {
         let ItemKind::Use(u) = &item.kind else { return None };
         match &u.tree {
             UseTree::Items(entries) => entries.iter().find_map(|e| {
-                let bound = e.alias.as_ref().unwrap_or(&e.name);
+                let bound = e.bound();
                 (bound.name == name).then_some(bound.span)
             }),
             UseTree::Module { alias } => {
@@ -359,7 +365,8 @@ impl Program {
     }
 
     /// Resolves a path `a::b::c` relative to a module. Every segment but the last must name a module
-    /// or an item with children (enum → variant, struct/impl → associated function).
+    /// or an item with children (enum → variant, struct/impl → nested type or associated function). In the declaration
+    /// and the impls of a struct, the first segment may be a type declared inside it ([`Program::nested_type_in_scope`]).
     pub fn resolve_path(&self, module: ModuleId, path: &ast::Path) -> Option<Binding> {
         self.resolve_path_seeing(module, &[], path)
     }
@@ -384,6 +391,9 @@ impl Program {
 
     /// What the first segment of `path`, written in `module`, names, and the module its names resolve in.
     fn first_segment(&self, module: ModuleId, path: &ast::Path) -> Option<(ModuleId, Binding)> {
+        if let Some(nested) = self.nested_type_in_scope(module, path) {
+            return Some((module, Binding::Def(nested)));
+        }
         let module = self.expansions.scope_at(module, path.span);
         Some((module, self.lookup(module, &path.segments[0].name)?))
     }
@@ -420,8 +430,8 @@ impl Program {
     }
 
     /// The item `name` in what `of` resolves to, seen as `sees` says: an item of a module (public unless the module
-    /// sees its private items), a variant or another child of an item. Associated functions are left out: finding them
-    /// takes the types that the headers of impls name, and those are items.
+    /// sees its private items), a type declared inside a struct, a variant or another child of an item. Associated
+    /// functions are left out: finding them takes the types that the headers of impls name, and those are items.
     fn member_item(&self, sees: Sees, of: &Binding, name: &str, resolving: &mut Resolving) -> Option<Binding> {
         match of {
             Binding::Module(m) => {
@@ -433,6 +443,10 @@ impl Program {
                 self.member_item(sees, &target, name, resolving)
             }
             Binding::Def(d) => {
+                if let Some(nested) = self.nested_types.inside(*d, name) {
+                    let visible = self.def(nested).is_pub || sees.privates_of(self.def(nested).module);
+                    return visible.then_some(Binding::Def(nested));
+                }
                 self.children(*d).iter().copied().find(|c| self.def(*c).name == name).map(Binding::Def)
             }
             Binding::Fns(_) => None,
@@ -441,7 +455,7 @@ impl Program {
 
     /// The type that `path`, the self type of an impl in `module`, names, through type aliases: `impl N` with
     /// `use Node as N` is an impl of `Node`. Unlike [`Program::resolve_path`] it does not need the impls.
-    fn impl_target(&self, module: ModuleId, path: &ast::Path) -> Option<DefId> {
+    pub(super) fn impl_target(&self, module: ModuleId, path: &ast::Path) -> Option<DefId> {
         let resolving = &mut Resolving::default();
         let named = match self.item_at(module, path, resolving)? {
             Binding::Def(d) if self.def(d).kind == DefKind::TypeAlias => self.target_of(d, resolving)?,
@@ -467,9 +481,21 @@ impl Program {
         self.target_of(def, &mut Resolving::default())
     }
 
+    /// The type aliases and `ext` types in a cycle that keeps `path`, written in `module`, from naming anything:
+    /// `use B::X as A` and `use A::Y as B` for the path `A`.
+    pub fn alias_cycle(&self, module: ModuleId, path: &ast::Path) -> Option<Vec<DefId>> {
+        let mut resolving = Resolving::default();
+        if let Some(Binding::Def(d)) = self.item_at(module, path, &mut resolving) {
+            self.target_of(d, &mut resolving);
+        }
+        resolving.cycle
+    }
+
     /// [`Program::named_target`], needed for the last definition in `resolving`.
     fn target_of(&self, def: DefId, resolving: &mut Resolving) -> Option<Binding> {
-        if resolving.open.contains(&def) {
+        if let Some(first) = resolving.open.iter().position(|d| *d == def) {
+            let cycle = &resolving.open[first..];
+            resolving.cycle.get_or_insert_with(|| cycle.to_vec());
             return None;
         }
         resolving.open.push(def);
@@ -702,6 +728,8 @@ impl<'a> Loader<'a> {
         });
         timing::note(|| self.module_sizes());
         self.program.index_inherent_fns();
+        self.open_nested_scopes();
+        self.report_nested_name_conflicts();
         self.program
     }
 
@@ -1009,25 +1037,30 @@ impl<'a> Loader<'a> {
                 }
                 UseTree::Items(entries) => {
                     for entry in entries {
-                        let found = self.program.module(target).names.get(&entry.name.name).cloned();
+                        let entry_name = entry.item_name();
+                        let found = self.program.module(target).names.get(&entry_name).cloned();
                         match found {
-                            Some(b) if self.program.is_exported(target, &entry.name.name, &b) => {
-                                let name = entry.alias.as_ref().unwrap_or(&entry.name);
+                            Some(b) if self.program.is_exported(target, &entry_name, &b) => {
+                                let name = entry.bound();
                                 if item.is_pub {
                                     self.export(module, &name.name);
                                 }
                                 self.bind(module, name, b);
                             }
                             Some(b) => {
-                                let span = entry.name.span;
-                                let d = self.program.not_exported_error(module, span, target, &entry.name.name, &b);
+                                let span = entry.path_span();
+                                let d = self.program.not_exported_error(module, span, target, &entry_name, &b);
                                 self.diags.push(d);
                             }
                             None => {
-                                let msg = format!("module '{}' has no item named '{}'", target_name, entry.name.name);
+                                let msg = format!("module '{target_name}' has no item named '{entry_name}'");
                                 let names = self.program.module(target).names.keys().map(String::as_str);
-                                let d = Diag::error(module, entry.name.span, msg);
-                                let d = match closest(&entry.name.name, names) {
+                                let d = Diag::error(module, entry.path_span(), msg);
+                                let d = match closest(&entry_name, names) {
+                                    _ if !entry.outer.is_empty() => d.note(
+                                        "a path in a `use` names a type declared inside a struct; variants and functions of a \
+                                         type are not imported",
+                                    ),
                                     Some(c) => d.hint(format!("a similar name exists: '{c}'")),
                                     None => {
                                         d.hint(format!("check the spelling, or declare the item in '{target_name}'"))

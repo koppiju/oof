@@ -1,0 +1,6 @@
+//@ compile-fail: the type `Node` is declared inside a struct of the same name
+struct Node(struct Link(struct Node(u32 v) target) link)
+
+u8 main() {
+    0
+}

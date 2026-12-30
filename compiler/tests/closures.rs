@@ -4,6 +4,7 @@
 
 use std::path::Path;
 
+use oof::datastructures::types::display::ItemName;
 use oof::datastructures::ir::hir::{Body, ExprKind};
 use oof::datastructures::types::def::DefId;
 use oof::datastructures::types::display::render_ty;
@@ -44,7 +45,7 @@ fn function<'t>(program: &Program, typed: &'t Typed, path: &str) -> (DefId, &'t 
 /// The parameter types of the function `path`, as written in the source.
 fn param_types(program: &Program, typed: &Typed, path: &str) -> Vec<String> {
     let (def, _) = function(program, typed, path);
-    let name = |d: DefId| program.def(d).name.clone();
+    let name = |d: DefId| ItemName::of(program.def(d).name.as_str());
     typed.fns[&def].params.iter().map(|p| render_ty(p.ty, &mut |t| typed.types.kind(t).clone(), &name)).collect()
 }
 

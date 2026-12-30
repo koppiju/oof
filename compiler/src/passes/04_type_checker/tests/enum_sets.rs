@@ -1,6 +1,7 @@
 //! Enum set types (D228, `docs/language-reference/src/items/enums.md#enum-sets`): `A | B` and `A & B` over enums
 //! without payloads, union enums of them, widening, error types of functions, raising and matching through sets.
 
+use crate::datastructures::types::display::{self, ItemName};
 use super::*;
 
 /// Enums used by several tests: `NumErr` is the union of two of them, `Twice` shares a variant name with `ParseErr`.
@@ -16,8 +17,8 @@ fn with_enums(rest: &str) -> String {
 /// The type of the local `name` of `main`, as the compiler displays it.
 fn shown_ty(t: &Typed, name: &str) -> String {
     let l = main_body(t).locals.iter().find(|l| l.name == name).expect("local");
-    let program_names = |d: DefId| format!("#{}", d.0);
-    crate::datastructures::types::display::render_ty(l.ty, &mut |ty| t.types.kind(ty).clone(), &program_names)
+    let program_names = |d: DefId| ItemName::of(format!("#{}", d.0));
+    display::render_ty(l.ty, &mut |ty| t.types.kind(ty).clone(), &program_names)
 }
 
 #[test]

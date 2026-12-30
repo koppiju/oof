@@ -320,3 +320,20 @@ fn brace_styles_with_blank_lines() {
     let config = Config { brace_style: BraceStyle::NextLine, rules, ..Config::default() };
     assert_eq!(fmt_with(src, &config), expected);
 }
+
+#[test]
+fn types_declared_inside_a_struct_break_like_top_level_ones() {
+    let short = "struct Err(@copy pub enum Kind(BAD, EOF) kind, pub usize at)\n";
+    assert_eq!(fmt(short), short);
+    // attributes on lines of their own before the nested declaration stay there
+    let src = "pub struct Err(\n  @copy\n  @impl(Eq)\n    pub enum Kind(\n BAD,\n    EOF\n    ) kind,\n  pub usize at\n)\n";
+    let expected = "pub struct Err(\n    @copy\n    @impl(Eq)\n    pub enum Kind(\n        BAD,\n        EOF,\n    ) kind,\n    \
+                    pub usize at,\n)\n";
+    assert_eq!(fmt(src), expected);
+    let long = "struct Order(@copy struct Customer(u32 id, struct Address(u32 zip, u32 street_number, u32 city) address) customer, u32 total)\n";
+    let expected = "struct Order(\n    @copy struct Customer(u32 id, struct Address(u32 zip, u32 street_number, u32 city) address) customer,\n    \
+                    u32 total,\n)\n";
+    assert_eq!(fmt(long), expected);
+    let generic = "impl Tree[T]::Node { &T .get() { &this.value } }\n";
+    assert_eq!(fmt(generic), generic);
+}

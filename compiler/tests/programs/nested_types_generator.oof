@@ -1,0 +1,54 @@
+//@ run
+// A generator that is asked for with `@impl(Sizes)` runs for the outer struct alone, sees a type declared inside it by
+// its full name, and gets the helper attributes of the field.
+use std.io
+use std.meta
+use std.meta::{ Code, Struct }
+
+trait Sizes { [char] sizes() }
+
+attr(field) for Sizes label([char] text)
+
+@implements(Sizes)
+Code sizes(&Struct s) {
+    mut Code parts = Code::empty()
+    for f in &s.fields {
+        [char] title = if some(l) = f.attr[label] { l.text.copy() } else { f"field {f.index}" }
+        parts = code {
+            $parts
+            if true {
+                title := $(meta::text(&title))
+                size := sizeof($(f.ty.copy()))
+                out = f"{out} {title}={size}"
+            }
+        }
+    }
+
+    code {
+        impl Sizes for $(s.ty.copy()) {
+            [char] sizes() {
+                mut [char] out = $(meta::text(&s.name))
+                $parts
+                out
+            }
+        }
+    }
+}
+
+@impl(Sizes)
+struct Item(
+    @label("where")
+
+    @copy
+    struct Place(
+        u32 row,
+        u32 seat,
+    ) place,
+    u8 rank,
+)
+
+u8 main() {
+    io::println(Item::sizes())
+    io::println(f"{Item(Place(1, 2), 3).place.seat}")
+    0
+}

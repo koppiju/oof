@@ -217,7 +217,9 @@ impl<'a> Walker<'a, '_> {
         let names: FxHashMap<String, Entity> =
             fields.iter().filter_map(|f| Some((f.name.name.clone(), Entity::Def(self.def_of(f.id)?)))).collect();
         for f in fields {
-            self.ty(&f.ty);
+            if !f.ty.is_declared_here() {
+                self.ty(&f.ty);
+            }
             self.uncoloured(|w| w.condition(f.cond.as_deref(), &names));
             self.default_value(f.default.as_deref());
         }
@@ -319,8 +321,11 @@ impl<'a> Walker<'a, '_> {
             ast::UseTree::Module { alias: None } | ast::UseTree::Glob => {}
             ast::UseTree::Items(entries) => {
                 for entry in entries {
-                    let bound = entry.alias.as_ref().unwrap_or(&entry.name);
+                    let bound = entry.bound();
                     let binding = self.program.lookup(self.module, &bound.name);
+                    if let Some(Binding::Def(d)) = &binding {
+                        self.structs_around(*d, &entry.outer);
+                    }
                     self.binding(entry.name.span, binding.clone());
                     if let Some(alias) = &entry.alias {
                         self.binding(alias.span, binding);
@@ -328,6 +333,14 @@ impl<'a> Walker<'a, '_> {
                 }
             }
         }
+    }
+
+    /// The structs `outer` around the nested type `def`, as a `use` item names them.
+    fn structs_around(&mut self, def: DefId, outer: &[ast::Ident]) {
+        let types = &self.program.nested_types;
+        let around = std::iter::successors(types.outer(def), |d| types.outer(*d));
+        let named: Vec<(Span, DefId)> = outer.iter().rev().map(|s| s.span).zip(around).collect();
+        named.into_iter().for_each(|(span, d)| self.record_def(span, d));
     }
 
     /// A use of what `binding` denotes; for overloaded functions, of the first overload.
@@ -416,8 +429,12 @@ impl<'a> Walker<'a, '_> {
     // paths
     // --------------------------------------------------------------------------------------------
 
-    /// What each segment of `path` resolves to in the module namespaces (`Self::x` in impls included).
+    /// What each segment of `path` resolves to in the module namespaces (`Self::x` in impls and nested types named
+    /// where they are expected included).
     fn resolve(&self, path: &ast::Path) -> Vec<Binding> {
+        if let Some(nested) = self.typed.expected_names.get(&(self.module, path.span.lo)) {
+            return self.program.resolve_members(self.module, Binding::Def(*nested), &path.segments[1..]);
+        }
         match (path.segments[0].name.as_str(), self.self_def) {
             ("Self", Some(sd)) => self.program.resolve_members(self.module, Binding::Def(sd), &path.segments[1..]),
             _ => self.program.resolve_path_prefixes(self.module, path),

@@ -54,12 +54,25 @@ fn written_destructors(module: &ast::Module) -> Vec<String> {
         .iter()
         .filter_map(|item| match &item.kind {
             ItemKind::Impl(imp) if imp.trait_.is_none() && declares_drop(imp) => match &imp.self_ty.kind {
-                TypeKind::Path { path, .. } => path.segments.last().map(|s| s.name.clone()),
+                TypeKind::Path { path, .. } => written_name(module, path),
                 _ => None,
             },
             _ => None,
         })
         .collect()
+}
+
+/// The name of the type of `module` that the self type `path` of an impl names: the path of a type declared inside a
+/// struct (`LexerErr::Kind`), otherwise the last segment.
+fn written_name(module: &ast::Module, path: &Path) -> Option<String> {
+    let names: Vec<&str> = path.segments.iter().map(|s| s.name.as_str()).collect();
+    let full = names.join("::");
+    let declared = |item: &Item| match &item.kind {
+        ItemKind::Struct(s) => s.name.name == full,
+        ItemKind::Enum(e) => e.name.name == full,
+        _ => false,
+    };
+    if module.items.iter().any(declared) { Some(full) } else { names.last().map(|n| n.to_string()) }
 }
 
 fn declares_drop(imp: &ImplItem) -> bool {

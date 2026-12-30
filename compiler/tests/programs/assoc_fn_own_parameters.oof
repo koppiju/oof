@@ -1,0 +1,27 @@
+//@ run
+// The type arguments of `Self` or of an alias are those of the type: the function's own are inferred from the arguments.
+use std.io
+
+struct Pair[T](
+    T a,
+    T b,
+)
+
+use Pair[u16] as Short
+use Pair[u32] as Two
+
+impl Pair[T: Affine] {
+    pub usize own[U](U _b) {
+        sizeof(T) * 10 + sizeof(U)
+    }
+
+    pub usize through_self[U](U b) {
+        Self::own(b)
+    }
+}
+
+u8 main() {
+    io::println(f"{Short::through_self(1u8)}")
+    io::println(f"{Two::through_self(1u8)}")
+    0
+}

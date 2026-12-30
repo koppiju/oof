@@ -1,6 +1,7 @@
 //! Items (`items/*.md`): modules, attributes, `use`, `ext`, structs, enums, functions, statics,
 //! traits, impls and extern blocks.
 
+use super::nested_types::Enclosing;
 use super::types::set_op;
 use super::{Fatal, PResult, ParseError, Parser, DUMMY_ID};
 use crate::datastructures::ir::ast::*;
@@ -55,8 +56,11 @@ impl Parser {
                     let record = attr_record(&item);
                     items.push(item);
                     items.extend(record);
+                    items.append(&mut self.nested_items);
                 }
                 Err(Fatal) => {
+                    self.nested_items.clear();
+                    self.enclosing_structs.clear();
                     // a `}` left over by the failed item belongs to it
                     if self.recover(&[Punct::Semi], true) && self.pos != start {
                         self.bump();
@@ -123,7 +127,7 @@ impl Parser {
     }
 
     /// Outer attributes before an item, member or entry.
-    fn outer_attrs(&mut self) -> PResult<Vec<Attribute>> {
+    pub(super) fn outer_attrs(&mut self) -> PResult<Vec<Attribute>> {
         let mut attrs = Vec::new();
         // capability attributes right before `fn` qualify the function type the item starts with
         while self.at(Punct::At) && !self.at_fn_caps(0) {
@@ -168,13 +172,7 @@ impl Parser {
                 self.old_extend();
                 ItemKind::Ext(self.ext_item()?)
             }
-            _ if self.at_type_modifier().is_some() => {
-                let modifiers = self.type_modifiers(lo);
-                self.type_item(lo, modifiers)?
-            }
-            TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum) => {
-                self.type_item(lo, TypeModifiers::default())?
-            }
+            _ if self.at_type_modifier().is_some() || self.at_type_declaration() => self.type_item(lo)?,
             _ if self.at_removed_errset() => self.removed_errset_item(pub_span, is_pub)?,
             TokenKind::Keyword(Keyword::Static) => {
                 let span = self.span();
@@ -499,7 +497,7 @@ impl Parser {
 
     /// The struct or enum `kind` with the kind its attributes `@copy` / `@linear` give it (D146); both together are an
     /// error labelling both.
-    fn type_kind_attrs(&mut self, mut kind: ItemKind, attrs: &[Attribute]) -> ItemKind {
+    pub(super) fn type_kind_attrs(&mut self, mut kind: ItemKind, attrs: &[Attribute]) -> ItemKind {
         let find = |name: &str| attrs.iter().find(|a| a.name.name == name && a.args.is_empty()).map(|a| a.span);
         // `@linear(R)` makes a type linear only through its type parameter `R`: it is declared affine
         let (copy, linear) = (find("copy"), find("linear"));
@@ -524,9 +522,10 @@ impl Parser {
         kind
     }
 
-    /// A struct or enum declaration after its modifiers. The removed `class` is reported and parsed as `struct`, so
+    /// A struct or enum declaration with its removed modifiers, if any. The removed `class` is reported and parsed as `struct`, so
     /// that checking continues.
-    fn type_item(&mut self, item_lo: usize, modifiers: TypeModifiers) -> PResult<ItemKind> {
+    pub(super) fn type_item(&mut self, item_lo: usize) -> PResult<ItemKind> {
+        let modifiers = self.type_modifiers(item_lo);
         if self.at_kw(Keyword::Enum) && self.nth_is(2, Punct::Eq) {
             return self.union_enum_item();
         }
@@ -589,15 +588,23 @@ impl Parser {
     /// reference modules); the modifier has been parsed already
     fn struct_item(&mut self, modifiers: TypeModifiers) -> PResult<StructItem> {
         self.bump();
-        let name = self.expect_ident()?;
-        let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
+        let (name, generics) = self.type_head()?;
         let opaque = !self.at(Punct::LParen);
-        let fields = if opaque { Vec::new() } else { self.field_defs()? };
+        let fields = if opaque { Vec::new() } else { self.field_defs(&name, &generics)? };
         Ok(StructItem { copy: modifiers.copy, linear: modifiers.linear, name, generics, fields, opaque })
     }
 
-    /// `( [ [pub] T name [: cond] [= value] {, ...} [,] ] )`
-    fn field_defs(&mut self) -> PResult<Vec<FieldDef>> {
+    /// The name and the type parameters of a struct or enum. A type declared inside a struct is named by its path and
+    /// has the parameters of that struct.
+    fn type_head(&mut self) -> PResult<(Ident, Vec<GenericParam>)> {
+        let name = self.expect_ident()?;
+        let lo = self.span().lo;
+        let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
+        Ok(self.nested_head(name, generics, self.span_from(lo)))
+    }
+
+    /// `( [ [pub] T name [: cond] [= value] {, ...} [,] ] )`: the fields of the struct `name` with the parameters `generics`
+    fn field_defs(&mut self, name: &Ident, generics: &[GenericParam]) -> PResult<Vec<FieldDef>> {
         if self.at(Punct::LBrace) {
             let span = self.span();
             self.error_hint(
@@ -607,21 +614,29 @@ impl Parser {
             );
             return Err(Fatal);
         }
-        self.delimited(false, |p| p.field_defs_inner())
+        self.enclosing_structs.push(Enclosing { name: name.name.clone(), generics: generics.to_vec() });
+        let fields = self.delimited(false, |p| p.field_defs_inner());
+        self.enclosing_structs.pop();
+        fields
     }
 
     fn field_defs_inner(&mut self) -> PResult<Vec<FieldDef>> {
         self.expect(Punct::LParen)?;
         let mut fields = Vec::new();
         while !self.at(Punct::RParen) {
-            let attrs = self.outer_attrs()?;
+            let mut attrs = self.outer_attrs()?;
             let lo = self.span().lo;
             let is_pub = self.eat_kw(Keyword::Pub);
-            let ty = self.ty()?;
+            self.attrs_after_pub(&mut attrs)?;
+            let declares_type = self.at_type_declaration();
+            let ty = match declares_type {
+                true => self.nested_type(lo, &mut attrs, is_pub)?,
+                false => self.ty()?,
+            };
             let name = self.expect_ident()?;
             let cond = self.condition()?;
             let default = self.default_value(cond.as_deref())?;
-            let span = self.span_from(lo);
+            let span = if declares_type { Span::new(lo, ty.span.hi) } else { self.span_from(lo) };
             fields.push(FieldDef { id: DUMMY_ID, attrs, is_pub, ty, name, cond, default, span });
             if !self.eat(Punct::Comma) {
                 break;
@@ -644,8 +659,7 @@ impl Parser {
 
     /// An enum declaration after the keyword: its name, generics and variants.
     fn enum_rest(&mut self, modifiers: TypeModifiers) -> PResult<EnumItem> {
-        let name = self.expect_ident()?;
-        let generics = if self.at(Punct::LBracket) { self.generic_params()? } else { vec![] };
+        let (name, generics) = self.type_head()?;
         let braces = self.at(Punct::LBrace);
         let open = self.span();
         let close = if braces { Punct::RBrace } else { Punct::RParen };
@@ -1042,12 +1056,16 @@ impl Parser {
         Ok((relative, module))
     }
 
-    /// `{attr} name [as alias]`
+    /// `{attr} {outer ::} name [as alias]`
     fn use_entry(&mut self) -> PResult<UseEntry> {
         let attrs = self.outer_attrs()?;
-        let name = self.expect_ident()?;
+        let mut name = self.expect_ident()?;
+        let mut outer = Vec::new();
+        while self.eat(Punct::ColonColon) {
+            outer.push(std::mem::replace(&mut name, self.expect_ident()?));
+        }
         let alias = if self.eat_kw(Keyword::As) { Some(self.expect_ident()?) } else { None };
-        Ok(UseEntry { attrs, name, alias })
+        Ok(UseEntry { attrs, outer, name, alias })
     }
 
     /// `entry` or `{ entry {, entry} [,] }`

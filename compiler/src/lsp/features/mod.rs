@@ -40,9 +40,9 @@ use lsp_types::{CodeLens, InlayHint, Position, Range, Url};
 
 use crate::datastructures::ir::hir::Body;
 use crate::datastructures::span::Span;
-use crate::datastructures::symbols::{SymbolId, SymbolTable};
+use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind, SymbolTable};
 use crate::datastructures::types::def::{DefId, ModuleId};
-use crate::datastructures::types::display::render_ty_aliased;
+use crate::datastructures::types::display::{ItemName, render_ty_aliased};
 use crate::datastructures::types::ty::TyId;
 use crate::passes::resolver::SourceProvider;
 use crate::passes::type_checker::SymbolDocs;
@@ -82,7 +82,7 @@ impl<'a> FileView<'a> {
         let Some(typed) = self.analysis.typed.as_ref() else { return String::new() };
         let program = &self.analysis.program;
         let alias_of = |t: TyId| typed.aliases.name_of(&typed.types, self.module, t);
-        render_ty_aliased(ty, &mut |t| typed.types.kind(t).clone(), &|d| program.def(d).name.clone(), &alias_of)
+        render_ty_aliased(ty, &mut |t| typed.types.kind(t).clone(), &|d| ItemName::of(program.def(d).name.clone()), &alias_of)
     }
 
     /// The declaration of the symbol `id` in source syntax (see [`SymbolDocs::signature`]).
@@ -130,6 +130,14 @@ impl<'a> FileView<'a> {
         match settings.inferred_attributes {
             AttributeDisplay::CodeLens => self.inferred_attribute_lenses(uri),
             AttributeDisplay::Inlay | AttributeDisplay::Off => Vec::new(),
+        }
+    }
+
+    /// The name of the symbol `id` in its module: `LexerErr::Kind` for a type declared inside a struct.
+    fn qualified_name(&self, id: SymbolId) -> &str {
+        match (self.table().symbol(id).kind, self.table().entity(id)) {
+            (SymbolKind::Struct | SymbolKind::Enum, Entity::Def(def)) => &self.analysis.program.def(def).name,
+            _ => &self.table().symbol(id).name,
         }
     }
 

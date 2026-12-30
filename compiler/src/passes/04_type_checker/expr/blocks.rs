@@ -247,7 +247,7 @@ impl<'p> Checker<'p> {
         match ex {
             Expect::Unused => true,
             Expect::Coerce(t) => self.resolve(t) == self.common.unit,
-            Expect::None | Expect::Hint(_) => false,
+            Expect::None | Expect::Hint(_) | Expect::Names(_) => false,
         }
     }
 

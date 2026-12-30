@@ -16,6 +16,7 @@ use super::affinity::Member;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::display::with_type_args;
 use crate::datastructures::types::generics::{GenericParam, Generics};
 use crate::datastructures::types::implements::{TraitWorld, is_fmt_member};
 use crate::datastructures::types::ty::{TyId, TyKind};
@@ -151,10 +152,7 @@ impl<'p> Checker<'p> {
             Some(g) => g.own().iter().map(|p| format!("{}: {tn}", p.name)).collect(),
             None => Vec::new(),
         };
-        let ty = match params.is_empty() {
-            true => name.clone(),
-            false => format!("{name}[{}]", params.join(", ")),
-        };
+        let ty = if params.is_empty() { name.clone() } else { with_type_args(name, &params.join(", ")) };
         let l = self.lang;
         let method = match Some(tr) {
             t if t == l.clone => "Self .clone() { .. }",

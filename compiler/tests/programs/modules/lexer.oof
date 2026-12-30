@@ -1,0 +1,36 @@
+// Types declared inside a struct, for the programs `nested_types_import*.oof`.
+
+pub struct LexerErr(
+    @copy
+    pub enum Kind(
+        INVALID_TOKEN,
+        UNEXPECTED_EOF,
+    ) kind,
+
+    @copy
+    enum Origin(FILE, TEXT) origin,
+    pub usize location,
+)
+
+impl LexerErr {
+    pub Self at(usize location) {
+        LexerErr(Kind::UNEXPECTED_EOF, Origin::FILE, location)
+    }
+
+    pub Origin .source() {
+        this.origin
+    }
+}
+
+impl LexerErr::Kind {
+    pub u1 .is_eof() {
+        *this == Kind::UNEXPECTED_EOF
+    }
+}
+
+pub u32 rank(LexerErr::Kind kind) {
+    match kind {
+        INVALID_TOKEN => 1,
+        UNEXPECTED_EOF => 2,
+    }
+}

@@ -97,6 +97,7 @@ mod intrinsics;
 mod items;
 pub(crate) mod lints;
 mod named_types;
+mod nested_types;
 mod open_literals;
 mod own_impls;
 mod place;
@@ -304,6 +305,8 @@ pub(super) struct Checker<'p> {
     /// the methods of the inherent impls of built-in sequence types, which only `std` declares (`impl []char`,
     /// D198); found by [`Checker::lookup_method`] through their self types
     builtin_methods: Vec<DefId>,
+    /// `Typed::expected_names`
+    expected_names: FxHashMap<(ModuleId, usize), DefId>,
     static_items: BTreeMap<DefId, ItemOf<'p, ast::StaticItem>>,
     /// the type aliases (`use <type> as Name`) and union enums (`enum X = A | B`, D234), whose types are lowered
     /// alike
@@ -312,6 +315,8 @@ pub(super) struct Checker<'p> {
     alias_tys: HashMap<DefId, TyId>,
     /// the aliases whose expansion is being lowered (to detect aliases that refer to themselves)
     alias_lowering: HashSet<DefId>,
+    /// the aliases and `ext` types whose cycles are reported ([`Checker::report_alias_cycle`])
+    cyclic_aliases: HashSet<DefId>,
     /// the members of each union enum that are union enums themselves (D234), as written
     union_members: HashMap<DefId, Vec<DefId>>,
     /// see [`Typed::aliases`]
@@ -431,11 +436,13 @@ impl<'p> Checker<'p> {
             enum_items: BTreeMap::new(),
             fn_items: BTreeMap::new(),
             builtin_methods: Vec::new(),
+            expected_names: FxHashMap::default(),
             static_items: BTreeMap::new(),
             static_conds: HashMap::new(),
             alias_items: BTreeMap::new(),
             alias_tys: HashMap::new(),
             alias_lowering: HashSet::new(),
+            cyclic_aliases: HashSet::new(),
             union_members: HashMap::new(),
             aliases: TypeAliases::default(),
             ext_items: BTreeMap::new(),
@@ -555,6 +562,7 @@ impl<'p> Checker<'p> {
             generic_fns: HashMap::new(),
             cix: self.cix,
             builtin_methods: self.builtin_methods,
+            expected_names: self.expected_names,
             bodies: self.bodies,
             defaults: self.defaults.values,
             moved_out: self.moved_out,
@@ -764,6 +772,10 @@ impl<'p> Checker<'p> {
     pub(super) fn lookup_path(&mut self, path: &ast::Path) -> Option<Binding> {
         if path.segments[0].name == "Self" {
             let sd = self.self_def?;
+            if self.program.nested_types.inside(sd, &path.segments.get(1)?.name).is_some() {
+                let mut found = self.program.resolve_members(self.module, Binding::Def(sd), &path.segments[1..]);
+                return if found.len() == path.segments.len() { found.pop() } else { None };
+            }
             if path.segments.len() != 2 {
                 return None;
             }

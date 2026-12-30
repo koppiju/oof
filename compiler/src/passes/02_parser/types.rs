@@ -142,19 +142,26 @@ impl Parser {
                 Parenthesized::One(ty) => return Ok(ty),
                 Parenthesized::Tuple(elems) => TypeKind::Tuple(elems),
             },
+            TokenKind::Keyword(Keyword::Struct | Keyword::Class | Keyword::Enum) => return self.misplaced_type_declaration(),
             TokenKind::Punct(Punct::At) | TokenKind::Keyword(Keyword::Unsafe | Keyword::Fn) => self.fn_type()?,
             TokenKind::Keyword(Keyword::SelfType) if !self.nth_is(1, Punct::ColonColon) => {
                 self.bump();
                 TypeKind::SelfType
             }
             TokenKind::Ident(_) | TokenKind::Keyword(Keyword::SelfType) => {
-                let path = self.path()?;
+                let mut path = self.path()?;
                 // `T[]` is no list of type arguments: `ty` reports the brackets after the whole type; `[` on the next
                 // line starts a statement
                 let args = match self.at(Punct::LBracket) && !self.nth_is(1, Punct::RBracket) && !self.at_line_break() {
                     true => self.type_list(Punct::LBracket, Punct::RBracket)?,
                     false => vec![],
                 };
+                // `Tree[u32]::Node`: a type declared inside a generic struct has the arguments of that struct
+                while !args.is_empty() && self.at(Punct::ColonColon) && matches!(self.peek_at(1), TokenKind::Ident(_)) {
+                    self.bump();
+                    path.segments.push(self.expect_ident()?);
+                    path.span = self.span_from(path.span.lo);
+                }
                 TypeKind::Path { path, args }
             }
             _ => return Err(self.unexpected("type")),

@@ -1,0 +1,4 @@
+//@ compile-fail: a type can only be declared directly as the type of a struct field
+u32 first(struct Pair(u32 a, u32 b) p) { p.a }
+
+u8 main() { 0 }

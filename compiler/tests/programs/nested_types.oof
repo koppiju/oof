@@ -1,0 +1,81 @@
+//@ run
+// Types declared inside a struct: naming them by their path, by their last part inside the struct and where the type is
+// expected, and variants without their enum.
+use std.io
+
+struct LexerErr(
+    @copy
+    enum Kind(
+        INVALID_TOKEN,
+        UNEXPECTED_EOF,
+    ) kind,
+    usize location,
+)
+
+impl LexerErr {
+    Self eof(usize location) {
+        LexerErr(Kind::UNEXPECTED_EOF, location)
+    }
+
+    u1 .is(Kind kind) {
+        this.kind == kind
+    }
+
+    u8 .code() {
+        match this.kind {
+            Kind::INVALID_TOKEN => 1,
+            Self::Kind::UNEXPECTED_EOF => 2,
+        }
+    }
+}
+
+impl LexerErr::Kind {
+    Kind worst() {
+        Kind::UNEXPECTED_EOF
+    }
+
+    u1 .is_eof() {
+        *this == Kind::UNEXPECTED_EOF
+    }
+}
+
+u8 number(LexerErr::Kind kind) {
+    match kind {
+        Kind::INVALID_TOKEN => 1,
+        UNEXPECTED_EOF => 2,
+    }
+}
+
+u32 fails(u32 x) !LexerErr::Kind {
+    if x == 0 {
+        oof::Kind::INVALID_TOKEN
+    }
+
+    if x == 1 {
+        oof::UNEXPECTED_EOF
+    }
+
+    x
+}
+
+u8 main() {
+    a := LexerErr(LexerErr::Kind::UNEXPECTED_EOF, 12)
+    b := LexerErr(Kind::INVALID_TOKEN, 13)
+    c := LexerErr(UNEXPECTED_EOF, 14)
+    d := LexerErr::eof(15)
+    io::println(f"{a.kind} {b.kind} {c.kind} {d.kind}")
+    io::println(f"{a.location} {b.location} {c.location} {d.location}")
+    io::println(f"{a.is(INVALID_TOKEN)} {b.code()} {c.kind.is_eof()} {number(Kind::UNEXPECTED_EOF)}")
+
+    ?LexerErr::Kind maybe = Kind::INVALID_TOKEN
+    [LexerErr::Kind] kinds = [Kind::INVALID_TOKEN, UNEXPECTED_EOF, LexerErr::Kind::worst()]
+    io::println(f"{maybe} {kinds} {kinds[1]:#}")
+    if some(Kind::INVALID_TOKEN) = maybe {
+        io::println("invalid token")
+    }
+
+    x := fails(0) catch e { match e { Kind::INVALID_TOKEN => 10, Kind::UNEXPECTED_EOF => 20 } }
+    y := fails(1) catch e { if e == Kind::UNEXPECTED_EOF { 20 } else { 10 } }
+    io::println(f"{x} {y}")
+    0
+}

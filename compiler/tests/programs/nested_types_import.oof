@@ -1,0 +1,16 @@
+//@ run
+// Types declared inside a struct of another module: through the module, imported by their path, and expected.
+use std.io
+use .modules.lexer
+use .modules.lexer::{ LexerErr, LexerErr::Kind }
+use .modules.lexer::LexerErr::Kind as K
+
+u8 main() {
+    err := lexer::LexerErr::at(3)
+    lexer::LexerErr::Kind a = lexer::LexerErr::Kind::INVALID_TOKEN
+    LexerErr::Kind b = LexerErr::Kind::UNEXPECTED_EOF
+    Kind c = Kind::INVALID_TOKEN
+    K d = K::UNEXPECTED_EOF
+    io::println(f"{a} {b} {c} {d} {err.kind.is_eof()} {lexer::rank(Kind::UNEXPECTED_EOF)} {err.location}")
+    0
+}

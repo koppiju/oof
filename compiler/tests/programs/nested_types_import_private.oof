@@ -1,0 +1,6 @@
+//@ compile-fail: 'LexerErr::Origin' is private to module
+use .modules.lexer::LexerErr::Origin
+
+u8 main() {
+    0
+}

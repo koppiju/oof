@@ -77,13 +77,24 @@ pub(super) enum Expect {
     /// the expression must be converted to this type (branches of block-like expressions are converted
     /// individually)
     Coerce(TyId),
+    /// a parameter type of a generic call whose type arguments are not inferred yet (`Tree[T]::Node`): it only tells
+    /// what a name stands for (a variant without its enum, a nested type without its struct)
+    Names(TyId),
 }
 
 impl Expect {
     pub(super) fn ty(self) -> Option<TyId> {
         match self {
-            Expect::None | Expect::Unused => None,
+            Expect::None | Expect::Unused | Expect::Names(_) => None,
             Expect::Hint(t) | Expect::Coerce(t) => Some(t),
+        }
+    }
+
+    /// The type whose variants and nested type names stand for themselves.
+    pub(super) fn naming_ty(self) -> Option<TyId> {
+        match self {
+            Expect::Names(t) => Some(t),
+            _ => self.ty(),
         }
     }
 
@@ -368,10 +379,10 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> ExprId {
-        if self.misses_alias_args(path, type_args) {
+        if self.reject_nested_type_args(path, type_args, span) || self.misses_alias_args(path, type_args) {
             return self.error_expr(span, origin);
         }
-        let explicit: Vec<TyId> = type_args.iter().map(|t| self.lower_ty(t)).collect();
+        let explicit = self.leading_args(path, type_args);
         if let [segment] = path.segments.as_slice() {
             if let Some(l) = self.b.lookup(&segment.name) {
                 return self.local_expr(l, span, origin);
@@ -417,11 +428,10 @@ impl<'p> Checker<'p> {
                     return self.reject(d, origin);
                 }
                 let d = self.err(span, format!("cannot find value `{}` in this scope", name));
-                let d = self.unknown_name_hint(
-                    d,
-                    path,
-                    "declare the variable before its use, or import the module that declares the global",
-                );
+                let otherwise = "declare the variable before its use, or import the module that declares the global";
+                let d = self
+                    .hidden_nested_type(d, path, ex.naming_ty())
+                    .unwrap_or_else(|d| self.unknown_name_hint(d, path, otherwise));
                 self.reject(d, origin)
             }
             Some(Binding::Module(_)) => {

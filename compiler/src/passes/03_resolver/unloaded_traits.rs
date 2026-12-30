@@ -148,7 +148,7 @@ impl<'l> LibraryModule<'l> {
             ItemKind::Enum(e) => e.name.name == name,
             ItemKind::Ext(ast::ExtItem::Type(t)) => t.name.name == name,
             ItemKind::Ext(ast::ExtItem::Entries { entries, .. }) => {
-                entries.iter().any(|e| e.alias.as_ref().unwrap_or(&e.name).name == name)
+                entries.iter().any(|e| e.bound().name == name)
             }
             _ => false,
         })
@@ -158,7 +158,7 @@ impl<'l> LibraryModule<'l> {
     fn imported_item(&self, name: &str) -> Option<(String, String)> {
         self.uses().find_map(|(_, u)| match &u.tree {
             UseTree::Items(entries) => {
-                let entry = entries.iter().find(|e| e.alias.as_ref().unwrap_or(&e.name).name == name)?;
+                let entry = entries.iter().find(|e| e.bound().name == name)?;
                 Some((self.module_path(u), entry.name.name.clone()))
             }
             _ => None,
@@ -168,7 +168,7 @@ impl<'l> LibraryModule<'l> {
     /// Whether a `pub use` item of this module binds `name`.
     fn reexports(&self, name: &str) -> bool {
         self.uses().any(|(item, u)| {
-            item.is_pub && matches!(&u.tree, UseTree::Items(e) if e.iter().any(|e| e.alias.as_ref().unwrap_or(&e.name).name == name))
+            item.is_pub && matches!(&u.tree, UseTree::Items(e) if e.iter().any(|e| e.bound().name == name))
         })
     }
 

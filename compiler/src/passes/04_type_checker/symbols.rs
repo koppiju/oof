@@ -110,6 +110,17 @@ impl Declarations<'_> {
         self.program.node_defs.get(&(module, node)).copied()
     }
 
+    /// Declares the struct or enum `item` named `name`; a type declared inside a struct belongs to the symbol of that
+    /// struct, with the last part of its name.
+    fn declare_type(&mut self, module: &ModuleData, item: &ast::Item, name: &ast::Ident, kind: SymbolKind, path: ItemPath) -> Option<SymbolId> {
+        let def = self.def(module.id, item.id)?;
+        let nested = &self.program.nested_types;
+        let parent = nested.outer(def).and_then(|outer| self.table.of(Entity::Def(outer)));
+        let short = nested.short_name(def).unwrap_or(&name.name).to_string();
+        let name = ast::Ident { name: short, span: name.span };
+        self.declare(module, Some(def), Decl::new(&name, kind, item.span, parent, path))
+    }
+
     /// Declares `item` (at `path` of `module`) and its members and parts.
     fn declare_item(&mut self, module: &ModuleData, item: &ast::Item, path: ItemPath, parent: Option<SymbolId>) {
         let def = self.def(module.id, item.id);
@@ -124,14 +135,14 @@ impl Declarations<'_> {
             }
             ItemKind::Ext(e) => self.declare_extensions(module, item, e, path),
             ItemKind::Struct(s) => {
-                let id = self.declare(module, def, decl(&s.name, SymbolKind::Struct));
+                let id = self.declare_type(module, item, &s.name, SymbolKind::Struct, path);
                 for (i, f) in s.fields.iter().enumerate() {
                     let decl = Decl::new(&f.name, SymbolKind::Field, f.span, id, path.part(i));
                     self.declare(module, self.def(module.id, f.id), decl);
                 }
             }
             ItemKind::Enum(e) => {
-                let id = self.declare(module, def, decl(&e.name, SymbolKind::Enum));
+                let id = self.declare_type(module, item, &e.name, SymbolKind::Enum, path);
                 for (i, v) in e.variants.iter().enumerate() {
                     let decl = Decl::new(&v.name, SymbolKind::Variant, v.span, id, path.part(i));
                     self.declare(module, self.def(module.id, v.id), decl);
@@ -177,7 +188,7 @@ impl Declarations<'_> {
     /// The types created by `ext` (each entry is bound to its definition in the module namespace).
     fn declare_extensions(&mut self, module: &ModuleData, item: &ast::Item, e: &ast::ExtItem, path: ItemPath) {
         let names: Vec<&ast::Ident> = match e {
-            ast::ExtItem::Entries { entries, .. } => entries.iter().map(|e| e.alias.as_ref().unwrap_or(&e.name)).collect(),
+            ast::ExtItem::Entries { entries, .. } => entries.iter().map(|e| e.bound()).collect(),
             ast::ExtItem::Type(n) => vec![&n.name],
         };
         for name in names {

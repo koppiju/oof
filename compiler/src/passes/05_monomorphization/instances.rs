@@ -5,7 +5,7 @@ use super::{Job, MAX_TYPE_DEPTH, Mono};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CondExpr, Term};
 use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
-use crate::datastructures::types::display::render_ty;
+use crate::datastructures::types::display::{ItemName, render_ty, with_type_args};
 use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, StructSig, VariantSig};
 use crate::datastructures::types::ty::{EnumSetTy, FnTy, TyId, TyKind};
 use crate::utils::diag::Diag;
@@ -163,7 +163,7 @@ impl Mono<'_> {
     /// The display form of a concrete type (instances show their type arguments in their names).
     pub(super) fn ty_display(&self, ty: TyId) -> String {
         let types = &self.typed.types;
-        render_ty(ty, &mut |t| types.kind(t).clone(), &|d| self.program.def(d).name.clone())
+        render_ty(ty, &mut |t| types.kind(t).clone(), &|d| ItemName::of(self.program.def(d).name.clone()))
     }
 
     /// The nesting depth of a concrete type, counting the type arguments of instances and the elements of tuples.
@@ -233,7 +233,7 @@ impl Mono<'_> {
         }
         self.record_origin(def, &args);
         let shown: Vec<String> = args.iter().map(|a| self.ty_display(*a)).collect();
-        let name = format!("{}[{}]", self.program.def(def).name, shown.join(", "));
+        let name = with_type_args(&self.program.def(def).name, &shown.join(", "));
         let kind = self.program.def(def).kind;
         let parent = self.program.def(def).parent;
         let inst = self.new_def_like(def, kind, name, parent);

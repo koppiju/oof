@@ -1,0 +1,8 @@
+//@ compile-fail: `Kind` stands for the expected type `Lexer::Kind` only if nothing else in scope has that name
+enum Kind(FIRST, SECOND)
+struct Lexer(enum Kind(A, B) kind)
+
+u8 main() {
+    _l := Lexer(Kind::A)
+    0
+}

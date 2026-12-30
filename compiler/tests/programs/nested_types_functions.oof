@@ -1,0 +1,35 @@
+//@ run
+// The type arguments of the surrounding struct are known for the functions of a nested type; those of the function
+// itself are inferred.
+use std.io
+
+struct Tree[T](struct Node(T value) root)
+
+impl Tree[T]::Node {
+    U other[U](T value, U u) {
+        u
+    }
+
+    Self of(T value) {
+        Self(value)
+    }
+
+    U third[U](T value, U u) {
+        Self::other(value, u)
+    }
+}
+
+impl Tree[T] {
+    u32 of_node(T value) {
+        Node::other(value, 5u32)
+    }
+
+    T through_self(T value) {
+        Self::Node::third(value, Node::of(value)).value
+    }
+}
+
+u8 main() {
+    io::println(f"{Tree[u16]::of_node(1)} {Tree[u16]::through_self(2)}")
+    0
+}

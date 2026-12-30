@@ -1,0 +1,36 @@
+//@ run
+// The type arguments of a generic call come from the arguments in their order. Only a variant without
+// type arguments (`EMPTY`, `Slot::EMPTY`) waits for the others, since it does not tell its type.
+use std.io
+
+enum Slot[T](EMPTY, FULL(T))
+
+u32 apply[T](Slot[T] s, fn u32 (T) f) {
+    match s { Slot::EMPTY => 0, Slot::FULL(x) => f(x) }
+}
+
+T or[T](Slot[T] s, T other) {
+    match s { Slot::EMPTY => other, Slot::FULL(x) => x }
+}
+
+u32 width[T](Slot[T] s, T other) {
+    sizeof(T) as u32
+}
+
+usize count[T](Slot[T] s, []T others) {
+    others.len
+}
+
+u8 main() {
+    small := 7u8
+    nothing := Slot[u16]::EMPTY
+    io::println(f"{width(Slot[u32]::EMPTY, small)} {width(nothing, 1)} {width(EMPTY, small)} {width(FULL(2u64), 1)}")
+    io::println(f"{apply(Slot[u8]::FULL(3), x => x as u32 + 1)} {count(Slot[u8]::EMPTY, [])}")
+    text := or(Slot[[char]]::EMPTY, "none")
+    ?u8 some_small = or(Slot[?u8]::EMPTY, 3)
+    *i32 owned = or(Slot[*i32]::EMPTY, new 5)
+    io::println(f"{text} {some_small} {*owned} {or(EMPTY, 2.5)}")
+    u16 expected = or(Slot::EMPTY, 9)
+    io::println(f"{or(Slot::EMPTY, small)} {width(Slot::EMPTY, 1u16)} {width((Slot::EMPTY), 2.5)} {expected}")
+    0
+}

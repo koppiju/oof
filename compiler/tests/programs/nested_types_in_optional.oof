@@ -1,0 +1,4 @@
+//@ compile-fail: declare `Kind` on its own, outside this declaration, and write its name here
+struct Order(?enum Kind(A, B) kind)
+
+u8 main() { 0 }

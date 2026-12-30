@@ -132,9 +132,9 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The variant with a variant id that `path` names (`Enum::Variant`).
-    pub(super) fn numbered_variant(&mut self, path: &ast::Path) -> Option<DefId> {
-        match self.lookup_path(path)? {
+    /// The variant with a variant id that `path` names (`Enum::Variant`) where a value of type `expected` is expected.
+    pub(super) fn numbered_variant(&mut self, path: &ast::Path, expected: Option<TyId>) -> Option<DefId> {
+        match self.lookup_expected_path(path, expected)? {
             Binding::Def(d) if self.variant_ids.ids.binary_search(&d).is_ok() => Some(d),
             _ => None,
         }

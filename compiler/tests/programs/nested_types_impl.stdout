@@ -1,0 +1,6 @@
+Span(lo: Pos(line: 1, col: 2), hi: Pos(line: 3, col: 4)) Span::Pos(line: 1, col: 2) false true
+4 2
+7
+63 21
+1 MISSING
+drop 7

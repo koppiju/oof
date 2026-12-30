@@ -8,6 +8,7 @@
 //! Structure:
 //! - `parser.rs`: public API, token cursor, backtracking and error recovery,
 //! - `items.rs`: items (functions, structs, `use`, ...), attributes, generic parameters,
+//! - `nested_types.rs`: structs and enums declared as the type of a struct field,
 //! - `types.rs`: types,
 //! - `expr.rs`: expressions (Pratt parser for the operators of `expr/operators.md`),
 //! - `stmt.rs`: blocks and statements (type-first declarations are recognized by backtracking),
@@ -30,6 +31,7 @@
 mod expr;
 mod ids;
 mod items;
+mod nested_types;
 mod pat;
 mod spawn;
 mod stmt;
@@ -239,6 +241,10 @@ pub(super) struct Parser {
     pub(super) header_bounds: Option<Vec<ast::GenericParam>>,
     /// the number of types being parsed around the current position (a type inside a type counts twice)
     pub(super) type_nesting: u32,
+    /// the structs whose field lists are being parsed, innermost last (see `nested_types.rs`)
+    enclosing_structs: Vec<nested_types::Enclosing>,
+    /// the types declared inside the item being parsed, outer types first
+    nested_items: Vec<ast::Item>,
 }
 
 impl Parser {
@@ -259,6 +265,8 @@ impl Parser {
             item_columns: Vec::new(),
             header_bounds: None,
             type_nesting: 0,
+            enclosing_structs: Vec::new(),
+            nested_items: Vec::new(),
             depth: 0,
             newlines: true,
             arrow_ends: false,

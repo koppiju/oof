@@ -137,8 +137,32 @@ impl<'p> Checker<'p> {
     /// items of it ([`Self::item_import_explained`]), else a similar name visible here for its last segment (a local
     /// variable or a name of the module) if there is one, else `otherwise`.
     pub(super) fn unknown_name_hint(&self, d: Diag, path: &ast::Path, otherwise: &str) -> Diag {
+        if let Some(cycle) = self.program.alias_cycle(self.module, path) {
+            let name = &self.program.def(cycle[0]).name;
+            return d
+                .with_label(self.def_label(cycle[0], format!("`{name}` refers to itself, so it is the name of no type")))
+                .hint(format!("correct the declaration of `{name}` first"));
+        }
         if let Some(import) = self.items_only_import(path) {
             return self.item_import_explained(d, path, import);
+        }
+        if let Some(private) = self.private_item(path) {
+            return self.private_item_explained(d, private);
+        }
+        if let Some(nested) = self.nested_types_named(&path.segments[0].name) {
+            let first = &path.segments[0].name;
+            return d
+                .note(format!("`{first}` alone names it inside its struct, and where a value of the type is expected"))
+                .hint(format!("name the type with its struct: {}", nested.join(" or ")));
+        }
+        if let Some(outer) = self.outer_of_unknown(path) {
+            let types = &self.program.nested_types;
+            let visible = types.all_inside(outer).iter().filter(|t| self.is_visible(**t));
+            let similar = closest(&path.segments[path.segments.len() - 1].name, visible.filter_map(|t| types.short_name(*t)));
+            return match similar {
+                Some(similar) => d.hint(format!("a similar name exists: `{}::{similar}`", self.program.def(outer).name)),
+                None => d.hint(otherwise),
+            };
         }
         let name = path.segments[path.segments.len() - 1].name.as_str();
         if name == "bool" {
@@ -147,6 +171,48 @@ impl<'p> Checker<'p> {
         let locals = self.b.scopes.iter().flat_map(|s| s.keys().map(String::as_str));
         let names: Vec<&str> = locals.chain(self.program.visible_names(self.module)).collect();
         self.suggestion_hint(d, name, names, otherwise)
+    }
+
+    /// The struct whose member the unknown `path` was to name: `A` of `A::Hh`.
+    fn outer_of_unknown(&self, path: &ast::Path) -> Option<DefId> {
+        let (_, outer) = path.segments.split_last().filter(|(_, outer)| !outer.is_empty())?;
+        let outer = ast::Path { segments: outer.to_vec(), span: path.span };
+        match self.program.resolve_path_seeing(self.module, &self.privileged, &outer)? {
+            Binding::Def(d) if self.program.def(d).kind == DefKind::Struct => Some(d),
+            _ => None,
+        }
+    }
+
+    /// `d`, the error about a name that is not visible here, explained by the item `private` of another module, which
+    /// is not `pub`.
+    pub(super) fn private_item_explained(&self, d: Diag, private: DefId) -> Diag {
+        let def = self.program.def(private);
+        let (name, module) = (&def.name, self.program.module(def.module));
+        let d = d
+            .with_label(self.def_label(private, format!("`{name}` is declared here without `pub`")))
+            .note(format!("it is private to the module `{}`: only `pub` items can be named in other modules", module.name));
+        if module.is_library() { d } else { d.hint(format!("declare `{name}` `pub`")) }
+    }
+
+    /// The outermost item without `pub` among the nested type `def` and the structs around it.
+    pub(super) fn outermost_private(&self, def: DefId) -> Option<DefId> {
+        self.program.nested_types.chain(def).filter(|d| !self.program.def(*d).is_pub).last()
+    }
+
+    /// The item of another module without `pub` that hides what `path` names: that item itself, the enum of a variant,
+    /// or a struct around a nested type.
+    pub(super) fn private_item(&self, path: &ast::Path) -> Option<DefId> {
+        let all: Vec<ModuleId> = self.program.modules.iter().map(|m| m.id).collect();
+        let item = match self.program.resolve_path_seeing(self.module, &all, path)? {
+            Binding::Def(d) => d,
+            Binding::Fns(fs) => *fs.first()?,
+            Binding::Module(_) => return None,
+        };
+        let named = match self.program.def(item) {
+            variant if variant.kind == DefKind::Variant => variant.parent?,
+            _ => item,
+        };
+        self.outermost_private(named)
     }
 
     /// The `use` item that imports items from the module `x` named by the unbound first segment of the path
@@ -183,7 +249,7 @@ impl<'p> Checker<'p> {
         };
         match imported {
             Some(entry) => {
-                let bound = &entry.alias.as_ref().unwrap_or(&entry.name).name;
+                let bound = &entry.bound().name;
                 let title = format!("name the imported item directly: `{bound}`");
                 d.fix(Fix::replace(title, Span::new(first.span.lo, member.span.hi), bound.clone()))
             }

@@ -86,9 +86,9 @@ impl Lints<'_> {
             UseTree::Items(entries) => {
                 let unused: Vec<usize> = (0..entries.len())
                     .filter(|&i| {
-                        let bound = entries[i].alias.as_ref().unwrap_or(&entries[i].name);
-                        let symbols = self.entry_symbols(decl.target, &entries[i].name.name);
-                        let methods = self.trait_methods(decl.target, &entries[i].name.name);
+                        let bound = entries[i].bound();
+                        let symbols = self.entry_symbols(decl.target, &entries[i].item_name());
+                        let methods = self.trait_methods(decl.target, &entries[i].item_name());
                         !symbols.is_empty()
                             && !in_templates.contains(bound.name.as_str())
                             && !named(&methods)
@@ -98,7 +98,7 @@ impl Lints<'_> {
                     })
                     .collect();
                 if !unused.is_empty() && unused.len() == entries.len() {
-                    let names: Vec<String> = entries.iter().map(|e| format!("`{}`", e.name.name)).collect();
+                    let names: Vec<String> = entries.iter().map(|e| format!("`{}`", e.item_name())).collect();
                     let msg = match names.as_slice() {
                         [one] => format!("the import {one} is never used"),
                         _ => format!("none of the imports {} is used", names.join(", ")),
@@ -178,7 +178,7 @@ impl Lints<'_> {
     /// The warning for the unused entry `i` of the `use` item `decl`.
     fn unused_entry(&self, module: ModuleId, decl: &UseDecl, entries: &[ast::UseEntry], i: usize) -> Diag {
         let entry = &entries[i];
-        let name = &entry.name.name;
+        let name = entry.item_name();
         let span = entry_span(entry);
         let removed = match (entries.get(i + 1), i.checked_sub(1).map(|p| &entries[p])) {
             (Some(next), _) => Span::new(span.lo, entry_span(next).lo),
@@ -197,7 +197,7 @@ impl Lints<'_> {
 /// The span of an entry of a `use` item, with its alias.
 fn entry_span(entry: &ast::UseEntry) -> Span {
     let hi = entry.alias.as_ref().map_or(entry.name.span.hi, |a| a.span.hi);
-    Span::new(entry.name.span.lo, hi)
+    Span::new(entry.path_span().lo, hi)
 }
 
 fn contains(outer: Span, inner: Span) -> bool {

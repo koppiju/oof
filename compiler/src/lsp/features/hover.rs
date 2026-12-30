@@ -139,7 +139,7 @@ impl FileView<'_> {
                 let declaration = break_declaration(&self.signature(id), &Config::default());
                 let mut text = format!("```oof\n{declaration}\n```\n\n*{}*", kind_name(symbol.kind));
                 if let Some(parent) = symbol.parent {
-                    text.push_str(&format!(" in `{}`", self.table().symbol(parent).name));
+                    text.push_str(&format!(" in `{}`", self.qualified_name(parent)));
                 }
                 text
             }

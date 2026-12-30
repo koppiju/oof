@@ -1,0 +1,7 @@
+//@ compile-fail: it is private to the module `src.modules.lexer`
+use .modules.lexer
+
+u8 main() {
+    lexer::LexerErr::Origin _o = lexer::LexerErr::Origin::FILE
+    0
+}

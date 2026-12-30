@@ -1,0 +1,7 @@
+//@ compile-fail: `Tree::Node` does not take type arguments: they belong to `Tree`
+struct Tree[T](struct Node(T value) root)
+
+u8 main() {
+    _n := Tree::Node[u32](1)
+    0
+}

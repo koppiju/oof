@@ -1,0 +1,10 @@
+//@ compile-fail: write `Tree[T]::Node`
+struct Tree[T](struct Node(T value) root)
+
+u32 f(Tree::Node n) {
+    0
+}
+
+u8 main() {
+    0
+}

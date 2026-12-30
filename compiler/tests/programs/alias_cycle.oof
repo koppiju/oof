@@ -1,0 +1,14 @@
+//@ compile-fail: the type alias `First` refers to itself through `Second`, `Third`
+use Second::X as First
+use Third as Second
+use First::Y as Third
+
+impl First {
+    u32 one() {
+        1
+    }
+}
+
+u8 main() {
+    First::one() as u8
+}

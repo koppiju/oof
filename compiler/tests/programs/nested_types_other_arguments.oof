@@ -1,0 +1,11 @@
+//@ compile-fail: expected `Tree[u8]::Node`, found `Tree[u32]::Node`
+// also if the type does not use the parameter
+struct Tree[T](
+    struct Node(u32 depth) root,
+    T value,
+)
+
+u8 main() {
+    Tree[u8]::Node _n = Tree[u32]::Node(1)
+    0
+}

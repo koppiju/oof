@@ -140,7 +140,7 @@ impl FileView<'_> {
 
     /// Whether the function `def` is called by `name` (`free`, `heap::dealloc`) here.
     fn calls_by(&self, def: DefId, name: &str) -> bool {
-        match self.analysis.program.resolve_path(self.module, &path_of(name.split("::"))) {
+        match self.analysis.program.resolve_path(self.module, &path_of(name.split("::"), 0)) {
             Some(Binding::Def(d)) => d == def,
             Some(Binding::Fns(fs)) => fs.contains(&def),
             _ => false,

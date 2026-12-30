@@ -128,10 +128,10 @@ impl Loader<'_> {
             self.load_file(name, file, Some((module, item.span)));
         }
         for entry in entries {
-            let name = entry.alias.as_ref().unwrap_or(&entry.name);
+            let name = entry.bound();
             let d = self.new_def(DefKind::Extension, &name.name, module, None, item.is_pub, name.span);
             if let Some((target_module, _)) = &target {
-                let target = TypeTarget::Entry { module: target_module.clone(), name: entry.name.name.clone() };
+                let target = TypeTarget::Entry { module: target_module.clone(), name: entry.item_name() };
                 self.program.type_targets.insert(d, target);
             }
             self.program.node_defs.insert((module, item.id), d);
@@ -141,7 +141,7 @@ impl Loader<'_> {
 
     /// A struct and its fields; a field name declared twice is reported (both fields still get definitions).
     fn collect_struct(&mut self, module: ModuleId, item: &ast::Item, s: &ast::StructItem) -> DefId {
-        let d = self.new_def(DefKind::Struct, &s.name.name, module, None, item.is_pub, s.name.span);
+        let d = self.declare_type(DefKind::Struct, module, item, &s.name);
         let mut fields = Vec::new();
         for f in &s.fields {
             if let Some(first) = fields.iter().find(|x: &&DefId| self.program.def(**x).name == f.name.name) {
@@ -157,7 +157,6 @@ impl Loader<'_> {
         }
         self.collect_field_defaults(module, d, &s.fields);
         self.program.children.insert(d, fields);
-        self.declare(module, &s.name, d);
         d
     }
 
@@ -185,10 +184,11 @@ impl Loader<'_> {
 
     /// An enum and its variants, which are public if the enum is.
     fn collect_enum(&mut self, module: ModuleId, item: &ast::Item, e: &ast::EnumItem) -> DefId {
-        let d = self.new_def(DefKind::Enum, &e.name.name, module, None, item.is_pub, e.name.span);
+        let d = self.declare_type(DefKind::Enum, module, item, &e.name);
+        let is_pub = self.program.def(d).is_pub;
         let mut variants = Vec::new();
         for v in &e.variants {
-            let vd = self.new_def(DefKind::Variant, &v.name.name, module, Some(d), item.is_pub, v.name.span);
+            let vd = self.new_def(DefKind::Variant, &v.name.name, module, Some(d), is_pub, v.name.span);
             self.program.node_defs.insert((module, v.id), vd);
             if let ast::VariantKind::Record(fields) = &v.kind {
                 self.collect_field_defaults(module, vd, fields);
@@ -196,7 +196,6 @@ impl Loader<'_> {
             variants.push(vd);
         }
         self.program.children.insert(d, variants);
-        self.declare(module, &e.name, d);
         d
     }
 

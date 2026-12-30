@@ -447,7 +447,7 @@ impl<'p> Checker<'p> {
             }
             _ => None,
         };
-        bare.map(Binding::Def).or_else(|| self.lookup_path(path))
+        bare.map(Binding::Def).or_else(|| self.lookup_expected_path(path, Some(ty)))
     }
 
     /// A variant pattern matching an owner or a link to an enum (a nested pattern on a payload such as `*Expr`)
@@ -539,8 +539,11 @@ impl<'p> Checker<'p> {
             }
             None => {
                 let d = self
-                    .err(span, format!("cannot find enum variant `{}`", name))
-                    .hint("name the variant with its enum (`Enum::Variant`) and check the spelling");
+                    .err(span, format!("cannot find enum variant `{}`", name));
+                let d = self.hidden_nested_type(d, path, Some(ty)).unwrap_or_else(|d| match self.private_item(path) {
+                    Some(private) => self.private_item_explained(d, private),
+                    None => d.hint("name the variant with its enum (`Enum::Variant`) and check the spelling"),
+                });
                 self.emit(d);
                 return None;
             }
@@ -575,11 +578,11 @@ impl<'p> Checker<'p> {
         if !matches!(self.kind_of(ty), TyKind::EnumSet(_)) {
             return None;
         }
-        if let Some(v) = self.numbered_variant(path) {
+        if let Some(v) = self.numbered_variant(path, Some(ty)) {
             return Some(v);
         }
         // a variant without payload of an enum with payloads, in a set that holds values
-        match self.lookup_path(path)? {
+        match self.lookup_expected_path(path, Some(ty))? {
             Binding::Def(d) if self.program.def(d).kind == DefKind::Variant => {
                 let without_payload = self.variant_sig(d).is_some_and(|(_, v)| v.fields.is_empty());
                 (without_payload && self.set_holds_values(ty)).then_some(d)

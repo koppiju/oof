@@ -143,7 +143,7 @@ impl<'p> Checker<'p> {
     /// The type arguments that `path`, which names the functions `fs`, gives the type that declares them, followed by those
     /// of the functions: `explicit`, after the arguments that `Self`, a type alias or an `ext` type stands for.
     pub(super) fn args_of_path(&mut self, path: &ast::Path, fs: &[DefId], explicit: &[TyId]) -> Vec<TyId> {
-        if let Some(self_ty) = self.self_ty.filter(|_| path.segments[0].name == "Self") {
+        if let Some(self_ty) = self.self_ty.filter(|_| path.segments[0].name == "Self" && path.segments.len() == 2) {
             return [self.type_args_of(self_ty), explicit.to_vec()].concat();
         }
         let declaring = fs.first().and_then(|f| self.fn_items.get(f)?.self_def);

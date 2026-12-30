@@ -1,5 +1,6 @@
 //! Inferred error sets (D249, `docs/language-reference/src/errors.md#inferred-error-sets`).
 
+use crate::datastructures::types::display::{self, ItemName};
 use super::*;
 
 /// Declarations used by several tests.
@@ -13,8 +14,8 @@ fn inferred(fns: &str, call: &str) -> String {
     let t = ok(&format!("{DECLS}{fns}\nu8 main() {{\n r := {call}\n 0\n}}\n"));
     let l = main_body(&t).locals.iter().find(|l| l.name == "r").expect("local");
     let TyKind::Enum { args, .. } = t.types.kind(l.ty) else { panic!("not a stored result") };
-    let names = |d: DefId| format!("#{}", d.0);
-    crate::datastructures::types::display::render_ty(args[1], &mut |ty| t.types.kind(ty).clone(), &names)
+    let names = |d: DefId| ItemName::of(format!("#{}", d.0));
+    display::render_ty(args[1], &mut |ty| t.types.kind(ty).clone(), &names)
 }
 
 #[test]

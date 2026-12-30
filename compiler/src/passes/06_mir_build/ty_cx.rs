@@ -4,7 +4,7 @@ use std::sync::OnceLock;
 
 use crate::datastructures::ir::mir::{self, Local, Operand, Place, Projection, Rvalue};
 use crate::datastructures::types::def::{DefId, ModuleId};
-use crate::datastructures::types::display::render_ty;
+use crate::datastructures::types::display::{ItemName, render_ty};
 use crate::datastructures::types::sigs::{DestructorOwners, FieldSig, FnSig, Typed, VariantSig};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Program;
@@ -81,7 +81,7 @@ impl<'a> TyCx<'a> {
 
     /// The source form of a type for diagnostics.
     pub fn ty_str(&self, ty: TyId) -> String {
-        render_ty(ty, &mut |t| self.kind(t).clone(), &|d| self.program.def(d).name.clone())
+        render_ty(ty, &mut |t| self.kind(t).clone(), &|d| ItemName::of(self.program.def(d).name.clone()))
     }
 
     /// Types without a runtime value (`u0`, never, and shared-mutable storage holding those).

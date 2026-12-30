@@ -1,0 +1,13 @@
+//@ compile-fail: the extension type `A` refers to itself through `B`
+ext B::X as A
+ext A::X as B
+
+impl A {
+    u32 one() {
+        1
+    }
+}
+
+u8 main() {
+    A::one() as u8
+}

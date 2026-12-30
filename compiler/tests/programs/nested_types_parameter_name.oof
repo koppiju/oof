@@ -1,0 +1,4 @@
+//@ compile-fail: the type `T` has the name of a type parameter of its struct
+struct Tree[T](enum T(A, B) kind)
+
+u8 main() { 0 }

@@ -1,0 +1,4 @@
+//@ compile-fail: a type can only be declared directly as the type of a struct field
+struct Order([struct Item(u32 id)] items)
+
+u8 main() { 0 }
