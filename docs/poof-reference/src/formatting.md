@@ -39,7 +39,7 @@ In VS Code, the oof extension formats an `.oof` file with `poof fmt` whenever yo
 ## What the formatter does
 
 It keeps the lines as you have written them wherever possible: comments and blank lines stay, and a short block such as
-`if a > b { a } else { b }` stays on one line. These rules always apply:
+`x := if a > b { a } else { b }` stays on one line. These rules always apply:
 
 - **Indentation** follows the brackets. A line that continues an expression is indented by one more level.
 - **Spaces** stand around operators and after commas, but not inside parentheses: `f(a + b, -x)`.
@@ -74,12 +74,13 @@ The number of spaces for each level, from 1 to 16. The default is 4.
 
 ### `select` {#select}
 
-The [optional rules](#optional-rules) to apply, or `["all"]`. The default is
-`["trailing-comma", "block-spacing", "f-string-spacing"]`.
+The [optional rules](#optional-rules) to apply, or `["all"]`. By default, all of them apply except `sort-uses` and
+`blank-lines`.
 
 ### `ignore` {#ignore}
 
-Rules that are not applied even if `select` contains them: `select = ["all"]` with `ignore = ["blank-lines"]` applies all but one.
+Rules that are not applied: `ignore = ["attribute-lines"]` switches off one of the default rules, and `select = ["all"]` with
+`ignore = ["blank-lines"]` applies all but one.
 
 ## Optional rules
 
@@ -123,3 +124,16 @@ y := u32::parse(ys) catch 0
 Removes the spaces inside the braces of f-strings: `f"{ name } is { n + 1 }"` becomes `f"{name} is {n + 1}"`. This rule applies by
 default. With `spaces = true` in `[fmt.rules.f-string-spacing]`, it puts one space on each side instead; braces with a format, such
 as `{n:>6}`, then stay as they are.
+
+### `attribute-lines` {#attribute-lines}
+
+Puts the attributes of a function, a type, an `impl` block or a global variable on the line above it, all on one line. If they do
+not fit, they continue on the next line. Attributes of parameters, fields and variants stay where they are. This rule applies by
+default.
+
+```oof
+@pure @nopanic
+pub u32 smaller(u32 a, u32 b) {
+    if a < b { a } else { b }
+}
+```

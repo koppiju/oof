@@ -42,6 +42,7 @@ indent = 4
 select = [
     "trailing-comma",     # a comma after the last item of a list with one item per line
     "block-spacing",      # a blank line after a block of several lines
+    "attribute-lines",    # the attributes of a function or type on the line above it
     "f-string-spacing",   # no spaces inside the braces of f-strings
     # "sort-uses",        # `use` lines in alphabetical order
     # "blank-lines",      # one blank line between functions and types

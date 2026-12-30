@@ -17,9 +17,8 @@ pub fn normalize(doc: &mut Doc) {
 pub fn split_statements(doc: &mut Doc) {
     for i in 0..doc.eof() {
         let ends_statement = doc.toks[i].is(Punct::Semi) && doc.breaks_significant(i);
-        let next = &doc.toks[i + 1];
-        if ends_statement && !next.is(Punct::RBrace) && i + 1 != doc.eof() && next.newlines == 0 {
-            doc.toks[i + 1].newlines = 1;
+        if ends_statement && !doc.toks[i + 1].is(Punct::RBrace) && i + 1 != doc.eof() {
+            doc.start_line(i + 1);
         }
     }
 }
@@ -35,9 +34,8 @@ pub fn expand_blocks(doc: &mut Doc) {
         let multi_line = (open + 1..=close).any(|i| doc.toks[i].starts_line() || doc.toks[i].text.contains('\n'))
             || (open..close).any(|i| doc.toks[i].trailing.iter().any(|c| c.is_line_comment() || c.text.contains('\n')));
         if multi_line {
-            for i in [open + 1, close] {
-                doc.toks[i].newlines = doc.toks[i].newlines.max(1);
-            }
+            doc.start_line(open + 1);
+            doc.start_line(close);
         }
     }
 }

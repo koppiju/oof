@@ -1,11 +1,13 @@
-//! Tests of the formatter: layout, comments in odd places, idempotence and token preservation on the liboof
-//! sources.
+//! Tests of the formatter: layout, comments in odd places, and idempotence and preservation of the meaning on the
+//! sources of the repository.
 
 use super::*;
 
-/// `src` formatted with the default configuration (panics on errors).
+/// `src` formatted with the rules that keep one-line blocks as they are (panics on errors); the tests in
+/// `rules/tests.rs` cover the others.
 fn fmt(src: &str) -> String {
-    fmt_with(src, &Config::default())
+    let rules = ["trailing-comma", "block-spacing", "f-string-spacing"].map(|name| RuleConfig::new(rules::rule(name).unwrap()));
+    fmt_with(src, &Config { rules: rules.to_vec(), ..Config::default() })
 }
 
 fn fmt_with(src: &str, config: &Config) -> String {
@@ -161,7 +163,7 @@ fn refuses_syntax_errors() {
 /// Files without any code, as an editor saves them right after they are created.
 #[test]
 fn modules_without_code() {
-    let every_rule = Config { rules: rules::RULES.iter().map(RuleConfig::new).collect(), ..Config::default() };
+    let [_, every_rule, ..] = configurations();
     for (src, expected) in [("", ""), ("\n \n", ""), ("// later\n\n\n", "// later\n"), ("//! a\n\n// b", "//! a\n\n// b\n")] {
         assert_eq!(fmt_with(src, &every_rule), expected, "{src:?}");
     }
@@ -182,20 +184,66 @@ fn oof_files(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
     files
 }
 
-/// Every module of liboof formats with every rule (the self-check compares the tokens) and is a fixpoint after one
-/// round.
-#[test]
-fn liboof_keeps_its_tokens_and_formats_idempotently() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../liboof");
-    let files = oof_files(&root);
-    assert!(files.len() > 20, "liboof not found at {}", root.display());
-    let every_rule = Config { rules: rules::RULES.iter().map(RuleConfig::new).collect(), ..Config::default() };
-    for path in files {
-        let src = std::fs::read_to_string(&path).unwrap();
-        let out = format(&src, &every_rule).unwrap_or_else(|e| panic!("{}: {e:?}", path.display()));
-        let again = format(&out, &every_rule).unwrap();
-        assert_eq!(again, out, "{} is not formatted idempotently", path.display());
+/// The configurations that the sources of the repository are formatted with: the default rules, every rule, none, and
+/// all but `sort-uses` in a narrow layout.
+fn configurations() -> [Config; 4] {
+    let every_rule: Vec<RuleConfig> = rules::RULES.iter().map(RuleConfig::new).collect();
+    let unsorted = every_rule.iter().filter(|r| r.name != "sort-uses").cloned().collect();
+    let narrow = Config { line_length: 50, indent: 2, rules: unsorted };
+    [
+        Config::default(),
+        Config { rules: every_rule, ..Config::default() },
+        Config { rules: vec![], ..Config::default() },
+        narrow,
+    ]
+}
+
+/// The parsed module `src` as text, without the positions, which formatting changes.
+fn program(src: &str) -> String {
+    let text = format!("{:?}", parse_module(src).0);
+    let mut parts = text.split("Span { ");
+    let first = parts.next().unwrap_or_default().to_string();
+    parts.fold(first, |program, part| program + part.split_once('}').expect("the end of a position").1)
+}
+
+/// Formats `src` with every configuration (the self-check compares the tokens and the comments) and checks that
+/// it is the same program (up to the order of the `use` statements) and that formatting again changes nothing. Returns
+/// whether `src` has no syntax errors.
+fn check_configurations(src: &str, origin: &std::path::Path) -> bool {
+    for config in configurations() {
+        let out = match format(src, &config) {
+            Ok(out) => out,
+            Err(FormatError::Syntax { .. }) => return false,
+            Err(e) => panic!("{}: {e:?}\n{src}", origin.display()),
+        };
+        let again = format(&out, &config).unwrap_or_else(|e| panic!("{}: {e:?} in\n{out}", origin.display()));
+        assert_eq!(again, out, "{} is not formatted idempotently", origin.display());
+        let sorted = config.rules.iter().any(|r| r.name == "sort-uses");
+        assert!(sorted || program(&out) == program(src), "formatting changes the program {}", origin.display());
     }
+    true
+}
+
+/// Every source file of the repository (the library, the test programs, the examples) keeps its meaning and its
+/// comments and is a fixpoint after one round, except the few that test syntax errors.
+#[test]
+fn sources_keep_their_meaning_and_format_idempotently() {
+    let repository = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let files: Vec<_> = ["liboof", "compiler", "docs", "tools"].iter().flat_map(|dir| oof_files(&repository.join(dir))).collect();
+    let workers = std::thread::available_parallelism().map_or(4, |n| n.get().min(8));
+    let formatted: usize = std::thread::scope(|scope| {
+        let threads: Vec<_> = (0..workers)
+            .map(|k| {
+                let files = files.iter().skip(k).step_by(workers);
+                let checked = |path: &&std::path::PathBuf| {
+                    std::fs::read_to_string(path).is_ok_and(|src| check_configurations(&src, path))
+                };
+                scope.spawn(move || files.filter(checked).count())
+            })
+            .collect();
+        threads.into_iter().map(|t| t.join().unwrap()).sum()
+    });
+    assert!(formatted > 1000 && formatted * 100 > files.len() * 95, "only {formatted} of {} files parse", files.len());
 }
 
 /// The `oof` code blocks of the markdown files below `dir`, whatever other words follow `oof` in the info string, with
@@ -220,23 +268,13 @@ fn book_examples(dir: &std::path::Path) -> Vec<(std::path::PathBuf, String)> {
     examples
 }
 
-/// Every example of the language reference that parses formats with its tokens kept, idempotently.
+/// Every example of the books that parses keeps its meaning and its comments and formats idempotently.
 #[test]
-fn book_examples_keep_their_tokens() {
-    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs/language-reference/src");
+fn book_examples_keep_their_meaning() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../docs");
     let examples = book_examples(&root);
     assert!(examples.len() > 300, "too few examples below {}", root.display());
-    let mut formatted = 0;
-    for (path, code) in examples {
-        match format(&code, &Config::default()) {
-            Ok(out) => {
-                assert_eq!(format(&out, &Config::default()).unwrap(), out, "an example in {}", path.display());
-                formatted += 1;
-            }
-            Err(FormatError::Syntax { .. }) => {}
-            Err(e) => panic!("an example in {}: {e:?}\n{code}", path.display()),
-        }
-    }
+    let formatted = examples.iter().filter(|(path, code)| check_configurations(code, path)).count();
     assert!(formatted > 150, "only {formatted} examples parse");
 }
 

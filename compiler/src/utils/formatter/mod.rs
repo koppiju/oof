@@ -2,17 +2,19 @@
 //! comments between them. The core layout always applies: indentation by brackets, spacing around operators and
 //! after commas, one statement per line, braces of multi-line blocks on their own lines, at most one blank line in
 //! a row, and over-long lines broken inside parentheses and square brackets. The line structure of the source is
-//! kept otherwise (single-line blocks stay single-line), so comments and intentional blank lines survive. Optional
-//! [`rules`] (selected by name in the configuration) add trailing commas, sort `use` statements, and so on.
+//! kept otherwise, so comments and intentional blank lines survive. Optional [`rules`] (selected by name in the
+//! configuration) add trailing commas, put attributes and the bodies of statements on lines of their own, sort `use`
+//! statements, and so on.
 //!
-//! Formatting never changes the tokens: [`check::verify`] lexes and parses the result and compares it with the
-//! input before it is handed out.
+//! Formatting never changes the meaning, and the tokens only as a rule says: [`check::verify`] lexes and parses the
+//! result and compares it with the input before it is handed out.
 
 mod breaking;
 mod check;
 mod doc;
 mod layout;
 mod print;
+mod roles;
 pub mod rules;
 mod spacing;
 #[cfg(test)]
@@ -24,6 +26,7 @@ use crate::passes::lexer::lex;
 use crate::passes::parser::parse_module;
 
 use doc::Doc;
+use roles::Outline;
 use rules::{Phase, RuleConfig};
 
 /// The layout options of the formatter.
@@ -58,12 +61,14 @@ pub fn format(src: &str, config: &Config) -> Result<String, FormatError> {
     if let Some(e) = lex_errors.first() {
         return Err(FormatError::Syntax { msg: e.msg.clone(), span: e.loc });
     }
-    if let Some(e) = parse_module(src).1.into_iter().next() {
+    let (module, errors) = parse_module(src);
+    if let Some(e) = errors.into_iter().next() {
         return Err(FormatError::Syntax { msg: e.msg, span: e.span });
     }
-    let mut doc = Doc::new(src, &tokens);
+    let outline = Outline::new(&module, &tokens);
+    let mut doc = Doc::new(src, &tokens, &outline.roles);
     layout::normalize(&mut doc);
-    rules::apply(&mut doc, &config.rules, Phase::Source);
+    rules::apply(&mut doc, config, Phase::Source);
     let text = laid_out(&mut doc, config);
     check::verify(src, &tokens, &text, &doc).map_err(FormatError::Internal)?;
     Ok(text)
@@ -76,7 +81,7 @@ pub fn break_declaration(src: &str, config: &Config) -> String {
     if !errors.is_empty() || src.lines().all(|l| l.chars().count() <= config.line_length) {
         return src.to_string();
     }
-    let mut doc = Doc::new(src, &tokens);
+    let mut doc = Doc::new(src, &tokens, &vec![None; tokens.len()]);
     layout::normalize(&mut doc);
     laid_out(&mut doc, config).trim_end().to_string()
 }
@@ -85,7 +90,7 @@ pub fn break_declaration(src: &str, config: &Config) -> String {
 fn laid_out(doc: &mut Doc, config: &Config) -> String {
     loop {
         breaking::break_long_lines(doc, config);
-        if !rules::apply(doc, &config.rules, Phase::Layout) {
+        if !rules::apply(doc, config, Phase::Layout) {
             return print::print(doc, config).text;
         }
     }

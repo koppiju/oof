@@ -2,9 +2,8 @@
 //! types, impls), at most `count` between single-line items (`use` statements, declarations). An item starts with
 //! its comments and attributes.
 
-use crate::passes::lexer::Punct;
-
 use super::super::doc::{Doc, is_closer};
+use super::super::roles::Role;
 use super::{OptionKind, OptionValue, Options, Phase, Rule, RuleOption};
 
 pub const RULE: Rule = Rule {
@@ -42,30 +41,22 @@ fn apply(doc: &mut Doc, options: &Options) -> bool {
 }
 
 /// The tokens starting top-level items, and the end of the file: the first token of every top-level line except
-/// lines continuing an item (after a line of attributes, or starting with a closing bracket).
+/// lines continuing an item (after an attribute of the item, or starting with a closing bracket).
 fn item_starts(doc: &Doc) -> Vec<usize> {
-    let top_level_line = |i: &usize| doc.parent(*i).is_none() && (*i == 0 || doc.toks[*i].starts_line());
-    let lines: Vec<usize> = (0..doc.eof()).filter(top_level_line).chain([doc.eof()]).collect();
     let mut starts = Vec::new();
-    let mut after_attributes = false;
-    for line in lines.windows(2) {
-        if !after_attributes && !doc.toks[line[0]].punct().is_some_and(is_closer) {
-            starts.push(line[0]);
+    let mut after_attribute = false;
+    for i in (0..doc.eof()).filter(|i| doc.parent(*i).is_none()) {
+        let tok = &doc.toks[i];
+        let starts_line = i == 0 || tok.starts_line();
+        if starts_line && !after_attribute && !tok.punct().is_some_and(is_closer) {
+            starts.push(i);
         }
-        after_attributes = only_attributes(doc, line[0], line[1]);
+        match tok.role {
+            Some(Role::Attribute) => after_attribute = true,
+            Some(Role::Item | Role::Use) => after_attribute = false,
+            _ => {}
+        }
     }
     starts.push(doc.eof());
     starts
-}
-
-/// Whether the tokens from `lo` to `hi` are attributes only (`@copy @impl(Eq, Hash)`).
-fn only_attributes(doc: &Doc, lo: usize, hi: usize) -> bool {
-    let mut i = lo;
-    while i < hi && doc.toks[i].is(Punct::At) {
-        i += 2;
-        if i < hi && doc.toks[i].is(Punct::LParen) {
-            i = doc.partner(i).map_or(hi, |close| close + 1);
-        }
-    }
-    i == hi && hi > lo
 }

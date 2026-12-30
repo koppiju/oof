@@ -23,7 +23,7 @@ pub fn break_long_lines(doc: &mut Doc, config: &Config) -> bool {
         }
         for open in groups {
             for i in break_points(doc, open) {
-                doc.toks[i].newlines = doc.toks[i].newlines.max(1);
+                doc.start_line(i);
             }
         }
         layout::expand_blocks(doc);

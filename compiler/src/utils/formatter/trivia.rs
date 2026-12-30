@@ -19,6 +19,11 @@ impl Comment {
     pub fn is_line_comment(&self) -> bool {
         self.text.starts_with("//")
     }
+
+    /// The width of the comment after a token on its line, with the spaces before it.
+    pub fn width(&self) -> usize {
+        self.spaces_before.max(1) + self.text.chars().count()
+    }
 }
 
 /// The trivia of a gap between two tokens.

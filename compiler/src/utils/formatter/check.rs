@@ -1,12 +1,13 @@
 //! The self-check of the formatter ([`verify`]): the formatted text must lex into the tokens the formatter meant to
 //! print, must hold the tokens of the input up to the rewrites rules may make (trailing commas before a closing
-//! bracket, the order of top-level `use` statements, spaces in the holes of f-strings), and must parse. A failure is
-//! a bug of the formatter; the file is then left alone.
+//! bracket, the order of top-level `use` statements, spaces in the holes of f-strings) and
+//! all of its comments, and must parse. A failure is a bug of the formatter; the file is then left alone.
 
 use crate::passes::lexer::{FPart, Keyword, Punct, Token, TokenKind, lex};
 use crate::passes::parser::parse_module;
 
 use super::doc::{Doc, is_closer, is_opener};
+use super::trivia::scan_gap;
 
 /// Checks the formatted `output` of the module `src` (lexed into `input`), printed from `doc`; the error says what
 /// differs.
@@ -20,14 +21,33 @@ pub fn verify(src: &str, input: &[Token], output: &str, doc: &Doc) -> Result<(),
     if let Some(i) = first_difference(&printed, &meant) {
         return Err(format!("token {i} is printed as {:?} instead of {:?}", printed.get(i), meant.get(i)));
     }
+    if let Some(e) = parse_module(output).1.first() {
+        return Err(format!("the formatted text does not parse: {}", e.msg));
+    }
     let (before, after) = (canonical(src, input), canonical(output, &tokens));
     if let Some(i) = first_difference(&before, &after) {
         return Err(format!("token {i} changed from {:?} to {:?}", before.get(i), after.get(i)));
     }
-    match parse_module(output).1.first() {
-        Some(e) => Err(format!("the formatted text does not parse: {}", e.msg)),
+    let (before, after) = (comments(src, input), comments(output, &tokens));
+    match first_difference(&before, &after) {
+        Some(i) => Err(format!("the comment {:?} or {:?} was lost or added", before.get(i), after.get(i))),
         None => Ok(()),
     }
+}
+
+/// The comments of `src`, lexed into `tokens`, without spaces at the ends of their lines, in alphabetical order (rules
+/// may move the statements they belong to).
+fn comments(src: &str, tokens: &[Token]) -> Vec<String> {
+    let ends = [0].into_iter().chain(tokens.iter().map(|t| t.loc.hi));
+    let gaps = ends.zip(tokens).map(|(end, next)| scan_gap(&src[end..next.loc.lo]));
+    let mut comments: Vec<String> = gaps.flat_map(|gap| gap.comments).map(|c| trimmed_lines(&c.text)).collect();
+    comments.sort();
+    comments
+}
+
+/// `text` without spaces at the ends of its lines.
+fn trimmed_lines(text: &str) -> String {
+    text.lines().map(str::trim_end).collect::<Vec<_>>().join("\n")
 }
 
 /// The index of the first element in which `a` and `b` differ (`None` if they are equal).

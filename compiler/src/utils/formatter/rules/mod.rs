@@ -2,13 +2,16 @@
 //! configuration selects rules by name (`select` / `ignore` in `[fmt]` of a `poof.toml`) and sets their options
 //! (`[fmt.rules.<name>]`). Adding a rule means writing its `apply` function and adding a [`Rule`] to [`RULES`].
 
+mod attribute_lines;
 mod blank_lines;
 mod block_spacing;
 mod f_string_spacing;
 mod sort_uses;
 mod trailing_comma;
 
+use super::Config;
 use super::doc::Doc;
+use super::layout;
 
 /// When a rule runs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -59,8 +62,14 @@ pub struct Rule {
 }
 
 /// Every rule, in the order they apply within a phase.
-pub static RULES: [Rule; 5] =
-    [trailing_comma::RULE, sort_uses::RULE, blank_lines::RULE, block_spacing::RULE, f_string_spacing::RULE];
+pub static RULES: [Rule; 6] = [
+    trailing_comma::RULE,
+    sort_uses::RULE,
+    blank_lines::RULE,
+    block_spacing::RULE,
+    f_string_spacing::RULE,
+    attribute_lines::RULE,
+];
 
 /// The rule named `name`.
 pub fn rule(name: &str) -> Option<&'static Rule> {
@@ -87,8 +96,10 @@ impl RuleConfig {
     }
 }
 
-/// The option values a rule runs with.
+/// The option values a rule runs with, and the layout options of the formatter.
 pub struct Options<'c> {
+    /// the configuration of the formatter
+    pub config: &'c Config,
     rule: &'static Rule,
     set: &'c [(&'static str, OptionValue)],
 }
@@ -120,12 +131,17 @@ impl Options<'_> {
     }
 }
 
-/// Applies the rules of `rules` that run in `phase` to `doc`; returns whether the document changed.
-pub fn apply(doc: &mut Doc, rules: &[RuleConfig], phase: Phase) -> bool {
+/// Applies the rules of `config` that run in `phase` to `doc`; returns whether the document changed.
+pub fn apply(doc: &mut Doc, config: &Config, phase: Phase) -> bool {
     let mut changed = false;
     for chosen in RULES.iter().filter(|r| r.phase == phase) {
-        if let Some(config) = rules.iter().find(|c| c.name == chosen.name) {
-            changed |= (chosen.apply)(doc, &Options { rule: chosen, set: &config.options });
+        if let Some(rule) = config.rules.iter().find(|c| c.name == chosen.name) {
+            let applied = (chosen.apply)(doc, &Options { config, rule: chosen, set: &rule.options });
+            if applied && phase == Phase::Source {
+                // a line break that the rule put into a block on one line opens that block
+                layout::expand_blocks(doc);
+            }
+            changed |= applied;
         }
     }
     changed

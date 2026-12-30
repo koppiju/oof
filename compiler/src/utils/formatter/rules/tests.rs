@@ -25,8 +25,9 @@ fn every_rule_has_a_unique_name_and_valid_defaults() {
             assert!(fits, "the default of `{}` of `{}`", o.name, r.name);
         }
     }
-    let defaults = ["trailing-comma", "block-spacing", "f-string-spacing"].map(|name| RuleConfig::new(rule(name).unwrap()));
-    assert_eq!(default_rules(), defaults);
+    let not_default = ["sort-uses", "blank-lines"];
+    let defaults = RULES.iter().filter(|r| !not_default.contains(&r.name)).map(RuleConfig::new);
+    assert_eq!(default_rules(), defaults.collect::<Vec<_>>());
 }
 
 #[test]
@@ -123,4 +124,50 @@ fn f_string_spacing_of_formats() {
     assert_eq!(fmt_rule(src, "f-string-spacing", &[]), src.replace("{ n :x}", "{n:x}"));
     let spaced = fmt_rule(src, "f-string-spacing", &[("spaces", OptionValue::Bool(true))]);
     assert_eq!(spaced, src.replace("{n}", "{ n }"));
+}
+
+/// An item starts with its attributes, also with those of several lines.
+#[test]
+fn blank_lines_before_attributes() {
+    let src = "u8 f() {\n    0\n}\n@impl(\n    A,\n    B\n)\n@b\nstruct S(u32 x)\n";
+    let expected = "u8 f() {\n    0\n}\n\n@impl(\n    A,\n    B\n)\n@b\nstruct S(u32 x)\n";
+    assert_eq!(fmt_rule(src, "blank-lines", &[]), expected);
+}
+
+/// The owner's example (2026-12-23), and attributes on several lines.
+#[test]
+fn attribute_lines_puts_attributes_above_the_item() {
+    let cases = [
+        ("@readonly @nopanic pub usize f(#char t);\n", "@readonly @nopanic\npub usize f(#char t);\n"),
+        ("@copy\n@impl(Eq)\n\nstruct P(u32 x)\n", "@copy @impl(Eq)\nstruct P(u32 x)\n"),
+        ("impl P {\n    @pure u32 .x() { 1 }\n}\n", "impl P {\n    @pure\n    u32 .x() { 1 }\n}\n"),
+        ("@tls mut u32 count = 0\n", "@tls\nmut u32 count = 0\n"),
+        ("impl P { @pure u0 .x() {} }\n", "impl P {\n    @pure\n    u0 .x() {}\n}\n"),
+        // parameters, fields and variants keep theirs
+        ("@a\nstruct P(@b u32 x, @c u32 y)\n", "@a\nstruct P(@b u32 x, @c u32 y)\n"),
+        ("enum E(@b A, @c B)\n", "enum E(@b A, @c B)\n"),
+        // `use` takes none
+        ("@pure use std.io\n", "@pure use std.io\n"),
+    ];
+    for (src, expected) in cases {
+        assert_eq!(fmt_rule(src, "attribute-lines", &[]), expected);
+    }
+}
+
+/// Lines of attributes end at the line length (40 here), and an attribute of several lines stands alone.
+#[test]
+fn attribute_lines_continues_long_lines() {
+    let src = "@readonly @nowait @nopanic @noalloc @noescape @pure u32 f() { 1 }\n";
+    let expected = "@readonly @nowait @nopanic @noalloc\n@noescape @pure\nu32 f() { 1 }\n";
+    assert_eq!(fmt_rule(src, "attribute-lines", &[]), expected);
+    let src = "@pure @impl(\n    Eq,\n    Hash\n) @copy struct P(u32 x)\n";
+    let expected = "@pure\n@impl(\n    Eq,\n    Hash\n)\n@copy\nstruct P(u32 x)\n";
+    assert_eq!(fmt_rule(src, "attribute-lines", &[]), expected);
+}
+
+#[test]
+fn attribute_lines_keeps_comments_in_place() {
+    let src = "/// Docs.\n@pure // why\n@nopanic /* and this */ @noalloc /* f */ u32 f() { 1 }\n// late\n@pure\n// g\nu32 g() { 1 }\n";
+    let expected = "/// Docs.\n@pure // why\n@nopanic /* and this */ @noalloc\n/* f */ u32 f() { 1 }\n// late\n@pure\n// g\nu32 g() { 1 }\n";
+    assert_eq!(fmt_rule(src, "attribute-lines", &[]), expected);
 }

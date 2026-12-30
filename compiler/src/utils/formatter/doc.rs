@@ -4,6 +4,8 @@
 
 use crate::passes::lexer::{Punct, Token, TokenKind};
 
+use super::roles::Role;
+use super::spacing::spaced;
 use super::trivia::{Comment, scan_gap};
 
 /// The most line breaks kept before a token or comment: one blank line.
@@ -24,12 +26,15 @@ pub struct Tok {
     pub leading: Vec<Comment>,
     /// the comments after the token on its line
     pub trailing: Vec<Comment>,
+    /// what the token means to the rules, if it starts something they lay out
+    pub role: Option<Role>,
 }
 
 impl Tok {
     /// A token inserted by a rule (no trivia, on the line of the previous token).
     pub fn inserted(kind: TokenKind, text: &str) -> Tok {
-        Tok { kind, text: text.to_string(), newlines: 0, spaced: false, leading: Vec::new(), trailing: Vec::new() }
+        let (leading, trailing) = (Vec::new(), Vec::new());
+        Tok { kind, text: text.to_string(), newlines: 0, spaced: false, leading, trailing, role: None }
     }
 
     /// The punctuation the token is, if it is one.
@@ -71,11 +76,12 @@ pub struct Doc {
 }
 
 impl Doc {
-    /// The document of `src`, lexed into `tokens` without errors and with balanced brackets (the module parses).
-    pub fn new(src: &str, tokens: &[Token]) -> Doc {
+    /// The document of `src`, lexed into `tokens` without errors and with balanced brackets (the module parses), which
+    /// have the roles `roles`.
+    pub fn new(src: &str, tokens: &[Token], roles: &[Option<Role>]) -> Doc {
         let mut toks: Vec<Tok> = Vec::with_capacity(tokens.len());
         let mut prev_hi = 0;
-        for t in tokens {
+        for (t, role) in tokens.iter().zip(roles) {
             let gap = scan_gap(&src[prev_hi..t.loc.lo]);
             let mut comments = gap.comments.into_iter().peekable();
             if let Some(prev) = toks.last_mut() {
@@ -94,7 +100,8 @@ impl Doc {
             }
             let newlines = if toks.is_empty() && leading.is_empty() { 0 } else { gap.newlines_after.min(MAX_NEWLINES) };
             let text = src[t.loc.lo..t.loc.hi].to_string();
-            toks.push(Tok { kind: t.kind.clone(), text, newlines, spaced: gap.spaces_after > 0, leading, trailing: Vec::new() });
+            let (kind, spaced, role) = (t.kind.clone(), gap.spaces_after > 0, *role);
+            toks.push(Tok { kind, text, newlines, spaced, leading, trailing: Vec::new(), role });
             prev_hi = t.loc.hi;
         }
         Doc::from_toks(toks)
@@ -158,6 +165,55 @@ impl Doc {
     /// Whether the brace at `open` starts an import list (`use m::{a, b}`).
     pub fn is_import_list(&self, open: usize) -> bool {
         open > 0 && self.toks[open].is(Punct::LBrace) && self.toks[open - 1].is(Punct::ColonColon)
+    }
+
+    /// Starts a new line before the token at `i`; returns whether there was none. Block comments between the previous
+    /// token and this one belong to what they stand before, so they come along (except before a closing bracket).
+    pub fn start_line(&mut self, i: usize) -> bool {
+        if self.toks[i].punct().is_some_and(is_closer) {
+            let on_line = self.toks[i].newlines == 0;
+            self.toks[i].newlines = self.toks[i].newlines.max(1);
+            return on_line;
+        }
+        if self.toks[i].starts_line() {
+            return false;
+        }
+        if self.toks[i - 1].trailing.is_empty() {
+            self.toks[i].newlines = 1;
+        } else {
+            let mut comments = std::mem::take(&mut self.toks[i - 1].trailing);
+            comments[0].newlines_before = 1;
+            self.toks[i].leading = comments;
+        }
+        true
+    }
+
+    /// Puts the token at `i` on the line of the previous token, after a space, unless there are comments between them
+    /// that need the line break; returns whether it is there.
+    pub fn join_line(&mut self, i: usize) -> bool {
+        let ends_line = |c: &Comment| c.is_line_comment() || c.text.contains('\n');
+        if !self.toks[i].leading.is_empty() || self.toks[i - 1].trailing.iter().any(ends_line) {
+            return false;
+        }
+        self.toks[i].newlines = 0;
+        self.toks[i].spaced = true;
+        true
+    }
+
+    /// The width of the tokens from `lo` to `hi` (without it) on one line, with the comments after them, or `None` if
+    /// they span several lines.
+    pub fn line_width(&self, lo: usize, hi: usize) -> Option<usize> {
+        let mut width = 0;
+        for i in lo..hi {
+            let tok = &self.toks[i];
+            let several_lines = i > lo && tok.starts_line() || tok.text.contains('\n');
+            if several_lines || tok.trailing.iter().any(|c| c.text.contains('\n')) {
+                return None;
+            }
+            width += usize::from(i > lo && spaced(self, i - 1, i)) + tok.text.chars().count();
+            width += tok.trailing.iter().map(Comment::width).sum::<usize>();
+        }
+        Some(width)
     }
 
     /// The index of the end-of-file token.
