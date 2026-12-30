@@ -36,14 +36,15 @@ use self::dataflow::Analysis;
 use self::leak::Flow;
 use self::diagnostics::UseChecker;
 use self::linearity::LinearityChecker;
+pub(super) use self::linearity::linear_part;
 use self::move_paths::Paths;
 use self::plan::{Copies, Plan};
 use self::rewrite::Rewriter;
 use super::{Sites, TyCx, reachable};
 use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::mir::{
-    BasicBlock, Body, Const, ErrorRelease, Local, LocalDecl, Operand, Origin, Place, RETURN_PLACE, Rvalue, Statement, StatementKind,
-    TerminatorKind,
+    BasicBlock, Body, Const, ErrorRelease, Local, LocalDecl, Operand, Origin, PartialMember, Place, RETURN_PLACE, Rvalue,
+    Statement, StatementKind, TerminatorKind,
 };
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::utils::diag::Diag;
@@ -104,6 +105,10 @@ pub(crate) fn elaborate(
                     }
                 }
                 plans.insert((b, k), plan);
+            } else if let StatementKind::DestroyGroup { places, partial, .. } = &st.kind
+                && partial.iter().all(|(_, part)| matches!(part, PartialMember::Elements(_)))
+            {
+                linearity.destroyed_in_place(body, places, st.origin);
             }
             let completed = cx.statement_effect(&body.locals, &mut s, &st.kind);
             if !completed.is_empty() {

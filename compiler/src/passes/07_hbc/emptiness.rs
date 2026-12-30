@@ -58,6 +58,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CmpOp, CondExpr, Term, TermStep};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyKind;
+use crate::passes::mir_build::array_at_instantiation;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
@@ -505,7 +506,12 @@ pub(crate) fn check(
     for body in bodies.values() {
         let feasible = feasible_blocks(body, failure_free);
         for (ob, why) in Emptiness::new(rel, body).run(&feasible) {
-            diags.push(unmet_error(program, rel, body, &ob, why));
+            let d = unmet_error(program, rel, body, &ob, why);
+            let array = rel.tcx.place_ty_id(&body.locals, &ob.buffer);
+            diags.push(match array {
+                Some(array) => array_at_instantiation(rel.tcx, body.owner, array, d),
+                None => d,
+            });
         }
     }
     diags.sort_by_key(|d| (d.module, d.span.lo));

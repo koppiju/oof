@@ -1,0 +1,15 @@
+//@ compile-fail: `kept[Token]` destroys values of the linear type `Token`, which must be consumed instead
+// A generic function that destroys the array it gets cannot be used with linear elements: the error is at the call. The
+// functions that hand their values on work with every type.
+[T] both[T](T a, T b) { new [a, b] }
+
+usize kept[T]([T] items) { items.len }
+
+@linear
+struct Token(u32 id)
+impl Token { pub u0 give_back(Self self) { Self::drop(self) } }
+
+u8 main() {
+    both(Token(1), Token(2))->drain((t) => t->give_back())
+    if kept(both(Token(3), Token(4))) == 2 { 0 } else { 1 }
+}

@@ -366,6 +366,8 @@ pub struct Typed {
     /// `Pair`), filled by monomorphization: messages that ask to change a declaration name the declaration, and
     /// messages that suggest a call name the generic function, not the instance
     pub generic_of: HashMap<DefId, DefId>,
+    /// the same instances → their type arguments, with the names of the type parameters
+    pub type_arguments: HashMap<DefId, Vec<(String, TyId)>>,
     /// the signatures of the generic functions (in terms of their type parameters), kept by monomorphization for
     /// messages that suggest calling one (`unsafe heap::dealloc(p)`); no later pass compiles them
     pub generic_fns: HashMap<DefId, FnSig>,

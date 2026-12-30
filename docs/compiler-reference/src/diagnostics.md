@@ -155,6 +155,14 @@ program.
 
 If you know that the array is empty but the compiler does not, end it with `futures->free()`: the program then checks it.
 
+### `destroys values of the linear type … which must be consumed instead`
+
+A generic type or function is used with a linear type, but its code destroys a value of its type parameter, or its `drop`
+frees a block of `sal.heap` without taking the values out of it. The message shows
+the use and the place in the generic code. Keep the values in a growable array, or change the generic code so that it hands
+every value on. See
+[linear type arguments](../../language-reference/book/types/generics.html#linear-type-arguments).
+
 ## Errors about conditions {#conditions}
 
 A [condition](../../language-reference/book/conditions.html) limits the values of a parameter, a result or a variable, such as

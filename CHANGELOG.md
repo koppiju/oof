@@ -58,6 +58,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - `drain` ends an array of linear values: `files->drain((f) => f->close())`. `Map`, `Set`, `Deque` and `Heap`
   have a `drain` too, but cannot hold linear values.
   `v->free()` ends an array that is empty, which the program checks where the compiler cannot prove it.
+- A generic type or function that destroys values of a linear type argument is reported where the type is chosen
+  (`Vector[File]`), no longer inside of its `drop`. So is a container whose `drop` frees a block of `sal.heap` without
+  taking the values out.
 - The `poof.toml` of a new project (`poof new`, `poof init`) contains the most important settings with their default values
   and a short explanation, so that they can be changed in place.
 - Copying, appending and filling plain data is much faster: `copy`, `to_array`, `concat`, `append`, `try_append`,

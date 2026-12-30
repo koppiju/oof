@@ -197,6 +197,29 @@ has the type parameters of the struct. It is written `Tree[u32]::Node`.
 **Clone.** A generic struct declared [`@impl(Clone)`](../items/traits.md#clone) can be cloned for those type arguments
 that can be cloned themselves.
 
+### Linear type arguments
+
+A generic type or function works with a [linear type](../ownership/lifecycle.md#destructors) as long as it never destroys a
+value of that type by itself. `Duo` above hands its fields on, so `Duo[u8, Future[i32]]` is fine. If the code destroys a
+value of its type parameter, the use with a linear type is an error:
+
+```oof,error
+usize count[T]([T] items) { items.len }     // destroys the array with the elements that are left in it
+
+@linear
+struct Ticket(u32 id)
+
+u8 main() {
+    discard count(new [Ticket(1)])          // error: `count[Ticket]` destroys values of the linear type `Ticket`
+    0
+}
+```
+
+The message names the type parameter and shows the place in the generic code. Keep such values in a growable array
+instead, which [`drain`](../ownership/lifecycle.md#arrays-of-linear-elements) ends, or change the generic code so that it
+hands every value on. A container that keeps the values in a block of `sal.heap` is an error as well if its `drop` frees the
+block without taking values out of it (see [values in raw memory](../unsafe.md#values-in-raw-memory)).
+
 ## Const parameters
 
 A parameter can also stand for a value that is known at compile time, such as the length of an array. It is declared

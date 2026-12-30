@@ -46,6 +46,7 @@ use crate::datastructures::ir::mir::{Body, ErrorRelease, Local, Origin, Place, P
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::mir_build::TyCx;
+use crate::passes::mir_build::linear_arguments::at_instantiation;
 use crate::utils::consumers::{Consumer, ConsumerScope, alternatives};
 use crate::utils::diag::Diag;
 
@@ -130,6 +131,22 @@ pub(super) fn explicit_destructor_of(tcx: &TyCx, owner: DefId) -> Option<DefId> 
     destructor.or_else(|| owners.on_error_owner(owner))
 }
 
+/// The first linear type that destroying a value of type `ty` in `module` destroys implicitly: the type itself or a type
+/// stored in it, except in the fields or payloads of a struct or enum with a destructor.
+pub(in crate::passes::mir_build) fn linear_part(tcx: &TyCx, ty: TyId, module: ModuleId) -> Option<TyId> {
+    fn part(tcx: &TyCx, ty: TyId, module: ModuleId, seen: &mut HashSet<TyId>) -> Option<TyId> {
+        if !seen.insert(ty) {
+            return None;
+        }
+        match tcx.kind(ty) {
+            k if rule(tcx, k, module).is_some() => Some(ty),
+            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if tcx.typed.destructor(*def).is_some() => None,
+            _ => tcx.children(ty, true).into_iter().find_map(|c| part(tcx, c, module, seen)),
+        }
+    }
+    part(tcx, ty, module, &mut HashSet::new())
+}
+
 impl<'t, 'a> LinearityChecker<'t, 'a> {
     pub fn new(tcx: &'t TyCx<'a>, body: &Body, module: ModuleId) -> Self {
         LinearityChecker {
@@ -206,13 +223,26 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                         "`{desc}` has been partially moved out, but destroying the rest still runs its destructor"
                     ));
                 }
-                self.diags.push(d);
+                self.diags.push(at_instantiation(self.tcx, self.owner, linear, d));
             }
             actions.push(action);
         }
         // the intact markers have been checked; the other actions destroy the value
         actions.retain(|a| !matches!(a.role, Role::Intact));
         plan.actions = actions;
+    }
+
+    /// Checks the destruction of the values at `places`, where a raw pointer leads (`mem::destroy`): destroying a
+    /// linear value is an error there, too. An array of linear elements is as well, since nothing knows its length.
+    pub fn destroyed_in_place(&mut self, body: &Body, places: &[Place], origin: Origin) {
+        let types = places.iter().filter_map(|p| self.tcx.place_ty_id(&body.locals, p));
+        for linear in types.filter_map(|ty| self.linear_in(ty)).collect::<Vec<_>>() {
+            let ls = self.tcx.ty_str(linear);
+            let d = Diag::error(self.module, origin.span, format!("a value of the linear type `{ls}` is destroyed"))
+                .note(format!("values of `{ls}` are never destroyed implicitly, a function has to consume each of them"))
+                .hint("move the value out with `mem::take` and pass it to a function that consumes it");
+            self.diags.push(at_instantiation(self.tcx, self.owner, linear, d));
+        }
     }
 
     /// Whether a destruction of the value at `place` at a site is in error mode, where error-path destructors give
@@ -327,19 +357,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
     /// The first linear type that destroying a value of type `ty` here destroys implicitly: the type itself or a
     /// type stored in it, except in the fields or payloads of a struct or enum with a destructor.
     fn linear_in(&self, ty: TyId) -> Option<TyId> {
-        self.linear_from(ty, &mut HashSet::new())
-    }
-
-    fn linear_from(&self, ty: TyId, seen: &mut HashSet<TyId>) -> Option<TyId> {
-        let tcx = self.tcx;
-        if !seen.insert(ty) {
-            return None;
-        }
-        match tcx.kind(ty) {
-            k if rule(tcx, k, self.module).is_some() => Some(ty),
-            TyKind::Struct { def, .. } | TyKind::Enum { def, .. } if tcx.typed.destructor(*def).is_some() => None,
-            _ => tcx.children(ty, true).into_iter().find_map(|c| self.linear_from(c, seen)),
-        }
+        linear_part(self.tcx, ty, self.module)
     }
 
     /// At a return from an `@implicit` destructor in state `s`: reports the fields (payloads) of `self` of a linear
@@ -372,7 +390,7 @@ impl<'t, 'a> LinearityChecker<'t, 'a> {
                 && self.reported_members.insert(i)
             {
                 let d = self.unconsumed_member(def, member, Found { ty, linear }, origin);
-                self.diags.push(d);
+                self.diags.push(at_instantiation(tcx, self.owner, linear, d));
             }
         }
     }

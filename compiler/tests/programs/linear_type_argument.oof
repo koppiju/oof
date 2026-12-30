@@ -1,0 +1,48 @@
+//@ compile-fail: `Vector[Token]` destroys values of the linear type `Token`, which must be consumed instead
+// A container whose destructor destroys its values cannot hold linear ones: the error is where the type is chosen, not in
+// the destructor.
+use sal.heap
+use std.mem
+
+struct Vector[T](#own T data, usize len, usize cap)
+
+impl Vector[T] {
+    pub Self empty() { Self(unsafe heap::alloc[T](2)!!, 0, 2) }
+
+    pub u0 mut.push(T value) {
+        if this.len == this.cap {
+            this.cap = this.cap * 2
+            unsafe heap::realloc(&mut this.data, this.cap)!!
+        }
+        unsafe mem::put(this.data + this.len, value)
+        this.len += 1
+    }
+
+    pub ?T mut.pop() {
+        if this.len == 0 { return none }
+        this.len -= 1
+        some(unsafe mem::take(this.data + this.len))
+    }
+
+    pub ?&T .get(usize i) {
+        if i >= this.len { return none }
+        some(unsafe &*(this.data + i))
+    }
+
+    @implicit
+    pub u0 drop(Self self) {
+        data, len, .. := self
+        for i in 0..len { unsafe mem::destroy(data + i) }
+        unsafe heap::dealloc(data)
+    }
+}
+
+@linear
+struct Token(u32 id)
+impl Token { pub u0 give_back(Self self) { Self::drop(self) } }
+
+u8 main() {
+    mut v := Vector[Token]::empty()
+    v.push(Token(1))
+    0
+}

@@ -1,0 +1,15 @@
+//@ compile-fail: value of linear type `Ticket` must be consumed: call `Ticket::give_back`
+// A lambda that consumes tickets has no name to call it by, so the message does not suggest it.
+@linear
+struct Ticket(u32 id)
+
+impl Ticket {
+    pub u0 give_back(Self self) { Self::drop(self) }
+}
+
+u8 main() {
+    tickets := new [Ticket(1)]
+    tickets->drain((t) => t->give_back())
+    t := Ticket(2)
+    0
+}

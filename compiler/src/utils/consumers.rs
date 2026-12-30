@@ -74,6 +74,10 @@ impl ConsumerScope<'_> {
             .filter(|(f, _)| Some(**f) != self.within)
             .filter_map(|(f, sig)| {
                 let d = program.def(*f);
+                // (`#`: a function the compiler made of a lambda, or a copy of one for a closure)
+                if d.name.contains('#') {
+                    return None;
+                }
                 let own = match sig.self_ty {
                     Some(t) => is_s(t),
                     None => d.module == home,

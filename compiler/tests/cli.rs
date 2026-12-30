@@ -327,6 +327,15 @@ fn linear_errors_suggest_only_visible_consumers() {
     assert!(stderr.contains(public), "{stderr}");
 }
 
+/// A function that the compiler made of a lambda has no name in the source: it is not suggested as a consumer.
+#[test]
+fn linear_errors_suggest_no_lambdas() {
+    let file = std::path::Path::new("tests/programs/linear_lambda_forgotten.oof");
+    let (code, _, stderr) = check_with(file, &["--diagnostics=plain"]);
+    assert_eq!(code, Some(1));
+    assert!(stderr.contains("must be consumed: call `Ticket::give_back`") && !stderr.contains("lambda#"), "{stderr}");
+}
+
 /// Calling the destructor of a linear type outside of its module, provided (`Order`) or written without `pub`
 /// (`Token`), is an error that names the consuming functions visible there, those of the calling module included,
 /// and hints at passing the value to one of them; it never suggests making the destructor `pub`.

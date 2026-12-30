@@ -72,6 +72,7 @@ mod generic_check;
 mod init_order;
 mod lambdas;
 mod last_use;
+mod linear_arguments;
 mod lower;
 mod open_views;
 mod pattern_modes;
@@ -99,6 +100,7 @@ pub use crate::datastructures::instrumentation::InstrInfo;
 pub use self::generic_check::check_generic;
 pub(crate) use self::cfg::{predecessors, reachable, successors, successors_mut};
 pub(crate) use self::lambdas::is_lifted;
+pub(crate) use self::linear_arguments::array_at_instantiation;
 pub(crate) use self::last_use::{effect_of, mentions_of_terminator};
 pub(crate) use self::open_views::{OpenView, step_views};
 pub(crate) use self::single_assignments::SingleAssignments;
@@ -200,6 +202,7 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     out.diags.extend(errors);
     // phase 2: over all bodies
     out.diags.extend(lower::moved_fields_read_by_destructors(&tcx, lowered.iter().map(|l| (l.module, &l.body))));
+    out.diags.extend(linear_arguments::forgotten_in_blocks(&tcx));
     out.diags.extend(lower::unpacked_linked_receivers(&tcx, lowered.iter().map(|l| (l.module, &l.body))));
     let unpacked = lower::structs_unpacked_by_destructor(&tcx, lowered.iter().map(|l| &l.body));
     // phase 3 per body
