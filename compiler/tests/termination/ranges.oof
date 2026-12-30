@@ -120,6 +120,46 @@ u32 shrink(u32 from, u32 n) {
     i
 }
 
+// the first part of the condition counts, whatever the parts after it are
+usize word_end([]char text) {
+    mut usize i = 0
+    while i < text.len && text[i] != ' ' && is_letter(text[i]) && text[i] != '.' { i += 1 }
+    i
+}
+
+u1 is_letter(char c) { c >= 'a' && c <= 'z' }
+
+// both sides move: one up, the other down
+usize middle(usize n) {
+    mut usize lo = 0
+    mut usize hi = n
+    while lo + 1 < hi && hi <= 64 {
+        hi -= 1
+        lo += 1
+    }
+    lo
+}
+
+// every round moves one of the two ends
+u1 has_pair([]u32 sorted, u32 sum) {
+    mut usize lo = 0
+    mut usize hi = sorted.len
+    while lo < hi {
+        if hi > sorted.len || hi == 0 { return false }
+        found := sorted[lo] +| sorted[hi - 1]
+        if found == sum { return true }
+        if found < sum { lo += 1 } else { hi -= 1 }
+    }
+    false
+}
+
+// a wrapping step that cannot wrap, since the counter is below the limit
+usize blanks([]char text) {
+    mut usize i = 0
+    while i < text.len && text[i] == ' ' { i +%= 1 }
+    i
+}
+
 u8 main() {
     []char text = "abcdef"
     limit := 4 as usize
@@ -136,5 +176,6 @@ u8 main() {
     io::println(rows(20, 2))
     io::println(meet(9))
     io::println(shrink(20, 4))
+    io::println(f"{word_end("some text")} {middle(9)} {has_pair([1, 4, 6, 9], 10)} {blanks("  x")}")
     0
 }

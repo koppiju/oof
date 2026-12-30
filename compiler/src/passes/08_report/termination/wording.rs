@@ -88,9 +88,9 @@ pub(super) fn of(kind: Kind, callee: Option<&str>) -> (String, &'static str, &'s
         ),
         Kind::Loop(loops::Unproven::NoCounter) => (
             "this loop is not proven to end: its condition compares values that do not count".into(),
-            "a loop is proven if one side of its condition moves towards the other in every round while the other \
-             side stays the same; here a side is changed by a step that is not known to be at least 1, is read \
-             through a link, or the length it is compared with may change in the loop",
+            "a loop is proven if every round moves one side of its condition towards the other, and neither side ever \
+             moves away; here a side is changed by a step that is not known to be at least 1, is read through a \
+             link, or the length it is compared with may change in the loop",
             "count with a local variable (`i += 1`) against a value that the loop does not change, for example a \
              length read before the loop; leave the loop where a step may be 0 (`if n == 0 { break }`)",
         ),

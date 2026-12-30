@@ -144,6 +144,74 @@ u32 b17_signed_difference(i32 n) {
     c
 }
 
+// both sides move in the same direction
+u32 b18_chase(usize m) {
+    mut lo := 0 as usize
+    mut hi := m
+    mut c := 0 as u32
+    while lo < hi { lo +|= 1; hi +|= 1; c +%= 1 }
+    c
+}
+
+// the sides approach each other, but not in every round
+u32 b19_no_step_on_one_path(usize m, u1 go) {
+    mut lo := 0 as usize
+    hi := m
+    mut c := 0 as u32
+    while lo < hi {
+        if go { lo += 1 }
+        c +%= 1
+    }
+    c
+}
+
+// the upper side goes back up
+u32 b20_side_resets(usize m) {
+    lo := 0 as usize
+    mut hi := m
+    mut c := 0 as u32
+    while lo < hi {
+        hi -= 1
+        if hi == lo { hi = m }
+        c +%= 1
+    }
+    c
+}
+
+// both sides stall under an inclusive comparison
+u32 b21_both_stall() {
+    mut lo := 0 as u8
+    mut hi := 255 as u8
+    mut c := 0 as u32
+    while lo <= hi || lo >= hi { lo +|= 1; hi -|= 1; c +%= 1 }
+    c
+}
+
+// the counting part only decides one of two ways to go on
+u32 b22_or_inside_and(u32 n, u1 go, u1 on) {
+    mut i := 0 as u32
+    mut c := 0 as u32
+    while (i < n || go) && on { i +|= 1; c +%= 1 }
+    c
+}
+
+// the step wraps where the comparison lets the largest value through
+u32 b23_wraps_at_inclusive_bound(u8 n) {
+    mut i := 0 as u8
+    mut c := 0 as u32
+    while i <= n && c >= 0 { i +%= 1; c +%= 1 }
+    c
+}
+
+// the counting part belongs to an earlier value of the condition
+u32 b24_stale_condition(u32 n, u1 on) {
+    mut i := 0 as u32
+    mut c := 0 as u32
+    go := i < n && on
+    while go && on { i +|= 1; c +%= 1 }
+    c
+}
+
 u8 main() {
     []char text = "abc"
     io::println(b1_saturates_at_inclusive_bound(255))
@@ -163,6 +231,13 @@ u8 main() {
     io::println(b15_square_stalls(255))
     io::println(b16_dividend_moves(1))
     io::println(b17_signed_difference(0))
+    io::println(b18_chase(5))
+    io::println(b19_no_step_on_one_path(5, false))
+    io::println(b20_side_resets(5))
+    io::println(b21_both_stall())
+    io::println(b22_or_inside_and(3, true, true))
+    io::println(b23_wraps_at_inclusive_bound(255))
+    io::println(b24_stale_condition(3, true))
     io::println(b10_drains_to_inclusive_bound(&mut v, 1))
     0
 }

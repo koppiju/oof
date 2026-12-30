@@ -395,6 +395,8 @@ these loops:
 |---|---|
 | goes through a range or an array | `for x in xs` |
 | counts towards a limit that does not change | `while i < n { i += 1 }` |
+| also ends for another reason | `while i < text.len && text[i] != ' ' { i += 1 }` |
+| moves two numbers towards each other | `while lo < hi { lo += 1; hi -= 1 }` |
 | compares a value that is never smaller than its counter, or a limit that never exceeds a fixed one | `while d * d <= n { d += 1 }`, `while d <= n / d { d += 1 }` |
 | makes a number smaller or larger by division, shifting or doubling | `while x != 0 { x /= 2 }` |
 | empties an array and adds nothing to it | `while some(x) = work.pop() { .. }` |

@@ -10,7 +10,8 @@
 //! - **down**: `x - y` and `x -| y` with `y >= 1` (the saturating one stalls only at the smallest value of the type);
 //!   `x / y` with `y >= 2` and `x >> y` with `y >= 1`, for `x >= 0`: these stall only at 0.
 //!
-//! Wrapping operations are no steps. Besides, a comparison `a != b` or `a == b` whose operands are known to be
+//! A wrapping operation is the same step where the intervals of its operands show that it does not wrap
+//! (`i +%= 1` after `i < n`). Besides, a comparison `a != b` or `a == b` whose operands are known to be
 //! *ordered* (`a <= b` by the order facts or the intervals) is `a < b` where it says that they differ.
 
 use super::{Ranges, State, Summaries};
@@ -89,8 +90,18 @@ impl Ranges<'_> {
             return Vec::new();
         };
         let at_least = |o: &Operand, least: i128| self.operand(s, o).is_some_and(|(_, range)| range.lo >= least);
+        // the exact operation that a wrapping one is, if no values of the operands' intervals make it wrap
+        let exact = match op {
+            BinOp::AddWrap => BinOp::Add,
+            BinOp::SubWrap => BinOp::Sub,
+            BinOp::MulWrap => BinOp::Mul,
+            other => *other,
+        };
+        if exact != *op && !self.never_wraps(s, exact, a, b) {
+            return Vec::new();
+        }
         // the direction of `x op y` from `x`
-        let from = |x: &Operand, y: &Operand| match op {
+        let from = |x: &Operand, y: &Operand| match exact {
             BinOp::Add | BinOp::AddSat => at_least(y, 1).then_some(Direction::Up),
             BinOp::Mul => (at_least(y, 2) && at_least(x, 1)).then_some(Direction::Up),
             BinOp::Sub | BinOp::SubSat => at_least(y, 1).then_some(Direction::Down),
@@ -99,10 +110,27 @@ impl Ranges<'_> {
             _ => None,
         };
         let local = |o: &Operand| o.place().and_then(|p| self.tracked_local(p)).map(|(l, _)| l);
-        let commutes = matches!(op, BinOp::Add | BinOp::AddSat | BinOp::Mul);
+        let commutes = matches!(exact, BinOp::Add | BinOp::AddSat | BinOp::Mul);
         let first = local(a).and_then(|x| Some((x, from(a, b)?)));
         let second = local(b).filter(|_| commutes).and_then(|x| Some((x, from(b, a)?)));
         first.into_iter().chain(second).collect()
+    }
+
+    /// Whether `a op b` (an addition, subtraction or multiplication) lies in the type of its operands for all values of
+    /// their intervals.
+    fn never_wraps(&self, s: &State, op: BinOp, a: &Operand, b: &Operand) -> bool {
+        let (Some((int, x)), Some((_, y))) = (self.operand(s, a), self.operand(s, b)) else { return false };
+        let corners = [(x.lo, y.lo), (x.lo, y.hi), (x.hi, y.lo), (x.hi, y.hi)];
+        let (min, max) = int.range();
+        corners.into_iter().all(|(x, y)| {
+            let value = match op {
+                BinOp::Add => x.checked_add(y),
+                BinOp::Sub => x.checked_sub(y),
+                BinOp::Mul => x.checked_mul(y),
+                _ => None,
+            };
+            value.is_some_and(|value| (min..=max).contains(&value))
+        })
     }
 
     /// For a statement `c = a != b` or `c = a == b` on integers: whether `a <= b` (`true`) or `b <= a` (`false`) is

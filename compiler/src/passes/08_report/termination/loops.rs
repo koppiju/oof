@@ -34,6 +34,10 @@
 //! not be stable if it never exceeds a stable value: `d <= n / d` (`limited` in `carried_bound`). The arithmetic is exact here, since
 //! an overflow panics and so ends the call; wrapping operations are none of these.
 //!
+//! **Two counters.** Neither side need be stable if the low side only moves up, the high side only moves down, and every
+//! round moves one of them: `while lo < hi { lo += 1; hi -= 1 }`, or a search that moves either end. The distance of the
+//! two sides is the measure (`Termination.Loops.approaching`).
+//!
 //! **Declared measures** (`while c decreases e`, `loop decreases e`). The latch of such a loop checks that its
 //! measure, an unsigned integer, decreased since the head (`mir_build::lower::measures`), statically or at run time,
 //! and every iteration that goes on passes it: the latch is the test, and its measure the measure.
@@ -41,7 +45,9 @@
 //! **One conjunct is enough.** A comparison need not be the whole condition of the loop: if the loop is left
 //! whenever a comparison of one of its blocks fails (directly, or because the block that tests the value of the
 //! condition leaves on it), every cycle through that block passes it with the comparison holding, and that block
-//! is the test (`i < this.filled && i < buf.len`: the second comparison counts; `Termination.Loops.conjunct`).
+//! is the test (`i < this.filled && i < buf.len`: the second comparison counts; `Termination.Loops.conjunct`). Where
+//! a block computes the last operand of `&&`, each comparison that guards it held as well, and one of them that counts
+//! is enough (`i < text.len && text[i] != ' '`: the first one counts).
 //!
 //! **Loops that input ends.** A loop that is not proven names the calls whose results decide its exits
 //! ([`Loop::deciders`]): the value an exit tests, a side of the comparison it tests, or the optional or result it
@@ -70,11 +76,15 @@ use crate::passes::mir_build::successors;
 const MAX_STEP: u128 = 127;
 
 /// At most this many operations lie between a counter and the side of the comparison that carries it
-/// ([`Cx::carried_by`]): `i * i + i`.
+/// ([`Cx::carried_by`]): `i * i + i`; and conditions between that of a loop and a comparison in it
+/// ([`Cx::bounds_rounds`]): `a && b && c`.
 const MAX_NESTING: usize = 3;
 
 /// At most this many places are named for a loop that is not proven.
 const MAX_RELATED: usize = 4;
+
+/// At most this many blocks lie between the last operand of `&&` and a comparison that guards it ([`Cx::guards`]).
+const MAX_GUARD_BLOCKS: usize = 32;
 
 /// At most this many copies lie between a call and the value an exit of a loop tests ([`Cx::deciders`]).
 const MAX_COPIES: u8 = 4;
@@ -190,6 +200,13 @@ struct Cx<'c> {
 /// A comparison of a loop: the block that computes it, `a op b`, and whether it held when the loop continues.
 type Comparison<'b> = (usize, BinOp, &'b Operand, &'b Operand, bool);
 
+/// A branch on the way to a block of a loop: its block, the local it branches on, and that local's value on the way.
+struct Guard {
+    block: usize,
+    cond: Local,
+    held: bool,
+}
+
 /// The side of a comparison that a counter must not pass.
 #[derive(Clone, Copy)]
 struct Bound {
@@ -273,9 +290,8 @@ impl Cx<'_> {
         !self.lengths.addressed().contains(&l) && !self.body.local(l).sync
     }
 
-    /// Whether `e` is a counting test of the loop with the blocks `blocks` (see the module). The condition of the
-    /// test is computed by a comparison in `e`, or in other blocks of the loop that every round passes (the
-    /// operands of `&&`): then the other assignments of the condition must be constants that leave the loop.
+    /// Whether `e` is a counting test of the loop with the blocks `blocks` (see the module): it leaves the loop on one
+    /// value of its condition, and the other value bounds the rounds.
     fn counting_test(&self, e: usize, blocks: &[usize], inside: &[bool]) -> bool {
         let TerminatorKind::If { cond, then, else_ } = &self.body.blocks[e].terminator.kind else { return false };
         let stays_if = match (inside[then.0 as usize], inside[else_.0 as usize]) {
@@ -283,30 +299,42 @@ impl Cx<'_> {
             (false, true) => false,
             _ => return false,
         };
-        let Some(c) = cond.place().and_then(Place::whole_local).filter(|c| self.private(*c)) else { return false };
-        let mut computed = vec![false; inside.len()];
-        // the comparisons that held when the condition lets the loop continue: where each is computed, and whether
-        // it held (or failed) then
-        let mut comparisons = Vec::new();
-        for (d, w) in self.writes_to(blocks, c) {
-            match w {
-                Write::Assign(p, Rvalue::Use(Operand::Const(Const::Bool(leaves))))
-                    if p.projection.is_empty() && *leaves != stays_if => {}
-                Write::Assign(p, Rvalue::Binary(op, a, b)) if p.projection.is_empty() => {
-                    comparisons.push((d, *op, a, b, stays_if));
-                }
-                // the second operand of `&&`: computed only where the first one, a comparison, held
-                _ => match self.guard(d, inside) {
-                    Some(guard) => comparisons.push(guard),
-                    None => return false,
-                },
-            }
-            computed[d] = true;
+        let condition = cond.place().and_then(Place::whole_local);
+        condition.is_some_and(|c| self.bounds_rounds(c, stays_if, e, &Test { e, blocks, inside }, 0))
+    }
+
+    /// Whether the condition `c` can have the value `v` at the branch of the block `at` only for finitely many rounds.
+    /// Every round that reaches `at` computes `c` anew, and each of its assignments in the loop is the other constant, or
+    /// is made only where a comparison holds that bounds the rounds ([`Self::measured`]): the comparison that the
+    /// assignment stores, or one of the conditions on the way to it, the operands of `&&` before it ([`Self::guards`]).
+    /// Those are conditions of their own for `a && b && c`, which is `(a && b) && c` (`depth`: how far inside).
+    fn bounds_rounds(&self, c: Local, v: bool, at: usize, cx: &Test, depth: usize) -> bool {
+        if depth > MAX_NESTING || !self.private(c) {
+            return false;
         }
-        // every round computes the condition anew
-        let anew = computed[e] || !reachable(&self.succ, &self.succ[e], &|b| inside[b] && !computed[b])[e];
-        let cx = Test { e, blocks, inside };
-        anew && !comparisons.is_empty() && comparisons.into_iter().all(|comparison| self.measured(comparison, &cx))
+        let mut computed = vec![false; cx.inside.len()];
+        let assignments: Vec<(usize, Write)> = self.writes_to(cx.blocks, c).collect();
+        assignments.iter().for_each(|(d, _)| computed[*d] = true);
+        let anew = computed[at] || !reachable(&self.succ, &self.succ[at], &|b| cx.inside[b] && !computed[b])[at];
+        let guarded = |d: usize| {
+            self.guards(d, cx.inside).into_iter().any(|guard| match self.comparison(&guard) {
+                Some(comparison) => self.measured(comparison, cx),
+                None => self.keeps(guard.block, guard.cond) && self.bounds_rounds(guard.cond, guard.held, guard.block, cx, depth + 1),
+            })
+        };
+        let bounded = |(d, w): (usize, Write)| match w {
+            Write::Assign(p, Rvalue::Use(Operand::Const(Const::Bool(other)))) if p.projection.is_empty() && *other != v => true,
+            Write::Assign(p, Rvalue::Binary(op, a, b)) if p.projection.is_empty() => {
+                self.measured((d, *op, a, b, v), cx) || guarded(d)
+            }
+            _ => guarded(d),
+        };
+        anew && !assignments.is_empty() && assignments.into_iter().all(bounded)
+    }
+
+    /// Whether the block `b` does not assign the local `l`.
+    fn keeps(&self, b: usize, l: Local) -> bool {
+        self.writes_to(&[b], l).next().is_none()
     }
 
     /// The step facts of the body.
@@ -338,13 +366,14 @@ impl Cx<'_> {
     }
 
     /// Whether `comparison` bounds the rounds of the loop: one side counts towards the other, which is stable (a high
-    /// side may also stay below a stable value, [`Self::limited`]), or
-    /// the high side is the length of an array that the loop drains.
+    /// side may also stay below a stable value, [`Self::limited`]), both sides move towards each other, or the high side
+    /// is the length of an array that the loop drains.
     fn measured(&self, comparison: Comparison, cx: &Test) -> bool {
         let d = comparison.0;
         let Some((low, high, bound)) = self.sides(comparison) else { return false };
         (self.counts(low, Direction::Up, bound, d, cx) && self.limited(high, d, cx))
             || (self.counts(high, Direction::Down, bound, d, cx) && self.stable(low, d, cx.blocks, 0))
+            || self.approach(low, high, bound, d, cx)
             // a `pop` stalls at the length 0: draining counts towards a strict bound only
             || (bound.strict && self.drains(high, d, cx) && self.stable(low, d, cx.blocks, 0))
     }
@@ -376,9 +405,8 @@ impl Cx<'_> {
             }
             _ => None,
         };
-        let keeps = |block: usize| self.writes_to(&[block], c).next().is_none();
         // whether the loop is left from the block `t`, reached with `c == v`
-        let leaves_from = |t: usize, v: bool| !inside[t] || (keeps(t) && taken(t, v).is_some_and(|next| !inside[next]));
+        let leaves_from = |t: usize, v: bool| !inside[t] || (self.keeps(t, c) && taken(t, v).is_some_and(|next| !inside[next]));
         let leaves_with = |v: bool| match &bb.terminator.kind {
             TerminatorKind::If { .. } => taken(d, v).is_some_and(|t| leaves_from(t, v)),
             TerminatorKind::Goto(t) => inside[t.0 as usize] && leaves_from(t.0 as usize, v),
@@ -392,30 +420,38 @@ impl Cx<'_> {
         self.measured((d, op, a, b, held), &Test { e: d, blocks, inside })
     }
 
-    /// The comparison that guards the block `d` of the loop: `d` is reached only through a block of the loop that
-    /// branches on a comparison it computes (directly, or through a few blocks with one predecessor each: the calls
-    /// of the second operand). With the block of the comparison and whether it held on the way to `d`.
-    fn guard(&self, d: usize, inside: &[bool]) -> Option<(usize, BinOp, &Operand, &Operand, bool)> {
+    /// The branches that guard the block `d` of the loop, the nearest one first: `d` is reached only through these blocks
+    /// of the loop, with one predecessor each on the way (the operands of `&&` and the calls in them).
+    fn guards(&self, d: usize, inside: &[bool]) -> Vec<Guard> {
         let only_pred = |b: usize| {
             let mut preds = (0..self.succ.len()).filter(|p| self.succ[*p].contains(&b));
             preds.next().filter(|p| preds.next().is_none() && inside[*p])
         };
-        let (mut g, mut d) = (only_pred(d)?, d);
-        for _ in 0..4 {
-            if matches!(self.body.blocks[g].terminator.kind, TerminatorKind::If { .. }) {
-                break;
+        let mut out = Vec::new();
+        let mut reached = d;
+        for _ in 0..MAX_GUARD_BLOCKS {
+            let Some(block) = only_pred(reached) else { break };
+            if let TerminatorKind::If { cond, then, else_ } = &self.body.blocks[block].terminator.kind
+                && then != else_
+                && let Some(cond) = cond.place().and_then(Place::whole_local)
+            {
+                out.push(Guard { block, cond, held: then.0 as usize == reached });
             }
-            (g, d) = (only_pred(g)?, g);
+            reached = block;
         }
-        let bb = &self.body.blocks[g];
-        let TerminatorKind::If { cond, then, else_ } = &bb.terminator.kind else { return None };
-        let c = cond.place().and_then(Place::whole_local).filter(|c| self.private(*c) && inside[g] && then != else_)?;
-        let computed = bb.statements.iter().rev().find_map(|st| match &st.kind {
-            StatementKind::Assign(p, rv) if p.global.is_none() && p.local == c => Some((p, rv)),
+        out
+    }
+
+    /// The comparison that the block of `guard` computes as the condition it branches on.
+    fn comparison(&self, guard: &Guard) -> Option<Comparison<'_>> {
+        let computed = self.body.blocks[guard.block].statements.iter().rev().find_map(|st| match &st.kind {
+            StatementKind::Assign(p, rv) if p.global.is_none() && p.local == guard.cond => Some((p, rv)),
             _ => None,
         });
         match computed {
-            Some((p, Rvalue::Binary(op, a, b))) if p.projection.is_empty() => Some((g, *op, a, b, then.0 as usize == d)),
+            Some((p, Rvalue::Binary(op, a, b))) if p.projection.is_empty() && self.private(guard.cond) => {
+                Some((guard.block, *op, a, b, guard.held))
+            }
             _ => None,
         }
     }
@@ -525,32 +561,51 @@ impl Cx<'_> {
         }
     }
 
-    /// Whether the side `x` of the comparison in `d` counts in the direction `to`: it is a counter
-    /// ([`Self::is_counter`]), or `d` computes it from one that is not beyond it ([`Self::carried_by`]).
-    fn counts<'b>(&'b self, x: &'b Operand, to: Direction, bound: Bound, d: usize, cx: &'b Test) -> bool {
+    /// Whether the side `x` of the comparison in `d` counts in the direction `to`: one of its counters
+    /// ([`Self::counters`]) steps in every round.
+    fn counts(&self, x: &Operand, to: Direction, bound: Bound, d: usize, cx: &Test) -> bool {
+        self.counters(x, to, bound, d, cx).iter().any(|stepping| self.steps_every_round(stepping, d, cx))
+    }
+
+    /// Whether the sides of the comparison in `d` move towards each other: the low side has a counter that only moves
+    /// up, the high side one that only moves down, and every round steps one of the two.
+    fn approach(&self, low: &Operand, high: &Operand, bound: Bound, d: usize, cx: &Test) -> bool {
+        let up = self.counters(low, Direction::Up, bound, d, cx);
+        let down = if up.is_empty() { Vec::new() } else { self.counters(high, Direction::Down, bound, d, cx) };
+        up.iter().any(|up| {
+            down.iter().any(|down| {
+                let either: Vec<bool> = up.iter().zip(down).map(|(up, down)| *up || *down).collect();
+                self.steps_every_round(&either, d, cx)
+            })
+        })
+    }
+
+    /// The blocks that step each counter of the side `x` of the comparison in `d`: `x` itself, or a local that `d`
+    /// computes it from and that is not beyond it ([`Self::carried_by`]), where the loop only moves it in the direction
+    /// `to` ([`Self::moved_by`]).
+    fn counters<'b>(&'b self, x: &'b Operand, to: Direction, bound: Bound, d: usize, cx: &'b Test) -> Vec<Vec<bool>> {
         let carried = |x: &'b Operand| match x.place().and_then(Place::whole_local) {
             Some(t) => self.carried_by(t, to, d, cx.blocks),
             None => Vec::new(),
         };
+        let mut out = Vec::new();
         let mut sides = vec![x];
         for _ in 0..=MAX_NESTING {
-            if sides.iter().any(|x| self.is_counter(x, to, bound, d, cx)) {
-                return true;
-            }
+            out.extend(sides.iter().filter_map(|x| self.moved_by(x, to, bound, cx)));
             sides = sides.into_iter().flat_map(carried).collect();
         }
-        false
+        out
     }
 
-    /// Whether `x` is a counter of the loop: a private integer local that the loop changes only by steps in the
-    /// direction `to`, in every round. A step is the addition or subtraction of a positive constant, or a step of the
-    /// range analysis ([`Steps`]); one that can stall counts only towards a strict bound, and one that stalls at 0
-    /// only for an unsigned counter (whose bound is not negative).
-    fn is_counter(&self, x: &Operand, to: Direction, bound: Bound, d: usize, cx: &Test) -> bool {
-        let Some(i) = x.place().and_then(Place::whole_local) else { return false };
+    /// The blocks that change `x`, if it is a private integer local that the loop changes only by steps in the direction
+    /// `to` (perhaps not at all). A step is the addition or subtraction of a positive constant, or a step of the range
+    /// analysis ([`Steps`]); one that can stall counts only towards a strict bound, and one that stalls at 0 only for an
+    /// unsigned counter (whose bound is not negative).
+    fn moved_by(&self, x: &Operand, to: Direction, bound: Bound, cx: &Test) -> Option<Vec<bool>> {
+        let i = x.place().and_then(Place::whole_local)?;
         let ty = self.body.local(i).ty;
         if !self.private(i) || !self.rel.is_int(ty) {
-            return false;
+            return None;
         }
         let unsigned = self.is_unsigned(ty);
         let is_i = |o: &Operand| o.place().and_then(Place::whole_local) == Some(i);
@@ -581,19 +636,19 @@ impl Cx<'_> {
                 match &st.kind {
                     StatementKind::Assign(p, rv) if p.global.is_none() && p.local == i => {
                         if !p.projection.is_empty() || !(constant(rv) || ranged(rv, *b, k)) {
-                            return false;
+                            return None;
                         }
                         stepping[*b] = true;
                     }
-                    StatementKind::SetNone(p) if p.global.is_none() && p.local == i => return false,
+                    StatementKind::SetNone(p) if p.global.is_none() && p.local == i => return None,
                     _ => {}
                 }
             }
             if matches!(&bb.terminator.kind, TerminatorKind::Call { destination, .. } if destination.global.is_none() && destination.local == i) {
-                return false;
+                return None;
             }
         }
-        self.steps_every_round(&stepping, d, cx)
+        Some(stepping)
     }
 
     /// Whether `x` is the length of a growable array that the loop only shrinks, by a `pop` in every round: the

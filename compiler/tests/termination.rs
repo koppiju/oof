@@ -260,21 +260,24 @@ fn all_makes_the_advice_errors_and_foreign_functions_strict() {
 }
 
 /// Steps of unknown positive size, saturating steps towards a strict bound, halving, doubling, `!=` between
-/// ordered values, a counter plus a constant and a counting conjunct are measures. Doubling by a saturating addition
+/// ordered values, a counter plus a constant, a counting conjunct in any place, two sides that approach each other and
+/// a wrapping step that cannot wrap are measures. Doubling by a saturating addition
 /// from 8 (`index_slots`) is one too: the range analysis clamps `slots +| slots` to the type, so `slots` stays at
 /// least 8 and every step adds at least 8 until it saturates at the maximum, which ends `slots < members`.
 #[test]
 fn measures_from_the_range_analysis_are_proven() {
     let text = report("ranges.oof");
-    assert!(text.contains("program: 15 of 15 proven"), "{text}");
-    assert!(text.contains("loops: 14 of 14 proven (14 counting)"), "{text}");
+    assert!(text.contains("program: 20 of 20 proven"), "{text}");
+    assert!(text.contains("loops: 18 of 18 proven (18 counting)"), "{text}");
     assert!(!text.contains("in `index_slots`"), "{text}");
 }
 
 /// A step that may be 0, a saturating step under an inclusive bound, halving above a negative bound, a divisor
 /// that may be 1, `!=` without an order, a disjunct, a moving bound, doubling from 0 and draining to an inclusive bound are
 /// none; neither are sides of a comparison that do not stay ahead of the counter: a wrapping square, a multiple by a factor
-/// that may be 0 or negative, a sum or difference of signed numbers, and a quotient of a growing number.
+/// that may be 0 or negative, a sum or difference of signed numbers, and a quotient of a growing number. Two sides that
+/// move are a measure only if they approach each other in every round, and a part of the condition only if the loop
+/// cannot go on without it.
 #[test]
 fn steps_that_may_stall_are_not_measures() {
     let text = report("ranges_unproven.oof");
@@ -296,11 +299,18 @@ fn steps_that_may_stall_are_not_measures() {
         "b15_square_stalls",
         "b16_dividend_moves",
         "b17_signed_difference",
+        "b18_chase",
+        "b19_no_step_on_one_path",
+        "b20_side_resets",
+        "b21_both_stall",
+        "b22_or_inside_and",
+        "b23_wraps_at_inclusive_bound",
+        "b24_stale_condition",
     ] {
         let site = format!("in `{function}`: this loop is not proven to end");
         assert!(text.contains(&site), "`{function}` is not reported:\n{text}");
     }
-    assert!(text.contains("loops: 0 of 17 proven"), "{text}");
+    assert!(text.contains("loops: 0 of 24 proven"), "{text}");
 }
 
 /// A thread's end runs the destructors of its `@tls` globals, and the end of the program those of all globals: the

@@ -6,6 +6,7 @@
 //!   builds compile the library in `@static(all)` mode (D-2026-12-17e), which the compiler checks. The one exception
 //!   is `sum` of `std.array`, whose overflow is checked and reported like the program's own `+` (D-2026-12-17g):
 //!   `tests/programs/slice_sum.oof`;
+//! - every function of the runtime written in oof (`rt`) is proven to halt (D-2026-12-23v);
 //! - every postcondition (`ensure`) of the library is proven where the test programs use the function, and each such
 //!   function is used by one of them, so no contract of a generic function stays unproven unnoticed;
 //! - the parts that need the process environment (command-line arguments, environment variables, standard input)
@@ -162,6 +163,28 @@ fn the_runtime_layer_is_always_static_and_counted() {
     assert_eq!((summary.runtime_functions > 0, summary.runtime_unsafe), (true, 2), "{summary:?}");
     let line = oof::passes::report::summary_line(&compiled.report);
     assert!(line.contains("; the runtime in oof: ") && line.ends_with("2 unsafe contexts, no checks"), "{line}");
+}
+
+/// Every loop and recursion of the runtime written in oof has a proof that it ends: a program that formats a number must
+/// not depend on a promise there (D-2026-12-23v).
+#[test]
+fn runtime_functions_are_proven_to_halt() {
+    let file = common::target_tmp().join("liboof-runtime-halts.oof");
+    std::fs::write(&file, "use rt.decimal\nuse rt.fmt\nuse rt.text\n\nu8 main() { 0 }\n").unwrap();
+    let options = library_options();
+    let checked = check(&file, &Default::default(), &DiskSources, options)
+        .unwrap_or_else(|r| panic!("{:#?}", r.diags.iter().map(|d| &d.msg).collect::<Vec<_>>()));
+    let assumptions = options.termination_assumptions();
+    let code = (&checked.mir.bodies, &checked.hbc.stack);
+    let json = oof::passes::report::termination::json(&checked.program, &checked.typed, code, assumptions);
+    let report: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let in_runtime = |entry: &&serde_json::Value| entry["location"].as_str().is_some_and(|l| l.starts_with("<rt."));
+    let functions: Vec<_> = report["functions"].as_array().unwrap().iter().filter(in_runtime).collect();
+    let modules: BTreeSet<_> = functions.iter().filter_map(|f| library_module(f["location"].as_str()?)).collect();
+    assert_eq!(modules, BTreeSet::from(["rt.decimal", "rt.fmt", "rt.text"]), "the modules with functions");
+    let unproven: Vec<_> = functions.iter().filter(|f| f["status"] != "proven").map(|f| &f["item"]).collect();
+    let sites: Vec<_> = report["sites"].as_array().unwrap().iter().filter(in_runtime).collect();
+    assert!(unproven.is_empty() && sites.is_empty(), "not proven to halt: {unproven:?}\n{sites:#?}");
 }
 
 /// No library function reached by the test programs keeps an operation that may panic: integer arithmetic whose
