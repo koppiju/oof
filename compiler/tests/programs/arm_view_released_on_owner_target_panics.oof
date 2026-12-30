@@ -1,0 +1,31 @@
+//@ panic: access conflicts with a held view
+// The inner arm changes the owner through which it reached the matched value. Its view ends on the value it was taken
+// on, so the view of the outer arm remains and the write that would invalidate `a` is found.
+use std.io
+
+enum Token(Number(usize n), Identifier([char] s))
+struct Holder(?*mut Token token)
+
+[char] text() {
+    "abcdefghijklmnopqrstuvwxyz".clone()
+}
+
+u0 change(&mut Holder first, &mut Holder same_first, &mut Holder second, &mut Holder same_second) {
+    mut ?*mut Token _keep = none
+    if Token::Identifier(a) = first.token?! {
+        if Token::Identifier(b) = second.token?! {
+            if some(owner) = same_second.token { _keep = some(owner) }
+            if some(owner) = same_first.token { same_second.token = some(owner) }
+            b.push('x')
+        }
+        *(same_second.token?!) = Token::Number(1)
+        io::println(f"{a.len}")
+    }
+}
+
+u8 main() {
+    mut first := Holder(some(new Token::Identifier(text())))
+    mut second := Holder(some(new Token::Identifier(text())))
+    change(&mut first, &mut first, &mut second, &mut second)
+    0
+}

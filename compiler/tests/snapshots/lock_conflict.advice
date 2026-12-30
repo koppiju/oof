@@ -54,4 +54,4 @@ Advice: runtime check V0001 in `main`: `v.total += 5` may overflow, and the comp
     │ Note 3: How to remove it: bound the operands by a test before the operation or by preconditions of the function (`if a <= 1000 && b <= 1000`), compute in a wider type (`a as i64 + b as i64`) or use the wrapping `+%` or the saturating `+|` if that result is intended.
 ────╯
 
-4 checks (2 access, 2 arithmetic), 0 bookkeeping operations (+4 for explicit operations, see --report=all), 0 unsafe contexts, in 2 functions; 6 of 8 runtime operations eliminated statically
+4 checks (2 access, 2 arithmetic), 0 bookkeeping operations (+2 for explicit operations, see --report=all), 0 unsafe contexts, in 2 functions; 6 of 8 runtime operations eliminated statically

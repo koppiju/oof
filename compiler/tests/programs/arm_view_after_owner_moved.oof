@@ -1,0 +1,27 @@
+// The arm moves the owner of the matched value away. Its view ends on the value, not where the owner was, so the value
+// can be written afterwards.
+use std.io
+
+enum Token(Number(usize n), Identifier([char] s))
+struct Holder(?*mut Token token)
+
+[char] text() {
+    "abcdefghijklmnopqrstuvwxyz".clone()
+}
+
+u0 take(&mut Holder holder, &mut Holder same) {
+    mut ?*mut Token keep = none
+    if Token::Identifier(id) = holder.token?! {
+        if some(owner) = same.token { keep = some(owner) }
+        id.push('x')
+        io::println(f"{id.len}")
+    }
+    if some(owner) = &mut keep { *owner = Token::Number(1) }
+    io::println("written")
+}
+
+u8 main() {
+    mut holder := Holder(some(new Token::Identifier(text())))
+    take(&mut holder, &mut holder)
+    0
+}

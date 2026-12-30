@@ -56,7 +56,8 @@ mutable place). Several places can be locked by one block; their views are acqui
 
 The binding `v` denotes the locked place itself, not a link to it: `v += 1`, `v.field` and `&v` act directly on
 the place. It is in scope in the block only. The locked place cannot be moved out of inside the block (neither as a
-whole nor partially): `v` would denote moved-out storage.
+whole nor partially), nor can an owner through which it is reached, such as `o` in `lock *o as v`: `v` would denote
+moved-out storage.
 
 ```oof
 lock buffer as mut v {
@@ -69,7 +70,8 @@ lock buffer as mut v {
 A `match` arm (or a pattern condition) that binds a part of a move type through a link holds a view as well, for
 the whole arm: on the storage root of the matched value, shared through a `&` link and exclusive through a `&mut`
 link (*since 0.0.6*). Its bindings denote the parts in place, like the binding of a `lock` block; see
-[Bindings](../expr/match.md#bindings). The rules below apply to it in the same way.
+[Bindings](../expr/match.md#bindings). The view stays on this storage root until the arm ends, even if the arm changes
+the link or the owner through which it was reached. The rules below apply to it in the same way.
 
 The same construct protects [shared-mutable](../concurrency.md) (`sync`) variables across threads. On ordinary
 storage, which only one thread can access at a time, it makes exclusivity explicit and checkable; on `sync` storage it
