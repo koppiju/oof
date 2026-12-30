@@ -1,0 +1,21 @@
+//@ panic: index 77 out of range for length 3
+// The index tested as `w[k]` changes through a link taken before the array was moved to `w`.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+u8 main() {
+    mut v := new [usize]
+    v.push(op(1))
+    l := &mut v[0]
+    w := v
+    a := [1usize, 2, 3]
+    k := op(0)
+    if k < w.len && w[k] < a.len {
+        *l = op(77)
+        io::println(a[w[k]])
+    }
+    0
+}

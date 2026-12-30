@@ -9,7 +9,9 @@
 //!
 //! - a `push` or `pop` on an array reached through a dereference or in a global resizes arrays of that array's type
 //!   (and a `pop` replaces its last element, as a write would: see below); one on an array in a local of the function
-//!   (or a field of one) resizes that array only, which is the function's own;
+//!   (or a field of one) resizes that array only, which is the function's own. An array in the elements of a growable
+//!   array the function was given by value (`w[0]` of a parameter `[[u8]] w`) is not its own: the caller may have a
+//!   link to it, and get the outer array back ([`Lengths::reachable_from_outside`], for writes too);
 //! - a write (assignment, `none`, move out of, destruction) through a dereference or into a global of a value that
 //!   contains arrays or slices replaces arrays and slices of those types (also those in the elements of a contained
 //!   array; the length of a slice is part of its value), and one of a value that contains links, owners, raw
@@ -137,7 +139,7 @@ impl Writes {
     /// links may point into, the caller's analyses end the facts at every call.)
     ///
     /// The value changes if a written place overlaps `q` (a written type contains the type of `q`, or is part of
-    /// it), or overlaps a pointer on the way to `q` after the first one (a write that redirects the place), or the
+    /// it, or one of the two may be bytes of the other: [`TypeRel::may_be_bytes_of`]), or overlaps a pointer on the way to `q` after the first one (a write that redirects the place), or the
     /// handle of a growable array `q` lies in an element of. Overlap is inline containment, which stops at a handle:
     /// the elements live in storage of their own (a `[usize]` in a struct `W` holds no `usize` inline), so a write
     /// of a `W` or of a `[[usize]]` replaces the elements of the arrays in it without overlapping them; it overlaps
@@ -164,7 +166,10 @@ impl Writes {
                 None => return false,
             },
         };
-        let overlaps = |t: TyId| self.values.iter().any(|w| *w == t || rel.inline_in(t, *w) || rel.inline_in(*w, t));
+        let overlaps = |t: TyId| {
+            let overlap = |w: TyId| w == t || rel.inline_in(t, w) || rel.inline_in(w, t) || rel.may_be_bytes_of(t, w);
+            self.values.iter().any(|w| overlap(*w))
+        };
         let part = |k: usize| Place { projection: q.projection[..k].to_vec(), ..q.clone() };
         let into_array = |k: usize| {
             matches!(q.projection[k], Projection::Index(_) | Projection::ConstIndex(_))
@@ -239,12 +244,12 @@ fn own_effects(rel: &TypeRel, body: &Body, foreign: &Writes) -> Option<Writes> {
                 StatementKind::SetNone(p) => vec![p],
                 _ => destroyed_places(&st.kind).map(|(ps, _)| ps.iter().collect()).unwrap_or_default(),
             };
-            for p in written.into_iter().filter(|p| lengths.through_pointer(p) || p.global.is_some()) {
+            for p in written.into_iter().filter(|p| lengths.reachable_from_outside(p)) {
                 written_through_link(rel, body, &lengths, foreign, p, &mut out)?;
             }
         }
         let TerminatorKind::Call { callee, args, destination, .. } = &bb.terminator.kind else { continue };
-        if lengths.through_pointer(destination) || destination.global.is_some() {
+        if lengths.reachable_from_outside(destination) {
             written_through_link(rel, body, &lengths, foreign, destination, &mut out)?;
         }
         match callee {
@@ -252,7 +257,7 @@ fn own_effects(rel: &TypeRel, body: &Body, foreign: &Writes) -> Option<Writes> {
             Callee::Intrinsic { kind: kind @ (Intrinsic::Push | Intrinsic::Pop), .. } => {
                 let resize = lengths.resize(callee, args)?;
                 let buffer = resize.buffer()?;
-                if lengths.through_pointer(buffer) || buffer.global.is_some() {
+                if lengths.reachable_from_outside(buffer) {
                     let ty = rel.place_ty(&body.locals, buffer)?;
                     // a push keeps the elements there are (but may move them: the array's handle changes); after
                     // a pop, a push puts another element (with other arrays and pointers in it) where the last one was

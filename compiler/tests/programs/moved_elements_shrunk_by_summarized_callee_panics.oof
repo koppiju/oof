@@ -1,0 +1,35 @@
+//@ panic: index 2 out of range for length 2
+// `shrunk` passes its parameter on in a struct beside a shared link and changes the array it gets back: what the callers
+// of `shrunk` know about its rows ends.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+struct Pair(&[[usize]] a, [[usize]] b)
+
+[[usize]] second(Pair p) { p.b }
+
+[[usize]] shrunk([[usize]] rows) {
+    other := new [[usize]]
+    mut out := second(Pair(&other, rows))
+    discard out[0].pop()
+    out
+}
+
+u0 show(&[usize] l, [[usize]] rows, usize i) {
+    if i < l.len {
+        w := shrunk(rows)
+        io::println(l[i])
+        io::println(w.len)
+    }
+}
+
+u8 main() {
+    mut v := new [[usize]]
+    v.push([op(4), 5, 6])
+    l := &v[0]
+    show(l, v, op(2))
+    0
+}

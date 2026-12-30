@@ -48,6 +48,7 @@
 //! | [`summaries`] | function summaries (`retains` / `uses_metadata` link parameters, `destroys` root types) |
 //! | [`uncounted`] | link holders whose links need no count (`l`) |
 //! | [`fusion`] | link-count updates (`l`) that are undone before any check can observe them (count fusion) |
+//! | [`element_origins`] | the locals with elements of growable arrays that links from elsewhere may lead to (for `lengths`) |
 //! | [`elements`] | element ranges of arrays assigned only literals, and of the slices of them (for `ranges`, `conditions`) |
 //! | [`ranges`] | integer overflow checks (ranges of integer locals, returned values and fields; not in the table) |
 //! | [`versioning`] | overflow and bounds checks of index arithmetic in range loops (guarded unchecked loop copies) |
@@ -84,6 +85,7 @@ pub(crate) mod call_summaries;
 pub(crate) mod conditions;
 pub(crate) mod concurrency;
 pub(crate) mod dataflow;
+pub(crate) mod element_origins;
 pub(crate) mod elements;
 pub(crate) mod emptiness;
 pub(crate) mod erase;

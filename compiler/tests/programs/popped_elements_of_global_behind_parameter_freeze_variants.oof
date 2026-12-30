@@ -1,0 +1,32 @@
+//@ compile-fail: may change the variant of an enum while `p` links into its payload
+// `v` may lead to the global that `pulled` takes a row out of.
+enum Value(Number(usize), Text([]char))
+
+?&mut usize number(&mut Value v) {
+    match v {
+        Value::Number(mut n) => some(&mut n),
+        _ => none,
+    }
+}
+
+@tls mut [[Value]] ROWS = new [[Value]]
+
+?[Value] pulled() { ROWS.pop() }
+
+u0 change(&mut [[Value]] v) {
+    if some(p) = number(&mut v[0][0]) {
+        if some(x) = pulled() {
+            mut w := x
+            w[0] = Value::Text("text")
+            *p = 99999
+        }
+    }
+}
+
+u8 main() {
+    mut row := new [Value]
+    row.push(Value::Number(3))
+    ROWS.push(row)
+    change(&mut ROWS)
+    0
+}

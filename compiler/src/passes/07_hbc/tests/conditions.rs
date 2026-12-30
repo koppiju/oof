@@ -11,13 +11,13 @@ fn condition_errors(src: &str) -> Vec<String> {
 }
 
 #[track_caller]
-fn proven(src: &str) {
+pub(super) fn proven(src: &str) {
     let errors = condition_errors(src);
     assert!(errors.is_empty(), "unexpected: {errors:#?}\nin:\n{src}");
 }
 
 #[track_caller]
-fn rejected(src: &str, needle: &str) {
+pub(super) fn rejected(src: &str, needle: &str) {
     let errors = condition_errors(src);
     assert!(errors.iter().any(|e| e.contains(needle)), "expected {needle:?}, got {errors:#?}\nin:\n{src}");
 }

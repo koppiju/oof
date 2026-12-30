@@ -1,0 +1,29 @@
+//@ compile-fail: overwriting `w[..]` may change the variant of an enum while `p` links into its payload
+// The same with the array moved through a function.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+enum Value(Number(usize), Text([]char))
+
+?&mut usize number(&mut Value v) {
+    match v {
+        Value::Number(mut n) => some(&mut n),
+        _ => none,
+    }
+}
+
+[Value] same([Value] v) { v }
+
+u8 main() {
+    mut v := new [Value]
+    v.push(Value::Number(op(3)))
+    if some(p) = number(&mut v[0]) {
+        mut w := same(v)
+        w[0] = Value::Text("text")
+        *p = op(9)
+    }
+    0
+}

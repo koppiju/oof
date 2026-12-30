@@ -1,0 +1,27 @@
+//@ panic: index 2 out of range for length 2
+// The array moves to `x` while `l` links into it, then `shrunk` gets it by value and returns it with a shorter row.
+use std.io
+use std.env
+
+usize argc() { env::args().len }
+usize op(usize n) { if argc() > 100 { 0 } else { n } }
+
+[[usize]] shrunk([[usize]] rows) {
+    mut out := rows
+    discard out[0].pop()
+    out
+}
+
+u8 main() {
+    mut v := new [[usize]]
+    v.push([op(4), 5, 6])
+    l := &v[0]
+    i := op(2)
+    x := v
+    if i < l.len {
+        w := shrunk(x)
+        io::println(l[i])
+        io::println(w.len)
+    }
+    0
+}

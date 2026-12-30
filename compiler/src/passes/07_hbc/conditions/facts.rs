@@ -29,6 +29,13 @@
 //! Integer constants (and `u1`, `char`) are [`Val::Int`]; facts between integers are normalized to non-strict
 //! constraints (`a < b` is `a <= b - 1`).
 //!
+//! *Moved arrays.* The elements of a growable array are named as parts of the place that stores the array, but they go
+//! with its value: after `w := v` the element a link into `v[0]` leads to is `w[0]`. So a move of a value with growable
+//! arrays renames everything known about it, also the targets of links into the elements ([`Facts::move_elements`]);
+//! where the value goes to a place that is not followed (a callee, a result), what is known ends. Whether links lead
+//! into the elements of a local is not asked of the links taken of that local alone, but of the origins of its
+//! elements ([`super::super::element_origins`]).
+//!
 //! *Determinism.* The join is the intersection of fact sets, so the same knowledge must have one representation on
 //! every path: the symmetric facts `Same` and `Ne` keep their values in order ([`Fact::same`], [`Fact::ne`]), and
 //! states are ordered sets, so that every choice made while iterating over a state (the value a dead one is renamed
@@ -36,6 +43,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::super::element_origins::stores_elements;
 use super::super::summaries::{destroyed_places, runs_destructors};
 use super::super::known_results::{KnownResult, known_result};
 use super::super::lengths::{Lengths, Resize, replaces};
@@ -75,6 +83,15 @@ impl Val {
         match self {
             Val::At(p) | Val::Len(p) => Some(p),
             _ => None,
+        }
+    }
+
+    /// The value read from the place `f` gives for its place.
+    fn map_places(&self, f: &dyn Fn(&Place) -> Place) -> Val {
+        match self {
+            Val::At(p) => Val::At(f(p)),
+            Val::Len(p) => Val::Len(f(p)),
+            Val::Int(_) | Val::Float(_) => self.clone(),
         }
     }
 }
@@ -155,6 +172,15 @@ impl Fact {
             Fact::Cmp { c, op, a, b, float } => Fact::Cmp { c: *c, op: *op, a: f(a), b: f(b), float: *float },
             Fact::Points(l, p) => Fact::Points(*l, p.clone()),
             Fact::Implied { c, value, fact } => Fact::Implied { c: *c, value: *value, fact: Box::new(fact.map_vals(f)) },
+        }
+    }
+
+    /// The place the fact says a link points to, also as an implied fact.
+    fn target(&self) -> Option<&Place> {
+        match self {
+            Fact::Points(_, p) => Some(p),
+            Fact::Implied { fact, .. } => fact.target(),
+            _ => None,
         }
     }
 
@@ -417,21 +443,29 @@ impl<'r> Facts<'r> {
     /// Whether the value at `p` may change without an assignment naming its place: through links, by callees or
     /// other threads.
     fn volatile(&self, p: &Place) -> bool {
-        p.global.is_some() || self.lengths.through_pointer(p) || self.addressed.contains(&p.local) || self.sync(p)
+        p.global.is_some()
+            || self.lengths.through_pointer(p)
+            || self.addressed.contains(&p.local)
+            || self.lengths.in_linked_elements(p)
+            || self.sync(p)
     }
 
     /// Whether the length of the sequence at `p` may change without an assignment naming its place: the volatile
     /// lengths of the bounds analysis ([`Lengths::volatile`]), and the lengths of slices in locals whose address is
     /// taken (the slice may be replaced through the link).
     fn volatile_length(&self, p: &Place) -> bool {
-        self.lengths.volatile(p) || self.addressed.contains(&p.local) || self.sync(p)
+        self.lengths.volatile(p) || self.addressed.contains(&p.local) || self.lengths.in_linked_elements(p) || self.sync(p)
     }
 
     /// Whether links may point to (a part of) the storage of `p`, which is not reached through a dereference: a
-    /// global, a local that a link (shared or `mut`), a slice of its array or a raw address is taken of, or
+    /// global, a local that a link (shared or `mut`), a slice of its array or a raw address is taken of, elements of
+    /// a growable array that links were taken of under another name ([`Lengths::in_linked_elements`]), or
     /// shared-mutable storage.
     fn linkable(&self, p: &Place) -> bool {
-        p.global.is_some() || self.linked.contains(&p.local) || self.sync(p)
+        p.global.is_some()
+            || self.linked.contains(&p.local)
+            || self.lengths.in_linked_elements(p)
+            || self.sync(p)
     }
 
     /// Whether `p` lies in a shared-mutable local.
@@ -514,11 +548,7 @@ impl<'r> Facts<'r> {
             true => base.project_all(&q.projection[target.projection.len()..]),
             false => q.clone(),
         };
-        let val = |v: &Val| match v {
-            Val::At(q) => Val::At(moved(q)),
-            Val::Len(q) => Val::Len(moved(q)),
-            c => c.clone(),
-        };
+        let val = |v: &Val| v.map_places(&moved);
         *s = std::mem::take(s)
             .into_iter()
             .filter(|f| !matches!(f, Fact::Points(m, t) if *m == l && *t == target))
@@ -579,10 +609,12 @@ impl<'r> Facts<'r> {
     }
 
     fn assign(&self, s: &mut State, dest: &Place, rv: &Rvalue) {
-        for o in rv.operands() {
-            if let Operand::Move(p) = o
-                && !p.projection.is_empty()
-            {
+        let mut arrays: Vec<(Place, Option<Place>)> = Vec::new();
+        for (k, o) in rv.operands().into_iter().enumerate() {
+            let Operand::Move(p) = o else { continue };
+            if self.stores_elements(p) {
+                arrays.push((self.normalize(s, p), stored_at(dest, rv, k)));
+            } else if !p.projection.is_empty() {
                 self.write(s, p);
             }
         }
@@ -599,6 +631,48 @@ impl<'r> Facts<'r> {
         generated.extend(self.midpoint_facts(s, dest, rv));
         self.write(s, dest);
         s.extend(self.about_new_value(&target, generated));
+        for (from, to) in arrays {
+            let to = to.map(|p| self.normalize(s, &p)).filter(|to| !to.may_overlap(&from));
+            self.move_elements(s, &from, to.as_ref());
+        }
+    }
+
+    /// Whether the place holds a growable array.
+    fn is_buffer(&self, p: &Place) -> bool {
+        self.rel.place_ty(&self.body.locals, p).is_some_and(|t| matches!(self.rel.kind(t), TyKind::Buffer(_)))
+    }
+
+    /// Whether a value with growable arrays is stored at `p`: moving it moves their elements to another name.
+    fn stores_elements(&self, p: &Place) -> bool {
+        self.rel.place_ty(&self.body.locals, p).is_none_or(|t| stores_elements(self.rel, t))
+    }
+
+    /// The value at `from`, which stores growable arrays, was moved to `to` (`None`: to where the analysis does not
+    /// follow it). What is known about it holds for `to` now, and a link into the elements of one of its arrays
+    /// leads to the same element under its new name. A link into the frame of the value (`&v`) still leads to
+    /// `from`, which holds no value until it is assigned again.
+    fn move_elements(&self, s: &mut State, from: &Place, to: Option<&Place>) {
+        let in_elements = |q: &Place| {
+            let array = |k: &usize| {
+                let part = Place { projection: q.projection[..*k].to_vec(), ..q.clone() };
+                self.is_buffer(&part)
+            };
+            q.starts_with(from) && (from.projection.len()..q.projection.len()).any(|k| array(&k))
+        };
+        if let Some(to) = to.filter(|to| self.trackable(to)) {
+            let renamed = |q: &Place| match q.starts_with(from) {
+                true => to.project_all(&q.projection[from.projection.len()..]),
+                false => q.clone(),
+            };
+            let val = |v: &Val| v.map_places(&renamed);
+            let moved = std::mem::take(s).into_iter().filter_map(|f| match f {
+                Fact::Points(l, q) if in_elements(&q) => Some(Fact::Points(l, renamed(&q))),
+                f => Some(f.map_vals(&val)).filter(|f| !matches!(f, Fact::Same(a, b) if a == b)),
+            });
+            *s = moved.collect();
+        }
+        s.retain(|f| !f.target().is_some_and(in_elements));
+        self.write(s, from);
     }
 
     /// The facts `generated` about the new value at the (normalized) place `target`, computed from the state before
@@ -839,6 +913,14 @@ impl<'r> Facts<'r> {
             } else if !pure {
                 self.kill_at_call(s, callee);
             }
+            for a in args {
+                if let Operand::Move(p) = a
+                    && self.stores_elements(p)
+                {
+                    let p = self.normalize(s, p);
+                    self.move_elements(s, &p, None);
+                }
+            }
             self.write(s, destination);
             if let Some(known) = known {
                 let result = self.known_result_facts(s, known, destination, &arguments);
@@ -1008,6 +1090,16 @@ impl<'r> Facts<'r> {
     }
 }
 
+/// Where the operand `k` of `dest = rv` is stored, if it is stored there as it is.
+fn stored_at(dest: &Place, rv: &Rvalue, k: usize) -> Option<Place> {
+    match rv {
+        Rvalue::Use(_) => Some(dest.clone()),
+        Rvalue::Some(_) => Some(dest.project(Projection::Payload)),
+        Rvalue::Aggregate(AggregateKind::Struct(_), _) => Some(dest.project(Projection::Field(k as u32))),
+        _ => None,
+    }
+}
+
 /// The facts of `s` about the values at the places of `map` (from → to), as facts about the places they are
 /// mapped to (and their parts); facts that mention other places are left out.
 pub(crate) fn translate(s: &State, map: &[(Place, Place)]) -> State {
@@ -1074,11 +1166,17 @@ fn kill(s: &mut State, dead: &dyn Fn(&Val) -> bool, dead_local: &dyn Fn(Local) -
         }
     }
     let renamed = |v: &Val| subst.get(v).cloned().unwrap_or_else(|| v.clone());
-    // a link's target is known as a place: it is another place once a link or owner on the way to it changes
+    // a link's target is known as a place: it is another place once a link or owner on the way to it changes, or the
+    // array it is an element of is replaced (which a write to an element does not do)
     let moved = |target: &Place| {
-        let derefs = (0..target.projection.len()).filter(|k| target.projection[*k] == Projection::Deref);
-        let mut holders = derefs.map(|k| Place { projection: target.projection[..k].to_vec(), ..target.clone() });
-        holders.any(|p| dead(&Val::At(p)))
+        target.projection.iter().enumerate().any(|(k, step)| {
+            let holder = || Place { projection: target.projection[..k].to_vec(), ..target.clone() };
+            match step {
+                Projection::Deref => dead(&Val::At(holder())),
+                Projection::Index(_) | Projection::ConstIndex(_) => dead(&Val::Len(holder())),
+                _ => false,
+            }
+        })
     };
     let stale = |f: &Fact| matches!(f, Fact::Points(l, target) if dead_local(*l) || moved(target));
     let survives = |f: &Fact| {
