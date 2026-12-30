@@ -144,13 +144,7 @@ impl Loader<'_> {
         let d = self.declare_type(DefKind::Struct, module, item, &s.name);
         let mut fields = Vec::new();
         for f in &s.fields {
-            if let Some(first) = fields.iter().find(|x: &&DefId| self.program.def(**x).name == f.name.name) {
-                let first = self.program.def(*first).span;
-                let d = Diag::error(module, f.name.span, format!("duplicate field '{}'", f.name.name))
-                    .label(module, first, "first declared here")
-                    .hint("rename one of the fields");
-                self.diags.push(d);
-            }
+            self.reject_duplicate(module, &fields, &f.name, "field");
             let fd = self.new_def(DefKind::Field, &f.name.name, module, Some(d), f.is_pub, f.name.span);
             self.program.node_defs.insert((module, f.id), fd);
             fields.push(fd);
@@ -158,6 +152,17 @@ impl Loader<'_> {
         self.collect_field_defaults(module, d, &s.fields);
         self.program.children.insert(d, fields);
         d
+    }
+
+    /// Reports the member `name` of a struct or enum (a `what`) if one of the `earlier` members has the same name.
+    fn reject_duplicate(&mut self, module: ModuleId, earlier: &[DefId], name: &ast::Ident, what: &str) {
+        let Some(first) = earlier.iter().find(|x| self.program.def(**x).name == name.name) else { return };
+        let first = self.program.def(*first).span;
+        let d = Diag::error(module, name.span, format!("duplicate {what} '{}'", name.name))
+            .label(module, first, "first declared here")
+            .note(format!("`{}` would mean both {what}s", name.name))
+            .hint(format!("rename one of the {what}s"));
+        self.diags.push(d);
     }
 
     /// The definitions of the default values of `fields`, the fields of the struct or variant `owner`.
@@ -182,12 +187,13 @@ impl Loader<'_> {
         self.program.node_defs.insert((module, e.id), d);
     }
 
-    /// An enum and its variants, which are public if the enum is.
+    /// An enum and its variants, which are public if the enum is; a variant name declared twice is reported.
     fn collect_enum(&mut self, module: ModuleId, item: &ast::Item, e: &ast::EnumItem) -> DefId {
         let d = self.declare_type(DefKind::Enum, module, item, &e.name);
         let is_pub = self.program.def(d).is_pub;
         let mut variants = Vec::new();
         for v in &e.variants {
+            self.reject_duplicate(module, &variants, &v.name, "variant");
             let vd = self.new_def(DefKind::Variant, &v.name.name, module, Some(d), is_pub, v.name.span);
             self.program.node_defs.insert((module, v.id), vd);
             if let ast::VariantKind::Record(fields) = &v.kind {

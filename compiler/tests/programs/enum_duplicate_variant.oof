@@ -1,0 +1,7 @@
+//@ compile-fail: duplicate variant 'RED'
+enum Color(RED, GREEN, RED)
+
+u8 main() {
+    discard Color::RED
+    0
+}
