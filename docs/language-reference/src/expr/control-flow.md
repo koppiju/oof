@@ -188,6 +188,43 @@ workers := for i in 0..4 { thread::spawn { work(i) } }
 for w in workers { total += w->join() }   // consumes `workers`, which need not be `mut`
 ```
 
+**Changing what a loop runs over.** The expression after `in` says where the array is; the loop does not copy it. Whether
+the body may change what is there depends on the place of the array.
+
+*In a variable, a field, or an object with an owner that is not optional*, the loop finds the array again in every
+iteration. The body may change its elements, assign a new array or change its length:
+
+- `for x in a` over elements of a copy type reads the length once, before the first iteration. If the array is shorter
+  when its next element is needed, the bounds check panics. Elements that were added are not visited.
+- `for &x in a` and `for &mut x in a` compare with the current length in every iteration: they end early if the array has
+  become shorter, and visit elements that were added.
+
+*Inside an element of a growable array or a slice, or inside the payload of an optional or enum*, the loop holds the array
+with a link until it ends, because the element or the payload could disappear. Removing or moving the element is a compile
+error or a panic, and so is destroying the object of an optional owner (`?*T`). If the array lies in the optional itself
+(`?T`), a body that may change the optional is always a compile error (see [Address stability](../hbc/address-stability.md)):
+
+```oof,panic
+use std.io
+
+struct Box([u32; 3] numbers)
+
+u0 empty(&mut [Box] boxes) { boxes.clear() }
+
+u8 main() {
+    mut boxes := new [Box([1, 2, 3]), Box([4, 5, 6])]
+    for n in boxes[1].numbers {
+        io::println(f"{n}")
+        empty(&mut boxes)       // panics: the loop runs over an element of `boxes`
+    }
+    0
+}
+```
+
+The rule for payloads judges by type. So it also rejects a body that empties another optional of the same type, as in
+`for n in (slots[0].box?!).numbers { slots[1].box = none }`. Copy the array first (`numbers := (slots[0].box?!).numbers`,
+then `for n in numbers`), or change the optional after the loop.
+
 ### Iterators
 
 *Since 0.0.9-preview (D225).* A `for` loop over a value of any other type uses the iterator traits of the prelude,

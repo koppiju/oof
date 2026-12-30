@@ -1,0 +1,16 @@
+//@ compile-fail: overwriting `slots[..].box` may change the variant of an enum while a temporary links into its payload
+// A limit of the rule for payloads: it judges by type. The program is correct, since the body empties the optional of
+// another element than the one the loop runs over. `loop_over_payload_copied_first` shows how to write it instead.
+use std.io
+
+struct Box([i64; 3] numbers, i64 id)
+struct Slot(?Box box)
+
+u8 main() {
+    mut slots := new [Slot(some(Box([5, 6, 7], 1))), Slot(some(Box([15, 16, 17], 2)))]
+    for n in (slots[0].box?!).numbers {
+        slots[1].box = none
+        io::println(f"{n}")
+    }
+    0
+}

@@ -1,0 +1,22 @@
+//@ panic: access conflicts with a held view
+// The same for the binding of an inner lock.
+struct Inventory([u32] items)
+struct Player(?Inventory inventory, u32 gold)
+struct World([Player] players)
+
+u0 change(&mut sync World world) {
+    lock *world as w {
+        lock w.players[0] as mut p {
+            if some(inventory) = &mut p.inventory {
+                p.inventory = none
+                inventory.items.push(2)
+            }
+        }
+    }
+}
+
+u8 main() {
+    sync World world = World([Player(Inventory([1, 2, 3]), 0)])
+    change(&mut world)
+    0
+}

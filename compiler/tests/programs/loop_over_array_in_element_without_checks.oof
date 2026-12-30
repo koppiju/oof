@@ -1,0 +1,15 @@
+//@ report: 1 check (1 arithmetic), 0 bookkeeping operations
+// The loop's link to the element costs nothing where the body cannot remove the element.
+use std.io
+
+struct Box([i64; 3] numbers, i64 id)
+
+u8 main() {
+    boxes := new [Box([5, 6, 7], 1), Box([15, 16, 17], 2)]
+    mut sum := 0i64
+    for i in 0..boxes.len {
+        for n in boxes[i].numbers { sum += n }
+    }
+    io::println(f"{sum}")
+    0
+}

@@ -1,0 +1,19 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The loop runs over an element of a slice whose variable the body points to a shorter array.
+use std.io
+
+struct Box([i64; 3] numbers, i64 id)
+
+u0 empty(&mut [Box] boxes) { boxes.clear() }
+
+u8 main() {
+    mut boxes := new [Box([5, 6, 7], 1), Box([15, 16, 17], 2)]
+    other := new [Box([1, 2, 3], 3)]
+    mut part := boxes[..]
+    for n in part[1].numbers {
+        io::println(f"{n}")
+        part = other[..]
+        empty(&mut boxes)
+    }
+    0
+}

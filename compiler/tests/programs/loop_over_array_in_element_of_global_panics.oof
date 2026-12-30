@@ -1,0 +1,18 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// The body replaces the outer array, which is a global variable, in a function that does not get it as an argument.
+use std.io
+
+struct Box([i64; 3] numbers, i64 id)
+
+@tls mut [Box] boxes = new [Box]
+
+u0 replace_all() { boxes = new [Box([1, 2, 3], 3)] }
+
+u8 main() {
+    boxes = new [Box([5, 6, 7], 1), Box([15, 16, 17], 2)]
+    for n in boxes[1].numbers {
+        io::println(f"{n}")
+        replace_all()
+    }
+    0
+}

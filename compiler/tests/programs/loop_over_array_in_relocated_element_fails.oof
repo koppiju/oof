@@ -1,0 +1,14 @@
+//@ compile-fail: `grow` may push onto `boxes` and relocate its buffer
+// The body lets the outer array grow until its elements move, in a loop that writes.
+struct Box([i64; 3] numbers, i64 id)
+
+u0 grow(&mut [Box] boxes) { for i in 0..50i64 { boxes.push(Box([0, 0, 0], i)) } }
+
+u8 main() {
+    mut boxes := new [Box([5, 6, 7], 1), Box([15, 16, 17], 2)]
+    for &mut n in boxes[1].numbers {
+        *n += 1
+        grow(&mut boxes)
+    }
+    0
+}
