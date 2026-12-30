@@ -4,7 +4,7 @@ use std.io
 use std.thread
 use std.thread::{ Pool }
 
-Pool WORKERS = thread::pool(2)
+Pool WORKERS = thread::Pool(2)
 
 i64 square(i64 x) { x * x }
 

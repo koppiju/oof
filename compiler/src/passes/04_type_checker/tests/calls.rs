@@ -543,6 +543,19 @@ fn text_has_one_name_for_its_copy() {
         u8 main() { (twice(\"ab\").len + twice([1u32]).len) as u8 }\n");
 }
 
+/// The executors are created by their constructors: the former functions name them. Their raw handle stays private.
+#[test]
+fn executors_are_created_by_their_constructors() {
+    for (old, new) in [("serial()", "Serial()"), ("pool(2)", "Pool(2)")] {
+        let src = format!("use std.thread\nu8 main() {{\n _e := thread::{old}\n 0\n}}\n");
+        let d = error_with(&src, "cannot find function `thread::");
+        assert!(d.fixed(&src).contains(&format!("_e := thread::{new}")), "{}", d.fixed(&src));
+    }
+    let main = |stmt: &str| format!("use std.thread\nu8 main() {{\n e := thread::Pool(2)\n {stmt}\n 0\n}}\n");
+    error_with(&main("_h := e.handle"), "field `handle` of `Pool` is private");
+    error_with(&main("#mut u8 p = unsafe 8usize as #mut u8\n _f := thread::Pool(p)"), "mismatched types");
+}
+
 /// Calls of the byte-level heap functions that the typed `sal.heap` replaced (D229) say what replaced them: `free` is
 /// renamed by a fix, a call of `alloc` or `realloc` written the old way explains the new signature.
 #[test]

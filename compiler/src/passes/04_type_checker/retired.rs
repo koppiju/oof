@@ -105,6 +105,18 @@ const RETIRED: &[Retired] = &[
         why: "`time::unix_nanos()` was removed: the date and time `time::now()` has the method `unix_nanos`",
         change: Change::Renamed("now().unix_nanos"),
     },
+    Retired {
+        module: "std.thread",
+        name: "serial",
+        why: "`thread::serial()` was removed: a serial executor is created by its constructor, `Serial()`",
+        change: Change::Renamed("Serial"),
+    },
+    Retired {
+        module: "std.thread",
+        name: "pool",
+        why: "`thread::pool(n)` was removed: a pool of threads is created by its constructor, `Pool(n)`",
+        change: Change::Renamed("Pool"),
+    },
 ];
 
 /// The methods of the integer types (`std.num`) that were renamed, by their old names: the methods that return `none`

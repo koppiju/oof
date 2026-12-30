@@ -1,0 +1,10 @@
+//@ compile-fail: the precondition `0 > 0` of `init` never holds here
+// A pool needs a thread: `Pool(usize threads: threads > 0)`.
+use std.thread
+
+u8 main() {
+    tp := thread::Pool(0)
+    f := tp.spawn { }
+    f->join()
+    0
+}

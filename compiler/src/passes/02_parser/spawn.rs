@@ -36,8 +36,8 @@ impl Parser {
         self.spawn_form(None, keyword, lo)
     }
 
-    /// `<receiver>.spawn <body>`, at `spawn` (after the `.`): spawning on an executor (`thread::serial()`,
-    /// `thread::pool(n)`).
+    /// `<receiver>.spawn <body>`, at `spawn` (after the `.`): spawning on an executor (`thread::Serial()`,
+    /// `thread::Pool(n)`).
     pub(super) fn executor_spawn(&mut self, receiver: Expr, lo: usize) -> PResult<Expr> {
         let keyword = self.bump();
         self.spawn_form(Some(Box::new(receiver)), keyword, lo)

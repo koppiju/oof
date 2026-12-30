@@ -287,9 +287,9 @@ Starting a thread takes time, and thousands of threads slow a machine down. An *
 threads and gives them the tasks spawned on it: `executor.spawn { .. }` instead of `thread::spawn { .. }`. The module
 `std.thread` has two:
 
-- `thread::pool(n)` gives a `Pool` of `n` threads, which take the tasks from one queue in the order they were
+- `thread::Pool(n)` is a pool of `n` threads, which take the tasks from one queue in the order they were
   spawned.
-- `thread::serial()` gives a `Serial`: one thread that runs its tasks one after another. It is for work that must not
+- `thread::Serial()` is one thread that runs its tasks one after another. It is for work that must not
   run at the same time, or output that must stay in order.
 
 ```oof
@@ -304,7 +304,7 @@ i64 sum_chunk([]i64 data, usize k) {
 
 u8 main() {
     data := for i in 0i64..64 { i }
-    tp := thread::pool(4)
+    tp := thread::Pool(4)
     parts := for k in 0usize..16 { tp.spawn sum_chunk(data, k) }
     mut total := 0i64
     for p in parts { total += p->join() }
@@ -318,7 +318,7 @@ u8 main() {
 ```
 
 Dropping an executor at the end of its scope does not wait: its threads finish the tasks in the queue and then end.
-`thread::pool(0)` panics.
+The number of threads must not be 0: `Pool(usize threads: threads > 0)` has a [precondition](conditions.md).
 
 **Tasks of a pool may join each other.** A join of a pool task that has not started yet takes the task out of the
 queue and runs it on a thread of its own. So a task never waits for a free thread of its own pool, not even in a pool

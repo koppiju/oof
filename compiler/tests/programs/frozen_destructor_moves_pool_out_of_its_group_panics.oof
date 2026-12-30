@@ -9,7 +9,7 @@ impl Thief { @implicit pub u0 drop(Self self) { *self.to = replace(self.from, no
 i64 job() { 3 }
 u0 go(&mut ?thread::Pool out) {
     mut ?Thief _thief = none
-    mut ?thread::Pool r = some(thread::pool(1))
+    mut ?thread::Pool r = some(thread::Pool(1))
     _thief = some(Thief(&mut r, out))
 }
 u8 main() {

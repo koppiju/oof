@@ -12,7 +12,7 @@ i64 sum_to(i64 n) {
 }
 
 u8 main() {
-    tp := thread::pool(3)
+    tp := thread::Pool(3)
     mut futures := new [Future[i64]]
     for k in 0..8 {
         n := (k + 1) as i64 * 1000
@@ -22,7 +22,7 @@ u8 main() {
     for f in futures { total += f->join() }
     io::println(f"total {total}")
 
-    one := thread::pool(1)
+    one := thread::Pool(1)
     outer := one.spawn {
         inner := one.spawn { sum_to(10) }
         inner->join() + 1

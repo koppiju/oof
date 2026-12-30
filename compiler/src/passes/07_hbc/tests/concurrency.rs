@@ -483,7 +483,7 @@ fn locks_around_a_task_contend_with_everything_beside_it() {
         "f := thread::spawn { }\n at_end()\n discard at_start()\n f->join()",
         "f := thread::spawn { }\n nested()\n f->join()",
         "f := thread::spawn { }\n { s := Starts(1)\n discard s.v }\n f->join()",
-        "p := thread::pool(2)\n f := p.spawn { }\n g := p.spawn { }\n f->join()\n g->join()",
+        "p := thread::Pool(2)\n f := p.spawn { }\n g := p.spawn { }\n f->join()\n g->join()",
         "mut fs := new [Future[u0]]\n for _ in 0..2 { fs.push(thread::spawn { }) }\n for f in fs { f->join() }",
     ] {
         assert_eq!(erased_around_tasks(body), (false, false), "{body}");
@@ -531,7 +531,7 @@ u8 main() {{ {start}
         assert!(o.errors().iter().all(|e| e.contains("spawns a thread")), "{start}: {:?}", o.errors());
         o.verdicts("drop", RtKind::DeadlockCheck)
     };
-    let serial = drop_verdicts("s := thread::serial()\n f := s.spawn { mine.v = 2 }");
+    let serial = drop_verdicts("s := thread::Serial()\n f := s.spawn { mine.v = 2 }");
     assert!(matches!(serial[..], [Verdict::Residual(_)]), "{serial:?}");
     let parallel = drop_verdicts("f := thread::spawn { mine.v = 2 }");
     assert!(matches!(parallel[..], [Verdict::Proven]), "{parallel:?}");

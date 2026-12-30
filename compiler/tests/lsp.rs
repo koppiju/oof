@@ -1928,7 +1928,7 @@ fn semantic_tokens_leave_out_the_variant_of_an_error_with_values() {
 #[test]
 fn semantic_tokens_colour_spawn_where_it_spawns() {
     let main = uri(&workspace("semantic_tokens_spawn").join("main.oof"));
-    let text = "use std.thread\nu0 spawn() {}\nu8 main() {\n    tp := thread::pool(2)\n    f := thread::spawn { 1 }\n    \
+    let text = "use std.thread\nu0 spawn() {}\nu8 main() {\n    tp := thread::Pool(2)\n    f := thread::spawn { 1 }\n    \
                 g := tp.spawn spawn()\n    discard f->join() + g->join()\n    0\n}\n";
     let mut client = Client::start();
     client.open(&main, text);
@@ -2182,7 +2182,7 @@ fn completion_offers_the_methods_of_blanket_impls() {
 fn completion_offers_spawn_after_thread_and_executors() {
     let main = uri(&workspace("completion_spawn").join("main.oof"));
     let mut client = Client::start();
-    let program = "use std.thread\nu8 main() {\n    tp := thread::pool(2)\n";
+    let program = "use std.thread\nu8 main() {\n    tp := thread::Pool(2)\n";
     let labels = |client: &mut Client, text: &str, needle: &str| -> Vec<String> {
         let items = client.completions_after(&main, text, needle, 0);
         items.iter().map(|i| i.split(": ").next().unwrap().to_string()).collect()
@@ -2190,7 +2190,7 @@ fn completion_offers_spawn_after_thread_and_executors() {
     let text = format!("{program}    f := thread::\n}}\n");
     client.open(&main, &text);
     let items = labels(&mut client, &text, "thread::");
-    assert!(items.contains(&"spawn".to_string()) && items.contains(&"pool".to_string()), "{items:?}");
+    assert!(items.contains(&"spawn".to_string()) && items.contains(&"Pool".to_string()), "{items:?}");
     let text = format!("{program}    f := tp.\n}}\n");
     client.change(&main, 2, &text);
     let items = labels(&mut client, &text, "tp.");

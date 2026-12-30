@@ -13,7 +13,7 @@ impl Stats {
 *mut Stats stats = new Stats(0, new Item(5))
 i64 read() { stats.item.v }
 u8 main() {
-    pool := thread::pool(2)
+    pool := thread::Pool(2)
     a := pool.spawn read()
     b := thread::spawn read()
     io::println(f"{a->join() + b->join()}")

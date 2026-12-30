@@ -526,7 +526,7 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "spawn",
         "thread::spawn { .. } | thread::spawn f(x) | executor.spawn { .. }",
         "Runs the block or call concurrently with the code after it — on a new thread, or on the threads of an \
-         executor (`thread::serial()`, `thread::pool(n)`) — and evaluates to a linear `Future[T]`, which must be \
+         executor (`thread::Serial()`, `thread::Pool(n)`) — and evaluates to a linear `Future[T]`, which must be \
          consumed by `f->join()` (wait and take the value) or `f->cancel()`. In the call form the callee and the \
          arguments are evaluated before the spawn. Elsewhere `spawn` is an ordinary identifier.",
         "use std.thread\nf := thread::spawn { total(&left) }\ni64 all = f->join() + total(&right)",

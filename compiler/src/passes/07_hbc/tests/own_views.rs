@@ -12,7 +12,7 @@ fn with_adapt(main: &str) -> Out {
 
 #[test]
 fn a_task_accesses_its_own_link_without_checks() {
-    for start in ["thread::spawn adapt(&mut n)", "thread::spawn { adapt(&mut n) }", "thread::pool(1).spawn adapt(&mut n)"] {
+    for start in ["thread::spawn adapt(&mut n)", "thread::spawn { adapt(&mut n) }", "thread::Pool(1).spawn adapt(&mut n)"] {
         let o = with_adapt(&format!("mut usize n = 300\n p := {start}\n p->join()"));
         assert!(o.all_proven("adapt", RtKind::AccessCheck), "{start}");
         assert!(o.errors().is_empty(), "{start}: {:?}", o.errors());

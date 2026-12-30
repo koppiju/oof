@@ -17,7 +17,7 @@ usize parts(&Site s) {
 
 u0 run(Site site0) {
     mut site := site0
-    pool := thread::pool(2)
+    pool := thread::Pool(2)
     mut usize total = 0
     workers := for _ in 0..16 { pool.spawn parts(&site) }
     for w in workers { total += w->join() }

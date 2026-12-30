@@ -347,7 +347,7 @@ impl<'p> Checker<'p> {
         let d = self
             .err(span, "cannot find the module `thread`: it is not imported")
             .local_label(span, "`thread::spawn` starts a thread of the module `std.thread`")
-            .note("`thread::spawn`, `thread::serial()` and `thread::pool(n)` belong to `std.thread`, which a `use` item imports")
+            .note("`thread::spawn`, `thread::Serial()` and `thread::Pool(n)` belong to `std.thread`, which a `use` item imports")
             .fix(Fix::replace("import the module: `use std.thread`", Span::new(0, 0), "use std.thread\n"));
         self.emit(d);
     }
@@ -371,7 +371,7 @@ impl<'p> Checker<'p> {
                 let d = self
                     .err(keyword, format!("`spawn` after `.` needs an executor, found `{ts}`"))
                     .local_label(e.span, format!("this has type `{ts}`"))
-                    .note("`e.spawn { .. }` runs the block on the threads of the executor `e`: a `thread::serial()` or a `thread::pool(n)`")
+                    .note("`e.spawn { .. }` runs the block on the threads of the executor `e`: a `thread::Serial()` or a `thread::Pool(n)`")
                     .hint("spawn a thread of its own with `thread::spawn { .. }`, or create an executor first");
                 self.emit(d);
             }

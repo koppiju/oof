@@ -4,7 +4,7 @@
 use std.thread
 
 u8 main() {
-    ts := thread::serial()
+    ts := thread::Serial()
     f := ts.spawn {
         g := ts.spawn { 1 }
         g->join()

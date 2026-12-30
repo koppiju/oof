@@ -9,7 +9,7 @@ sync [i64] log = new [i64]
 u0 record(i64 x) { lock log as mut l { l.push(x) } }
 
 u8 main() {
-    ts := thread::serial()
+    ts := thread::Serial()
     mut futures := new [Future[u0]]
     for i in 0..6 {
         k := i as i64

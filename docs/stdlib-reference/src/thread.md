@@ -34,13 +34,23 @@ The result is a [`Future[T]`](builtin-types.md#futures-futuret), which stands fo
 
 ## Running tasks on a pool
 
-### `pool` {#pool}
+### `Pool` {#Pool}
 
 ```oof,item
-pub Pool pool(usize threads)
+pub struct Pool
 ```
 
-A new pool with the given number of threads. Panics if `threads` is 0.
+Threads that share one queue of tasks. `p.spawn { .. }` and `p.spawn f(x)` put a task into the queue; a free thread takes
+the oldest one. A task may spawn tasks on the same pool and join them: a task that is joined before a thread has taken it
+runs at once on a thread of its own.
+
+### `Pool()` {#pool-init}
+
+```oof,item
+pub Self init(usize threads: threads > 0)
+```
+
+A new pool with the given number of threads.
 
 ```oof
 use std.io
@@ -49,7 +59,7 @@ use std.thread
 u64 square(u64 n) { n * n }
 
 u8 main() {
-    workers := thread::pool(2)
+    workers := thread::Pool(2)
     mut results := new [Future[u64]]
     for i in 1..=4 { results.push(workers.spawn square(i)) }
 
@@ -64,16 +74,6 @@ u8 main() {
 30
 ```
 
-### `Pool` {#Pool}
-
-```oof,item
-pub struct Pool
-```
-
-Threads that share one queue of tasks. `p.spawn { .. }` and `p.spawn f(x)` put a task into the queue; a free thread takes
-the oldest one. A task may spawn tasks on the same pool and join them: a task that is joined before a thread has taken it
-runs at once on a thread of its own.
-
 ### `Pool::drop` {#pool-drop}
 
 ```oof,item
@@ -83,33 +83,6 @@ runs at once on a thread of its own.
 Runs where the pool goes out of scope. It does not wait: the threads finish the tasks in the queue and then end.
 
 ## Running tasks one after another
-
-### `serial` {#serial}
-
-```oof,item
-pub Serial serial()
-```
-
-A new serial executor.
-
-```oof
-use std.io
-use std.thread
-
-u8 main() {
-    log := thread::serial()
-    first := log.spawn { io::println("one") }
-    second := log.spawn { io::println("two") }
-    first->join()
-    second->join()
-    0
-}
-```
-
-```text
-one
-two
-```
 
 ### `Serial` {#Serial}
 
@@ -122,6 +95,33 @@ happen at the same time, such as writing to a log.
 
 A task of a serial executor must not `join` or `cancel` another task, because that task could be waiting behind it in the
 same queue. The compiler rejects this where it can see it and otherwise adds a check that panics.
+
+### `Serial()` {#serial-init}
+
+```oof,item
+pub Self init()
+```
+
+A new serial executor.
+
+```oof
+use std.io
+use std.thread
+
+u8 main() {
+    log := thread::Serial()
+    first := log.spawn { io::println("one") }
+    second := log.spawn { io::println("two") }
+    first->join()
+    second->join()
+    0
+}
+```
+
+```text
+one
+two
+```
 
 ### `Serial::drop` {#serial-drop}
 

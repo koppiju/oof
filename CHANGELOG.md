@@ -38,6 +38,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - **Breaking:** the copy of a text is `t.copy()` only; `t.to_array()` remains for all other slices.
 - `q.get(i)` of a `Deque` returns a link to an element, or `none` where there is none, like `get` of slices and maps.
 - **Breaking:** `x.signum()` of an integer returns the type of `x` instead of `i8`.
+- **Breaking:** the executors of `std.thread` are created by their constructors, `thread::Serial()` and `thread::Pool(4)`.
+  `thread::serial()` and `thread::pool(n)` are gone. `Pool(n)` has the precondition `n > 0`: the compiler proves it or
+  reports a check at the call, where `thread::pool(0)` panicked inside the library.
 - The compiler, `poof` and compiled programs run on Windows (x86-64). `tools/install/install.ps1` installs Rust, LLVM-MinGW and
   z3 if they are missing, and then `oofc`, `poof` and the VS Code extension. Paths may be written with `/` or `\`, and
   `Path` knows drives (`C:/data`) and network shares; programs get paths back with `/`. Not available on Windows: Unix

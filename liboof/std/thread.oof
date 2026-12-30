@@ -18,6 +18,9 @@ extern "C" {
 pub struct Serial(#mut u8 handle)
 
 impl Serial {
+    /// A new serial executor: `ts := Serial()`.
+    pub Self init() { Self(unsafe oofrt_executor_new(1, true)) }
+
     /// Releases the executor; runs implicitly where it goes out of scope. Never blocks (see `Serial`).
     @implicit pub u0 drop(Self self) { unsafe oofrt_executor_release(self.handle) }
 }
@@ -29,15 +32,12 @@ impl Serial {
 pub struct Pool(#mut u8 handle)
 
 impl Pool {
+    /// A new pool of `threads` threads: `tp := Pool(4)`.
+    pub Self init(usize threads: threads > 0) { Self(unsafe oofrt_executor_new(threads, false)) }
+
     /// Releases the pool; runs implicitly where it goes out of scope. Never blocks (see `Pool`).
     @implicit pub u0 drop(Self self) { unsafe oofrt_executor_release(self.handle) }
 }
-
-/// A new serial executor: one thread that runs the tasks spawned on it one after another, in order.
-pub Serial serial() { Serial(unsafe oofrt_executor_new(1, true)) }
-
-/// A new pool of `threads` threads sharing one queue of tasks. Panics if `threads` is 0.
-pub Pool pool(usize threads) { Pool(unsafe oofrt_executor_new(threads, false)) }
 
 /// Whether the running task has been cancelled (`f->cancel()`), or is joined by a task that has been: cancellation is
 /// cooperative, a task checks it where it can stop. Always `false` outside of spawned tasks. Calls `thread::cancelled()`

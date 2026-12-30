@@ -16,7 +16,7 @@ u8 main() {
     p->join()
     q := thread::spawn { adapt(&mut n) }
     q->join()
-    tp := thread::pool(2)
+    tp := thread::Pool(2)
     r := tp.spawn adapt(&mut n)
     r->join()
     mut usize a = 1

@@ -5,7 +5,7 @@ use std.thread
 i32 finish(Future[i32] f) { f->join() }
 
 u8 main() {
-    ts := thread::serial()
+    ts := thread::Serial()
     f := ts.spawn {
         g := thread::spawn { 1 }
         finish(g)
