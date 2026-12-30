@@ -44,6 +44,8 @@ fn prefix_operators_keep_no_space() {
     let src = "u8 f(&Self other, i32 a) {\n    x := -a * -1\n    y := !this.eq(*other) && &mut z != none\n    0\n}\n";
     assert_eq!(fmt(src), src);
     assert_eq!(fmt("u8 f() {\n    x := - 1\n    0\n}\n"), "u8 f() {\n    x := -1\n    0\n}\n");
+    let types = "sync *mut Config config = make()\n\nu0 f(&sync usize a, Box[sync &u8] b) {\n    sync *u8 c = a\n}\n";
+    assert_eq!(fmt(types), types);
 }
 
 #[test]

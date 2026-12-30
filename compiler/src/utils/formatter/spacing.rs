@@ -57,10 +57,13 @@ fn is_prefix(doc: &Doc, i: usize) -> Option<bool> {
 }
 
 /// Whether the token at `i` ends an operand, so that an operator after it is binary; `None` if it depends on more
-/// than the token (`}` ends a block or a struct literal, `?` and `!` are prefix or postfix operators).
+/// than the token (`}` ends a block or a struct literal, `?` and `!` are prefix or postfix operators, `sync` starts a type
+/// or is a name).
 pub fn ends_operand(doc: &Doc, i: usize) -> Option<bool> {
     use Punct::*;
     match &doc.toks[i].kind {
+        // the type `sync *T`, or a variable of that name
+        TokenKind::Ident(_) if doc.toks[i].text == "sync" => None,
         TokenKind::Ident(_)
         | TokenKind::Int { .. }
         | TokenKind::Float { .. }
