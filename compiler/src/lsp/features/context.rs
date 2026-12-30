@@ -15,7 +15,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::lexer::{Keyword, TokenKind, lex};
+use crate::passes::lexer::{FPart, Keyword, Token, TokenKind, lex};
 use crate::passes::mir_build::TyCx;
 use crate::passes::type_checker::QueryReceiver;
 
@@ -112,9 +112,41 @@ fn name_spans(source: &str, end: usize) -> Vec<Span> {
     names
 }
 
-/// The literal that ends at `end`, read from the tokens of its line (`"text"`, `'c'`, `5u8`, `1.5`, `true`).
+/// Whether `offset` lies in the content of a string or f-string of `source`, where text is written and not code. The
+/// holes of f-strings hold code.
+pub(super) fn is_in_text(source: &str, offset: usize) -> bool {
+    in_text(&lex(source).0, source, offset)
+}
+
+fn in_text(tokens: &[Token], source: &str, offset: usize) -> bool {
+    let Some(token) = tokens.iter().find(|t| t.loc.lo < offset && offset <= t.loc.hi) else { return false };
+    let written = &source[token.loc.lo..token.loc.hi];
+    match &token.kind {
+        TokenKind::Str(_) => offset < token.loc.hi,
+        TokenKind::FStr(parts) => {
+            let hole = parts.iter().find_map(|part| match part {
+                FPart::Hole(hole) if hole.span.lo < offset && offset < hole.span.hi => Some(hole),
+                _ => None,
+            });
+            offset < token.loc.hi && hole.is_none_or(|hole| in_text(&hole.tokens, source, offset))
+        }
+        // a text that is not closed yet, or with an error; where the holes of an f-string end is not known then
+        TokenKind::Error => {
+            let opening = written.trim_start_matches('r').trim_start_matches('#');
+            let is_closed = written.len() > 1 && written.trim_end_matches('#').ends_with('"');
+            opening.starts_with('"') && (offset < token.loc.hi || !is_closed)
+        }
+        _ => false,
+    }
+}
+
+/// The literal that ends at `end`, read from the tokens of its line (`"text"`, `'c'`, `5u8`, `1.5`, `true`) or, for a
+/// text over several lines, from those of the source up to there.
 pub(super) fn literal_before(source: &str, end: usize) -> Option<ast::Lit> {
-    let line_start = source[..end].rfind('\n').map_or(0, |i| i + 1);
+    let line_start = match source[..end].trim_end_matches('#').ends_with("\"\"\"") {
+        true => 0,
+        false => source[..end].rfind('\n').map_or(0, |i| i + 1),
+    };
     let (tokens, _) = lex(&source[line_start..end]);
     let last = tokens.iter().rev().find(|t| t.kind != TokenKind::Eof)?;
     if line_start + last.loc.hi != end {
@@ -445,6 +477,28 @@ mod tests {
         assert_eq!(at_end("x := 1 // p."), None);
     }
 
+    /// Whether the position marked by `|` in `marked` lies in a text.
+    fn in_text_at(marked: &str) -> bool {
+        is_in_text(&marked.replacen('|', "", 1), marked.find('|').unwrap())
+    }
+
+    #[test]
+    fn positions_in_texts() {
+        let texts = [
+            r#"f("a.|b")"#, r#"f("|")"#, r#"f("a.|"#, r##"r#"a" .|"#"##, "\"\"\"\n  a.|\n  \"\"\"", "\"\"\"\n  a.|\n",
+            r#"f"a.|{x}""#, r#"f"{x}|""#, r#"f"{g("a.|")}""#, r#""\d.|""#,
+        ];
+        let code = [
+            r#"|"a""#, r#""a"|"#, r#""a".|"#, r#"f"{x.|}""#, r#"f"{x.|"#, "\"\"\"\n  a\n  \"\"\".|", "r.|", "a.|b", r#"r"a"|"#,
+        ];
+        for text in texts {
+            assert!(in_text_at(text), "{text}");
+        }
+        for text in code {
+            assert!(!in_text_at(text), "{text}");
+        }
+    }
+
     #[test]
     fn name_chains_end_at_a_position() {
         assert_eq!(name_chain("q := this.a.b", 13), vec!["this", "a", "b"]);
@@ -461,6 +515,8 @@ mod tests {
         assert!(matches!(lit("x := 5u8"), Some(ast::Lit::Int { value: 5, suffix: Some(_) })));
         assert!(matches!(lit("1.5"), Some(ast::Lit::Float { suffix: None, .. })));
         assert_eq!(lit("g(true"), Some(ast::Lit::Bool(true)));
+        assert_eq!(lit(r#"f(r"\d""#), Some(ast::Lit::Str(br"\d".to_vec())));
+        assert_eq!(lit("f(\"\"\"\n  a\n  b\n  \"\"\""), Some(ast::Lit::Str(b"a\nb".to_vec())));
         // names and calls are no literals
         assert_eq!(lit("x"), None);
         assert_eq!(lit("f(1)"), None);

@@ -1998,6 +1998,27 @@ fn completion_works_in_the_holes_of_f_strings() {
     client.shutdown();
 }
 
+/// In a text, `p.` and words are no code; behind a text over several lines, its methods are offered.
+#[test]
+fn completion_is_off_in_texts() {
+    let main = uri(&workspace("completion_texts").join("main.oof"));
+    let mut client = Client::start();
+    let text = "use std.io\n@copy struct Point(i32 x, i32 y)\nu8 main() {\n    p := Point(1, 2)\n    \
+                io::println(\"one p.\")\n    io::println(\"\"\"\n        two p.\n        wh\n        \"\"\")\n    \
+                io::println(f\"\"\"\n        three {p.}\n        \"\"\")\n    \
+                n := \"\"\"\n        four\n        \"\"\".\n    0\n}\n";
+    client.open(&main, text);
+    for in_text in ["one p.", "two p.", "wh"] {
+        let items = client.completions_after(&main, text, in_text, 0);
+        assert!(items.is_empty(), "{in_text}: {items:#?}");
+    }
+    let items = client.completions_after(&main, text, "three {p.", 0);
+    assert!(items.iter().any(|i| i.starts_with("x")) && items.iter().any(|i| i.starts_with("y")), "{items:#?}");
+    let items = client.completions_after(&main, text, "\"\"\".", 0);
+    assert!(items.iter().any(|i| i.starts_with("len")), "{items:#?}");
+    client.shutdown();
+}
+
 /// D222: after `?.` completion offers the members of the payload.
 #[test]
 fn completion_after_optional_chaining() {

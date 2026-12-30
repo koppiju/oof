@@ -14,6 +14,7 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
 use crate::datastructures::types::def::DefId;
+use crate::passes::lexer::{Token, TokenKind, lex};
 use crate::passes::resolver::Binding;
 
 use super::FileView;
@@ -192,7 +193,7 @@ fn is_callable(kind: SymbolKind) -> bool {
 fn open_call(source: &str, offset: usize) -> Option<(usize, u32)> {
     let mut depth = 0usize;
     let mut commas = 0;
-    for (i, c) in source[..offset].char_indices().rev() {
+    for (i, c) in outside_literals(&source[..offset]).collect::<Vec<_>>().into_iter().rev() {
         match c {
             ')' | ']' => depth += 1,
             '(' | '[' if depth > 0 => depth -= 1,
@@ -238,19 +239,17 @@ pub(super) fn signature(declaration: &str, name: &str) -> Option<SignatureInform
 }
 
 /// The characters of `text` with their offsets, without those of the string and character literals (a default value
-/// may be one).
+/// may be one). An f-string that is not finished yet counts as code: the position may lie in one of its holes.
 fn outside_literals(text: &str) -> impl Iterator<Item = (usize, char)> {
-    let mut chars = text.char_indices();
-    std::iter::from_fn(move || {
-        let (i, c) = chars.next()?;
-        if matches!(c, '"' | '\'') {
-            while let Some((_, d)) = chars.next().filter(|(_, d)| *d != c) {
-                if d == '\\' {
-                    chars.next();
-                }
-            }
-        }
-        Some((i, c))
+    let is_literal = |t: &Token| match t.kind {
+        TokenKind::Str(_) | TokenKind::FStr(_) | TokenKind::Char(_) => true,
+        TokenKind::Error => text[t.loc.lo..].starts_with(['"', '\'', 'r']),
+        _ => false,
+    };
+    let mut literals = lex(text).0.into_iter().filter(is_literal).map(|t| t.loc).peekable();
+    text.char_indices().filter(move |(i, _)| {
+        while literals.next_if(|l| l.hi <= *i).is_some() {}
+        literals.peek().is_none_or(|l| *i < l.lo)
     })
 }
 
@@ -283,6 +282,13 @@ mod tests {
         assert_eq!(open_call("x := f(a[1, 2], ", 16), Some((6, 1)));
         assert_eq!(open_call("f(a) + 1", 8), None);
         assert_eq!(open_call("f(a) {\n    b", 12), None);
+        // not by those in texts, finished or not
+        let at_end = |text: &str| open_call(text, text.len());
+        assert_eq!(at_end(r#"f("(,", r"(\", "#), Some((1, 2)));
+        assert_eq!(at_end("f(\"a, ("), Some((1, 0)));
+        assert_eq!(at_end("f(\"\"\"\n  a, (b\n  \"\"\", x"), Some((1, 1)));
+        // but in the hole of an f-string
+        assert_eq!(at_end("f\"a {g(x, "), Some((6, 1)));
     }
 
     #[test]

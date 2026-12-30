@@ -12,6 +12,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - Texts over several lines stand between `"""` and `"""`. The text starts on the line after the opening quotes, and the
   indentation of the closing quotes is removed from every line. `r""" .. """` and `f""" .. """` work as well.
 - The error for an unknown escape such as `"\d"` shows how to write the backslash.
+- The editor offers no completions inside of texts any more, except in the holes of f-strings.
 - `@implicit_discardable` also works for functions that can fail: `f()!`, `f()!!` and `f() catch {}` may ignore the value.
   The call needs no `;` any more, also at the end of a block without a value: `for x in xs { set.insert(x) }`.
 - `@stack_size(256_000)` on a function of an `extern` block states how much stack the C function needs. The compiler makes the

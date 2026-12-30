@@ -27,7 +27,7 @@ use crate::passes::type_checker::{QueryReceiver, QueryScope, primitive_assoc_fns
 use crate::utils::items::{STD_THREAD, thread_executor};
 
 use super::FileView;
-use super::context::{BodyAt, PassedReceiver, ReceiverAt, Trigger, dereferenced, name_chain, trigger};
+use super::context::{BodyAt, PassedReceiver, ReceiverAt, Trigger, dereferenced, is_in_text, name_chain, trigger};
 use super::hover::builtin_text;
 use postfix::{Passing, Postfix};
 
@@ -71,10 +71,13 @@ enum Rank {
 
 impl FileView<'_> {
     /// The completions at `position`; `typed` is the character that triggered the request, if one did. `(` and `,`
-    /// trigger completion only inside the arguments of an attribute (`@impl(`).
+    /// trigger completion only inside the arguments of an attribute (`@impl(`). There are none in a text.
     pub fn completion(&self, position: Position, typed: Option<&str>) -> Vec<CompletionItem> {
         let Some(offset) = self.offset(position) else { return Vec::new() };
         let source = &self.analysis.program.module(self.module).source;
+        if is_in_text(source, offset) {
+            return Vec::new();
+        }
         let Some((start, trigger)) = trigger(source, offset) else { return Vec::new() };
         let site = attributes::attribute_site(source, start);
         if let Some(site) = site {
