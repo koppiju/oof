@@ -1,4 +1,4 @@
-//! The declarations of symbols in source syntax (what hover shows) and their doc comments.
+//! The declarations of symbols in source syntax (what hover shows).
 
 use crate::datastructures::types::conditions::{Condition, TermBase};
 use crate::datastructures::ir::{ast, hir};
@@ -224,41 +224,5 @@ fn modifier(m: ast::DeclModifier) -> &'static str {
         ast::DeclModifier::None => "",
         ast::DeclModifier::Mut => "mut ",
         ast::DeclModifier::Sync => "sync ",
-    }
-}
-
-/// The doc comment of the declaration starting at byte `start` of `source`: the `///` lines directly before it,
-/// without the markers (and one space after them). `None` if there are none.
-pub(super) fn doc_comment(source: &str, start: usize) -> Option<String> {
-    let before = source.get(..start)?;
-    let line_start = before.rfind('\n').map_or(0, |i| i + 1);
-    if !before[line_start..].trim().is_empty() {
-        // the declaration does not start its line (`u32 x, u32 y`)
-        return None;
-    }
-    let mut lines: Vec<&str> = before[..line_start]
-        .lines()
-        .rev()
-        .map(str::trim)
-        .take_while(|l| l.starts_with("///"))
-        .map(|l| l.trim_start_matches("///"))
-        .map(|l| l.strip_prefix(' ').unwrap_or(l))
-        .collect();
-    lines.reverse();
-    (!lines.is_empty()).then(|| lines.join("\n"))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn doc_comments_are_the_triple_slash_lines_before_a_declaration() {
-        let src = "// plain\n/// Adds.\n///\n///  Twice.\nu32 add() {}\n\n/// gap\n\nu0 f() {}\nu32 x, /// no\nu32 y";
-        assert_eq!(doc_comment(src, src.find("u32 add").unwrap()), Some("Adds.\n\n Twice.".into()));
-        assert_eq!(doc_comment(src, src.find("u0 f").unwrap()), None);
-        assert_eq!(doc_comment(src, 0), None);
-        assert_eq!(doc_comment(src, src.find("u32 y").unwrap()), None, "the line before is not a doc comment");
-        assert_eq!(doc_comment("  /// x\n  u0 g()", 10), Some("x".into()));
     }
 }

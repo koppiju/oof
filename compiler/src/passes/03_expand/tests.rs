@@ -101,9 +101,10 @@ pub trait Listing { [char] listing() }
 pub attr(field) for Listing label([char] text)
 [char] list(&[Field] fields) {
     mut [char] out = new [char]
-    for f in fields {
+    for &f in fields {
         a := f.attr[label] else label("-")
-        out.append(f"[{f.name} {f.ty} {a.text}]")
+        [char] value = if some(d) = &f.default { f"={d}" } else { "".copy() }
+        out.append(f"[{f.name} {f.ty}{value} {a.text}{f.doc}]")
     }
     out
 }
@@ -111,9 +112,17 @@ pub attr(field) for Listing label([char] text)
 Code derive_listing(&Item item) {
     mut [char] all = new [char]
     ty := match item {
-        Item::StructItem(s) => { all.append(list(&s.fields)); s.ty.copy() },
+        Item::StructItem(s) => {
+            all.append(s.doc)
+            all.append(list(&s.fields))
+            s.ty.copy()
+        },
         Item::EnumItem(e) => {
-            for v in &e.variants { all.append(list(&v.fields)) }
+            all.append(e.doc)
+            for v in &e.variants {
+                all.append(v.doc)
+                all.append(list(&v.fields))
+            }
             e.ty.copy()
         },
     }
@@ -138,6 +147,12 @@ fn listed(declaration: &str, expected: &str) {
 #[test]
 fn values_of_variants_are_described_with_their_attributes() {
     listed("pub enum Cmd(Add(@label(\"file\") [char] path, u1 x), Drop(@label(text = \"n\") u32))", "[path [char] file][x u1 -][_0 u32 n]");
+}
+
+#[test]
+fn doc_comments_and_default_values_are_described() {
+    listed("/// Two\n/// \"lines\".\npub struct P(\n    /// How many.\n    @label(\"n\") u32 n = 1 + 2,\n    u32 m,\n)", "Two\\n\\\"lines\\\".[n u32=1 + 2 nHow many.][m u32 -]");
+    listed("/// Two states.\npub enum E(\n    /// On.\n    A(\n        /// Why.\n        [char]),\n    B(u1 b = true),\n)", "Two states.On.[_0 [char] -Why.][b u1=true -]");
 }
 
 #[test]

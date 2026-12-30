@@ -181,6 +181,11 @@ fn signatures_show_the_kind_of_types_and_doc_comments() {
     let g = s.at("g", 0);
     assert_eq!((g.signature.as_str(), g.docs.as_deref()), ("unsafe u32 g(mut u32 n) !E", Some("Fails.")));
     assert_eq!(s.at("x", 0).docs, None);
+    let s = symbols("struct P(\n    /// How many.\n    @label(\"n\") i32 n,\n    i32 m,\n)\n@copy\n/// A state.\nenum E(\n    /// On.\n    @x\n    A,\n)\n");
+    assert_eq!(s.at("n", 1).docs.as_deref(), Some("How many."));
+    assert_eq!(s.at("m", 0).docs, None);
+    assert_eq!(s.at("E", 0).docs.as_deref(), Some("A state."));
+    assert_eq!(s.at("A", 1).docs.as_deref(), Some("On."));
 }
 
 #[test]

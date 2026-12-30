@@ -1,7 +1,8 @@
 //! The description a generator receives (`std.meta::Struct`, `Enum` or `Item`), written as an oof expression that
 //! the function the expansion adds passes to the generator. It is built from the syntax tree of the requesting type
-//! as the user wrote it: names and types are the user's text (`meta::source`), and the helper attributes of the
-//! generator's trait carry their constant arguments (`Value`s), one per parameter of the attribute's declaration.
+//! as the user wrote it: names, types and default values are the user's text (`meta::source`), doc comments their lines,
+//! and the helper attributes of the generator's trait carry their constant arguments (`Value`s), one per parameter of the
+//! attribute's declaration.
 //!
 //! Every location a generator may report an error at (the type, a field, a variant) gets a number, `Span(n)`, and
 //! the description keeps the locations by number.
@@ -12,6 +13,7 @@ use super::requests::{Helper, Request};
 use crate::datastructures::ir::ast::{self, ExprKind, ItemKind, Lit, TypeKind, UnOp};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
+use crate::utils::doc_comments::doc_comment;
 
 /// The description of a requesting type: the expression, and the locations its `Span(n)` values stand for.
 #[derive(Debug, Clone)]
@@ -28,14 +30,14 @@ pub(super) fn describe(source: &str, request: &Request, helpers: &[Helper], trai
     let text = match &request.item.kind {
         ItemKind::Struct(s) => {
             let fields = w.fields(&s.fields);
-            let described = w.type_parts(&s.name, &s.generics, &request.item.attrs);
+            let described = w.type_parts(&s.name, &s.generics, request.item);
             let text = format!("Struct({}, {fields}, {})", described.head, described.tail);
             if takes_item { format!("Item::StructItem({text})") } else { text }
         }
         ItemKind::Enum(e) => {
             let variants: Vec<String> = e.variants.iter().map(|v| w.variant(v)).collect();
             let variants = list("Variant", &variants);
-            let described = w.type_parts(&e.name, &e.generics, &request.item.attrs);
+            let described = w.type_parts(&e.name, &e.generics, request.item);
             let text = format!("Enum({}, {variants}, {})", described.head, described.tail);
             if takes_item { format!("Item::EnumItem({text})") } else { text }
         }
@@ -48,7 +50,7 @@ pub(super) fn describe(source: &str, request: &Request, helpers: &[Helper], trai
 struct TypeParts {
     /// `name, ty, generics`
     head: String,
-    /// `attrs, span`
+    /// `attrs, span, doc`
     tail: String,
 }
 
@@ -72,8 +74,13 @@ impl Writer<'_> {
         &self.source[span.lo..span.hi]
     }
 
-    /// The parts of the description of the type `name` with the parameters `generics` and the attributes `attrs`.
-    fn type_parts(&mut self, name: &ast::Ident, generics: &[ast::GenericParam], attrs: &[ast::Attribute]) -> TypeParts {
+    /// The doc comment of the declaration at `span` with the attributes `attrs`, as a text: `""` if it has none.
+    fn doc(&self, attrs: &[ast::Attribute], span: Span) -> String {
+        literal(&doc_comment(self.source, attrs, span.lo).unwrap_or_default())
+    }
+
+    /// The parts of the description of the type `name` with the parameters `generics`, declared by `item`.
+    fn type_parts(&mut self, name: &ast::Ident, generics: &[ast::GenericParam], item: &ast::Item) -> TypeParts {
         let params: Vec<&str> = generics.iter().map(|g| g.name.name.as_str()).collect();
         let ty = if params.is_empty() { name.name.clone() } else { format!("{}[{}]", name.name, params.join(", ")) };
         let generics: Vec<String> = generics
@@ -84,7 +91,8 @@ impl Writer<'_> {
             })
             .collect();
         let head = format!("{}, {}, {}", literal(&name.name), source_code(&ty), list("Generic", &generics));
-        let tail = format!("{}, {}", self.attrs(attrs), self.span(name.span));
+        let doc = self.doc(&item.attrs, item.span);
+        let tail = format!("{}, {}, {doc}", self.attrs(&item.attrs), self.span(name.span));
         TypeParts { head, tail }
     }
 
@@ -94,9 +102,11 @@ impl Writer<'_> {
             .iter()
             .enumerate()
             .map(|(i, f)| {
-                let (ty, attrs) = (source_code(self.text(f.ty.span)), self.attrs(&f.attrs));
-                let span = self.span(f.name.span);
-                format!("Field({}, {i}, {ty}, {}, {attrs}, {span})", source_code(&f.name.name), f.is_pub)
+                let (name, ty) = (source_code(&f.name.name), source_code(self.text(f.ty.span)));
+                let default = f.default.as_ref().map(|e| format!("some({})", source_code(self.text(e.span))));
+                let default = default.unwrap_or_else(|| "none".into());
+                let (doc, attrs, span) = (self.doc(&f.attrs, f.span), self.attrs(&f.attrs), self.span(f.name.span));
+                format!("Field({name}, {i}, {ty}, {}, {attrs}, {span}, {doc}, {default})", f.is_pub)
             })
             .collect();
         list("Field", &fields)
@@ -112,16 +122,17 @@ impl Writer<'_> {
                     .iter()
                     .enumerate()
                     .map(|(i, v)| {
-                        let (ty, attrs) = (source_code(self.text(v.ty.span)), self.attrs(&v.attrs));
+                        let (name, ty) = (literal(&format!("_{i}")), source_code(self.text(v.ty.span)));
+                        let (doc, attrs) = (self.doc(&v.attrs, v.ty.span), self.attrs(&v.attrs));
                         let span = self.span(v.ty.span);
-                        format!("Field(ident({}), {i}, {ty}, true, {attrs}, {span})", literal(&format!("_{i}")))
+                        format!("Field(ident({name}), {i}, {ty}, true, {attrs}, {span}, {doc})")
                     })
                     .collect();
                 list("Field", &fields)
             }
         };
-        let (attrs, span) = (self.attrs(&v.attrs), self.span(v.name.span));
-        format!("Variant({}, {fields}, {attrs}, {span})", source_code(&v.name.name))
+        let (doc, attrs, span) = (self.doc(&v.attrs, v.span), self.attrs(&v.attrs), self.span(v.name.span));
+        format!("Variant({}, {fields}, {attrs}, {span}, {doc})", source_code(&v.name.name))
     }
 
     /// `Attrs([..])` with the helper attributes among `attrs`.

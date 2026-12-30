@@ -212,6 +212,10 @@ pub struct Field(
     /// its helper attributes (`f.attr[h]`)
     pub Attrs attrs,
     pub Span span,
+    /// its doc comment, the text of the `///` lines before it; empty if it has none
+    pub [char] doc = "",
+    /// the value after `=`, as written; `none` if it has none
+    pub ?Code default = none,
 )
 
 /// A variant of an enum.
@@ -221,6 +225,8 @@ pub struct Variant(
     /// its helper attributes (`v.attr[h]`)
     pub Attrs attrs,
     pub Span span,
+    /// its doc comment, the text of the `///` lines before it; empty if it has none
+    pub [char] doc = "",
 )
 
 /// A type parameter of the described type.
@@ -240,6 +246,8 @@ pub struct Struct(
     /// its helper attributes (`s.attr[h]`)
     pub Attrs attrs,
     pub Span span,
+    /// its doc comment, the text of the `///` lines before it; empty if it has none
+    pub [char] doc = "",
 )
 
 /// An enum declared `@impl(Trait)`.
@@ -251,6 +259,8 @@ pub struct Enum(
     /// its helper attributes (`e.attr[h]`)
     pub Attrs attrs,
     pub Span span,
+    /// its doc comment, the text of the `///` lines before it; empty if it has none
+    pub [char] doc = "",
 )
 
 /// A struct or an enum, for generators that take both.

@@ -20,4 +20,5 @@ block_comment = "/*" { any character } "*/" ;
 Block comments nest: each `/*` inside needs a `*/` of its own.
 
 A comment that starts with `///` documents the item, field or enum variant that follows it. Editors show it when the
-mouse points at the name.
+mouse points at the name, and [generators](../items/annotations.md) can read it. It stands before or after the attributes
+of what it documents.

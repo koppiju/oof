@@ -4,6 +4,7 @@ pub mod consumers;
 pub mod core_dumps;
 pub mod debug_support;
 pub mod diag;
+pub mod doc_comments;
 pub mod format_spec;
 pub mod formatter;
 pub mod fx_hash;

@@ -6,8 +6,9 @@ use crate::datastructures::symbols::{Entity, ItemPath, SymbolId, SymbolTable};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::{FieldSig, Typed};
 use crate::passes::resolver::{ModuleData, Program};
+use crate::utils::doc_comments::doc_comment;
 
-use super::signatures::{self, Signatures, doc_comment};
+use super::signatures::{self, Signatures};
 
 /// Renders what a symbol of `table` shows besides its name: its declaration and its doc comment. `program` and
 /// `typed` are those the table was built from (by [`super::collect_symbols`]).
@@ -42,7 +43,8 @@ impl<'a> SymbolDocs<'a> {
     /// The doc comment of the symbol `id` (its `///` lines, without the markers); modules and locals have none.
     pub fn docs(&self, id: SymbolId) -> Option<String> {
         let symbol = self.table.symbol(id);
-        symbol.item.and_then(|_| doc_comment(&self.program.module(symbol.module).source, symbol.span.lo))
+        let module = self.program.module(symbol.module);
+        doc_comment(&module.source, attributes(module, symbol.item?), symbol.span.lo)
     }
 }
 
@@ -56,11 +58,7 @@ struct Item<'a> {
 impl Item<'_> {
     /// The declaration at `path` (see [`ItemPath`]).
     fn signature(&self, path: ItemPath) -> String {
-        let top = &self.module.ast.items[path.item as usize];
-        let item = match path.member {
-            Some(m) => &members(top)[m as usize],
-            None => top,
-        };
+        let item = item_at(self.module, path);
         let def = self.def;
         let s = &self.signatures;
         match (&item.kind, path.part.map(|p| p as usize)) {
@@ -125,6 +123,25 @@ impl Item<'_> {
             Some((e, v)) => self.signatures.variant(enum_name, e, v),
             None => enum_name.to_string(),
         }
+    }
+}
+
+/// The item at `path` of `module` (see [`ItemPath`]), or the one that declares the part at `path`.
+fn item_at(module: &ModuleData, path: ItemPath) -> &ast::Item {
+    let top = &module.ast.items[path.item as usize];
+    match path.member {
+        Some(m) => &members(top)[m as usize],
+        None => top,
+    }
+}
+
+/// The attributes of the declaration at `path` of `module`.
+fn attributes(module: &ModuleData, path: ItemPath) -> &[ast::Attribute] {
+    let item = item_at(module, path);
+    match (&item.kind, path.part) {
+        (ItemKind::Struct(s), Some(i)) => &s.fields[i as usize].attrs,
+        (ItemKind::Enum(e), Some(i)) => &e.variants[i as usize].attrs,
+        _ => &item.attrs,
     }
 }
 

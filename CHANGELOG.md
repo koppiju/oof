@@ -11,6 +11,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - The values of enum variants take helper attributes, like the fields of a struct: `Add(@arg(help = "the file") [char] path)`.
   Their generator already saw them as fields, but the compiler rejected the attribute with "`@arg` is not a capability of
   function types".
+- Generators (`std.meta`) can read doc comments and default values. `doc` of a `Struct`, `Enum`, `Field` and `Variant` is the
+  text of its `///` lines, and `default` of a `Field` is the code after `=`, or `none`.
+- The editor shows the doc comment of a field or variant with an attribute in front, and of an item whose doc comment stands
+  after its attributes.
 - Raw strings: in `r"\d+\.\d*"`, a backslash is an ordinary character. `r#".."#` may contain `"`.
 - Texts over several lines stand between `"""` and `"""`. The text starts on the line after the opening quotes, and the
   indentation of the closing quotes is removed from every line. `r""" .. """` and `f""" .. """` work as well.

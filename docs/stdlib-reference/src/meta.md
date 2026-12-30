@@ -156,6 +156,8 @@ pub struct Struct(
     /// its helper attributes (`s.attr[h]`)
     pub Attrs attrs,
     pub Span span,
+    /// its doc comment, the text of the `///` lines before it; empty if it has none
+    pub [char] doc = "",
 )
 ```
 
@@ -172,6 +174,8 @@ pub struct Enum(
     /// its helper attributes (`e.attr[h]`)
     pub Attrs attrs,
     pub Span span,
+    /// its doc comment, the text of the `///` lines before it; empty if it has none
+    pub [char] doc = "",
 )
 ```
 
@@ -204,10 +208,66 @@ pub struct Field(
     /// its helper attributes (`f.attr[h]`)
     pub Attrs attrs,
     pub Span span,
+    /// its doc comment, the text of the `///` lines before it; empty if it has none
+    pub [char] doc = "",
+    /// the value after `=`, as written; `none` if it has none
+    pub ?Code default = none,
 )
 ```
 
 A field of a struct or of a variant.
+
+`doc` is the text that editors show for the field, for example for a help text. `default` is code: spliced into a
+template, it is computed where the template puts it, and its names are looked up where the user wrote it. This generator
+implements a function that creates a value from the defaults alone:
+
+```oof
+use std.io
+use std.meta
+use std.meta::{ Code, Struct }
+
+trait Defaults { Self defaults() }
+
+@implements(Defaults)
+Code derive_defaults(&Struct s) {
+    mut variables := Code::empty()
+    mut names := new [[char]]
+    for f in &s.fields {
+        if some(value) = &f.default {
+            variables = code {
+                $variables
+                $(f.name.copy()) := $(value.copy())
+            }
+            names.push(f.name.plain())
+        } else {
+            return meta::error(f.span, f"`{f.name}` needs a default value")
+        }
+    }
+    code {
+        impl Defaults for $(s.ty.copy()) {
+            Self defaults() {
+                $variables
+                Self($(meta::ident(&names.join(", "))))
+            }
+        }
+    }
+}
+
+u32 cores() => 4
+
+@impl(Defaults)
+struct Settings(u32 workers = cores() * 2, [char] log = "out.log".copy())
+
+u8 main() {
+    s := Settings::defaults()
+    io::println(f"{s.workers} {s.log}")
+    0
+}
+```
+
+```text
+8 out.log
+```
 
 ### `Variant` {#Variant}
 
@@ -218,6 +278,8 @@ pub struct Variant(
     /// its helper attributes (`v.attr[h]`)
     pub Attrs attrs,
     pub Span span,
+    /// its doc comment, the text of the `///` lines before it; empty if it has none
+    pub [char] doc = "",
 )
 ```
 

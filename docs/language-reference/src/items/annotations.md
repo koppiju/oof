@@ -190,8 +190,8 @@ pub struct Settings(
 
 The compiler runs a generator once for every `@impl` that asks for it:
 
-1. It describes the type: its name, its type parameters, its fields or variants with their types, and the helper
-   attributes. It then calls the generator, by the rules of
+1. It describes the type: its name, its type parameters, its fields or variants with their types and default values, the
+   doc comments (`///`) and the helper attributes. It then calls the generator, by the rules of
    [compile-time evaluation](globals.md#compile-time-evaluation): without input and output, `extern` functions, `unsafe`
    code, tasks or shared variables, and with at most 10,000,000 steps and 256 MiB of memory. If the generator
    panics or breaks one of these limits, that is an error at the `@impl`.
