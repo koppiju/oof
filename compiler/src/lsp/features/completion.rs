@@ -340,13 +340,14 @@ impl FileView<'_> {
                 }
                 items
             }
-            // the elements of a tuple (D153): `0`, `1`, ..
-            TyKind::Tuple(elems) => {
+            // the elements of a tuple: by their names, or `0`, `1`, ..
+            TyKind::Tuple(tuple) => {
                 let element = |(i, e): (usize, &TyId)| {
-                    let detail = format!("{} {i}", self.ty_text(*e));
-                    plain_item(&i.to_string(), CompletionItemKind::FIELD, &detail, Rank::Member)
+                    let name = tuple.shown_name(i);
+                    let detail = format!("{} {name}", self.ty_text(*e));
+                    plain_item(&name, CompletionItemKind::FIELD, &detail, Rank::Member)
                 };
-                elems.iter().enumerate().map(element).collect()
+                tuple.iter().enumerate().map(element).collect()
             }
             TyKind::Ext { def, .. } => typed.exts.get(def).map(|e| self.field_items(e.repr)).unwrap_or_default(),
             // `join` and `cancel` are not called with `.`

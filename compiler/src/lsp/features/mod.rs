@@ -14,6 +14,7 @@
 //! - [`implicit_calls`]: the calls of `@implicit` constructors (hover, and inlay hints if enabled)
 //! - [`inferred_attributes`]: the attributes inferred for functions, such as `@pure` (hover, and code lenses or
 //!   inlay hints as the settings ask)
+//! - [`tuple_elements`]: the elements of tuples, `t.0` and `t.x` (hover, go to definition)
 //! - [`type_hints`]: the inferred types of variables declared without one, and inferred type arguments (inlay hints
 //!   if enabled; [`declarations`]: the variables as written)
 
@@ -30,6 +31,7 @@ mod navigation;
 mod rename;
 mod semantic_tokens;
 mod signature_help;
+mod tuple_elements;
 mod type_hints;
 mod type_parameters;
 

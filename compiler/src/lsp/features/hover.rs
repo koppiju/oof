@@ -13,7 +13,6 @@ pub use syntax::{syntax_at, word_hovers};
 use lsp_types::{Hover, HoverContents, MarkupContent, MarkupKind, Position};
 
 use crate::datastructures::builtins::Builtin;
-use crate::datastructures::ir::hir::ExprKind;
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, SymbolId, SymbolKind};
 use crate::datastructures::types::def::DefId;
@@ -63,7 +62,7 @@ impl FileView<'_> {
         if let Some((id, span)) = symbol {
             return Some((self.symbol_text(id, span), span));
         }
-        self.tuple_element_at(offset).or_else(|| self.type_parameter_text(offset))
+        self.tuple_element_text(offset).or_else(|| self.type_parameter_text(offset))
     }
 
     /// The hover text of the type parameter named at `offset`, as declared, with the span of the name.
@@ -108,23 +107,6 @@ impl FileView<'_> {
         let (doc, span) = syntax::syntax_at(source, offset)?;
         let on_name = name.is_some_and(|name| name != span || !doc.is_keyword());
         (!on_name).then(|| (doc.markdown(has_links), span))
-    }
-
-    /// The hover text of the tuple element whose index (`0` in `t.0`, D153) is at `offset`, with the span of the
-    /// index: tuple elements have no declarations, so they are found in the typed body.
-    fn tuple_element_at(&self, offset: usize) -> Option<(String, Span)> {
-        let body = self.body_at(offset)?;
-        let source = &self.analysis.program.module(self.module).source;
-        body.body.written_exprs().find_map(|(_, e)| {
-            let ExprKind::Field { base, field: None, index } = e.kind else { return None };
-            let digits = source.get(..e.span.hi)?.len() - source[..e.span.hi].trim_end_matches(|c: char| c.is_ascii_digit()).len();
-            let span = Span::new(e.span.hi - digits, e.span.hi);
-            if digits == 0 || offset < span.lo || offset > span.hi {
-                return None;
-            }
-            let tuple = self.ty_text(body.body.expr(base).ty);
-            Some((format!("```oof\n{} {index}\n```\n\n*element* of `{tuple}`", self.ty_text(e.ty)), span))
-        })
     }
 
     /// The hover text of the symbol `id` named at `name`: its declaration as code, what it is and where it is

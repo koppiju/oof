@@ -447,14 +447,14 @@ impl<'a> FileView<'a> {
                 let fields = &typed.structs.get(def)?.fields;
                 fields.iter().find(|f| f.name == name).map(|f| f.ty)
             }
-            TyKind::Tuple(elems) => elems.get(name.parse::<usize>().ok()?).copied(),
+            TyKind::Tuple(tuple) => Some(tuple[tuple.index_of(name)?]),
             _ => None,
         }
     }
 }
 
 /// The items with their members (the functions of impls, traits and extern blocks), in no particular order.
-fn flatten_items<'i>(items: &'i [ast::Item], out: &mut Vec<&'i ast::Item>) {
+pub(super) fn flatten_items<'i>(items: &'i [ast::Item], out: &mut Vec<&'i ast::Item>) {
     for item in items {
         out.push(item);
         match &item.kind {

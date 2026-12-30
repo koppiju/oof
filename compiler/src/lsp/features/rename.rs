@@ -20,6 +20,10 @@ use super::context::{is_name_char, name_start};
 /// The refusal of a rename where no name is.
 const NO_NAME: &str = "there is no name to rename here";
 
+/// The refusal of a rename of a tuple element.
+const TUPLE_ELEMENT: &str = "the name of a tuple element is part of a type, which can be written in many places: change \
+                             it in the type, and the compiler reports the uses";
+
 impl FileView<'_> {
     /// The name that a rename at `position` would change, or why it cannot be renamed.
     pub fn prepare_rename(&self, position: Position) -> Result<PrepareRenameResponse, String> {
@@ -52,6 +56,9 @@ impl FileView<'_> {
         let program = &self.analysis.program;
         let source = &program.module(self.module).source;
         let Some(offset) = self.offset(position) else { return NO_NAME.into() };
+        if self.tuple_element_text(offset).is_some() {
+            return TUPLE_ELEMENT.into();
+        }
         let end = offset + source[offset..].len() - source[offset..].trim_start_matches(is_name_char).len();
         let name = &source[name_start(source, offset)..end];
         let module_of = |d: &DefId| program.module(program.def(*d).module).name.clone();

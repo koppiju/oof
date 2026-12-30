@@ -3626,6 +3626,30 @@ fn tuple_elements_have_hover_completion_and_tokens() {
     client.shutdown();
 }
 
+#[test]
+fn tuple_elements_with_names_have_hover_completion_and_definitions() {
+    let main = uri(&workspace("named_tuples").join("main.oof"));
+    let text = "(u32 quotient, u32 rest) divide(u32 a) { (a, a) }\nu32 sum((u32 x, u32 y) p) { p.x + p.y }\nu8 main() {\n    \
+                r := divide(7)\n    q := (left: 1u8, right: 2u8)\n    a := r.rest\n    b := q.right\n    c := r.0\n    0\n}\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let rest = client.hover(&main, text, "rest\n", 0).unwrap();
+    assert!(rest.contains("u32 rest") && rest.contains("*element 1* of `(u32 quotient, u32 rest)`"), "{rest}");
+    // each name is defined where the type of the tuple was written: a result, a parameter, a value
+    for (used, occurrence, declared) in [("rest\n", 0, "rest)"), ("y }", 0, "y)"), ("right\n", 0, "right:"), ("0\n", 0, "quotient,")] {
+        let found = client.request("textDocument/definition", at(&main, text, used, occurrence));
+        assert_eq!(found["range"]["start"], position(text, declared, 0), "{used}: {found:?}");
+    }
+    let message = client.request_error("textDocument/prepareRename", at(&main, text, "rest\n", 0));
+    assert!(message.starts_with("the name of a tuple element is part of a type"), "{message}");
+    let edited = text.replace("a := r.rest", "a := r.");
+    client.change(&main, 2, &edited);
+    let items = client.completions_after(&main, &edited, "a := r.", 0);
+    assert!(items.contains(&"quotient: u32 quotient".to_string()) && items.contains(&"rest: u32 rest".to_string()), "{items:#?}");
+    client.shutdown();
+}
+
 /// A method of a trait that the receiver's type implements but that is not imported: the error offers the import as
 /// a quick fix, and completion after `.` offers the method with the import as an additional edit.
 #[test]
