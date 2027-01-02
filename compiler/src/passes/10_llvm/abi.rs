@@ -37,6 +37,10 @@ pub(crate) struct FnAbi {
     pub(crate) params: Vec<Repr>,
     /// aggregates are passed by address and returned through an address passed first
     pub(crate) internal: bool,
+    /// the function may be a foreign one, which the optimizer must not know by its name: it would compute `pow` or `strlen`
+    /// of the C library itself where it sees the arguments, or call another function (`pow(2.0, y)` becomes `exp2(y)`),
+    /// so that equal arguments give different results
+    pub(crate) opaque: bool,
 }
 
 /// An argument of a call: a scalar, or the address of an aggregate.
@@ -51,7 +55,12 @@ impl FnAbi {
     /// the caller) called as `callee`.
     fn new(callee: String, ret: Repr, params: Vec<Repr>) -> FnAbi {
         let internal = matches!(ret, Repr::Aggregate(_)) || params.iter().any(|p| matches!(p, Repr::Aggregate(_)));
-        FnAbi { callee, ret, params, internal }
+        FnAbi { callee, ret, params, internal, opaque: false }
+    }
+
+    /// The ABI of a foreign function or of a call through a function pointer ([`FnAbi::opaque`]).
+    fn opaque(callee: String, ret: Repr, params: Vec<Repr>) -> FnAbi {
+        FnAbi { opaque: true, ..FnAbi::new(callee, ret, params) }
     }
 
     /// The IR parameter list (`ptr %r, i64 %a0, ...`) with the names `%a<i>` and the result address `%ret`.
@@ -103,7 +112,8 @@ impl FnAbi {
             let (Arg::Scalar(v) | Arg::Address(v)) = a;
             list.push(format!("{} {}", param_type(*p), v.text));
         }
-        let call = format!("call {} {}({})", self.ret_type(), self.callee, list.join(", "));
+        let attribute = if self.opaque { " nobuiltin" } else { "" };
+        let call = format!("call {} {}({}){attribute}", self.ret_type(), self.callee, list.join(", "));
         match self.ret {
             Repr::Scalar(s) => Some(b.value(s.ty, call)),
             _ => {
@@ -226,7 +236,7 @@ impl Ll<'_, '_> {
         let reprs: Vec<Repr> = params.iter().map(|t| self.repr(*t)).collect();
         let name = self.cx.program.def(def).name.clone();
         let symbol = if self.cx.headers.blocks() { name } else { without_block_roots(name) };
-        let abi = FnAbi::new(global(&symbol), ret, reprs.clone());
+        let abi = FnAbi::opaque(global(&symbol), ret, reprs.clone());
         if !abi.internal {
             self.module.declare(&symbol, callee_of(&abi));
             return Ok(abi);
@@ -247,7 +257,7 @@ impl Ll<'_, '_> {
         let params: Vec<TyId> = fty.params.iter().copied().filter(|t| !self.cx.is_zst(*t)).collect();
         let ret = self.repr(result);
         let reprs: Vec<Repr> = params.iter().map(|t| self.repr(*t)).collect();
-        let abi = FnAbi::new(fp.text.clone(), ret, reprs.clone());
+        let abi = FnAbi::opaque(fp.text.clone(), ret, reprs.clone());
         if !abi.internal {
             return Ok(abi);
         }
@@ -264,7 +274,9 @@ impl Ll<'_, '_> {
 
     /// Defines (once) the adapter `name` in the bridge that calls a C function with the parameter types `params`
     /// and the result type `result` (`call` builds the call from the argument list) with the aggregates by address;
-    /// `fp`: the C type of a function pointer it takes first.
+    /// `fp`: the C type of a function pointer it takes first. A foreign function (`fp` is `None`) gets its arguments through
+    /// an empty `asm`, because C has no `nobuiltin` for a call ([`FnAbi::opaque`]); a function pointer never holds one with
+    /// aggregates ([`Ll::function_value`]).
     fn define_call_adapter(
         &mut self,
         name: &str,
@@ -288,8 +300,13 @@ impl Ll<'_, '_> {
             decls.push(format!("{fp} fp"));
         }
         let mut args = Vec::new();
+        let mut hidden = String::new();
         for (i, ty) in params.iter().enumerate() {
             let cty = self.cx.cty(*ty);
+            if fp.is_none() {
+                let value = if matches!(self.repr(*ty), Repr::Aggregate(_)) { format!("*a{i}") } else { format!("a{i}") };
+                let _ = write!(hidden, "{cty} v{i} = {value}; __asm__(\"\" : \"+m\"(v{i})); ");
+            }
             if matches!(self.repr(*ty), Repr::Aggregate(_)) {
                 decls.push(format!("{cty} *a{i}"));
                 args.push(format!("*a{i}"));
@@ -298,13 +315,16 @@ impl Ll<'_, '_> {
                 args.push(format!("a{i}"));
             }
         }
+        if fp.is_none() {
+            args = (0..params.len()).map(|i| format!("v{i}")).collect();
+        }
         let call = call(&args.join(", "));
         let (ret, body) = match (aggregate_ret, returns) {
             (true, _) => ("void".to_string(), format!("*r = {call};")),
             (false, true) => (ret_c, format!("return {call};")),
             (false, false) => ("void".to_string(), format!("{call};")),
         };
-        self.bridge.define(format!("{INLINE} {ret} {name}({}) {{ {body} }}\n", join_or_void(&decls)));
+        self.bridge.define(format!("{INLINE} {ret} {name}({}) {{ {hidden}{body} }}\n", join_or_void(&decls)));
     }
 }
 

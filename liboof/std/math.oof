@@ -58,11 +58,11 @@ impl T: float {
     @nowait @nopanic @noalloc @pure
     pub T .abs() { cmath::abs(*this) }
 
-    /// The smaller of `this` and `b`; a NaN operand is ignored.
+    /// The smaller of `this` and `b`; a NaN operand is ignored; -0.0 is below 0.0.
     @nowait @nopanic @noalloc @pure
     pub T .min(T b) { cmath::min(*this, b) }
 
-    /// The larger of `this` and `b`; a NaN operand is ignored.
+    /// The larger of `this` and `b`; a NaN operand is ignored; 0.0 is above -0.0.
     @nowait @nopanic @noalloc @pure
     pub T .max(T b) { cmath::max(*this, b) }
 
@@ -142,11 +142,7 @@ impl T: float {
     @nowait @nopanic @noalloc @pure
     pub T .fma(T b, T c) { fp::fma(*this, b, c) }
 
-    /// `this * b + c`, with a single rounding where that is faster than two.
-    @nowait @nopanic @noalloc @pure
-    pub T .mul_add(T b, T c) { fp::mul_add(*this, b, c) }
-
-    /// The magnitude of `this` with the sign of `sign`.
+    /// The magnitude of `this` with the sign of `sign`; NaN counts as positive.
     @nowait @nopanic @noalloc @pure
     pub T .copy_sign(T sign) { fp::copy_sign(*this, sign) }
 

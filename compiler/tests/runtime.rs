@@ -22,6 +22,7 @@ fn run_c_tests_of(sources: &[&str], name: &str, flags: &[&str], sanitizer: Optio
         .arg("-o")
         .arg(&exe)
         .args(sources)
+        .arg("-lm")
         .status();
     let Ok(status) = compiled else {
         eprintln!("skipping: no C compiler ({})", cc);

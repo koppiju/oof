@@ -64,6 +64,18 @@ of a proof with the memory, not only its result.
 The test `tests/interpreter.rs` runs the programs `object_invariants_*`, `ownership_*`, `owning_index_*` and `lru_*` in this
 mode, and the programs with which wrong proofs were found (`tools/fuzz/soundness/findings/*_wrong-proof.oof`).
 
+## Floating point numbers
+
+The optimizer computes operations with constant arguments, the processor and the C library all others. Both must give the same
+results, because conditions rely on it. `tools/fuzz/floats.py` compares them, and the interpreter, for random arguments:
+
+```console
+$ python3 tools/fuzz/floats.py --oofc compiler/target/release/oofc --values 500
+```
+
+It also applies the operations to arrays in loops, where the optimizer uses vector instructions with
+`--cflags="-O3 -march=native"`, and compares each element with the operation on its own.
+
 ## ThreadSanitizer
 
 The compiler guarantees that programs have no data races, so the runtime does not check it. ThreadSanitizer, a tool of clang and

@@ -6,6 +6,8 @@ destroy_deep_list
 # error: stopped after 50,000,000 steps: the program may not terminate
 destroy_deep_trees
 # error: stopped after 50,000,000 steps: the program may not terminate
+float_foreign_function_in_a_condition
+# panic: cannot run in the interpreter: `pow` (it is foreign code; the interpreter offers only these functions of the C library: abs, labs, llabs, malloc, calloc, realloc, free, memset, memcpy, memmove, memcmp, memchr, strlen, strcmp, strncmp, strtol, strtoul, qsort, write, close)
 float_roundtrip
 # error: stopped after 50,000,000 steps: the program may not terminate
 foreign_call_beside_destructor_costs_no_check

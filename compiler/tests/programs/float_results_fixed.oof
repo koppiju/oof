@@ -1,0 +1,72 @@
+//@ run
+// Every floating point operation has one result for the same arguments, whether the optimizer computes it (`fixed`) or
+// the processor (`computed`, whose arguments the optimizer cannot see).
+use std.io::{ println }
+use cix.hint::{ black_box }
+
+f64 hidden(f64 x) { black_box(x) }
+
+u0 same([]char what, f64 fixed, f64 computed) {
+    // the reciprocal tells 0.0 from -0.0
+    equal := fixed == computed && 1.0 / fixed == 1.0 / computed || fixed.is_nan() && computed.is_nan()
+    if !equal { println(f"{what}: {fixed} for constants, {computed} at run time") }
+}
+
+u0 zeros_and_nan() {
+    z := 0.0
+    nan := z / z
+    println(f"min {(0.0).min(-0.0)} {(-0.0).min(0.0)} {(0.0).min(z / z)} {(z / z).min(-0.0)}")
+    println(f"max {(0.0).max(-0.0)} {(-0.0).max(0.0)} {(2.0).max(z / z)} {(z / z).max(-0.0)}")
+    println(f"at run time {hidden(0.0).min(hidden(-0.0))} {hidden(-0.0).max(hidden(0.0))}")
+    println(f"minimum {(0.0).minimum(-0.0)} maximum {(-0.0).maximum(0.0)} {(1.0).minimum(z / z)}")
+    println(f"nan {nan} {-nan} {hidden(0.0) / hidden(0.0)} {-(hidden(0.0) / hidden(0.0))} {hidden(-1.0).sqrt():.2}")
+    println(f"sign {(3.0).copy_sign(nan)} {(3.0).copy_sign(-nan)} {(3.0).copy_sign(hidden(-1.0).sqrt())}")
+    println(f"copied {(3.0).copy_sign(-0.0)} {(-3.0).copy_sign(1.0)} {f64::parse("-nan") catch 0.0}")
+}
+
+u0 libm() {
+    same("sin", (0.7).sin(), hidden(0.7).sin())
+    same("cos", (0.7).cos(), hidden(0.7).cos())
+    same("tan", (0.7).tan(), hidden(0.7).tan())
+    same("exp", (0.7).exp(), hidden(0.7).exp())
+    same("exp2", (0.7).exp2(), hidden(0.7).exp2())
+    same("ln", (0.7).ln(), hidden(0.7).ln())
+    same("log2", (0.7).log2(), hidden(0.7).log2())
+    same("log10", (0.7).log10(), hidden(0.7).log10())
+    same("pow", (0.7).pow(2.0), hidden(0.7).pow(hidden(2.0)))
+    same("pow root", (0.7).pow(0.5), hidden(0.7).pow(hidden(0.5)))
+    same("pow of a zero", (-0.0).pow(0.5), hidden(-0.0).pow(hidden(0.5)))
+}
+
+u0 rounding() {
+    mut n := -40i32
+    while n < 40 {
+        same("powi", (1.1).powi(n), hidden(1.1).powi(n))
+        n += 1
+    }
+    println(f"powi {(1.1).powi(13)} {(1.1).powi(-7)} {(2.0).powi(i32::MIN)}")
+    same("powi 13", (1.1).powi(13), hidden(1.1).powi(13))
+    same("fma", (0.1).fma(10.0, -1.0), hidden(0.1).fma(hidden(10.0), hidden(-1.0)))
+    same("two roundings", 0.1 * 10.0 + -1.0, hidden(0.1) * hidden(10.0) + hidden(-1.0))
+    println(f"rounded once {(0.1).fma(10.0, -1.0)}, twice {hidden(0.1) * 10.0 - 1.0}")
+    same("remainder", -7.5 % 2.5, hidden(-7.5) % hidden(2.5))
+    same("subnormal", 5e-324 * 0.5, hidden(5e-324) * hidden(0.5))
+    same("subnormal sum", 5e-324 + 5e-324, hidden(5e-324) + hidden(5e-324))
+    same("round", (-0.3).round(), hidden(-0.3).round())
+}
+
+u0 conversions() {
+    z := 0.0
+    println(f"{1e10 as i32} {hidden(1e10) as i32} {-1.0 as u8} {hidden(-1.0) as u8} {(z / z) as i64} {hidden(-1e300) as i64}")
+    // rounded once, not to `f64` first
+    k := 9_007_199_791_611_905u64
+    println(f"{(k as f32) as u64} {(black_box(k) as f32) as u64}")
+}
+
+u8 main() {
+    zeros_and_nan()
+    libm()
+    rounding()
+    conversions()
+    0
+}

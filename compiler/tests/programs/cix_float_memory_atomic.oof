@@ -18,7 +18,7 @@ u0 floats() {
     io::println(f"{math::abs(-2.5)} {math::abs(-0.0f32)} {math::pow(2.0, 10.0)} {math::powi(1.5f32, 2)} {math::sqrt(16.0f32)}")
     io::println(f"{cmp::floor(-1.5)} {cmp::ceil(-1.5)} {cmp::trunc(-1.7)} {cmp::round(2.5)} {cmp::round(-2.5)} {cmp::round_even(2.5)} {cmp::round_even(3.5)}")
     io::println(f"{math::exp(0.0)} {math::exp2(10.0)} {math::log2(1024.0)} {math::log10(1000.0)} {math::sin(0.0)} {math::cos(0.0)} {math::tan(0.0)}")
-    io::println(f"{float::fma(2.0, 3.0, 1.0)} {float::mul_add(2.0f32, 3.0f32, 1.0f32)} {float::copy_sign(3.0, -1.0)}")
+    io::println(f"{float::fma(2.0, 3.0, 1.0)} {float::copy_sign(3.0, -1.0)}")
 }
 
 u0 memory() {

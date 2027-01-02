@@ -2,6 +2,7 @@
 #include "../oofrt.h"
 
 #include <assert.h>
+#include <fenv.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -820,8 +821,35 @@ static void lock_order_tests(void) {
     assert(ok);
 }
 
+static void store_rounding(void *p) { **(int **)p = fegetround(); }
+
+/* a thread starts with the usual rounding mode, not with that of the thread that starts it */
+static void test_float_mode(void) {
+    fesetround(FE_UPWARD);
+    void *pool = oofrt_executor_new(1, false);
+    for (int queued = 0; queued < 2; queued++) {
+        int mode = -1;
+        int **env = oofrt_env_alloc(sizeof *env);
+        *env = &mode;
+        oofrt_task *task = oofrt_task_new(store_rounding, env, NULL);
+        if (queued) {
+            oofrt_task_submit(task, pool);
+        } else {
+            oofrt_task_start(task);
+        }
+        oofrt_task_join(task);
+        oofrt_task_free(task);
+        assert(mode == FE_TONEAREST);
+    }
+    oofrt_executor_release(pool);
+    assert(fegetround() == FE_UPWARD);
+    oofrt_float_mode();
+    assert(fegetround() == FE_TONEAREST);
+}
+
 int main(void) {
     alarm(60); /* a starved or deadlocked test fails instead of hanging */
+    test_float_mode();
     /* allocation gives a zeroed header and an aligned payload */
     long *p = oofrt_alloc(sizeof(long), _Alignof(long), OOFRT_HEADER_WORDS);
     oofrt_header *h = oofrt_header_of(p);

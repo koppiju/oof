@@ -37,6 +37,7 @@ mod library;
 mod nested_types;
 mod parsed;
 mod prelude_index;
+pub(crate) mod retired_items;
 mod scope;
 mod sources;
 mod unloaded_traits;
@@ -1055,8 +1056,10 @@ impl<'a> Loader<'a> {
                             None => {
                                 let msg = format!("module '{target_name}' has no item named '{entry_name}'");
                                 let names = self.program.module(target).names.keys().map(String::as_str);
-                                let d = Diag::error(module, entry.path_span(), msg);
-                                let d = match closest(&entry_name, names) {
+                                let span = entry.path_span();
+                                let d = Diag::error(module, span, msg);
+                                let d = retired_items::explain_import(d, &target_name, &entry_name, span);
+                                let d = d.unwrap_or_else(|d| match closest(&entry_name, names) {
                                     _ if !entry.outer.is_empty() => d.note(
                                         "a path in a `use` names a type declared inside a struct; variants and functions of a \
                                          type are not imported",
@@ -1065,7 +1068,7 @@ impl<'a> Loader<'a> {
                                     None => {
                                         d.hint(format!("check the spelling, or declare the item in '{target_name}'"))
                                     }
-                                };
+                                });
                                 self.diags.push(d);
                             }
                         }

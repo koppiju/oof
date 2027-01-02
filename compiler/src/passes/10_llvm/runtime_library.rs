@@ -114,7 +114,7 @@ fn compile(program: &LlvmProgram, flags: &[&str], dir: &Path) -> Result<Frames, 
     write(&dir.join(BRIDGE), &program.bridge.source(BridgeParts::Called))?;
     let sanitizers = Sanitizers::of(flags);
     write(&dir.join(SOURCE), &sanitizers.mark(&library_ir(&program.modules(1).concat())))?;
-    let mut bridge = std::process::Command::new(clang::program());
+    let mut bridge = clang::command();
     bridge.current_dir(dir).args(C_FLAGS).args(flags).args(sanitizers.bridge_flags()).args(["-I", ".", "-c", "-emit-llvm", BRIDGE, "-o", BRIDGE_BITCODE]);
     run(&mut bridge)?;
     let mut args: Vec<std::ffi::OsString> = IR_FLAGS.iter().map(Into::into).collect();

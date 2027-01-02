@@ -581,12 +581,12 @@ fn emits((_, ir): &(String, String), name: &str) -> bool {
 #[test]
 fn programs_without_arguments_keep_a_plain_main() {
     let code = generated_code(&build_command("timing"));
-    assert!(code.0.contains("int main(void) {\n    oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_globals();"), "no setup before `main`");
+    assert!(code.0.contains("int main(void) {\n    oofrt_float_mode();\n    oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_globals();"), "no setup before `main`");
     assert!(!emits(&code, "env::receive_args"), "the entry hook of `sal.env` is not emitted");
     let code = generated_code(&build_command("env"));
-    // the entry hook of `sal.env` receives the arguments before anything else runs
+    // the entry hook of `sal.env` receives the arguments before any other code of the program runs
     let main = &code.0[code.0.find("int main(int argc, char **argv) {").expect("main receives the arguments")..];
-    let first = main.lines().nth(1).unwrap_or_default().trim();
+    let first = main.lines().nth(2).unwrap_or_default().trim();
     assert!(first.starts_with("oof_f_") && first.ends_with("(argc, (void *)argv);"), "{first}");
     assert!(emits(&code, "env::receive_args"));
 }

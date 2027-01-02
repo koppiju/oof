@@ -92,6 +92,7 @@ mod test_main;
 mod traces;
 mod types;
 mod units;
+pub mod user_flags;
 mod variant_ids;
 mod work_list;
 

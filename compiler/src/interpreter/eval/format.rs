@@ -125,13 +125,12 @@ fn c_fixed(v: f64, precision: usize) -> String {
     }
 }
 
-/// The C text of an infinite or NaN value (`inf`, `-inf`, `nan`, `-nan`).
+/// The text of an infinite or NaN value: `inf`, `-inf` or `nan` (the sign of a NaN is unspecified and never shown).
 fn special(v: f64) -> Option<String> {
-    let sign = if v.is_sign_negative() { "-" } else { "" };
     if v.is_nan() {
-        return Some(format!("{sign}nan"));
+        return Some("nan".to_string());
     }
-    v.is_infinite().then(|| format!("{sign}inf"))
+    v.is_infinite().then(|| if v < 0.0 { "-inf" } else { "inf" }.to_string())
 }
 
 /// C's `%.*g` with `p` significant digits: the exponent form if the exponent is below -4 or not below `p`,

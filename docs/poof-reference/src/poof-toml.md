@@ -125,7 +125,8 @@ Whether errors record the places through which they are passed on. The default i
 ### `cflags` {#cflags}
 
 Further flags for clang and for linking, as an array: `["-march=native"]`. They follow `-O<opt-level>` and are followed by those in
-the environment variable [`OOFC_CFLAGS`](../../compiler-reference/book/environment.html#oofc_cflags).
+the environment variable [`OOFC_CFLAGS`](../../compiler-reference/book/environment.html#oofc_cflags),
+which also lists the flags that are supported.
 
 ### `strict` {#strict}
 

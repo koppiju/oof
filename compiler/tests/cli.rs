@@ -537,9 +537,72 @@ fn owns_is_answered_without_cycle_checks() {
     }
 }
 
+/// Floating point operations give the same results in loops with vector instructions, which clang uses from `-O2` on; it
+/// must not be told to compute them less exactly.
+#[test]
+fn optimization_keeps_the_results_of_floating_point_loops() {
+    let dir = common::target_tmp().join("cli-float-loops");
+    std::fs::create_dir_all(&dir).unwrap();
+    let exe = dir.join("float_loops_fixed");
+    let build = |cflags: &str| {
+        common::command(env!("CARGO_BIN_EXE_oofc"))
+            .args(["build", "tests/programs/float_loops_fixed.oof", "-o"])
+            .arg(&exe)
+            .env("OOFC_CFLAGS", cflags)
+            .output()
+            .expect("failed to run the compiler")
+    };
+    for cflags in ["-O2", "-O3 -march=native"] {
+        let built = build(cflags);
+        assert!(built.status.success(), "{cflags}: {}", String::from_utf8_lossy(&built.stderr));
+        let run = common::command(&exe).output().expect("failed to run the program");
+        let expected = std::fs::read_to_string("tests/programs/float_loops_fixed.stdout").unwrap();
+        assert_eq!(String::from_utf8_lossy(&run.stdout), expected, "{cflags}");
+    }
+    let refused = build("-O2 -Wp,-ffast-math");
+    let stderr = String::from_utf8_lossy(&refused.stderr);
+    assert!(!refused.status.success() && stderr.contains("the flag `-Wp,-ffast-math` for clang is not supported"), "{stderr}");
+}
+
+/// A library that changes the floating point mode before `main` starts (as `crtfastmath.o` does) has no influence on the
+/// program, its tasks and the destructors at their ends, whose operations with constant arguments the optimizer computes in the usual mode.
+#[test]
+fn a_changed_floating_point_mode_is_reset() {
+    let dir = common::target_tmp().join("cli-float-mode");
+    std::fs::create_dir_all(&dir).unwrap();
+    let (library, object, src, exe) = (dir.join("mode.c"), dir.join("mode.o"), dir.join("mode.oof"), dir.join("mode"));
+    let c = "#include <fenv.h>\n\
+        __attribute__((constructor)) static void change(void) {\n    fesetround(FE_UPWARD);\n\
+        #ifdef __x86_64__\n    __builtin_ia32_ldmxcsr(__builtin_ia32_stmxcsr() | 0x8040);\n#endif\n}\n";
+    std::fs::write(&library, c).unwrap();
+    let compiled = common::command("clang").arg("-c").arg(&library).arg("-o").arg(&object).status().expect("clang runs");
+    assert!(compiled.success());
+    // `LAST` is destroyed at the end of each task, on the thread of the pool, and of the program
+    let program = "use std.io::{ println }\nuse std.thread\nuse cix.hint::{ black_box }\n\
+        u1 usual() { black_box(1.0) / 3.0 == 1.0 / 3.0 && black_box(1e-310) * 0.5 > 0.0 }\n\
+        struct Last(*u8 id)\nimpl Last { @implicit pub u0 drop(Self self) { println(f\"end {usual()}\") } }\n\
+        @tls Last LAST = Last(new 1u8)\n\
+        u8 main() {\n    task := thread::spawn usual()\n    println(f\"{usual()} {Future::join(task)}\")\n    \
+        pool := thread::Pool(1)\n    queued := pool.spawn usual()\n    println(f\"{Future::join(queued)}\")\n    0\n}\n";
+    std::fs::write(&src, program).unwrap();
+    let built = common::command(env!("CARGO_BIN_EXE_oofc"))
+        .arg("build")
+        .arg(&src)
+        .arg("-o")
+        .arg(&exe)
+        .env("OOFC_CFLAGS", &object)
+        // clang adds the flags of this variable, which must not reach it
+        .env("CCC_OVERRIDE_OPTIONS", "+-ffast-math")
+        .output()
+        .expect("failed to run the compiler");
+    assert!(built.status.success(), "{}", String::from_utf8_lossy(&built.stderr));
+    let run = common::command(&exe).output().expect("failed to run the program");
+    assert_eq!(String::from_utf8_lossy(&run.stdout), "end true\ntrue true\nend true\ntrue\nend true\n");
+}
+
 /// The executed ownership checks, their walk steps and the ownership bookkeeping of `ownership_labels.oof` built
 /// with `--ownership-repr=<repr>`, counted by the measurement hooks of the runtime (`OOFRT_OWNERSHIP_CHECK`,
-/// `_STEP`, `_UPDATE`) in a header that is force-included.
+/// `_STEP`, `_UPDATE`) in a header that a wrapper of clang includes.
 fn ownership_counts(repr: &str) -> [u64; 3] {
     let out_dir = common::target_tmp().join("cli-hooks");
     std::fs::create_dir_all(&out_dir).unwrap();
@@ -556,20 +619,30 @@ fn ownership_counts(repr: &str) -> [u64; 3] {
          #define OOFRT_OWNERSHIP_UPDATE() ((void)oof_counts[2]++)\n",
     )
     .unwrap();
+    let clang = out_dir.join("clang-with-counts");
+    std::fs::write(&clang, format!("#!/bin/sh\nexec clang -include '{}' \"$@\"\n", counts.display())).unwrap();
+    std::fs::set_permissions(&clang, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
     let exe = out_dir.join(format!("ownership_labels_{repr}"));
     let build = common::command(env!("CARGO_BIN_EXE_oofc"))
         .args(["build", "tests/programs/ownership_labels.oof", "-o"])
         .arg(&exe)
         .arg(format!("--ownership-repr={repr}"))
-        .env("OOFC_CFLAGS", format!("-include {}", counts.display()))
+        .env("OOFC_CLANG", &clang)
+        // the cache cannot tell the wrapper from clang
+        .env("OOFC_RT_CACHE", "off")
         .output()
         .expect("failed to run the compiler");
     assert!(build.status.success(), "{}", String::from_utf8_lossy(&build.stderr));
     let run = common::command(&exe).output().expect("failed to run the program");
     let stderr = String::from_utf8_lossy(&run.stderr);
-    let line = stderr.lines().find_map(|l| l.strip_prefix("counts ")).expect("the counts are printed");
-    let counts: Vec<u64> = line.split(' ').map(|n| n.parse().unwrap()).collect();
-    counts.try_into().expect("three counts")
+    let mut counts = [0; 3];
+    // the parts of the program that are linked separately count on their own
+    for line in stderr.lines().filter_map(|l| l.strip_prefix("counts ")) {
+        for (count, n) in counts.iter_mut().zip(line.split(' ')) {
+            *count += n.parse::<u64>().unwrap();
+        }
+    }
+    counts
 }
 
 /// The measurement hooks see every executed check, step and parent update; the descent executes the same checks
@@ -735,7 +808,7 @@ fn stack_checks_need_no_setup_before_main() {
     let ir = std::fs::read_to_string(build_dir.join("oof_program.ll")).unwrap();
     assert!(ir.contains("call void @oofll_rt_stack_slow("), "the program has a stack check");
     let c = std::fs::read_to_string(build_dir.join("stack_mutual_recursion.c")).unwrap();
-    assert!(c.contains("int main(void) {\n    oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_globals();"), "no setup before `main`");
+    assert!(c.contains("int main(void) {\n    oofrt_float_mode();\n    oofrt_thread_hooks(oof_init_tls, oof_drop_tls);\n    oof_init_globals();"), "no setup before `main`");
     let run = common::command(&exe).output().expect("the program runs");
     assert_eq!(String::from_utf8_lossy(&run.stdout), "true true false\n");
 }

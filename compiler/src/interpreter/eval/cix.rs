@@ -76,6 +76,7 @@ impl<'a> Machine<'a> {
                 let pick_a = if call.op == Min { a < b } else { a > b };
                 if pick_a { x(0) } else { x(1) }
             }
+            Expect | BlackBox => x(0),
             op if s.class == Class::Float => match float_math(op, &vals, s) {
                 Some(v) => v,
                 None => return Err(self.unsupported(&format!("the `cix` intrinsic `{}`", op.spec().name))),
@@ -120,7 +121,6 @@ impl<'a> Machine<'a> {
                 return self.mem.write_uint(d.addr.offset_by(flag_at), 1, u64::from(written)).or_fault(self);
             }
             AtomicFence | SpinLoop | Prefetch => return Ok(()),
-            Expect | BlackBox => x(0),
             op => return Err(self.unsupported(&format!("the `cix` intrinsic `{}`", op.spec().name))),
         };
         self.store_result(dest, Val::Scalar(result))
@@ -179,13 +179,15 @@ fn float_math(op: CixOp, vals: &[u64], s: ScalarTy) -> Option<u64> {
     let unary = |f: fn(f64) -> f64, g: fn(f32) -> f32| if single { f64::from(g(x(0) as f32)) } else { f(x(0)) };
     let value = match op {
         Abs => x(0).abs(),
-        Min => x(0).min(x(1)),
-        Max => x(0).max(x(1)),
+        // the other one if one is NaN
+        Min | Max if x(0).is_nan() => x(1),
+        Min | Max if x(1).is_nan() => x(0),
+        Min | Max => ieee_extreme(op == Min, x(0), x(1)),
         Minimum | Maximum => ieee_extreme(op == Minimum, x(0), x(1)),
         Pow => if single { f64::from((x(0) as f32).powf(x(1) as f32)) } else { x(0).powf(x(1)) },
         Powi => {
             let n = int_value(vals.get(1).copied().unwrap_or(0), ScalarTy { size: 4, class: Class::Signed }) as i32;
-            if single { f64::from((x(0) as f32).powi(n)) } else { x(0).powi(n) }
+            powi(x(0), n, |v| if single { f64::from(v as f32) } else { v })
         }
         Sqrt => unary(f64::sqrt, f32::sqrt),
         Sin => unary(f64::sin, f32::sin),
@@ -202,11 +204,8 @@ fn float_math(op: CixOp, vals: &[u64], s: ScalarTy) -> Option<u64> {
         Round => x(0).round(),
         RoundEven => x(0).round_ties_even(),
         Fma => if single { f64::from((x(0) as f32).mul_add(x(1) as f32, x(2) as f32)) } else { x(0).mul_add(x(1), x(2)) },
-        MulAdd => {
-            let p = if single { f64::from((x(0) * x(1)) as f32) } else { x(0) * x(1) };
-            p + x(2)
-        }
-        CopySign => x(0).copysign(x(1)),
+        // the sign of a NaN is unspecified, so it counts as positive
+        CopySign => x(0).copysign(if x(1).is_nan() { 1.0 } else { x(1) }),
         IsNan => return Some(u64::from(x(0).is_nan())),
         IsInfinite => return Some(u64::from(x(0).is_infinite())),
         IsFinite => return Some(u64::from(x(0).is_finite())),
@@ -217,6 +216,23 @@ fn float_math(op: CixOp, vals: &[u64], s: ScalarTy) -> Option<u64> {
         _ => return None,
     };
     Some(float_bits(value, s))
+}
+
+/// `x` to the power `n` by repeated squaring, each step rounded to the type by `round` (`oofrt_powi` of the runtime; not
+/// `f64::powi`, whose order of multiplications is unspecified).
+fn powi(mut x: f64, n: i32, round: impl Fn(f64) -> f64) -> f64 {
+    let mut left = n.unsigned_abs();
+    let mut result = 1.0;
+    loop {
+        if left & 1 == 1 {
+            result = round(result * x);
+        }
+        left >>= 1;
+        if left == 0 {
+            return if n < 0 { round(1.0 / result) } else { result };
+        }
+        x = round(x * x);
+    }
 }
 
 /// IEEE 754 `minimum` / `maximum`: NaN if either operand is, and `-0 < +0`.

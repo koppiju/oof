@@ -265,9 +265,9 @@ impl<'p> Checker<'p> {
             Ok(explained) => return self.emit(explained),
             Err(d) => d,
         };
-        let d = match (self.type_member_of_module(path), self.retired_rename(path)) {
+        let d = match (self.type_member_of_module(path), self.former_function(path)) {
             (Some(member), _) => self.type_member_hint(d, path, span, member),
-            (None, Some(rename)) => rename.explain(d, span),
+            (None, Some(former)) => former.explain(d, span),
             (None, None) => self.unknown_name_hint(
                 d,
                 path,

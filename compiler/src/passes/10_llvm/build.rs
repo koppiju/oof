@@ -7,7 +7,6 @@
 //! (`c_parts::clang`): the module's functions take part in the stack bounds like those of the C parts.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use super::LlvmProgram;
 use super::bridge::BridgeParts;
@@ -85,7 +84,7 @@ fn compile_modules(program: &LlvmProgram, count: usize, dir: &Path, flags: &[&st
     let sanitizers = Sanitizers::of(flags);
     let include = [std::ffi::OsString::from("-I"), dir.as_os_str().to_owned()];
     timing::time("clang bridge", || {
-        let mut clang = Command::new(clang::program());
+        let mut clang = clang::command();
         clang.args(C_FLAGS).args(flags).args(sanitizers.bridge_flags()).args(&include);
         run(clang.args(["-c", "-emit-llvm"]).arg(&bridge).arg("-o").arg(&bitcode))
     })?;

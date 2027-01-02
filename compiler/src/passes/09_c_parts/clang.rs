@@ -22,11 +22,18 @@ const CLANG: &str = "clang";
 /// The environment variable that names another clang (`OOFC_CLANG`).
 pub const CLANG_VAR: &str = "OOFC_CLANG";
 
+/// The environment variables that add flags to every run of clang, past the check of [`super::user_flags`].
+const HIDDEN_FLAGS_VARS: [&str; 2] = ["CCC_OVERRIDE_OPTIONS", "CLANG_CONFIG_PATH"];
+
+/// Keeps `a * b + c` two operations, each rounded: with one instruction for both, the result would depend on the
+/// processor and on whether the optimizer computes it (see [`super::user_flags`]).
+const TWO_ROUNDINGS: &str = "-ffp-contract=off";
+
 /// The flags of clang for C sources.
-pub const C_FLAGS: [&str; 4] = ["-std=c11", "-O1", "-w", "-pthread"];
+pub const C_FLAGS: [&str; 5] = ["-std=c11", "-O1", "-w", "-pthread", TWO_ROUNDINGS];
 
 /// The flags of clang for IR.
-pub const IR_FLAGS: [&str; 2] = ["-O1", "-Wno-override-module"];
+pub const IR_FLAGS: [&str; 3] = ["-O1", "-Wno-override-module", TWO_ROUNDINGS];
 
 /// The copies of a constant size up to which the code generator inlines `memcpy`/`memset` (x86-64: 8 stores of 16
 /// bytes); larger ones may become calls of the C library.
@@ -40,6 +47,15 @@ const RETURN_ADDRESS: u64 = 8;
 /// The clang command (`$OOFC_CLANG`, default `clang`).
 pub fn program() -> String {
     std::env::var(CLANG_VAR).ok().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| CLANG.to_string())
+}
+
+/// A run of clang ([`program`]) that takes flags from its arguments only.
+pub fn command() -> Command {
+    let mut cmd = Command::new(program());
+    for var in HIDDEN_FLAGS_VARS {
+        cmd.env_remove(var);
+    }
+    cmd
 }
 
 /// One compilation by clang of a source (C or IR) into an object file.
@@ -68,7 +84,7 @@ impl Job {
 
     /// clang with the arguments of the job, then `flags`, in the job's working directory.
     fn command(&self, args: &[OsString], flags: &[&str]) -> Command {
-        let mut cmd = Command::new(program());
+        let mut cmd = command();
         cmd.args(args).args(flags);
         if let Some(cwd) = &self.cwd {
             cmd.current_dir(cwd);

@@ -178,9 +178,8 @@ impl Cx<'_> {
                 let cmp = if call.op == Min { "<" } else { ">" };
                 format!("{{ {dcty} a = {}, b = {}; {dst} = a {cmp} b ? a : b; }}", x(0), x(1))
             }
-            (Min | Max, _, Some(fl)) => {
-                format!("{dst} = {}({}, {});", libm(if call.op == Min { "fmin" } else { "fmax" }, fl), x(0), x(1))
-            }
+            (Min, _, Some(fl)) => format!("{dst} = {}({}, {});", libm("oofrt_fmin", fl), x(0), x(1)),
+            (Max, _, Some(fl)) => format!("{dst} = {}({}, {});", libm("oofrt_fmax", fl), x(0), x(1)),
             (Minimum, _, Some(_)) => format!(
                 "{{ {dcty} a = {}, b = {}; \
                  {dst} = (a != a || b != b) ? a + b : a < b ? a : b < a ? b : (signbit(a) ? a : b); }}",
@@ -193,16 +192,12 @@ impl Cx<'_> {
                 x(0),
                 x(1)
             ),
-            (Pow, _, Some(fl)) => format!("{dst} = {}({}, {});", libm("pow", fl), x(0), x(1)),
-            (Powi, _, Some(fl)) => {
-                let b = if fl == FloatTy::F32 { "__builtin_powif" } else { "__builtin_powi" };
-                format!("{dst} = {b}({}, (int)({}));", x(0), x(1))
+            (Pow, _, Some(fl)) => format!("{dst} = {}({}, {});", libm("oofrt_pow", fl), x(0), x(1)),
+            (Powi, _, Some(fl)) => format!("{dst} = {}({}, (int32_t)({}));", libm("oofrt_powi", fl), x(0), x(1)),
+            (Sin | Cos | Tan | Exp | Exp2 | Log | Log2 | Log10, _, Some(fl)) => {
+                format!("{dst} = oofrt_{}({});", libm(unary_libm(call.op), fl), x(0))
             }
-            (
-                Sqrt | Sin | Cos | Tan | Exp | Exp2 | Log | Log2 | Log10 | Floor | Ceil | Trunc | Round | RoundEven,
-                _,
-                Some(fl),
-            ) => {
+            (Sqrt | Floor | Ceil | Trunc | Round | RoundEven, _, Some(fl)) => {
                 format!("{dst} = {}({});", libm(unary_libm(call.op), fl), x(0))
             }
             (Compare, Some(_), _) => format!(
@@ -212,8 +207,10 @@ impl Cx<'_> {
                 c = int.as_ref().map_or("", |i| i.cty)
             ),
             (Fma, _, Some(fl)) => format!("{dst} = {}({}, {}, {});", libm("fma", fl), x(0), x(1), x(2)),
-            (MulAdd, _, Some(_)) => format!("{dst} = {} * {} + {};", x(0), x(1), x(2)),
-            (CopySign, _, Some(fl)) => format!("{dst} = {}({}, {});", libm("copysign", fl), x(0), x(1)),
+            // the sign of a NaN is unspecified, so it counts as positive
+            (CopySign, _, Some(fl)) => {
+                format!("{{ {dcty} b = {}; {dst} = {}({}, b != b ? 1 : b); }}", x(1), libm("copysign", fl), x(0))
+            }
             (IsNan, _, Some(_)) => format!("{dst} = isnan({}) != 0;", x(0)),
             (IsInfinite, _, Some(_)) => format!("{dst} = isinf({}) != 0;", x(0)),
             (IsFinite, _, Some(_)) => format!("{dst} = isfinite({}) != 0;", x(0)),

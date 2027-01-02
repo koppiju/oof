@@ -14,11 +14,13 @@
 #ifndef OOFRT_H
 #define OOFRT_H
 
+#include <errno.h>
 #include <math.h>
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 #include <stdlib.h>
+#include <string.h>
 
 /* Workaround for a miscompilation by GCC 15.2 at -O1 (not at -O2/-O3, not with clang); the generated C is valid.
  * Pattern: `f` passes the address of a local inside an aggregate that is passed in memory (more than two words,
@@ -45,6 +47,95 @@ static inline uint64_t oofrt_bitreverse64(uint64_t x) {
     x = ((x >> 4) & 0x0F0F0F0F0F0F0F0FULL) | ((x & 0x0F0F0F0F0F0F0F0FULL) << 4);
     return __builtin_bswap64(x);
 }
+
+/* The functions of the C math library that may round their results differently on every machine (sin, exp, pow, ..). An
+ * optimizer that computes such a call with constant arguments uses the library of the machine that builds the program, or
+ * replaces it (`pow(x, 2)` by `x * x`), so the same arguments could give two results in one run; conditions of
+ * functions and the checks they save rely on one. The empty `asm` hides the argument, and `noinline` keeps the call
+ * apart from others (`sin` and `cos` of one argument become `sincos` on some systems). The optimizer may still merge equal
+ * calls and move them out of loops, which cannot change a result: `const` says that they depend on the arguments only. For
+ * that, they leave `errno` as it was. */
+#define OOFRT_LIBM_CALL static __attribute__((noinline, unused, const))
+#define OOFRT_LIBM_UNARY(f, T) \
+    OOFRT_LIBM_CALL T oofrt_##f(T x) { \
+        __asm__("" : "+m"(x)); \
+        int saved = errno; \
+        T result = f(x); \
+        errno = saved; \
+        return result; \
+    }
+#define OOFRT_LIBM_POW(f, T) \
+    OOFRT_LIBM_CALL T oofrt_##f(T x, T y) { \
+        __asm__("" : "+m"(x), "+m"(y)); \
+        int saved = errno; \
+        T result = f(x, y); \
+        errno = saved; \
+        return result; \
+    }
+OOFRT_LIBM_UNARY(sin, double)
+OOFRT_LIBM_UNARY(sinf, float)
+OOFRT_LIBM_UNARY(cos, double)
+OOFRT_LIBM_UNARY(cosf, float)
+OOFRT_LIBM_UNARY(tan, double)
+OOFRT_LIBM_UNARY(tanf, float)
+OOFRT_LIBM_UNARY(exp, double)
+OOFRT_LIBM_UNARY(expf, float)
+OOFRT_LIBM_UNARY(exp2, double)
+OOFRT_LIBM_UNARY(exp2f, float)
+OOFRT_LIBM_UNARY(log, double)
+OOFRT_LIBM_UNARY(logf, float)
+OOFRT_LIBM_UNARY(log2, double)
+OOFRT_LIBM_UNARY(log2f, float)
+OOFRT_LIBM_UNARY(log10, double)
+OOFRT_LIBM_UNARY(log10f, float)
+OOFRT_LIBM_POW(pow, double)
+OOFRT_LIBM_POW(powf, float)
+
+/* `cix.math::min` / `max` of floating point numbers: the other one if one is NaN, and -0.0 is smaller than 0.0, IEEE 754's
+ * `minimumNumber`. The comparison alone decides for two different numbers; the rare rest is in a branch of its own: equal
+ * numbers differ at most in the sign of a zero, which the `ZEROS` of the bits combines. Not `fmin`, whose result for zeros
+ * of different signs is unspecified, and not `__builtin_elementwise_minimumnum`: with clang 23, a loop with vector
+ * instructions orders the zeros wrongly. */
+#define OOFRT_EXTREME(f, T, BITS, BEFORE, ZEROS) \
+    static inline T f(T a, T b) { \
+        T result = b BEFORE a ? b : a; \
+        if (__builtin_expect(!(a < b || b < a), 0)) { \
+            if (a == b) { \
+                BITS x, y; \
+                memcpy(&x, &a, sizeof x); \
+                memcpy(&y, &b, sizeof y); \
+                x ZEROS y; \
+                memcpy(&result, &x, sizeof x); \
+            } else { \
+                result = a != a ? b : a; \
+            } \
+        } \
+        return result; \
+    }
+OOFRT_EXTREME(oofrt_fmin, double, uint64_t, <, |=)
+OOFRT_EXTREME(oofrt_fminf, float, uint32_t, <, |=)
+OOFRT_EXTREME(oofrt_fmax, double, uint64_t, >, &=)
+OOFRT_EXTREME(oofrt_fmaxf, float, uint32_t, >, &=)
+
+/* `cix.math::powi`: `x` to the power `n` by repeated squaring. Not `__builtin_powi`, whose order of multiplications,
+ * and so the result, differs between constant and other arguments. */
+#define OOFRT_POWI(f, T) \
+    static inline T f(T x, int32_t n) { \
+        uint32_t left = n < 0 ? 0u - (uint32_t)n : (uint32_t)n; \
+        T result = 1; \
+        for (;;) { \
+            if (left & 1) { \
+                result *= x; \
+            } \
+            left >>= 1; \
+            if (left == 0) { \
+                return n < 0 ? 1 / result : result; \
+            } \
+            x *= x; \
+        } \
+    }
+OOFRT_POWI(oofrt_powi, double)
+OOFRT_POWI(oofrt_powif, float)
 
 /* `cix.hint::spin_loop`: the processor's busy-wait hint. */
 #if defined(__x86_64__) || defined(__i386__)
@@ -904,6 +995,11 @@ void oofrt_task_start(oofrt_task *task);
 void *oofrt_executor_new(size_t threads, bool serial);
 void oofrt_executor_release(void *executor);
 void oofrt_task_submit(oofrt_task *task, void *executor);
+/* Sets the floating point mode of the running thread: rounding to nearest, subnormal numbers as they are. The compiler
+ * computes operations with constant arguments in this mode, so the others must run in it as well, but a library can
+ * change it before `main` starts (`crtfastmath.o`), and a thread inherits it. The first thing the generated `main` and
+ * every thread of the runtime do. */
+void oofrt_float_mode(void);
 /* the functions every task runs when it starts and before it ends, on whichever thread runs it: they initialize and
  * destroy its `@tls` globals (port contract: every task starts with fresh thread-local globals). Set by the generated
  * `main` before the first task starts. */
@@ -958,11 +1054,11 @@ static inline oofrt_header *oofrt_untag_storage(oofrt_header *p) {
     return (oofrt_header *)((uintptr_t)p & ~OOFRT_STORAGE_TAG);
 }
 
-/* Measurement hooks of the ownership forest, no-ops unless defined before this header is included (the benchmark
- * tooling counts with them): OOFRT_OWNERSHIP_CHECK once per executed ownership check (`O`; the generated code calls
- * it), OOFRT_OWNERSHIP_STEP once per step of its walk (per ancestor visited with ownership parents, per object
- * relabelled with root labels, per root visited by a descent), OOFRT_OWNERSHIP_UPDATE once per object whose parent
- * or root label a bookkeeping operation (`o`) writes. */
+/* Measurement hooks of the ownership forest, no-ops unless defined before this header is included (tooling counts with
+ * them, through a wrapper of clang in `OOFC_CLANG` that adds `-include`): OOFRT_OWNERSHIP_CHECK once per executed
+ * ownership check (`O`; the generated code calls it), OOFRT_OWNERSHIP_STEP once per step of its walk (per ancestor
+ * visited with ownership parents, per object relabelled with root labels, per root visited by a descent),
+ * OOFRT_OWNERSHIP_UPDATE once per object whose parent or root label a bookkeeping operation (`o`) writes. */
 #ifndef OOFRT_OWNERSHIP_CHECK
 #define OOFRT_OWNERSHIP_CHECK() ((void)0)
 #endif

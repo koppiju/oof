@@ -1,0 +1,11 @@
+//@ compile-fail: whether it rounded once or twice depended on the processor
+// `mul_add` could round once for constant arguments and twice at run time; `fma` and `a * b + c` replace it.
+use std.io::{ println }
+use cix.float
+
+u8 main() {
+    x := 0.1
+    println(f"{x.mul_add(10.0, -1.0)}")
+    println(f"{float::mul_add(x, 10.0, -1.0)}")
+    0
+}

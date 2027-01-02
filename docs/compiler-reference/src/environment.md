@@ -14,6 +14,33 @@ $ OOFC_CFLAGS="-O2 -march=native" oofc build main.oof
 Additional flags for clang and for linking, separated by spaces. They follow the default flags, so `-O2` replaces the
 default `-O1`. `-fsanitize=address,undefined` helps to find mistakes in `unsafe` code.
 
+The compiler relies on
+[equal results for equal arguments](../../language-reference/book/types/primitive.html#floating-point-arithmetic) of floating
+point operations when it proves that a check is unnecessary. Many flags of clang change such results, for example `-ffast-math`,
+`-Ofast` and `-mfpmath=387`, so only these flags are supported, and all others are errors:
+
+| Purpose | Flags |
+|---|---|
+| Optimization | `-O`, `-O0` to `-O3`, `-Og`, `-Os`, `-Oz` |
+| Processor | `-march=`, `-mcpu=`, `-mtune=`, `-mcmodel=`, `-mprefer-vector-width=`, and `-m<feature>` or `-mno-<feature>` for a feature such as `avx2`, `fma` or `popcnt` (but not `-mno-sse`) |
+| Debugging | `-g`, `-g0` to `-g3`, `-ggdb`, `-glldb`, `-gdwarf-<n>`, `-gline-tables-only`, `-gz`, `-f[no-]omit-frame-pointer`, `-fno-optimize-sibling-calls` |
+| Warnings | `-w`, `-W<warning>` |
+| Finding mistakes | `-f[no-]sanitize=`, `-f[no-]sanitize-recover` |
+| Coverage and profiles | `-fprofile-…`, `-fcoverage-mapping` |
+| Protection | `-fstack-protector`, `-fstack-protector-strong`, `-fstack-protector-all`, `-fstack-clash-protection`, `-fcf-protection`, `-mbranch-protection=` |
+| Kind of code | `-fPIC`, `-fpic`, `-fPIE`, `-fpie`, `-fno-plt`, `-fvisibility=`, `-ffunction-sections`, `-fdata-sections`, `-pthread`, `-pipe` |
+| Target system | `--target=` for `x86_64`, `aarch64`, `arm64`, `riscv64` and `wasm32`, `--sysroot`, `-isysroot`, `--gcc-toolchain=`, `-mmacosx-version-min=`, `-mconsole`, `-mwindows` |
+| Headers | `-I`, `-isystem`, `-D` and `-U` for names of capital letters that do not start with `OOFRT` or `__` |
+| Linking | `-L`, `-l`, `-F`, `-framework`, `-static`, `-static-pie`, `-static-libgcc`, `-pie`, `-no-pie`, `-rdynamic`, `-s`, `-fuse-ld=`, object files and libraries, and `-Wl,` with usual flags such as `-rpath`, `--as-needed`, `--gc-sections`, `-dead_strip`, `-Map=<file>` and `-z,now` |
+
+`-flto` is not among them because the linker would then generate the code: the compiler could not read how much stack each
+function needs, which the [stack checks](../../language-reference/book/hbc/stack.html) rely on. Clang does not see the variable
+`CCC_OVERRIDE_OPTIONS`, which would add further flags.
+
+A library may change how the processor rounds before `main` starts, for example one that was linked with `-ffast-math`. Every
+program and every thread therefore starts by setting the usual mode: rounding to the nearest number, without treating very small
+numbers as zero.
+
 ### `OOFC_CLANG`
 
 The clang to use. The default is `clang`. It compiles the program and the *runtime*, the small C library that every oof

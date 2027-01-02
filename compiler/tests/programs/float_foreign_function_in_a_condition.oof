@@ -1,0 +1,31 @@
+//@ run
+// The optimizer knows the functions of the C library by their names and may replace a call where it sees the arguments:
+// `pow(2.0, y)` became `exp2(y)`, whose last digit can differ. It must not, as the condition of `at` is checked only once.
+use std.io::{ println }
+use cix.hint::{ black_box }
+
+extern "C" {
+    @pure
+    f64 pow(f64 x, f64 y)
+}
+
+@pure
+usize idx(f64 x, f64 y, f64 z) {
+    if unsafe pow(x, y) == z { 1 } else { 100_000_000 }
+}
+
+u32 at([]u32 xs, f64 x, f64 y, f64 z: idx(x, y, z) < xs.len) {
+    println(f"{xs.len} {idx(x, y, z)}")
+    xs[idx(x, y, z)]
+}
+
+u8 main() {
+    xs := [5u32, 6, 7]
+    y := black_box(1.9419208872765381)
+    println(f"{at(xs, 2.0, y, unsafe pow(2.0, y))}")
+    println(f"{at(xs, 2.0, y, unsafe pow(black_box(2.0), y))}")
+    // through a function pointer that the optimizer sees through
+    f := pow
+    println(f"{unsafe f(2.0, y) == unsafe pow(black_box(2.0), y)}")
+    0
+}

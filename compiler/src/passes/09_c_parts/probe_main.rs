@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 
 use super::Cx;
 use super::c_compiler::PROBE_MAIN;
-use super::globals::GLOBALS_SETUP;
+use super::globals::{FLOAT_MODE, GLOBALS_SETUP};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -42,7 +42,7 @@ impl Cx<'_> {
         format!(
             "int {PROBE_MAIN}(int argc, char **argv, void (*setup)(int, char **), \
              void (*call)(uint32_t, const uint64_t *), int fresh);\n\n\
-             static void oof_probe_setup(int argc, char **argv) {{\n    (void)argc;\n    (void)argv;{setup}\n    \
+             static void oof_probe_setup(int argc, char **argv) {{\n    (void)argc;\n    (void)argv;\n    {FLOAT_MODE}{setup}\n    \
              {GLOBALS_SETUP}\n}}\n\n"
         )
     }

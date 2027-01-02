@@ -30,7 +30,8 @@ Another place overrides it: `[mode.<name>]` counts more than `[settings]`, and t
 
 The compiler needs clang and, for linking, `cc`. Check that both are installed; [`OOFC_CLANG` and
 `CC`](../../compiler-reference/book/environment.html#oofc_clang) name other programs. If they are installed, look at the flags in
-`cflags` and in the environment variable `OOFC_CFLAGS`.
+`cflags` and in the environment variable `OOFC_CFLAGS`. Only [some flags](../../compiler-reference/book/environment.html#oofc_cflags)
+are supported.
 
 ### `there is no dependency …` {#no-dependency}
 

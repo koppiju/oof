@@ -39,6 +39,10 @@ impl Checker<'_> {
             Ok(d) => return self.emit(d),
             Err(d) => d,
         };
+        let d = match self.former_float_method(d, ty, name) {
+            Ok(d) => return self.emit(d),
+            Err(d) => d,
+        };
         let d = match if is_text { self.former_text_method(d, name) } else { Err(d) } {
             Ok(d) => return self.emit(d),
             Err(d) => d,

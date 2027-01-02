@@ -151,7 +151,7 @@ pub T .pow(T b)
 pub T .powi(i32 n)
 ```
 
-`this` to the power `b`, and to the integer power `n`.
+`this` to the power `b`, and to the integer power `n`. For a square, `x.powi(2)` is much faster than `x.pow(2.0)`.
 
 ### `exp`, `exp2` {#float-exp}
 
@@ -232,7 +232,8 @@ pub T .min(T b)
 pub T .max(T b)
 ```
 
-The smaller and the larger of two numbers. If one of them is NaN, the result is the other one.
+The smaller and the larger of two numbers. If one of them is NaN, the result is the other one. -0.0 counts as smaller
+than 0.0.
 
 ### `minimum`, `maximum` {#float-minimum}
 
@@ -241,8 +242,7 @@ pub T .minimum(T b)
 pub T .maximum(T b)
 ```
 
-The smaller and the larger of two numbers, but NaN if one of them is NaN. These methods also order the two zeros: -0.0 is
-smaller than 0.0.
+The smaller and the larger of two numbers, but NaN if one of them is NaN. -0.0 counts as smaller than 0.0.
 
 ### `clamp` {#float-clamp}
 
@@ -286,7 +286,7 @@ pub T .signum()
 pub T .copy_sign(T sign)
 ```
 
-The absolute value of `this` with the sign of `sign`.
+The absolute value of `this` with the sign of `sign`. If `sign` is NaN, its sign counts as positive.
 
 ## Multiply and add
 
@@ -298,15 +298,6 @@ pub T .fma(T b, T c)
 
 `this * b + c`, rounded once instead of twice, so the result is more precise. On processors without an instruction for
 it, this is slow.
-
-### `mul_add` {#float-mul_add}
-
-```oof,item
-pub T .mul_add(T b, T c)
-```
-
-`this * b + c`, rounded once where the processor has an instruction for it, and otherwise rounded twice. Use it for speed,
-and `fma` where the precision matters.
 
 ## Kinds of values
 

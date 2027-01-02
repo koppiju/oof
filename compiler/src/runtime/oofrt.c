@@ -1601,6 +1601,20 @@ void oofrt_task_view(oofrt_task *task, oofrt_header *root, bool exclusive, const
     task->views[task->nviews++] = v;
 }
 
+void oofrt_float_mode(void) {
+#if defined(__x86_64__) || defined(__i386__)
+    /* exceptions masked; the x87 unit, which the C library uses in places, with all its 64 bits */
+    uint32_t sse = 0x1f80;
+    uint16_t x87 = 0x037f;
+    __asm__ volatile("ldmxcsr %0\n\tfldcw %1" : : "m"(sse), "m"(x87));
+#elif defined(__aarch64__)
+    uint64_t mode = 0;
+    __asm__ volatile("msr fpcr, %0\n\tisb" : : "r"(mode));
+#elif defined(__riscv_flen)
+    __asm__ volatile("fsrm x0, x0");
+#endif
+}
+
 /* set once by `main` before any context starts (thread creation orders the write before the reads) */
 static void (*oofrt_thread_start)(void);
 static void (*oofrt_thread_end)(void);
@@ -1647,6 +1661,7 @@ __attribute__((noinline)) static void oofrt_run_task(oofrt_task *t) {
 }
 
 static void *oofrt_task_main(void *arg) {
+    oofrt_float_mode();
     oofrt_run_task(arg);
     return NULL;
 }
@@ -1725,6 +1740,7 @@ static oofrt_task *oofrt_executor_next(oofrt_executor *ex) {
  * task whose stack does not fit runs on a thread of its own, which this one waits for (so a serial executor still
  * runs one task at a time). */
 static void *oofrt_worker_main(void *arg) {
+    oofrt_float_mode();
     oofrt_executor *ex = arg;
     oofrt_task *t;
     while ((t = oofrt_executor_next(ex))) {
@@ -2605,8 +2621,13 @@ static int oofrt_format_shortest(char *buf, size_t cap, double v, bool single) {
 }
 
 /* Writes the floating point number `v` (a float if `single`): with a precision, that many digits after the point;
- * otherwise in its shortest form that reads back as the same value (`oofrt_format_shortest`). */
+ * otherwise in its shortest form that reads back as the same value (`oofrt_format_shortest`). NaN is always `nan`: its
+ * sign, which `snprintf` would show, is unspecified. */
 static void oofrt_fmt_float(void *sink, double v, bool single, const oofrt_spec *spec) {
+    if (isnan(v)) {
+        oofrt_out_padded(sink, "nan", 3, spec, true);
+        return;
+    }
     char buf[512];
     int n = spec && spec->precision >= 0 ? snprintf(buf, sizeof buf, "%.*f", (int)spec->precision, v)
                                          : oofrt_format_shortest(buf, sizeof buf, v, single);

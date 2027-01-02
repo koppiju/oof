@@ -20,6 +20,9 @@ use super::units::DataDef;
 use crate::datastructures::ir::mir;
 use crate::datastructures::types::def::DefId;
 
+/// The first statement of the setup of a program, before the entry hooks.
+pub(super) const FLOAT_MODE: &str = "oofrt_float_mode();";
+
 /// The statements of a C `main` that initialize the globals of the program and of its main thread, and make every task
 /// initialize its own. The hooks come first: the initializer of a shared global may start tasks.
 pub(super) const GLOBALS_SETUP: &str =
@@ -73,7 +76,7 @@ impl<'a> Cx<'a> {
         let (setup, uses_args) = self.hook_calls(hooks);
         let params = if uses_args || !cases.is_empty() { "int argc, char **argv" } else { "void" };
         format!(
-            "{cases}int main({params}) {{{start}{setup}\n    {GLOBALS_SETUP}\n    int status = 0;\n    {call}\n    \
+            "{cases}int main({params}) {{{start}\n    {FLOAT_MODE}{setup}\n    {GLOBALS_SETUP}\n    int status = 0;\n    {call}\n    \
              oof_drop_tls();\n    oof_drop_globals();\n    return status;\n}}\n"
         )
     }

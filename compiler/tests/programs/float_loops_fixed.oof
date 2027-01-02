@@ -1,0 +1,125 @@
+//@ run
+// An operation gives the same results in a loop, which the optimizer turns into vector instructions, as on its own
+// (`black_box` keeps the operations apart). `tests/cli.rs` runs this program with `-O2` and `-O3` as well.
+use std.io::{ println }
+use cix.hint::{ black_box }
+use cix.num::{ float }
+
+u0 same([]char what, f64 looped, f64 single) {
+    // the reciprocal tells 0.0 from -0.0
+    equal := looped == single && 1.0 / looped == 1.0 / single || looped.is_nan() && single.is_nan()
+    if !equal { println(f"{what}: {looped} in a loop, {single} on its own") }
+}
+
+// The smallest and largest elements.
+
+T smallest[T: float]([]T xs) {
+    mut T m = 0.0
+    for x in xs { m = m.min(x) }
+    m
+}
+
+T largest[T: float]([]T xs) {
+    mut T m = -0.0
+    for x in xs { m = m.max(x) }
+    m
+}
+
+u0 check_extremes[T: float]([]T xs) {
+    mut T small = 0.0
+    mut T large = -0.0
+    for x in xs {
+        small = black_box(small).min(black_box(x))
+        large = black_box(large).max(black_box(x))
+    }
+    same("min", smallest(xs) as f64, small as f64)
+    same("max", largest(xs) as f64, large as f64)
+}
+
+// Arrays of `n` elements `most` with one `rare` at each place.
+u0 extremes[T: float](T most, T rare) {
+    for n in 1..41 {
+        mut xs := new [T]
+        for _ in 0..n { xs.push(most) }
+        for i in 0..xs.len {
+            xs[i] = rare
+            check_extremes(xs[..])
+            xs[i] = most
+        }
+    }
+}
+
+// Every element on its own.
+
+u0 round_all([]mut f64 out, []f64 xs) {
+    for i in 0..out.len.min(xs.len) { out[i] = xs[i].floor() + xs[i].ceil() * xs[i].trunc() - xs[i].round() }
+}
+
+u0 sign_all([]mut f64 out, []f64 xs) {
+    for i in 0..out.len.min(xs.len) { out[i] = (2.0).copy_sign(xs[i]) + xs[i].abs().sqrt() }
+}
+
+u0 convert_all([]mut f64 out, []f64 xs) {
+    for i in 0..out.len.min(xs.len) { out[i] = (xs[i] as f32) as f64 + (xs[i] as i32) as f64 - (xs[i] as u8) as f64 }
+}
+
+u0 compare_all([]mut f64 out, []f64 xs) {
+    for i in 0..out.len.min(xs.len) { out[i] = if xs[i] < 1.0 { xs[i] } else if xs[i] != xs[i] { -0.0 } else { 1.0 / xs[i] } }
+}
+
+f64 sum([]f64 xs) {
+    mut s := -0.0
+    for x in xs { s = s + x * 0.1 }
+    s
+}
+
+u0 elements([]f64 xs) {
+    mut out := for _ in 0..19 { 0.0 }
+    round_all(&mut out, xs)
+    for i in 0..out.len.min(xs.len) {
+        x := black_box(xs[i])
+        same("round", out[i], black_box(x.floor()) + black_box(black_box(x.ceil()) * black_box(x.trunc())) - black_box(x.round()))
+    }
+    sign_all(&mut out, xs)
+    for i in 0..out.len.min(xs.len) {
+        x := black_box(xs[i])
+        same("sign", out[i], black_box((2.0).copy_sign(x)) + black_box(x.abs().sqrt()))
+    }
+    convert_all(&mut out, xs)
+    for i in 0..out.len.min(xs.len) {
+        x := black_box(xs[i])
+        same("convert", out[i], black_box(black_box(x as f32) as f64 + black_box(x as i32) as f64) - black_box(x as u8) as f64)
+    }
+    compare_all(&mut out, xs)
+    for i in 0..out.len.min(xs.len) {
+        x := black_box(xs[i])
+        same("compare", out[i], if x < 1.0 { x } else if x.is_nan() { -0.0 } else { 1.0 / x })
+    }
+    mut s := -0.0
+    for x in xs { s = black_box(s) + black_box(black_box(x) * 0.1) }
+    same("sum", sum(xs), s)
+}
+
+// A condition that holds at the call, where the optimizer knows the array, holds in the function as well.
+
+@pure usize index([]f64 xs) { if (1.0).copy_sign(smallest(xs)) < 0.0 { 1 } else { 100_000_000 } }
+
+u32 at([]u32 v, []f64 xs: index(xs) < v.len) { v[index(xs)] }
+
+u8 main() {
+    z := black_box(0.0)
+    nan := z / z
+    extremes(0.0, -0.0)
+    extremes(-0.0, 0.0)
+    extremes(nan, -0.0)
+    extremes(0.0, nan)
+    extremes(1.0, -1.0 / z)
+    extremes(0.0f32, -0.0f32)
+    extremes(-0.0f32, 0.0f32)
+    extremes(nan as f32, -0.0f32)
+    elements([0.0, -0.0, 0.5, -0.5, 1.5, -2.5, nan, 1.0 / z, -1.0 / z, 3e9, -3e9, 1e300, 5e-324, 0.1, -0.7, 255.5, 256.0, -1.0, 2.0])
+    v := [5u32, 6, 7]
+    println(f"{at(v, [0.0, 0.0, 0.0, -0.0, 0.0, 0.0, 0.0, 0.0])} {at(v[1..], [0.0, 0.0, 0.0, -0.0, 0.0, 0.0, 0.0, 0.0])}")
+    println(f"{at(v, [-0.0, 0.0])} {at(v, [0.0, 0.0, 0.0, 0.0, 0.0, -0.0, 0.0, 0.0, -0.0])}")
+    0
+}

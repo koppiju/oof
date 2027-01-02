@@ -137,3 +137,10 @@ whether any round could fail. If not, it runs the loop without these checks, oth
 
 Floating point numbers follow the standard IEEE 754: results are rounded to the nearest number of the type. The
 operations never panic. A division by zero gives infinity or `NaN` ("not a number").
+
+While a program runs, the same operation with the same arguments always has the same result, also when the compiler
+computes it in advance. In particular, `a * b + c` is always rounded twice ([`fma`](../../stdlib-reference/book/math.html#float-fma)
+rounds once), and very small numbers are not replaced by zero. All operations have the same results on every system,
+except `sin`, `cos`, `tan`, `exp`, `exp2`, `ln`, `log2`, `log10` and `pow`: they come from the C library of the system, so
+their last digits may differ on another one. The sign of a `NaN` cannot be observed in safe code: it is printed as `nan`,
+and `copy_sign` treats it as positive. Flags for clang that could change this, such as `-ffast-math`, are errors.

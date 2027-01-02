@@ -572,6 +572,7 @@ fn emit(
         // debugging needs the code unoptimized, unless the flags of the user ask otherwise (they come after)
         let debug_flags = options.debug_info.then_some(["-g", "-O0"]).into_iter().flatten();
         let user_flags = cflags.iter().map(String::as_str).chain(env_flags.split_whitespace());
+        c_parts::user_flags::check(user_flags.clone())?;
         let target_flags = c_parts::Target::default_flags().iter().copied();
         let flags: Vec<&str> = target_flags.chain(layout_flags).chain(assert_flags).chain(debug_flags).chain(user_flags).collect();
         let symbols = c_parts::stack_usage::Symbols::of(&hbc.stack, &|context| item_path(program, context));

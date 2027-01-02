@@ -1,0 +1,28 @@
+//@ run
+// The sign of a NaN differs between the optimizer and the processor. `copy_sign` takes it as positive in both, so the
+// condition, computed for the constant 0.0 at the call, has the same result in `at`, which does not check it again.
+use std.io::{ println }
+
+@pure
+usize idx(f64 x) {
+    if (1.0).copy_sign(x / x) > 0.0 { 1 } else { 100_000_000 }
+}
+
+@pure
+usize negated(f64 x) {
+    if (1.0).copy_sign(-(x / x)) > 0.0 { 1 } else { 100_000_000 }
+}
+
+u32 at([]u32 xs, f64 x: idx(x) < xs.len) {
+    mut u32 sum = 0
+    for i in 0..xs.len { sum = sum +% xs[i] }
+    println(f"{sum} {idx(x)} {negated(x)}")
+    xs[idx(x)]
+}
+
+u8 main() {
+    xs := [5u32, 6, 7]
+    println(f"{at(xs, 0.0)}")
+    println(f"{at(xs[1..], 0.0)}")
+    0
+}

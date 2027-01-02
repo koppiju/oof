@@ -90,7 +90,9 @@ pub fn convert(bits: u64, from: ScalarTy, to: ScalarTy) -> u64 {
     match (from.class, to.class) {
         (Class::Float, Class::Float) => float_bits(float_value(bits, from), to),
         (Class::Float, _) => saturate(float_value(bits, from), to),
-        (_, Class::Float) => float_bits(int_value(bits, from) as f64, to),
+        // rounded once: through `f64`, an `f32` would be rounded twice
+        (_, Class::Float) if to.size == 4 => u64::from((int_value(bits, from) as f32).to_bits()),
+        (_, Class::Float) => (int_value(bits, from) as f64).to_bits(),
         _ => truncate(int_value(bits, from) as u64, to),
     }
 }

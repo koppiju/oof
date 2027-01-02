@@ -215,14 +215,13 @@ with halves to the even one.
 
 ## cix.float
 
-### `fma`, `mul_add` {#float-fma}
+### `fma` {#float-fma}
 
 ```oof,item
 pub T fma[T: float](T a, T b, T c)
-pub T mul_add[T: float](T a, T b, T c)
 ```
 
-`a * b + c`. `fma` always rounds once; `mul_add` does so only where that is faster than rounding twice.
+`a * b + c`, rounded once instead of twice.
 
 ### `copy_sign` {#float-copy_sign}
 
@@ -230,7 +229,7 @@ pub T mul_add[T: float](T a, T b, T c)
 pub T copy_sign[T: float](T a, T b)
 ```
 
-The absolute value of `a` with the sign of `b`.
+The absolute value of `a` with the sign of `b`. If `b` is NaN, its sign counts as positive.
 
 ### `is_nan`, `is_infinite`, `is_finite` {#float-is_nan}
 
