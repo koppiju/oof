@@ -111,8 +111,9 @@ impl Builder<'_, '_> {
         }
     }
 
-    /// `base[index]`, with a bounds check unless the index is a constant into an array (checked statically by the
-    /// type checker).
+    /// `base[index]`, with a bounds check unless the index is a constant below the length of the array `base`.
+    /// The length is compared here: the type checker reports literals beyond the length, but nothing may rely on
+    /// an error that another pass gives for some of the forms a constant index is written in.
     fn index_place(&mut self, base: ExprId, index: ExprId) -> Place {
         let usize = self.tcx.typed.common.usize;
         let constant = self.const_index(index);
@@ -126,7 +127,8 @@ impl Builder<'_, '_> {
             }
         });
         if let Some(c) = constant
-            && matches!(self.place_kind(&b), Some(TyKind::Array { .. }))
+            && let Some(TyKind::Array { len, .. }) = self.place_kind(&b)
+            && c < *len
         {
             return b.project(Projection::ConstIndex(c));
         }
