@@ -117,13 +117,11 @@ impl<'w, 'r> Exec<'w, 'r> {
     }
 
     /// The state before the statement, for a case split on the value in `slot` that starts from it: the statement has
-    /// not changed the value. The storage may also be new, a field of an object the statement itself has added (the
-    /// storage a struct value was moved out of by an earlier operand): the state before does not know that object, and
-    /// the path is given up.
+    /// not changed the value. (The storage may also be new, a field of an object the statement itself has added: the
+    /// storage a struct value was moved out of by an earlier operand.)
     pub(super) fn before(&self, slot: Slot) -> Res<&'w State> {
-        let pre = self.pre;
-        let known = !matches!(slot, Slot::Field(o, _) if o >= pre.objs.len());
-        if known && pre.get(slot) == self.st.get(slot) && pre.is_unwritten(slot) == self.st.is_unwritten(slot) {
+        let pre = self.pre.state(Name::of_slot(slot))?;
+        if pre.get(slot) == self.st.get(slot) && pre.is_unwritten(slot) == self.st.is_unwritten(slot) {
             return Ok(pre);
         }
         Err(Stop::GiveUp("a value changed and read by one statement"))
@@ -283,7 +281,7 @@ impl<'w, 'r> Exec<'w, 'r> {
             self.cursor += 1;
             return Ok(*s);
         }
-        let pre = self.pre;
+        let pre = self.pre.state([])?;
         let mut states: Vec<State> = Vec::new();
         for e in pre.may_be(ty, false) {
             let mut s = pre.clone();
@@ -302,8 +300,8 @@ impl<'w, 'r> Exec<'w, 'r> {
         match slot {
             Slot::Local(l) => self.w.body.locals.get(l.0 as usize).and_then(|decl| decl.name.clone()),
             Slot::Field(o, i) => {
-                let object = self.pre.objs[o].name.as_ref()?;
-                let field = FieldRef { strukt: self.pre.objs[o].ty, field: i };
+                let object = self.st.objs[o].name.as_ref()?;
+                let field = FieldRef { strukt: self.st.objs[o].ty, field: i };
                 Some(format!("{object}.{}", super::super::field_name(self.w.rel, field)))
             }
         }
@@ -588,12 +586,8 @@ impl<'w, 'r> Exec<'w, 'r> {
             self.cursor += 1;
             return Ok(Some(*s).filter(|s| *s != usize::MAX));
         }
-        let pre = self.pre;
-        // (the scratch list names objects by number, and a later case split of the statement may add one to the state
-        // before: an object the statement itself has added has another number then)
-        if named.iter().any(|e| *e >= pre.objs.len()) {
-            return Err(Stop::GiveUp("a choice of an object that the statement has added"));
-        }
+        // (the scratch list keeps the numbers of the objects while the statement is executed again)
+        let pre = self.pre.state(named.iter().map(|e| Name::Object(*e)))?;
         let mut states: Vec<State> = Vec::new();
         for e in named {
             let mut s = pre.clone();

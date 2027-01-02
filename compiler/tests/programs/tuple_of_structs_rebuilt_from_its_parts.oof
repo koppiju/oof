@@ -1,0 +1,36 @@
+//@ run
+// The assignment to `*v8` moves the parts out of the tuple it then overwrites: the storage they leave is known only to
+// the assignment itself, and nothing can be asked about it in the state before. This stopped the compiler.
+use std.io
+
+struct S0(i64 f0)
+impl S0 { @implicit pub u0 drop(Self self) { io::println(f"~S0 {self.f0}") } }
+struct S4(?*mut S0 f0, ?*mut S4 f1)
+struct S5(i64 f0, ?&mut S6 f1, ?&mut S6 f2)
+struct S6(i64 f0, ?*mut S5 f1, ?&mut S5 f2)
+@tls mut ?*mut S6 v1 = none
+
+i64 f0(i64 v0) {
+    v0
+}
+
+i64 f3(&mut (S4, S6) v8) {
+    match v8.1.f1 {
+        some(_) => {
+            match replace(&mut v1, none) {
+                some(_) => {
+                    *v8 = (S4(v8.0.f0, v8.0.f1), S6(1i64, v8.1.f1, v8.1.f2))
+                }
+                none => { }
+            }
+        }
+        none => { }
+    }
+    v8.1.f0
+}
+
+u8 main() {
+    mut (S4, S6) v44 = (S4(none, none), S6(1i64, none, none))
+    io::println(f"{f0(f3(&mut v44))}")
+    0
+}

@@ -1,0 +1,36 @@
+//@ run
+// The arm overwrites the payload of `t.slot`, which has a struct with an owner inside: the storage it leaves is known
+// only to the assignment itself, and nothing can be asked about it in the state before. This stopped the compiler.
+use std.io
+struct Name(i64 id)
+struct Part([i64] marks, *mut Name name)
+struct Doc(Part part)
+enum Slot(Full(Doc doc), Empty)
+struct Desk(Slot slot, ?*mut Desk below)
+
+Doc doc(i64 id) { Doc(Part([id], new Name(id))) }
+
+u0 put(&mut Desk t, i64 id) {
+    d := doc(id)
+    match &mut t.slot {
+        Slot::Full(mut p) => { p = d }
+        Slot::Empty => { }
+    }
+}
+
+u0 show(&Desk t) {
+    match &t.slot {
+        Slot::Full(p) => { io::println(f"{p.part.name.id} {p.part.marks.len}") }
+        Slot::Empty => { io::println("empty") }
+    }
+}
+
+u8 main() {
+    mut t := Desk(Slot::Empty, none)
+    put(&mut t, 1)
+    show(&t)
+    t.slot = Slot::Full(doc(2))
+    put(&mut t, 3)
+    show(&t)
+    0
+}
