@@ -1,0 +1,43 @@
+//@ run
+//@ warning: this `assume` always holds: `unviewed(slot)`
+//@ warning: this `assume` always holds: `unviewed(config.level)`
+// `unviewed(p)` for places in thread-local and immutable globals that no view is ever held on: the access check it
+// asks is not needed, but the program still reads the answer (the generated code branched on a value that was never
+// written).
+use std.io
+
+struct Inner(i32 v)
+struct Config(i32 level, [i32; 3] limits, Inner inner)
+struct Node(i32 v)
+
+i32 START = 5
+@tls mut i32 counter = 0
+@tls mut Config config = Config(1, [1, 2, 3], Inner(4))
+@tls mut ?*mut Node slot = none
+
+u0 show(&[]char name, u1 answer) { io::println(f"{name}: {answer}") }
+
+i32 choose() { if unviewed(counter) { 7 } else { 9 } }
+
+u8 main() {
+    counter = START
+    io::println(f"{choose()}")
+    show("counter", unviewed(counter))
+    show("config", unviewed(config))
+    show("config.level", unviewed(config.level))
+    show("config.inner.v", unviewed(config.inner.v))
+    show("config.limits[1]", unviewed(config.limits[1]))
+    i := counter as usize - 3
+    show("config.limits[i]", unviewed(config.limits[i]))
+    show("slot", unviewed(slot))
+    show("START", unviewed(START))
+    mut b := !unviewed(counter)
+    io::println(f"viewed: {b}")
+    b = unviewed(config.inner)
+    io::println(f"unviewed: {b}")
+    assume unviewed(slot)
+    assume unviewed(config.level) && counter == 5
+    slot = some(new Node(8))
+    io::println(f"node {slot?!.v}")
+    0
+}

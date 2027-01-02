@@ -1,0 +1,24 @@
+//@ run
+// `unviewed(p)` for places in thread-local globals of which some are viewed: false while a `lock` block holds a view on
+// the global, true before and after it, and true for a global no view is held on.
+use std.io
+
+struct Config(i32 level, [i32; 3] limits)
+
+@tls mut Config viewed = Config(1, [1, 2, 3])
+@tls mut Config other = Config(2, [4, 5, 6])
+
+u0 show() {
+    io::println(f"viewed: {unviewed(viewed)} {unviewed(viewed.level)} {unviewed(viewed.limits[1])}")
+    io::println(f"other: {unviewed(other)} {unviewed(other.level)} {unviewed(other.limits[1])}")
+}
+
+u8 main() {
+    show()
+    lock viewed as mut c {
+        c.level += 1
+        show()
+    }
+    show()
+    0
+}

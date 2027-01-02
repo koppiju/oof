@@ -34,7 +34,7 @@ pub fn viewed_globals<'b>(typed: &Typed, bodies: impl IntoIterator<Item = &'b mi
 }
 
 /// Removes the access checks of `body` on places that stay in a global outside `viewed`: no view is ever held on
-/// their root.
+/// their root, so they succeed. (The test of `unviewed(global)` is such a check: its result is stored.)
 pub(super) fn strip_unviewed(tcx: &TyCx, body: &mut mir::Body, viewed: &BTreeSet<DefId>) {
     let unviewed = |p: &mir::Place| {
         p.global.is_some_and(|g| !viewed.contains(&g))
@@ -42,12 +42,14 @@ pub(super) fn strip_unviewed(tcx: &TyCx, body: &mut mir::Body, viewed: &BTreeSet
     };
     let mut blocks = std::mem::take(&mut body.blocks);
     for bb in &mut blocks {
-        bb.statements.retain(|st| match &st.kind {
-            StatementKind::Rt(op) => match &op.kind {
-                RtOpKind::CheckAccess { place, .. } => !unviewed(place),
-                _ => true,
-            },
-            _ => true,
+        bb.statements.retain_mut(|st| {
+            let StatementKind::Rt(op) = &st.kind else { return true };
+            if !matches!(&op.kind, RtOpKind::CheckAccess { place, .. } if unviewed(place)) {
+                return true;
+            }
+            let Some(left) = op.once_proven() else { return false };
+            st.kind = left;
+            true
         });
     }
     body.blocks = blocks;
