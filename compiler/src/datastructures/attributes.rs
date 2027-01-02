@@ -149,7 +149,7 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
     AttrSpec {
         name: "export",
         targets: &[AttrTarget::Fn],
-        args: &[],
+        args: &["\"symbol\""],
         optional_args: false,
         doc: "on a function of the runtime written in oof (a module of `rt`): C calls it by the symbol named by the \
               string argument (`@export(\"oofrt_text_new\")`), and a program using its module compiles it",
@@ -199,7 +199,7 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
     AttrSpec {
         name: "intrinsic",
         targets: &[AttrTarget::Fn],
-        args: &[],
+        args: &["\"symbol\""],
         optional_args: false,
         doc: "in a module of `cix`: the body-less function is implemented by the compiler as the intrinsic named by the \
               string argument (`@intrinsic(\"llvm.ctpop\")`)",

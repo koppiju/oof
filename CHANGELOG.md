@@ -47,6 +47,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   - The code of a task cannot change a captured variable of such a type: the task gets a copy.
   - A pattern gets a copy of a payload that it matches through a `&mut` link: write `Run(mut i)` instead of `Run(i)` to change
     the payload in place.
+- `@copy`, `@affine` and other attributes without arguments reject arguments: `@affine(4)` was accepted.
 - `@affine` is back: the values of such a type are moved, even if all its fields could be copied, and destroyed implicitly. In
   the standard library, atomic integers and the iterators over links to maps, sets, queues and heaps are `@affine`.
 - "Use of moved value" names the only field that prevents a type from being copied, or its `@affine`.

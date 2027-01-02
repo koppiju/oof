@@ -185,6 +185,8 @@ fn affine_types() {
     ok("@affine enum E(A, B)\nu8 main() { e := E::A; 0 }");
     ok("@affine struct F(i32 fd)\nimpl F { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }");
     err("@affine\nu8 main() { 0 }", "`@affine` cannot be written on functions");
+    err("@affine(4, \"x\")\nenum E(A, B)\nu8 main() { 0 }", "`@affine` takes no arguments");
+    err("@copy(T)\nstruct S[T](T v)\nu8 main() { 0 }", "`@copy` takes no arguments");
     err(
         "@affine struct F(i32 fd)\nimpl F { u0 drop(Self self) {} }\nu8 main() { 0 }",
         "the destructor of the affine type `F` must be `@implicit`",

@@ -22,6 +22,7 @@ use crate::datastructures::types::sigs::Destructor;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::{Binding, DROP};
 use super::helper_attrs::takes_helpers;
+use crate::datastructures::capabilities::Capability;
 use crate::datastructures::attributes::{ATTRIBUTES, AttrTarget, attribute, attributes_for};
 use crate::utils::diag::{Diag, Fix};
 use crate::utils::suggest::closest;
@@ -146,6 +147,18 @@ impl<'p> Checker<'p> {
                 .err(a.span, format!("`@{name}` cannot be written on {what}"))
                 .note(format!("`@{name}` applies to {}: {}", spec.targets_text(), spec.doc))
                 .fix(self.removal(format!("remove `@{name}`"), a.span));
+            self.emit(d);
+        } else if spec.args.is_empty()
+            && !spec.optional_args
+            && !a.args.is_empty()
+            // (the parser reports those of capabilities)
+            && Capability::from_name(name).is_none()
+        {
+            let args = Span::new(a.name.span.hi, a.span.hi);
+            let d = self
+                .err(args, format!("`@{name}` takes no arguments"))
+                .note(format!("`@{name}` declares {}", spec.doc))
+                .fix(self.removal("remove the arguments".to_string(), args));
             self.emit(d);
         }
     }
