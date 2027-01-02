@@ -307,12 +307,13 @@ pub Code text([]char content) {
     mut [char] out = new [char]
     out.push('"')
     for c in content {
-        if is_mark(c) {
-            out.append(f"\\x0{c as u8}")
-            continue
+        match c {
+            _ if is_mark(c) => out.append(f"\\x0{c as u8}"),
+            '"' => out.append("\\\""),
+            '\\' => out.append("\\\\"),
+            '\n' => out.append("\\n"),
+            _ => out.push(c),
         }
-        if c == '"' || c == '\\' { out.push('\\') }
-        if c == '\n' { out.append("\\n") } else { out.push(c) }
     }
     out.push('"')
     Code(out)
