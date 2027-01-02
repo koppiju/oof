@@ -22,6 +22,7 @@
 //! Requests are independent (a generator sees the user's declaration, not other generators' output), so the
 //! generators run once, all in the same stage.
 
+mod data_types;
 mod describe;
 mod parts;
 mod placeholder;
@@ -301,7 +302,7 @@ impl<'p> Stage<'p> {
         for (i, r) in requests.iter().enumerate() {
             let generator = &generators[r.generator];
             let m = program.module(r.module);
-            let description = describe::describe(&m.source, r, helpers, generator, &function_name(i));
+            let description = describe::describe(program, r, helpers, generator, &function_name(i));
             let text = stage.appended.entry(m.file.clone()).or_default();
             let start = m.source.len() + text.len();
             text.push_str(&description.functions);
@@ -309,7 +310,7 @@ impl<'p> Stage<'p> {
             let name_lo = m.source.len() + text.len();
             text.push_str(&generator.name);
             let name = Span::new(name_lo, name_lo + generator.name.len());
-            let settings = settings::settings(&m.source, r.settings, generator.settings);
+            let settings = settings::settings(program, &m.source, r.settings, generator);
             text.push_str(&format!("(&{}{settings}).text() }}\n", description.text));
             let function = Span::new(start, m.source.len() + text.len());
             stage.added.push((r.module, function, name));

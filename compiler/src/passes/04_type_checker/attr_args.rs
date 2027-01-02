@@ -252,8 +252,13 @@ impl Checker<'_> {
             (E::Some(inner), TyKind::Optional(t)) => Some(AttrValue::Some(Box::new(self.attr_value(inner, t)?))),
             (_, TyKind::Optional(t)) => Some(AttrValue::Some(Box::new(self.attr_value(e, t)?))),
             (E::Lit(Lit::Int { value, .. }), TyKind::Int(it)) => int_in(*value as i128, it.range()),
-            (E::Unary { op: ast::UnOp::Neg, operand }, TyKind::Int(it)) => match &operand.kind {
+            (E::Unary { op: ast::UnOp::Neg, operand }, TyKind::Int(it)) => match &without_parens(operand).kind {
                 E::Lit(Lit::Int { value, .. }) => int_in(-(*value as i128), it.range()),
+                _ => None,
+            },
+            (E::Unary { op: ast::UnOp::Neg, operand }, TyKind::Float(_)) => match &without_parens(operand).kind {
+                E::Lit(Lit::Float { value, .. }) => Some(AttrValue::Float(-*value)),
+                E::Lit(Lit::Int { value, .. }) => Some(AttrValue::Float(-(*value as f64))),
                 _ => None,
             },
             (E::Lit(Lit::Float { value, .. }), TyKind::Float(_)) => Some(AttrValue::Float(*value)),
@@ -268,6 +273,14 @@ impl Checker<'_> {
             }
             _ => None,
         }
+    }
+}
+
+/// `e` without parentheses around it.
+fn without_parens(e: &ast::Expr) -> &ast::Expr {
+    match &e.kind {
+        ast::ExprKind::Paren(inner) => without_parens(inner),
+        _ => e,
     }
 }
 

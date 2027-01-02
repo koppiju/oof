@@ -119,6 +119,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   attribute then works on a type with `@impl` of one of them, and the generators of all of them read it.
 - The parameters of helper attributes can have default values, `attr(field) for Serialize field(u1 skip = false)`. The name of
   a `u1` parameter alone means `true`: `@field(skip)`.
+- `f32` and `f64` parameters of helper attributes and settings accept negative numbers: `ratio = -1.5`.
 - Generators for types with several hundred fields are much faster, and a loop such as `arms = code { $arms .. }` no longer
   reaches the limit of steps.
 - Imports and private items that only the templates `code { .. }` of a generator name are no longer reported as unused. This

@@ -28,6 +28,8 @@ pub(super) struct Generator<'p> {
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Helper<'p> {
     pub(super) trait_: DefId,
+    /// the module that declares it
+    pub(super) module: ModuleId,
     pub(super) decl: &'p ast::AttrDecl,
 }
 
@@ -91,7 +93,7 @@ pub(super) fn helpers(program: &Program) -> Vec<Helper<'_>> {
             let ItemKind::Attr(decl) = &item.kind else { continue };
             for path in &decl.traits {
                 if let Some(Binding::Def(trait_)) = program.resolve_path(m.id, path) {
-                    found.push(Helper { trait_, decl });
+                    found.push(Helper { trait_, module: m.id, decl });
                 }
             }
         }

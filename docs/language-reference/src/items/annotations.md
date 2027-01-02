@@ -203,7 +203,7 @@ struct Options(
 5. An argument may be left out if the parameter has a default value (`u1 hidden = false`) or an optional type, which stands
    for `none`.
 6. The name of a `u1` parameter alone is short for `true`: `@arg(hidden)` means `@arg(hidden = true)`.
-7. Every argument and every default value is a literal: a number, `true`, `'c'`, `"text"`, `none`, `some(..)` or `[..]`.
+7. Every argument and every default value is a literal: a number such as `3` or `-1.5`, `true`, `'c'`, `"text"`, `none`, `some(..)` or `[..]`.
 8. Fields, variants and parameters take helper attributes only.
 
 The generator reads the arguments with `f.attr[arg]`, on the description of a type, a field or a variant. The result is
@@ -303,7 +303,8 @@ the 'Marked'
 1. Every setting has a default value, so that `@impl(Label)` alone always works.
 2. The types of the settings, their default values and the way to write them are those of the parameters of a
    [helper attribute](#helper-attributes): `quoted` is short for `quoted = true`.
-3. Only generators have settings. `@impl(Clone(..))` is an error, because the compiler implements `Clone` itself.
+3. A wrong value is reported at the setting. The type may have another name, declared with `use u64 as Size`.
+4. Only generators have settings. `@impl(Clone(..))` is an error, because the compiler implements `Clone` itself.
 
 ```ebnf
 impl_attribute = "@" "impl" "(" impl_trait { "," impl_trait } [ "," ] ")" ;

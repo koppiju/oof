@@ -9,11 +9,14 @@
 
 use std::fmt::Write as _;
 
+use super::data_types::{DataType, TypeAt};
 use super::requests::{Generator, Helper, Request};
 use crate::datastructures::ir::ast::{self, ExprKind, ItemKind, Lit, TypeKind, UnOp};
 use crate::datastructures::ir::attr_args::{WrittenArg, attribute_args};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::display::with_type_args;
+use crate::datastructures::types::ty::TyKind;
+use crate::passes::resolver::Program;
 use crate::utils::doc_comments::doc_comment;
 
 /// The description of a requesting type: the expression, the functions it calls, and the locations its `Span(n)` values
@@ -25,18 +28,18 @@ pub(super) struct Description {
     pub(super) spans: Vec<Span>,
 }
 
-/// The description of the type of `request` for `generator`; `source` is the text of the request's module, `helpers` the
-/// helper attributes of the program. The names of the functions that the description calls start with `prefix`.
+/// The description of the type of `request` for `generator`; `helpers` are the helper attributes of the program, and the
+/// names of the functions that the description calls start with `prefix`.
 pub(super) fn describe(
-    source: &str,
+    program: &Program,
     request: &Request,
     helpers: &[Helper],
     generator: &Generator,
     prefix: &str,
 ) -> Description {
     let takes_item = generator.takes_item;
-    let decls: Vec<&ast::AttrDecl> = helpers.iter().filter(|h| h.trait_ == generator.trait_).map(|h| h.decl).collect();
-    let mut w = Writer { source, decls, spans: Vec::new(), prefix, functions: Vec::new() };
+    let helpers = helpers.iter().filter(|h| h.trait_ == generator.trait_).copied().collect();
+    let mut w = Writer { program, source: &program.module(request.module).source, helpers, spans: Vec::new(), prefix, functions: Vec::new() };
     let text = match &request.item.kind {
         ItemKind::Struct(s) => {
             let fields = w.fields(&s.fields);
@@ -66,9 +69,11 @@ struct TypeParts {
 
 /// Writes descriptions, numbering the locations.
 struct Writer<'a> {
+    program: &'a Program,
+    /// the text of the request's module
     source: &'a str,
-    /// the declarations of the helper attributes of the generator's trait
-    decls: Vec<&'a ast::AttrDecl>,
+    /// the helper attributes of the generator's trait
+    helpers: Vec<Helper<'a>>,
     spans: Vec<Span>,
     prefix: &'a str,
     /// the functions that build the long lists
@@ -185,8 +190,9 @@ impl Writer<'_> {
         let written: Vec<String> = attrs
             .iter()
             .filter_map(|a| {
-                let decl = self.decls.iter().find(|d| d.name.name == a.name.name)?;
-                let args: Vec<String> = arguments(decl, a).iter().zip(&decl.params).map(|(arg, p)| argument(*arg, p)).collect();
+                let Helper { module, decl, .. } = *self.helpers.iter().find(|h| h.decl.name.name == a.name.name)?;
+                let given = arguments(decl, a).into_iter().zip(&decl.params);
+                let args: Vec<String> = given.map(|(arg, p)| argument(arg, p, TypeAt { program: self.program, module, ty: &p.ty })).collect();
                 Some(format!("Attr({}, {})", literal(&a.name.name), list("Value", &args)))
             })
             .collect();
@@ -205,47 +211,46 @@ fn arguments<'a>(decl: &ast::AttrDecl, a: &'a ast::Attribute) -> Vec<Option<Writ
     args
 }
 
-/// The `Value` of the argument `arg` of the parameter `param`, its default value if the argument is left out.
-fn argument(arg: Option<WrittenArg>, param: &ast::AttrParam) -> String {
+/// The `Value` of the argument `arg` of the parameter `param` of type `ty`, its default value if the argument is left out.
+fn argument(arg: Option<WrittenArg>, param: &ast::AttrParam, ty: TypeAt) -> String {
     match arg {
-        Some(WrittenArg::Positional(e) | WrittenArg::Named { value: e, .. }) => value(e, &param.ty),
+        Some(WrittenArg::Positional(e) | WrittenArg::Named { value: e, .. }) => value(e, ty),
         Some(WrittenArg::Flag(_)) => "Value::Bool(true)".into(),
         Some(WrittenArg::BadName(_)) => "Value::Missing".into(),
-        None => param.default.as_ref().map_or_else(|| "Value::Missing".into(), |e| value(e, &param.ty)),
+        None => param.default.as_ref().map_or_else(|| "Value::Missing".into(), |e| value(e, ty)),
     }
 }
 
 /// The `Value` of the constant `e` of type `ty`. The type checker has checked it against the type; what does not fit is
 /// passed as `Value::Missing`.
-fn value(e: &ast::Expr, ty: &ast::Type) -> String {
+fn value(e: &ast::Expr, ty: TypeAt) -> String {
     let e = strip_parens(e);
-    match (&ty.kind, &e.kind) {
-        (TypeKind::Optional(_), ExprKind::None) => "Value::Missing".into(),
-        (TypeKind::Optional(inner), ExprKind::Some(x)) => value(x, inner),
-        (TypeKind::Optional(inner), _) => value(e, inner),
-        (TypeKind::Buffer(elem), ExprKind::Lit(Lit::Str(bytes))) if is_named(elem, "char") => {
-            format!("Value::Text({})", literal(&String::from_utf8_lossy(bytes)))
+    let found = ty.data().and_then(|ty| match (ty, &e.kind) {
+        (DataType::Optional(_), ExprKind::None) => None,
+        (DataType::Optional(inner), ExprKind::Some(x)) => Some(value(x, inner)),
+        (DataType::Optional(inner), _) => Some(value(e, inner)),
+        (DataType::Buffer(elem), ExprKind::Lit(Lit::Str(bytes))) if elem.is_char() => {
+            Some(format!("Value::Text({})", literal(&String::from_utf8_lossy(bytes))))
         }
-        (TypeKind::Buffer(elem), ExprKind::List(items)) => {
+        (DataType::Buffer(elem), ExprKind::List(items)) => {
             let items: Vec<String> = items.iter().map(|x| value(x, elem)).collect();
-            format!("Value::List({})", list("Value", &items))
+            Some(format!("Value::List({})", list("Value", &items)))
         }
-        (TypeKind::Path { path, .. }, _) => scalar(&path.segments.last().expect("a segment").name, e),
-        _ => "Value::Missing".into(),
-    }
+        (DataType::Primitive(kind), _) => scalar(&kind, e),
+        _ => None,
+    });
+    found.unwrap_or_else(|| "Value::Missing".into())
 }
 
 /// The `Value` of the constant `e` of the primitive type `ty`.
-fn scalar(ty: &str, e: &ast::Expr) -> String {
-    let text = match (ty, &e.kind) {
-        ("f32" | "f64", ExprKind::Lit(Lit::Float { value, .. })) => Some(format!("Value::Float({value:?})")),
-        ("f32" | "f64", _) => integer(e).map(|v| format!("Value::Float({v}.0)")),
-        ("u1", ExprKind::Lit(Lit::Bool(b))) => Some(format!("Value::Bool({b})")),
-        ("char", ExprKind::Lit(Lit::Char(c))) => Some(format!("Value::Char('\\x{c:02x}')")),
-        _ if is_int_type(ty) => integer(e).map(|v| format!("Value::Int({v})")),
+fn scalar(ty: &TyKind, e: &ast::Expr) -> Option<String> {
+    match (ty, &e.kind) {
+        (TyKind::Float(_), _) => float(e).map(|v| format!("Value::Float({v:?})")),
+        (TyKind::Bool, ExprKind::Lit(Lit::Bool(b))) => Some(format!("Value::Bool({b})")),
+        (TyKind::Char, ExprKind::Lit(Lit::Char(c))) => Some(format!("Value::Char('\\x{c:02x}')")),
+        (TyKind::Int(_), _) => integer(e).map(|v| format!("Value::Int({v})")),
         _ => None,
-    };
-    text.unwrap_or_else(|| "Value::Missing".into())
+    }
 }
 
 /// The value of the integer literal `e`, which may be negated.
@@ -257,22 +262,22 @@ pub(super) fn integer(e: &ast::Expr) -> Option<i128> {
     }
 }
 
+/// The value of the number literal `e`, which may be negated, as a floating point number.
+pub(super) fn float(e: &ast::Expr) -> Option<f64> {
+    match &e.kind {
+        ExprKind::Lit(Lit::Float { value, .. }) => Some(*value),
+        ExprKind::Lit(Lit::Int { value, .. }) => Some(*value as f64),
+        ExprKind::Unary { op: UnOp::Neg, operand } => float(strip_parens(operand)).map(|v| -v),
+        _ => None,
+    }
+}
+
 /// `e` without parentheses around it.
 pub(super) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
     match &e.kind {
         ExprKind::Paren(inner) => strip_parens(inner),
         _ => e,
     }
-}
-
-/// Whether `ty` is the plain type `name`.
-fn is_named(ty: &ast::Type, name: &str) -> bool {
-    matches!(&ty.kind, TypeKind::Path { path, args } if args.is_empty() && path.segments.len() == 1 && path.segments[0].name == name)
-}
-
-/// Whether `name` is an integer type.
-fn is_int_type(name: &str) -> bool {
-    matches!(name, "i8" | "i16" | "i32" | "i64" | "isize" | "u8" | "u16" | "u32" | "u64" | "usize")
 }
 
 /// `source("text")`: code as the user wrote it.

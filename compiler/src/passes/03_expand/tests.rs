@@ -743,6 +743,25 @@ fn empty_and_long_code_of_the_user() {
     assert!(msg.starts_with("`a + a") && msg.contains(" ..` is not one complete expression") && msg.len() < 180, "{msg}");
 }
 
+#[test]
+fn constants_may_be_negative_and_of_a_type_with_another_name() {
+    let library = |types: &str| {
+        library("Help", "use u64 as Big\nuse f64 as Ratio", "$(meta::int(sum as i64))")
+            .replace("(&Struct s)", &format!("(&Struct s, {types})"))
+            .replace("    t := meta", "    sum := if ratio < 0.0 { -1.0 } else { 1.0 }\n    t := meta")
+    };
+    for settings in ["ratio = -1.5", "ratio = -2", "big = 7, ratio = 3", "ratio = -(1.5)"] {
+        let lib = library("Ratio ratio = -0.5, Big big = 7");
+        no_errors(&front(&format!("use .describe::{{ Help }}\n@impl(Help({settings}))\nstruct Own(i64 own)\nu8 main() {{ 0 }}\n"), &lib));
+    }
+    for (settings, message) in [("big = \"x\"", "`big` takes a `u64` constant"), ("ratio = true", "`ratio` takes a `f64` constant")] {
+        let lib = library("Ratio ratio = -0.5, Big big = 7");
+        let f = front(&format!("use .describe::{{ Help }}\n@impl(Help({settings}))\nstruct Own(i64 own)\nu8 main() {{ 0 }}\n"), &lib);
+        let [d] = errors(&f)[..] else { panic!("{settings}: {:#?}", f.diags) };
+        assert_eq!(d.msg, message);
+    }
+}
+
 /// Collecting code in a loop takes time for the code, not for all of it in every step.
 #[test]
 fn types_may_have_many_fields() {
