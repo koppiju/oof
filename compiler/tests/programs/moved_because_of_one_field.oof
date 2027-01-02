@@ -1,0 +1,12 @@
+//@ compile-fail: `Pen` is only moved because of field `name`: `[char]` is not a copy type
+struct Color(u8 r, u8 g, u8 b)
+struct Pen(Color color, [char] name)
+
+u0 draw(Pen _pen) {}
+
+u8 main() {
+    pen := Pen(Color(1, 2, 3), "marker".copy())
+    draw(pen)
+    draw(pen)
+    0
+}

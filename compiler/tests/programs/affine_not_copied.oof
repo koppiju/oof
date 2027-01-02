@@ -1,0 +1,13 @@
+//@ compile-fail: `Ticket` is declared `@affine`: its values are never copied
+// `@affine`: moved, although its field could be copied.
+@affine
+struct Ticket(u32 id)
+
+u0 redeem(Ticket _t) {}
+
+u8 main() {
+    t := Ticket(7)
+    redeem(t)
+    redeem(t)
+    0
+}

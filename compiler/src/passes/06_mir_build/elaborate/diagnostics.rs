@@ -240,6 +240,9 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
             d = d.local_label(m, format!("`{name}` is moved here{when}"));
         }
         d = d.local_label(decl.span, format!("`{var}` declared here"));
+        if moved {
+            d = cx.tcx.explain_move(d, paths[i].ty);
+        }
         self.diags.push(if moved && twice {
             d.note(format!(
                 "every element, field and argument takes over the value it is given, so the first one leaves \

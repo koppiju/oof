@@ -1,0 +1,13 @@
+//@ compile-fail: field `at` has the type `&mut u32`, which gives write access
+// `&mut u32` can be copied, but a struct around it only if it is declared `@copy`.
+struct Cursor(&mut u32 at)
+
+u0 advance(Cursor c) { *c.at += 1 }
+
+u8 main() {
+    mut u32 n = 0
+    c := Cursor(&mut n)
+    advance(c)
+    advance(c)
+    0
+}

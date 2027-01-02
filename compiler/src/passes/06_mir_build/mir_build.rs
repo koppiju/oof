@@ -83,6 +83,7 @@ mod sites;
 mod ty_cx;
 mod view_links;
 mod viewed_globals;
+mod why_moved;
 mod write_access;
 
 use crate::datastructures::capabilities::CapDecl;
