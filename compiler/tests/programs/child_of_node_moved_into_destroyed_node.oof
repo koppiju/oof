@@ -1,0 +1,35 @@
+//@ panic: runtime check L0005 in f failed
+// `a` is moved into an array of its own child `g`, which is destroyed. The other child `c` was taken out before and
+// still links to its parent `a`: the check of that link stays, and it fails.
+use std.io
+struct Node(u32 id, ?*mut Node left, ?*mut Node right, ?&mut Node parent, [?*mut Node; 2] box)
+u0 adopt(&mut Node p, *mut Node k) {
+    k.parent = some(p)
+    p.left = some(k)
+}
+u0 adopt2(&mut Node p, *mut Node k) {
+    k.parent = some(p)
+    p.right = some(k)
+}
+u32 f(*mut Node a) {
+    g := a.left else return 0
+    a.left = none
+    g.parent = none
+    c := a.right else return 0
+    a.right = none
+    g.box = [none, some(a)]
+    { _h := g }
+    _n := leaf(77)
+    mut out := 0u32
+    if some(e) = c.parent { out = e.id }
+    c.parent = none
+    out
+}
+*mut Node leaf(u32 id) { new Node(id, none, none, none, [none, none]) }
+u8 main() {
+    a := leaf(1)
+    adopt(&mut *a, leaf(2))
+    adopt2(&mut *a, leaf(3))
+    io::println(f"{f(a)}")
+    0
+}

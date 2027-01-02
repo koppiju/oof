@@ -976,3 +976,432 @@ fn a_link_taken_in_one_piece_is_of_unknown_origin_in_the_next() {
     let o = run(&pools(&op, "op(&mut *a, &mut *b, 2, 0)\ndrop_cell(&mut *a)"));
     assert!(checks(&o, "drop_cell") >= 1, "a spare leaf of `b` links to the cell that `a` drops");
 }
+
+/// A link to a struct that is stored in a node reads what is written when the struct is overwritten as a whole through
+/// the node: `mark.set` is true behind the store, and `victim` links to the destroyed node. The struct lies in a field,
+/// in a struct in a field, in an array, in a tuple.
+#[test]
+fn a_struct_overwritten_as_a_whole_changes_what_a_link_to_it_reads() {
+    let kept = |field: &str, value: &dyn Fn(bool) -> String, link: &str| {
+        let src = format!(
+            r#"struct Mark(i64 row, u1 set)
+struct Place(i64 page, Mark mark)
+struct Node({field} held, u32 id, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head)
+impl List {{
+    u0 mut.push() {{
+        n := new Node({}, 0, none, none)
+        if some(old) = this.head {{
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }}
+        this.head = some(n)
+    }}
+}}
+u32 cut(&mut Node at, &mut Mark mark) {{
+    mut ?&mut Node victim = none
+    mark.set = false
+    at.held = {}
+    if mark.set {{ victim = at.next }}
+    if some(n) = at.next {{
+        if some(rest) = n.next {{
+            rest.prev = some(at)
+            at.next = some(rest)
+        }}
+        n.prev = none
+    }}
+    if some(v) = victim {{ return v.id }}
+    0
+}}
+u8 main() {{
+    mut l := List(none)
+    for _ in 0..4 {{ l.push() }}
+    ?&mut Node first = l.head
+    if some(at) = first {{
+        mark := &mut at.held{link}
+        discard cut(at, mark)
+    }}
+    0
+}}
+"#,
+            value(false),
+            value(true)
+        );
+        checks(&run(&src), "cut") >= 1
+    };
+    assert!(kept("Mark", &|b| format!("Mark(1, {b})"), ""));
+    assert!(kept("Place", &|b| format!("Place(0, Mark(1, {b}))"), ".mark"));
+    assert!(kept("[Mark; 2]", &|b| format!("[Mark(1, {b}), Mark(2, {b})]"), "[0]"));
+    assert!(kept("(u32, Mark)", &|b| format!("(0, Mark(1, {b}))"), ".1"));
+    assert!(kept("[(u32, Mark); 2]", &|b| format!("[(0, Mark(1, {b})), (1, Mark(2, {b}))]"), "[0].1"));
+    assert!(kept("(u32, Place)", &|b| format!("(0, Place(0, Mark(1, {b})))"), ".1.mark"));
+}
+
+/// An optional struct whose payload was named is `none` after it was set to `none`, directly or through a link to the
+/// optional: the branch for `none` is taken, and `victim` links to the destroyed node.
+#[test]
+fn an_optional_struct_set_to_none_holds_no_struct() {
+    let kept = |clear: &str| {
+        let src = format!(
+            r#"struct Mark(i64 row, u1 set)
+struct Node(?Mark mark, u32 id, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head)
+impl List {{
+    u0 mut.push() {{
+        n := new Node(some(Mark(1, true)), 0, none, none)
+        if some(old) = this.head {{
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }}
+        this.head = some(n)
+    }}
+}}
+u32 cut(&mut Node at) {{
+    mut ?&mut Node victim = none
+    if some(mark) = &mut at.mark {{ mark.set = false }}
+    {clear}
+    if some(_) = &mut at.mark {{}} else {{ victim = at.next }}
+    if some(n) = at.next {{
+        if some(rest) = n.next {{
+            rest.prev = some(at)
+            at.next = some(rest)
+        }}
+        n.prev = none
+    }}
+    if some(v) = victim {{ return v.id }}
+    0
+}}
+u8 main() {{
+    mut l := List(none)
+    for _ in 0..4 {{ l.push() }}
+    ?&mut Node first = l.head
+    if some(at) = first {{ discard cut(at) }}
+    0
+}}
+"#
+        );
+        checks(&run(&src), "cut")
+    };
+    assert_eq!(kept("at.mark = none"), 1);
+    assert_eq!(kept("whole := &mut at.mark\n    *whole = none"), 1);
+}
+
+/// What is known survives the store of a struct that no known link can point into: `victim` stays `none` where the
+/// overwritten struct is not of the type `mark` links to, and where it is a variable nothing links to.
+#[test]
+fn a_store_no_link_can_reach_keeps_what_is_known() {
+    let kept = |store: &str| {
+        let src = format!(
+            r#"struct Mark(u1 set)
+struct Size(i64 width)
+struct Node(Mark mark, Size size, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head)
+impl List {{
+    u0 mut.push() {{
+        n := new Node(Mark(false), Size(1), none, none)
+        if some(old) = this.head {{
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }}
+        this.head = some(n)
+    }}
+}}
+i64 cut(&mut Node at, &mut Mark mark) {{
+    mut ?&mut Node victim = none
+    mark.set = false
+    {store}
+    if mark.set {{ victim = at.next }}
+    if some(n) = at.next {{
+        if some(rest) = n.next {{
+            rest.prev = some(at)
+            at.next = some(rest)
+        }}
+        n.prev = none
+    }}
+    if some(v) = victim {{ return v.size.width }}
+    0
+}}
+u8 main() {{
+    mut l := List(none)
+    for _ in 0..4 {{ l.push() }}
+    ?&mut Node first = l.head
+    if some(at) = first {{
+        mark := &mut at.mark
+        discard cut(at, mark)
+    }}
+    0
+}}
+"#
+        );
+        checks(&run(&src), "cut")
+    };
+    assert_eq!(kept("at.size = Size(2)"), 0);
+    assert_eq!(kept("mut own := Mark(false)\n    own = Mark(true)\n    if !own.set { return 1 }"), 0);
+    assert_eq!(kept("at.mark = Mark(false)"), 0);
+}
+
+/// A link to a struct that is stored in a destroyed node dangles, also where the function has not named the struct as a
+/// part of the node: in a field (`MARK mark`), in a struct in a field, in an array, in a growable array. The list and
+/// the link to the struct are parameters, and the link is written in front of the destruction and read behind it.
+#[test]
+fn a_link_to_a_struct_stored_in_the_destroyed_node_keeps_the_check() {
+    let kept = |field: &str, value: &str, link: &str| {
+        let src = format!(
+            r#"struct Mark(i64 row, i64 column)
+struct Place(i64 page, Mark mark)
+struct Node({field}, ?*mut Node next, ?&mut Node prev)
+struct List(?*mut Node head)
+impl List {{
+    u0 mut.push() {{
+        n := new Node({value}, none, none)
+        if some(old) = this.head {{
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }}
+        this.head = some(n)
+    }}
+    u0 mut.drop_next(&mut Node at, &mut Mark mark) {{
+        mark.row += 1
+        if some(n) = at.next {{
+            if some(rest) = n.next {{
+                rest.prev = some(at)
+                at.next = some(rest)
+            }}
+            n.prev = none
+        }}
+        mark.row += 1
+    }}
+}}
+u8 main() {{
+    mut l := List(none)
+    for _ in 0..4 {{ l.push() }}
+    ?&mut Node first = l.head
+    if some(at) = first {{
+        ?&mut Node second = at.next
+        if some(n) = second {{ l.drop_next(at, {link}) }}
+    }}
+    0
+}}
+"#
+        );
+        checks(&run(&src), "drop_next") >= 1
+    };
+    assert!(kept("Mark mark", "Mark(1, 2)", "&mut n.mark"));
+    assert!(kept("Place place", "Place(0, Mark(1, 2))", "&mut n.place.mark"));
+    assert!(kept("[Mark; 2] marks", "[Mark(1, 2), Mark(3, 4)]", "&mut n.marks[1]"));
+    assert!(kept("[Mark] marks", "[Mark(1, 2)]", "&mut n.marks[0]"));
+}
+
+/// A list whose nodes hold a value of type `held`, with a second structure `links` that links into every node (`store`);
+/// `drop_newest` does `before` and destroys the first node, whose link stays behind.
+fn list_linked_into(held: &str, value: &str, links: (&str, &str), store: &str, before: &str) -> String {
+    let (ty, empty) = links;
+    format!(
+        r#"struct Mark(i64 id, i64 row)
+struct Place(i64 page, Mark mark)
+struct Node({held} held, ?*mut Node next)
+struct Table(?*mut Node first, {ty} links)
+impl Table {{
+    u0 mut.push(i64 id) {{
+        n := new Node({value}, none)
+        {store}
+        if some(old) = this.first {{ n.next = some(old) }}
+        this.first = some(n)
+    }}
+    u0 mut.drop_newest() {{
+        if some(n) = this.first {{
+            {before}
+            if some(rest) = n.next {{ this.first = some(rest) }} else {{ this.first = none }}
+        }}
+    }}
+    u0 mut.forget(i64 id) {{
+        for i in 0..this.links.len {{
+            if this.links[i].id == id {{
+                discard this.links.swap_remove(i)
+                return
+            }}
+        }}
+    }}
+}}
+u8 main() {{
+    mut t := Table(none, {empty})
+    for i in 0..3 {{ t.push(i as i64) }}
+    t.drop_newest()
+    t.forget(1)
+    0
+}}
+"#
+    )
+}
+
+/// An array of links to structs that lie inside the nodes of a list: the destruction of a node takes its struct with it,
+/// so the links in the array keep the check, wherever the struct lies in the node and whatever the function names.
+#[test]
+fn an_array_of_links_into_the_destroyed_node_keeps_the_check() {
+    let kept = |held: &str, value: &str, path: &str, before: &str| {
+        let store = format!("this.links.push(&mut n.held{path})");
+        let src = list_linked_into(held, value, ("[&mut Mark]", "new [&mut Mark]"), &store, before);
+        checks(&run(&src), "drop_newest") >= 1
+    };
+    assert!(kept("Mark", "Mark(id, 0)", "", ""));
+    assert!(kept("Mark", "Mark(id, 0)", "", "n.held.row += 1"));
+    assert!(kept("Place", "Place(0, Mark(id, 0))", ".mark", ""));
+    assert!(kept("(u32, Mark)", "(0, Mark(id, 0))", ".1", ""));
+    assert!(kept("[Mark; 2]", "[Mark(id, 0), Mark(9, 0)]", "[0]", ""));
+    assert!(kept("[Mark]", "[Mark(id, 0)]", "[0]", ""));
+}
+
+/// The key a link is found by changes when the struct that holds it is overwritten as a whole: taking out the links with
+/// the old key says nothing about the struct any more.
+#[test]
+fn an_overwritten_struct_has_another_key() {
+    let store = "this.links.push(&mut n.held)";
+    let before = "id := n.held.id\n            n.held = Mark(500, 0)\n            this.forget(id)";
+    let src = list_linked_into("Mark", "Mark(id, 0)", ("[&mut Mark]", "new [&mut Mark]"), store, before);
+    assert!(checks(&run(&src), "drop_newest") >= 1);
+}
+
+/// A list whose nodes have a further field of type `held` (with the start value `init`), and `f`, which takes the first
+/// node `a` and the node `g` it owned out of the list and links to `a` while it executes `steps` and destroys `g`.
+fn former_owner(held: &str, init: &str, steps: &str) -> usize {
+    let src = format!(
+        r#"enum Slot(Empty, Full(*mut Node))
+struct Node(u32 id, ?*mut Node next, ?&mut Node prev, {held} spare)
+struct List(?*mut Node first)
+impl List {{
+    u0 mut.push(u32 id) {{
+        n := new Node(id, none, none, {init})
+        if some(old) = this.first {{
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }}
+        this.first = some(n)
+    }}
+}}
+u32 f(*mut Node a) {{
+    link := &*a
+    g := a.next else return 0
+    a.next = none
+    g.prev = none
+    {steps}
+    {{ _gone := g }}
+    link.id
+}}
+u8 main() {{
+    mut l := List(none)
+    for i in 0..4 {{ l.push(i) }}
+    x := l.first else return 1
+    l.first = none
+    discard f(x)
+    0
+}}
+"#
+    );
+    checks(&run(&src), "f")
+}
+
+/// The former owner of a node is moved into that node and destroyed with it: that it owned the node when the window
+/// started says nothing about the time after.
+#[test]
+fn a_former_owner_moved_into_what_it_owned_keeps_the_check() {
+    let array = |steps: &str| former_owner("[?*mut Node; 2]", "[none, none]", steps);
+    assert!(array("g.spare = [none, some(a)]") >= 1);
+    assert!(array("g.spare[1] = some(a)") >= 1);
+    assert!(array("w := new Node(9, some(a), none, [none, none])\n    g.spare = [none, some(w)]") >= 1);
+    assert!(former_owner("Slot", "Empty", "g.spare = Full(a)") >= 1);
+    assert!(former_owner("?*mut Node", "none", "g.spare = some(a)") >= 1);
+    assert!(former_owner("(u32, ?*mut Node)", "(0, none)", "g.spare = (1, some(a))") >= 1);
+    assert!(former_owner("[*mut Node]", "new [*mut Node]", "g.spare.push(a)") >= 1);
+    assert!(former_owner("[*mut Node]", "new [*mut Node]", "mut v := new [*mut Node]\n    v.push(a)\n    g.spare = v") >= 1);
+}
+
+/// Where the former owner stays in its variable, or moves to another variable, it survives what it owned.
+#[test]
+fn a_former_owner_that_stays_in_a_variable_needs_no_check() {
+    let array = |steps: &str| former_owner("[?*mut Node; 2]", "[none, none]", steps);
+    assert_eq!(array("g.id = 1"), 0);
+    assert_eq!(array("_b := a"), 0);
+}
+
+/// A tree whose nodes have a further field of type `held`, and a function `f` that takes children out of nodes, destroys
+/// a node and reads the link of a child to its parent.
+fn orphan(held: &str, init: &str, f: &str, call: &str) -> usize {
+    let src = format!(
+        r#"enum Slot(Empty, Full(*mut Node))
+struct Node(u32 id, ?*mut Node left, ?*mut Node right, ?&mut Node parent, {held} spare)
+*mut Node leaf(u32 id) {{ new Node(id, none, none, none, {init}) }}
+u0 set_left(&mut Node p, *mut Node k) {{
+    k.parent = some(p)
+    p.left = some(k)
+}}
+u0 set_right(&mut Node p, *mut Node k) {{
+    k.parent = some(p)
+    p.right = some(k)
+}}
+u32 parent_id(&mut Node c) {{
+    mut id := 0u32
+    if some(p) = c.parent {{ id = p.id }}
+    c.parent = none
+    id
+}}
+{f}
+u8 main() {{
+    a := leaf(1)
+    set_left(&mut *a, leaf(2))
+    set_right(&mut *a, leaf(3))
+    {call}
+    0
+}}
+"#
+    );
+    checks(&run(&src), "f")
+}
+
+/// The node a child links to lies below the destroyed node in a field the check does not follow: it was moved there, is
+/// new there, or was there before and only lost the child. The child survives, with a link to it.
+#[test]
+fn a_child_of_a_node_destroyed_unseen_keeps_the_check() {
+    for (held, init, full) in [("[?*mut Node; 2]", "[none, none]", ["[none, some(", ")]"]), ("Slot", "Empty", ["Full(", ")"])] {
+        let hold = |n: &str| full.join(n);
+        let moved = format!(
+            "u32 f(*mut Node a) {{
+    g := a.left else return 0
+    a.left = none
+    g.parent = none
+    c := a.right else return 0
+    a.right = none
+    g.spare = {}
+    {{ _gone := g }}
+    parent_id(&mut *c)
+}}",
+            hold("a")
+        );
+        assert!(orphan(held, init, &moved, "discard f(a)") >= 1, "moved into {held}");
+        let new = format!(
+            "u32 f(*mut Node g) {{
+    n := leaf(5)
+    c := leaf(6)
+    c.parent = some(&mut *n)
+    g.spare = {}
+    {{ _gone := g }}
+    parent_id(&mut *c)
+}}",
+            hold("n")
+        );
+        assert!(orphan(held, init, &new, "discard f(a)") >= 1, "new in {held}");
+        let before = "u32 f(*mut Node g, &mut Node x) {
+    c := x.left else return 0
+    x.left = none
+    { _gone := g }
+    parent_id(&mut *c)
+}";
+        let call = format!(
+            "?&mut Node l = some(&mut *a)
+    g := leaf(4)
+    g.spare = {}
+    if some(x) = l {{ discard f(g, x) }}",
+            hold("a")
+        );
+        assert!(orphan(held, init, before, &call) >= 1, "in {held} before");
+    }
+}

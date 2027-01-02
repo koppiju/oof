@@ -1,7 +1,8 @@
 //@ run
-//@ report: 0 bookkeeping operations
+//@ report: 2 bookkeeping operations
 // `exchange` swaps an element of the array of children with a variable and sets the parent links of the two
-// nodes around the call: the swap is followed like the moves between two different places.
+// nodes around the call: the swap is followed like the moves between two different places. The one lifetime check left
+// is that of `main`, which has just moved nodes and may own them in `root.kids`: the check does not follow that array.
 use std.io
 
 struct Node(i64 id, ?&mut Node parent, [*mut Node] kids)

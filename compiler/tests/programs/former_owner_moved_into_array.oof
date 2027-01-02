@@ -1,0 +1,38 @@
+//@ panic: runtime check L0003 in f failed
+// `a` owned `g` and is moved into an array of `g` before `g` is destroyed: `a` is destroyed with it, although nothing here
+// names the place it is in. The check of the link to `a` stays, and it fails.
+use std.io
+
+struct Node(u32 id, ?*mut Node next, ?&mut Node prev, [?*mut Node; 2] spare)
+
+struct List(?*mut Node first)
+
+impl List {
+    u0 mut.push(u32 id) {
+        n := new Node(id, none, none, [none, none])
+        if some(old) = this.first {
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }
+        this.first = some(n)
+    }
+}
+
+u32 f(*mut Node a) {
+    link := &*a
+    g := a.next else return 0
+    a.next = none
+    g.prev = none
+    g.spare = [none, some(a)]
+    { _gone := g }
+    link.id
+}
+
+u8 main() {
+    mut l := List(none)
+    for i in 0..4 { l.push(i) }
+    first := l.first else return 1
+    l.first = none
+    io::println(f"{f(first)}")
+    0
+}

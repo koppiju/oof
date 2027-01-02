@@ -6,6 +6,10 @@ use super::*;
 /// What a destruction proof misses when a destroyed value is a growable array of owners in a variable.
 const UNFOLLOWED_ARRAY: &str = "the invariant check does not follow a growable array of owners in a variable";
 
+/// What a destruction proof misses when an object that the path has changed may be destroyed without being named.
+const CHANGED_UNSEEN: &str = "an object that was moved, created or changed just before may be among the destroyed \
+    objects, in a field the invariant check does not follow (an array, an enum)";
+
 impl<'r> Exec<'_, 'r> {
     /// Whether every place is a local that holds `none`.
     pub(super) fn all_none(&mut self, places: &[Place]) -> Res<bool> {
@@ -187,12 +191,10 @@ impl<'r> Exec<'_, 'r> {
                 Some(V::Ptr(p)) if group.members.contains(p) => {
                     return Err(Gap::link(self.w.body.locals[l.0 as usize].name.as_ref().map(|n| format!("`{n}`"))));
                 }
-                Some(V::Ptr(p)) => !group.open || st.objs[*p].kind == Kind::New || self.above_roots(&group).contains(p),
+                Some(V::Ptr(p)) => self.apart(&group, *p),
                 // a link to a field of an object
                 Some(V::At(Slot::Field(q, _))) if group.members.contains(q) => return Err(Gap::default()),
-                Some(V::At(Slot::Field(q, _))) => {
-                    !group.open || st.objs[*q].kind == Kind::New || self.above_roots(&group).contains(q)
-                }
+                Some(V::At(Slot::Field(q, _))) => self.apart(&group, *q),
                 _ => false,
             };
             let reaches = || match super::super::link_target(rel, ty) {
@@ -209,6 +211,9 @@ impl<'r> Exec<'_, 'r> {
                     None => "a temporary may hold a link into it".to_string(),
                 }));
             }
+        }
+        if self.changed_unseen(&group) {
+            return Err(Gap::missing(CHANGED_UNSEEN.to_string()));
         }
         let mut owners = BTreeSet::new();
         for r in &root_types {
@@ -273,11 +278,37 @@ impl<'r> Exec<'_, 'r> {
         })
     }
 
-    /// The objects that owned the roots of the group at the start of the window (they are no members).
-    pub(super) fn above_roots(&self, group: &Group) -> Vec<Sym> {
-        let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
-        let slots = group.roots.iter().filter_map(|g| self.st.parent(&owner, *g, When::Start));
-        slots.flat_map(|q| self.st.above_at_start(&owner, q)).collect()
+    /// Whether the object `o`, which a variable of this function links to, lies outside the storage the group gives up:
+    /// the group is closed and does not hold it, or it owns or owned a root of the group and cannot have been moved below
+    /// it ([`Exec::above_roots`]), or it was created in this window and is known to be elsewhere.
+    fn apart(&self, group: &Group, o: Sym) -> bool {
+        self.outside_closed(group, o)
+            || self.above_roots(group).contains(&o)
+            || (self.st.objs[o].kind == Kind::New && self.outside(group, o))
+    }
+
+    /// Whether every object the group owns is named, and `o` is none of them and no struct stored in one of them.
+    pub(super) fn outside_closed(&self, group: &Group, o: Sym) -> bool {
+        !group.open && !group.members.contains(&o) && !self.may_be_unnamed_part(group, o)
+    }
+
+    /// Whether the object may be a struct that is destroyed with a member of the group, in a field no place of which
+    /// the path has named, or in an array ([`Exec::may_lie_in`]).
+    fn may_be_unnamed_part(&self, group: &Group, o: Sym) -> bool {
+        let (rel, st) = (self.w.rel, &self.st);
+        let holds = |t: TyId| {
+            let owned = rel.heap_roots_of_value(t);
+            self.may_lie_in(o, t) || (!group.moved && (owned.all || owned.set.iter().any(|r| self.may_lie_in(o, *r))))
+        };
+        group.members.iter().any(|&m| {
+            let strukt = st.objs[m].ty;
+            (0..field_count(rel, strukt)).any(|i| match st.val(m, i) {
+                // (a struct the path has named here is a member of its own, and so is the target of an owner; what is
+                // linked is no part of the member)
+                Some(V::Agg(_) | V::Ptr(_) | V::None | V::Buf(_)) => false,
+                _ => field_ty(rel, strukt, i).is_some_and(holds),
+            })
+        })
     }
 
     /// Why no proof bounds the links of `class` (the first link class of the roots `root_types` that fails) into the
@@ -356,6 +387,16 @@ impl<'r> Exec<'_, 'r> {
         if outside.iter().any(lost) {
             return Err(None);
         }
+        // one that is known, but whose target may be a member the path has not named (what holds its target is
+        // destroyed with it, if at all)
+        let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
+        let unseen = |y: &Sym| match st.objs[*y].cur.get(&h) {
+            Some(V::Ptr(p)) => self.may_be_unnamed_member(group, *p) && !st.owned_by(&owner, *p, *y),
+            _ => false,
+        };
+        if outside.iter().any(unseen) {
+            return Err(None);
+        }
         let targets = || group.members.iter().copied().filter(|q| st.objs[*q].ty == r);
         // the forward fields of the root type that the class mirrors (one of them points back)
         let forwards = |c: &Candidate| match *c {
@@ -422,11 +463,11 @@ impl<'r> Exec<'_, 'r> {
             if !group.members.iter().all(hung) {
                 return Err(None);
             }
-            // a link that points to a named object points to no member of a closed group. Of an open group it must
-            // be known to point elsewhere: to an object its holder owns now (an owned object is in one tree only,
-            // and the group hangs below nothing), or to a new object that nothing owns yet
+            // a link that points to a named object must be known to point elsewhere: outside a closed group, or to an
+            // object its holder owns now (an owned object is in one tree only, and the group hangs below nothing), or
+            // to a new object that nothing owns yet
             let apart = |p: Sym, y: Sym| {
-                !group.open
+                self.outside_closed(group, p)
                     || st.owned_by(&owner, p, y)
                     || (st.objs[p].kind == Kind::New && st.parent(&owner, p, When::Now).is_none())
             };
@@ -485,35 +526,6 @@ impl<'r> Exec<'_, 'r> {
         owned.all || links.wild.all || owned.set.iter().any(|r| linked(r) || !root_types.contains(r))
     }
 
-    /// Whether the object is known to lie outside the (open) group: it is not below a member as far as the state
-    /// knows, and what it hangs below is above the roots, new and nowhere the state does not follow, or in a
-    /// variable.
-    pub(super) fn outside(&self, group: &Group, p: Sym) -> bool {
-        let st = &self.st;
-        let owner = |ty: TyId, i: u32| self.w.owner(ty, i);
-        let above = self.above_roots(group);
-        let mut top = p;
-        let mut seen = vec![p];
-        loop {
-            if group.members.contains(&top) {
-                return false;
-            }
-            if above.contains(&top) {
-                return true;
-            }
-            match st.parent(&owner, top, When::Now).filter(|q| !seen.contains(q)) {
-                Some(q) => {
-                    seen.push(q);
-                    top = q;
-                }
-                None => break,
-            }
-        }
-        let obj = &st.objs[top];
-        let in_variable = obj.home.is_some_and(|l| st.locals.get(&l) == Some(&V::Agg(top)));
-        (obj.kind == Kind::New && !obj.escaped) || (obj.rooted && !obj.moved) || in_variable
-    }
-
     /// The `Up` route of [`Self::bounded`]: a link of the class into a member is that of an object the member
     /// holds — a member too —, or of an object that no object holds. Those are in variables: the ones of this
     /// function are inspected here, those of calling functions are a premise of the proof. Named objects whose
@@ -538,7 +550,7 @@ impl<'r> Exec<'_, 'r> {
                 let field = super::super::field_name(rel, class);
                 Err(st.objs[y].name.as_ref().map(|n| format!("`{n}.{field}`")))
             }
-            Some(V::Ptr(p)) if !group.open || self.outside(group, p) => Ok(()),
+            Some(V::Ptr(p)) if self.outside_closed(group, p) || self.outside(group, p) => Ok(()),
             Some(V::Ptr(_)) => Err(None),
             _ => {
                 self.want(Slot::Field(y, h));

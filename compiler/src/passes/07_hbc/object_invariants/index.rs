@@ -679,8 +679,9 @@ fn swap_remove_instances(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>) -> BTre
 }
 
 /// The integer fields of `target` that only the construction of an object writes: no statement assigns, moves out
-/// of or takes a mutable link of them, no write through a pointer or to an element may reach them, no raw pointer
-/// is made of a pointer to storage of their type or cast to it, and no raw pointer reaches a `target`.
+/// of or takes a mutable link of them, nor of a field that stores a whole `target` inside it, no write through a
+/// pointer or to an element may reach them, no raw pointer is made of a pointer to storage of their type or cast to
+/// it, and no raw pointer reaches a `target`.
 fn keys(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, target: TyId) -> Vec<u32> {
     let ty_of = |g: u32| field_ty(rel, target, g);
     let integer = |g: &u32| ty_of(*g).is_some_and(|t| matches!(rel.kind(t), TyKind::Int(_) | TyKind::Char));
@@ -692,8 +693,10 @@ fn keys(rel: &TypeRel, bodies: &FxHashMap<DefId, Body>, target: TyId) -> Vec<u32
         Some(t) => keys.retain(|g| ty_of(*g) != Some(t)),
         None => keys.clear(),
     };
+    let stores_target = |f: &FieldRef| field_ty(rel, f.strukt, f.field).is_none_or(|t| t == target || rel.inline_in(target, t));
     let drop_written = |keys: &mut Vec<u32>, p: &Place, locals: &[LocalDecl]| match written(rel, locals, p) {
         Written::Field(f) if f.strukt == target => keys.retain(|g| *g != f.field),
+        Written::Field(f) if stores_target(&f) => keys.clear(),
         Written::Field(_) | Written::Local => {}
         // storage reached through a pointer or as an element
         Written::Target(t) | Written::Element(t) => drop_storage(keys, t),

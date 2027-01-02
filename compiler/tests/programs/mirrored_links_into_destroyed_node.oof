@@ -1,0 +1,47 @@
+//@ panic: runtime check L0001 in Net::drop_newest failed
+// Two arrays of links mirror each other (`out` and `back`), and the vertices at one end are stored inside list nodes.
+// `drop_newest` destroys a node with the vertex in it while `hub` still links to that vertex: the check stays, and it
+// fails.
+use std.io
+
+struct Vertex(i64 id, [&mut Vertex] out, [&mut Vertex] back)
+
+struct Node(u32 id, Vertex vertex, ?*mut Node next)
+
+struct Net(?*mut Node first, ?*mut Vertex hub)
+
+Vertex vertex(i64 id) { Vertex(id, new [&mut Vertex], new [&mut Vertex]) }
+
+u0 link(&mut Vertex from, &mut Vertex to) {
+    from.out.push(&mut *to)
+    to.back.push(&mut *from)
+}
+
+impl Net {
+    u0 mut.push(u32 id) {
+        n := new Node(id, vertex(id as i64), none)
+        if some(hub) = &mut this.hub { link(&mut *hub, &mut n.vertex) }
+        if some(old) = this.first { n.next = some(old) }
+        this.first = some(n)
+    }
+
+    u0 mut.drop_newest() {
+        if some(n) = this.first {
+            if some(rest) = n.next { this.first = some(rest) } else { this.first = none }
+        }
+    }
+}
+
+u8 main() {
+    mut net := Net(none, some(new vertex(100)))
+    for i in 0..3 { net.push(i) }
+    net.drop_newest()
+    _other := new Node(77, vertex(77), none)
+    if some(hub) = &mut net.hub {
+        for i in 0..hub.out.len {
+            v := &mut *hub.out[i]
+            io::println(f"{v.id}")
+        }
+    }
+    0
+}

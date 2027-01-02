@@ -1,0 +1,52 @@
+//@ panic: runtime check L0001 in List::drop_next failed
+// `mark` links to a struct that is stored in the destroyed node, and is written before the node is destroyed and read
+// after it. The struct is a part of the node although no statement here names it as one: the check stays, and it
+// fails.
+use std.io
+
+struct Mark(i64 row, i64 column)
+
+struct Node(u32 id, Mark mark, ?*mut Node next, ?&mut Node prev)
+
+struct List(?*mut Node first, u32 len)
+
+impl List {
+    u0 mut.push(u32 id) {
+        n := new Node(id, Mark(id as i64, 0), none, none)
+        if some(old) = this.first {
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }
+        this.first = some(n)
+        this.len += 1
+    }
+
+    // unlinks and destroys the node behind `at`
+    u0 mut.drop_next(&mut Node at, &mut Mark mark) {
+        mark.column += 1
+        if some(n) = at.next {
+            if some(rest) = n.next {
+                rest.prev = some(at)
+                at.next = some(rest)
+            }
+            n.prev = none
+        }
+        io::println(f"{mark.column}")
+    }
+}
+
+u0 cut(&mut List l, &mut Node at, &mut Node victim) {
+    mark := &mut victim.mark
+    l.drop_next(at, mark)
+}
+
+u8 main() {
+    mut l := List(none, 0)
+    for i in 0..6 { l.push(i) }
+    ?&mut Node first = l.first
+    if some(at) = first {
+        ?&mut Node second = at.next
+        if some(victim) = second { cut(&mut l, at, victim) }
+    }
+    0
+}

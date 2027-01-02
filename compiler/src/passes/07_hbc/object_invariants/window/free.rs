@@ -242,8 +242,9 @@ impl<'r> Exec<'_, 'r> {
     /// has inspected); one that no object held at the start is linked by the objects known to link to it
     /// ([`Obj::linked_from`](super::super::state::Obj::linked_from)), if it is of the class's target struct at all;
     /// one that was held is linked by the objects of the class's struct above it at the start, which must all be
-    /// known. A member the path has not named hangs below a named one as it did at the start, so its links come
-    /// from the same objects, or from objects in between: members.
+    /// known. A member the path has not named hangs below a named one as it did at the start (the caller has asked
+    /// whether anything changed there: [`Self::changed_unseen`]), so its links come from the same objects, or from
+    /// objects in between: members.
     pub(super) fn bounded_free(&self, class: FieldRef, r: TyId, group: &Group, outside: &[Sym]) -> Result<(), Option<String>> {
         let st = &self.st;
         let h = class.field;
@@ -257,7 +258,7 @@ impl<'r> Exec<'_, 'r> {
                 Some(V::None) => true,
                 Some(V::Ptr(p)) => {
                     !group.members.contains(&p)
-                        && (!group.open || self.outside(group, p) || (outside.contains(&y) && st.owned_by(&owner, p, y)))
+                        && (self.outside_closed(group, p) || self.outside(group, p) || (outside.contains(&y) && st.owned_by(&owner, p, y)))
                 }
                 _ => {
                     self.want(Slot::Field(y, h));

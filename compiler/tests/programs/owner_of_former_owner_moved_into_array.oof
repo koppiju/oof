@@ -1,0 +1,40 @@
+//@ panic: runtime check L0005 in f failed
+// The link points to the second node, the first one is moved: `a` owns `middle`, which owned `g`, and lies in an array of
+// `g` when `g` is destroyed. The link dangles afterwards: the check stays, and it fails.
+use std.io
+
+struct Node(u32 id, ?*mut Node next, ?&mut Node prev, [?*mut Node; 2] spare)
+
+struct List(?*mut Node first)
+
+impl List {
+    u0 mut.push(u32 id) {
+        n := new Node(id, none, none, [none, none])
+        if some(old) = this.first {
+            old.prev = some(&mut *n)
+            n.next = some(old)
+        }
+        this.first = some(n)
+    }
+}
+
+u32 f(*mut Node a) {
+    ?&mut Node second = a.next
+    middle := second else return 0
+    link := &*middle
+    g := middle.next else return 0
+    middle.next = none
+    g.prev = none
+    g.spare = [none, some(a)]
+    { _gone := g }
+    link.id
+}
+
+u8 main() {
+    mut l := List(none)
+    for i in 0..4 { l.push(i) }
+    first := l.first else return 1
+    l.first = none
+    io::println(f"{f(first)}")
+    0
+}

@@ -804,6 +804,11 @@ pub(super) struct Rare {
     /// object it is: an owner (or an array of owners) that is not followed was moved out of storage that is no
     /// variable of the function
     pub unseen_free: Shared<BTreeSet<TyId>>,
+    /// The types of the values with owners in them that were moved in this window, other than into a variable of the
+    /// function, and that the state does not name: an object in such a value may have another owner than at the start,
+    /// without being marked ([`Obj::moved`]).
+    /// `None`: a value of unknown type
+    pub moved_unnamed: Shared<BTreeSet<Option<TyId>>>,
     /// `(q, p)`: the object `p` was held by `q` at the start of the window — in an owner field, or as a struct in a
     /// field — and that field was written or moved out of since: `p`, with what it owns, may no longer be owned by
     /// the objects that owned `q`. An `OwnedOrFree` invariant asks at the end of the window where `p` is
@@ -1257,7 +1262,7 @@ impl State {
 
     /// The slots that hold the struct value `o`: their storage is its storage. (A local, or the field of the object
     /// it is stored inline in.)
-    fn holders(&self, o: Sym) -> (Vec<Local>, Vec<(Sym, u32)>) {
+    pub(super) fn holders(&self, o: Sym) -> (Vec<Local>, Vec<(Sym, u32)>) {
         let locals = self.locals.iter().filter(|(_, v)| **v == V::Agg(o)).map(|(l, _)| l).collect();
         let fields = (0..self.objs.len()).flat_map(|q| self.parts(q).into_iter().filter(|(_, part)| *part == o).map(move |(i, _)| (q, i)));
         (locals, fields.collect())
@@ -1430,6 +1435,8 @@ impl State {
         let obj = self.obj_mut(n);
         obj.dead = true;
         obj.cur.extend((0..fields).map(|i| (i, V::Unknown)));
+        let ty = obj.ty;
+        self.rare.moved_unnamed.insert(Some(ty));
     }
 
     /// The struct `o` and the structs stored inline in it lie in storage that pointers the state does not see may
