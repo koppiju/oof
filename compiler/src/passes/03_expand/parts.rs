@@ -8,13 +8,14 @@
 
 use super::report::BadPart;
 use super::requests::Request;
+use super::splice::UserPart;
 use crate::datastructures::ir::ast::{self, ExprKind, ItemKind, Lit, VariantKind};
 use crate::datastructures::span::Span;
 use crate::passes::lexer::{Token, TokenKind, lex};
 use crate::passes::parser::{self, PartSyntax, with_parser_stack};
 
-/// The generated code `text` with each of its parts `user` standing for itself, and the ranges of the parts in it.
-pub(super) fn isolate(text: &str, user: &[Span]) -> Result<(String, Vec<Span>), BadPart> {
+/// The generated code `text` with each of its parts `user` standing for itself, and the parts with their ranges in it.
+pub(super) fn isolate(text: &str, user: &[UserPart]) -> Result<(String, Vec<UserPart>), BadPart> {
     if user.is_empty() {
         return Ok((text.to_string(), Vec::new()));
     }
@@ -23,11 +24,11 @@ pub(super) fn isolate(text: &str, user: &[Span]) -> Result<(String, Vec<Span>), 
         let mut parts = Vec::with_capacity(user.len());
         let mut copied = 0;
         for part in user {
-            out.push_str(&text[copied..part.lo]);
+            out.push_str(&text[copied..part.span.lo]);
             let lo = out.len();
-            out.push_str(&on_its_own(&text[part.lo..part.hi])?);
-            parts.push(Span::new(lo, out.len()));
-            copied = part.hi;
+            out.push_str(&on_its_own(&text[part.span.lo..part.span.hi])?);
+            parts.push(UserPart { span: Span::new(lo, out.len()), ..*part });
+            copied = part.span.hi;
         }
         out.push_str(&text[copied..]);
         separate(&out, &parts)?;
@@ -75,9 +76,9 @@ fn on_one_line(text: &str, tokens: &[&Token]) -> String {
 }
 
 /// Checks that no token of the generated code `text` reaches over an end of one of `parts`.
-fn separate(text: &str, parts: &[Span]) -> Result<(), BadPart> {
+fn separate(text: &str, parts: &[UserPart]) -> Result<(), BadPart> {
     let (tokens, _) = lex(text);
-    for part in parts.iter().filter(|p| p.lo < p.hi) {
+    for part in parts.iter().map(|p| p.span).filter(|p| p.lo < p.hi) {
         let first = tokens.partition_point(|t| t.loc.lo < part.lo);
         let behind = tokens.partition_point(|t| t.loc.hi <= part.hi);
         let starts = tokens.get(first).is_some_and(|t| t.loc.lo == part.lo);
@@ -156,11 +157,16 @@ fn offset_in_literal(source: &str, literal: Span, text: &str, at: usize) -> Opti
 mod tests {
     use super::*;
 
+    fn part(lo: usize, hi: usize) -> UserPart {
+        UserPart { span: Span::new(lo, hi), is_expr: true }
+    }
+
     /// The part `text` in `x := $(..).y`.
     fn put(text: &str) -> Result<String, BadPart> {
-        let (code, parts) = isolate(&format!("x := {text}.y"), &[Span::new(5, 5 + text.len())])?;
-        assert_eq!(&code[parts[0].hi..], ".y");
-        Ok(code[parts[0].lo..parts[0].hi].to_string())
+        let (code, parts) = isolate(&format!("x := {text}.y"), &[part(5, 5 + text.len())])?;
+        let span = parts[0].span;
+        assert_eq!((&code[span.hi..], parts[0].is_expr), (".y", true));
+        Ok(code[span.lo..span.hi].to_string())
     }
 
     #[test]
@@ -195,7 +201,7 @@ mod tests {
 
     #[test]
     fn parts_are_tokens_of_their_own() {
-        let joined = |text: &str, lo, hi| matches!(isolate(text, &[Span::new(lo, hi)]), Err(BadPart::Joined { .. }));
+        let joined = |text: &str, lo, hi| matches!(isolate(text, &[part(lo, hi)]), Err(BadPart::Joined { .. }));
         assert!(joined("opt_a", 4, 5));
         assert!(joined("a_opt", 0, 1));
         // `r"..."` is a raw string, `/*` starts a comment

@@ -6,6 +6,7 @@ use super::Checker;
 use super::infer::InferTable;
 use super::open_literals::OpenChecks;
 use crate::datastructures::capabilities::Caps;
+use crate::datastructures::expansions::Origin;
 use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::hir::{self, ExprId, LocalId, PatId};
 use crate::datastructures::span::Span;
@@ -65,9 +66,9 @@ pub(super) struct LambdaCx {
     pub infers_errors: bool,
 }
 
-/// The mark in front of the names that parts of the user's declaration spliced into generated code declare, in
-/// [`BodyCx::scopes`]. Names of a template and of the user are different names even if they are spelled alike
-/// (hygiene, `docs/language-reference/src/items/annotations.md#templates`).
+/// The mark in front of the names in [`BodyCx::scopes`] that parts of the user's declaration in generated code declare,
+/// with the offset of the part if it is an expression ([`Origin`]): names of different origins are different names even
+/// if they are spelled alike (hygiene, `docs/language-reference/src/items/annotations.md#templates`).
 pub(super) const SPLICED: char = '\x01';
 
 /// The state of the body (function or global initializer) being checked.
@@ -86,7 +87,7 @@ pub(super) struct BodyCx {
     /// see [`hir::Body::folded_constants`]
     pub folded_constants: Vec<(ExprId, DefId)>,
     pub params: Vec<LocalId>,
-    /// the locals in scope by name, those declared by a spliced part of generated code after a mark ([`SPLICED`])
+    /// the locals in scope by name, those declared by a part of the user in generated code after a mark ([`SPLICED`])
     pub scopes: Vec<FxHashMap<String, LocalId>>,
     pub loops: Vec<LoopCx>,
     pub unsafe_depth: u32,
@@ -374,9 +375,10 @@ impl<'p> Checker<'p> {
 
     /// `name`, written at `span`, as [`BodyCx::scopes`] stores it.
     fn scope_name<'n>(&self, name: &'n str, span: Span) -> Cow<'n, str> {
-        match self.program.expansions.is_spliced(self.module, span) {
-            true => Cow::Owned(format!("{SPLICED}{name}")),
-            false => Cow::Borrowed(name),
+        match self.program.expansions.origin_at(self.module, span) {
+            Origin::Own => Cow::Borrowed(name),
+            Origin::User => Cow::Owned(format!("{SPLICED}{name}")),
+            Origin::UserExpr(at) => Cow::Owned(format!("{SPLICED}{at}{SPLICED}{name}")),
         }
     }
 
@@ -386,8 +388,13 @@ impl<'p> Checker<'p> {
         self.local_at(name, span).filter(|l| !self.b.is_capture(*l) && self.b.local(*l).kind != hir::LocalKind::This)
     }
 
-    /// Reports a local or parameter `name` declared at `span` that has the name of an item visible in the module.
+    /// Reports a local or parameter `name` declared at `span` that has the name of an item visible in the module. Generated
+    /// code may give its variables the names of the fields, whatever items there are: only conditions of the fields can
+    /// see them, where the name is the field anyway.
     pub(super) fn check_not_an_item(&mut self, name: &str, span: Span) {
+        if self.program.expansions.origin_at(self.module, span) == Origin::User {
+            return;
+        }
         let Some(binding) = self.program.lookup_at(self.module, name, span) else { return };
         let (what, at) = match binding {
             Binding::Def(d) => {

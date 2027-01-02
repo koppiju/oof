@@ -36,9 +36,9 @@ use std::path::PathBuf;
 
 use self::report::Failure;
 use self::requests::{Generator, Request};
-use self::splice::Output;
+use self::splice::{Output, UserPart};
 use crate::datastructures::const_values::EXPAND_FN_PREFIX;
-use crate::datastructures::expansions::{Expansion, Expansions, Scope};
+use crate::datastructures::expansions::{Expansion, Expansions, Origin, Scope};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::ModuleId;
 use crate::driver::Checked;
@@ -68,7 +68,7 @@ struct Region {
     /// the code in the module's extended source
     span: Span,
     /// the parts of `span` that came from the user's declaration
-    user: Vec<Span>,
+    user: Vec<(Span, Origin)>,
     request: Span,
     trait_name: String,
     type_name: String,
@@ -86,8 +86,8 @@ impl Expanded {
             else {
                 continue;
             };
-            expansions.scopes.push(Scope { module, span: r.span, resolves_in: names_of });
-            expansions.scopes.extend(r.user.iter().map(|&span| Scope { module, span, resolves_in: module }));
+            expansions.scopes.push(Scope { module, span: r.span, resolves_in: names_of, origin: Origin::Own });
+            expansions.scopes.extend(r.user.iter().map(|&(span, origin)| Scope { module, span, resolves_in: module, origin }));
             expansions.list.push(Expansion {
                 module,
                 region: r.span,
@@ -155,14 +155,14 @@ pub fn run(program: &Program, sources: Sources, diags: &mut Diags) -> Option<Exp
 impl Expanded {
     /// Appends the code `text` that `generator` produced for `request` (`user`: the ranges from the user's
     /// declaration) to the request's module.
-    fn add(&mut self, program: &Program, request: &Request, generator: &Generator, text: String, user: Vec<Span>) {
+    fn add(&mut self, program: &Program, request: &Request, generator: &Generator, text: String, user: Vec<UserPart>) {
         self.append(program, request, generator, (generator.module, text, user), false);
     }
 
     /// Appends the impl that stands in for the one that `generator` did not produce for `request`.
     fn add_placeholder(&mut self, program: &Program, request: &Request, generator: &Generator) {
         let (text, ty) = placeholder::placeholder(program, request, generator);
-        self.append(program, request, generator, (program.def(generator.trait_).module, text, vec![ty]), true);
+        self.append(program, request, generator, (program.def(generator.trait_).module, text, vec![UserPart { span: ty, is_expr: false }]), true);
     }
 
     /// Appends `text`, whose names are those of the module `names_of` except in the ranges `user`, to the module of
@@ -172,7 +172,7 @@ impl Expanded {
         program: &Program,
         request: &Request,
         generator: &Generator,
-        (names_of, text, user): (ModuleId, String, Vec<Span>),
+        (names_of, text, user): (ModuleId, String, Vec<UserPart>),
         missing: bool,
     ) {
         let m = program.module(request.module);
@@ -181,11 +181,15 @@ impl Expanded {
         let lo = m.source.len() + appended.len();
         appended.push_str(&text);
         appended.push('\n');
+        let user_part = |part: UserPart| {
+            let span = Span::new(lo + part.span.lo, lo + part.span.hi);
+            (span, if part.is_expr { Origin::UserExpr(span.lo) } else { Origin::User })
+        };
         self.regions.push(Region {
             module: m.name.clone(),
             names_of: program.module(names_of).name.clone(),
             span: Span::new(lo, lo + text.len()),
-            user: user.into_iter().map(|s| Span::new(lo + s.lo, lo + s.hi)).collect(),
+            user: user.into_iter().map(user_part).collect(),
             request: request.span,
             trait_name: program.def(generator.trait_).name.clone(),
             type_name: request.type_name().to_string(),
@@ -288,11 +292,11 @@ impl<'p> Stage<'p> {
             let Some(text) = self.appended.get(&m.file) else { continue };
             let Some(module) = staged_id(m.id) else { continue };
             let lo = m.source.len();
-            scopes.push(Scope { module, span: Span::new(lo, lo + text.len()), resolves_in: meta });
+            scopes.push(Scope { module, span: Span::new(lo, lo + text.len()), resolves_in: meta, origin: Origin::Own });
         }
         for (&(module, _, name), &generator) in self.added.iter().zip(&self.generator_modules) {
             if let (Some(module), Some(generator)) = (staged_id(module), staged_id(generator)) {
-                scopes.push(Scope { module, span: name, resolves_in: generator });
+                scopes.push(Scope { module, span: name, resolves_in: generator, origin: Origin::Own });
             }
         }
         Expansions { list: Vec::new(), scopes }

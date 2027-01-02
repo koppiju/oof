@@ -7,7 +7,7 @@
 /// name, a text or a number to splice into one with `$(..)`. A hole takes the code it splices in.
 pub struct Code(
     /// the code as text; the parts from the described declaration are marked `\x01`..`\x02` (their names resolve
-    /// where the user wrote them), an error is `\x03n:message\x03`
+    /// where the user wrote them; a default value, which sees no variable of the code around it, starts with two), an error is `\x03n:message\x03`
     [char] text,
 )
 
@@ -216,6 +216,9 @@ pub struct Field(
     pub [char] doc = "",
     /// the value after `=`, as written; `none` if it has none
     pub ?Code default = none,
+    /// the condition after `:`, as written, over the names of the fields (`lo <= hi` for `u32 hi: lo <= hi`); `none` if it
+    /// has none
+    pub ?Code cond = none,
 )
 
 /// A variant of an enum.

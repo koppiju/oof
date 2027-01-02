@@ -505,3 +505,121 @@ fn settings_are_passed_to_the_generator() {
         assert_eq!(found, (settings == "(loud = 3)") as usize);
     }
 }
+
+#[test]
+fn conditions_of_fields_are_described_and_can_be_tested() {
+    // the reader declares a variable per field, tests the conditions and builds the value with the constructor
+    let library = r#"use std.meta::{ Code, Struct }
+pub trait Read { ?Self read(&[u32] from) }
+@implements(Read)
+Code derive_read(&Struct s) {
+    mut reads := Code::empty()
+    mut args := Code::empty()
+    for f in &s.fields {
+        test := if some(c) = &f.cond { c.copy() } else { code { true } }
+        reads = code {
+            $reads
+            if $(meta::int(f.index as i64)) >= from.len { return none }
+            $(f.name.copy()) := from[$(meta::int(f.index as i64))]
+            if !($test) { return none }
+        }
+        args = code {
+            $args
+            $(f.name.copy()),
+        }
+    }
+    code {
+        impl Read for $(s.ty.copy()) {
+            ?Self read(&[u32] from) {
+                $reads
+                some(Self(
+                    $args
+                ))
+            }
+        }
+    }
+}
+"#;
+    let library = library.replacen('\n', "\nuse std.meta\n", 1);
+    let main = "use .describe::{ Read }\n@impl(Read)\nstruct Range(u32 from: from > 0, u32 to: from <= to)\nu8 main() { 0 }\n";
+    let f = front(main, &library);
+    assert!(errors(&f).is_empty(), "{:#?}", f.diags);
+    let e = &f.program.expansions.list[0];
+    let generated = &f.program.module(e.module).source[e.region.lo..e.region.hi];
+    assert!(generated.contains("if !((from <= to)) { return none }"), "{generated}");
+    // the variables may have the names of items, which the default values still see
+    let library = library.replace("$(f.name.copy()) := from[$(meta::int(f.index as i64))]", "$(f.name.copy()) := $(if some(d) = &f.default { d.copy() } else { code { from[0] } })");
+    let main = "use .describe::{ Read }\nu32 low() { 1 }\nu32 high = 9\n@impl(Read)\n\
+                struct Range(u32 low, u32 high: low <= high = low() + high)\nu8 main() { 0 }\n";
+    let f = front(main, &library);
+    assert!(errors(&f).is_empty(), "{:#?}", f.diags);
+}
+
+/// The front end of a program that asks for `SPLICING`'s generator with `settings` (its setting `extra` is a text) for a
+/// type with the field `field`; `hole` is code of the generator, with `extra` and the field `f`.
+fn with_setting(hole: &str, settings: &str, field: &str) -> FrontEnd {
+    let library = SPLICING
+        .replace("(&Struct s) {", "(&Struct s, [char] extra = \"0\") {\n    f := &s.fields[0]")
+        .replace("    a := s.attr[via] else { return meta::error(s.span, \"write `@via(..)`\") }\n", "")
+        .replace("HOLE", hole)
+        + "trait Quiet { i64 .quiet() }\nimpl Quiet for Cents { i64 .quiet() { this.value } }\n";
+    let main = format!("use .describe::{{ Help, Cents }}\nuse .describe\n@impl(Help{settings})\nstruct Own({field})\nu8 main() {{ 0 }}\n");
+    front(&main, &library)
+}
+
+/// Code that needs the rights of the library, with the error for it.
+const PRIVATE: [(&str, &str); 6] = [
+    ("closed()", "cannot find"),
+    ("Cents::raw(1).get()", "function `Cents::raw` is private"),
+    ("Cents(1, 0).get()", "the field-wise constructor of `Cents` is private"),
+    ("Cents::zero().value", "field `value` of `Cents` is private"),
+    ("describe::Cents::SECRET", "constant `describe::Cents::SECRET` is private"),
+    // the trait is in scope in the generated code, but private
+    ("Cents::zero().quiet()", "function `quiet` is private: it belongs to the private trait `Quiet`"),
+];
+
+#[test]
+fn settings_have_the_rights_of_the_user() {
+    let first = |f: &FrontEnd| errors(f).first().map(|d| d.msg.clone()).unwrap_or_default();
+    let accepted = with_setting("$(meta::source(&extra)) + c.quiet() + closed()", "(\"describe::open()\")", "i64 own");
+    assert!(errors(&accepted).is_empty(), "{:#?}", accepted.diags);
+    for (text, message) in PRIVATE {
+        for settings in [format!("(\"{text}\")"), format!("(extra = \"{text}\")"), format!("(\"0 \\x02 + {text}\")")] {
+            let found = first(&with_setting("$(meta::source(&extra))", &settings, "i64 own"));
+            assert!(found.contains(message), "{settings}: {found}");
+        }
+        // a text is only a text, and a name only a name
+        let quoted = with_setting("($(meta::text(&extra)).len as i64)", &format!("(\"{text}\\x02\")"), "i64 own");
+        assert!(errors(&quoted).is_empty(), "{:#?}", quoted.diags);
+        let named = first(&with_setting("$(meta::ident(&extra))", &format!("(\"{text}\")"), "i64 own"));
+        assert!(named.contains("the generator `derive_help` of `Help` failed"), "{named}");
+        // a setting is a literal: code cannot get into the call of the generator
+        let code = first(&with_setting("0", &format!("({text})"), "i64 own"));
+        assert!(code.contains("`extra` takes a `[char]` constant"), "{text}: {code}");
+    }
+}
+
+#[test]
+fn default_values_and_conditions_have_the_rights_of_the_user() {
+    let first = |f: &FrontEnd| errors(f).first().map(|d| d.msg.clone()).unwrap_or_default();
+    let default = "$(if some(d) = &f.default { d.copy() } else { code { 0 } })";
+    let cond = "$(f.name.copy()) := 5i64\n        if $(if some(c) = &f.cond { c.copy() } else { code { true } }) { 1 } else { 2 }";
+    let accepted = with_setting(default, "", "i64 own = describe::open() + 1");
+    assert!(errors(&accepted).is_empty(), "{:#?}", accepted.diags);
+    let accepted = with_setting(cond, "", "i64 own: own > 3");
+    assert!(errors(&accepted).is_empty(), "{:#?}", accepted.diags);
+    for (text, message) in PRIVATE {
+        let found = with_setting(default, "", &format!("i64 own = {text}"));
+        // (the declaration of the field is wrong too, where the trait is not even in scope)
+        let expected = |d: &&Diag| d.msg.contains(message) || d.msg == "no method `quiet` on type `Cents`";
+        assert!(!errors(&found).is_empty() && errors(&found).iter().all(expected), "{text}: {:#?}", found.diags);
+    }
+    // the end of the marked part in a string of the user ends nothing
+    let found = first(&with_setting(default, "", "i64 own = \"\u{2}\".len as i64 + closed()"));
+    assert!(found.contains("cannot find"), "{found}");
+    // a variable of the template is no variable of the user's code
+    for field in ["i64 own = c.get()", "i64 own: c.get() > own"] {
+        let f = with_setting(if field.contains(':') { cond } else { default }, "", field);
+        assert!(first(&f).starts_with("cannot find") && first(&f).contains("`c`"), "{field}: {:#?}", f.diags);
+    }
+}

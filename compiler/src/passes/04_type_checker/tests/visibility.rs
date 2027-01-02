@@ -130,5 +130,8 @@ fn private_constants_are_not_read_in_other_modules() {
         let error = diags.errors().next().unwrap_or_else(|| panic!("{code}: no error"));
         assert!(error.msg.ends_with("::HID` is private"), "{code}: {error:#?}");
     }
+    // nor matched: a pattern names a variant, whatever the constant is
+    let diags = check_with_lib(lib, "T", "u8 g(usize n) { match n { T::HID => 1, _ => 0 } }");
+    assert!(diags.errors().next().is_some_and(|d| d.msg.contains("T::HID")), "{diags:#?}");
     ok(&format!("{lib}\nusize g() {{ T::HID }}\nu8 main() {{ 0 }}"));
 }

@@ -125,8 +125,8 @@ Code derive_field_count(&Struct s) {
    `meta::ident(f"opt_{f.name}")`.
 9. Variables and parameters follow the same split. A variable `out` of the template and a name `out` in the user's part are
    different names: the template can use any name, whatever the user's module declares, and a default value `= out()` still
-   calls the function of the user. A variable that the template declares with a name of the user, `$(f.name.copy()) := 0`,
-   is a name of the user.
+   calls the function of the user. A variable that the template declares with the name of a field, `$(f.name.copy()) := 0`,
+   is seen only by the [conditions](#fields-with-conditions) of the fields and the code that `meta::source` adds.
 
 The code of an implementation often grows in a loop, one step for each field. This generator collects the arms of a `match`:
 
@@ -231,6 +231,23 @@ pub struct Settings(
 )
 ```
 
+## Fields with conditions
+
+A field can have a [condition](../conditions.md#conditions-on-struct-fields), such as `u32 hi: lo <= hi`. Code that builds a value
+from data it does not know has to test it first, otherwise the constructor panics. `f.cond` is the condition as
+written, or `none`. It names the fields, so it can be used where there is a variable for each field:
+
+```oof,item
+test := if some(c) = &f.cond { c.copy() } else { code { true } }
+reads = code {
+    $reads
+    $(f.name.copy()) := input.next()!
+    if !($test) { oof ReadErr::Invalid($(meta::text(f.name.plain()))) }
+}
+```
+
+After these statements, `Self(lo, hi)` needs no check: the compiler knows that the conditions hold.
+
 ## Settings
 
 Some choices concern the whole implementation rather than one field. For these, a generator has *settings*: its parameters
@@ -290,8 +307,8 @@ setting        = [ identifier "=" ] expression | identifier ;
 
 The compiler runs a generator once for every `@impl` that asks for it:
 
-1. It describes the type: its name, its type parameters, its fields or variants with their types and default values, the
-   doc comments (`///`) and the helper attributes. It then calls the generator, by the rules of
+1. It describes the type: its name, its type parameters, its fields or variants with their types, default values and
+   conditions, the doc comments (`///`) and the helper attributes. It then calls the generator, by the rules of
    [compile-time evaluation](globals.md#compile-time-evaluation): without input and output, `extern` functions, `unsafe`
    code, tasks or shared variables, and with at most 10,000,000 steps and 256 MiB of memory. It sees neither files nor
    the environment, the clock or random numbers, so the same type always gets the same code. If the generator

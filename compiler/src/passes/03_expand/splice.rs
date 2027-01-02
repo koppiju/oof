@@ -1,15 +1,24 @@
 //! The text of the `Code` a generator returned (`std.meta::Code::text`): the code with the parts that came from the
-//! user's declaration marked (`\x01`..`\x02`), or an error the generator reported (`\x03n:message\x03`).
+//! user's declaration marked (`\x01`..`\x02`, a default value `\x01\x01`..`\x02`), or an error the generator reported (`\x03n:message\x03`).
 
 use crate::datastructures::span::Span;
 
 /// What a generator produced.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Output {
-    /// the code, and the ranges of it (relative to its start) that came from the user's declaration
-    Code { text: String, user: Vec<Span> },
+    /// the code, and the parts of it that came from the user's declaration
+    Code { text: String, user: Vec<UserPart> },
     /// `meta::error(at, message)`: the location's number in the description, and the message
     Error { at: usize, message: String },
+}
+
+/// A part of the code that came from the user's declaration.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) struct UserPart {
+    /// the range, relative to the start of the code
+    pub(super) span: Span,
+    /// it is an expression that stands for itself (`Origin::UserExpr`)
+    pub(super) is_expr: bool,
 }
 
 const USER_START: char = '\x01';
@@ -26,13 +35,14 @@ pub(super) fn read(rendered: &str) -> Output {
     }
     let mut text = String::with_capacity(rendered.len());
     let mut user = Vec::new();
-    let mut open: Option<usize> = None;
+    // the start of the part being read, and whether it is an expression
+    let mut open: Option<(usize, bool)> = None;
     for c in rendered.chars() {
         match c {
-            USER_START => open = Some(text.len()),
+            USER_START => open = Some((text.len(), open.is_some())),
             USER_END => {
-                if let Some(lo) = open.take() {
-                    user.push(Span::new(lo, text.len()));
+                if let Some((lo, is_expr)) = open.take() {
+                    user.push(UserPart { span: Span::new(lo, text.len()), is_expr });
                 }
             }
             _ => text.push(c),
@@ -47,9 +57,10 @@ mod tests {
 
     #[test]
     fn user_code_is_unmarked_and_located() {
-        let out = read("impl P for \x01Opts\x02 { x := \x01a\x02 }");
+        let out = read("impl P for \x01Opts\x02 { x := \x01\x01a\x02 }");
         let text = "impl P for Opts { x := a }".to_string();
-        assert_eq!(out, Output::Code { text, user: vec![Span::new(11, 15), Span::new(23, 24)] });
+        let part = |lo, hi, is_expr| UserPart { span: Span::new(lo, hi), is_expr };
+        assert_eq!(out, Output::Code { text, user: vec![part(11, 15, false), part(23, 24, true)] });
     }
 
     #[test]

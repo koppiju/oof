@@ -216,10 +216,16 @@ pub struct Field(
     pub [char] doc = "",
     /// the value after `=`, as written; `none` if it has none
     pub ?Code default = none,
+    /// the condition after `:`, as written, over the names of the fields (`lo <= hi` for `u32 hi: lo <= hi`); `none` if it
+    /// has none
+    pub ?Code cond = none,
 )
 ```
 
 A field of a struct or of a variant.
+
+`cond` is the condition of the field, such as `lo <= hi` for `u32 hi: lo <= hi`; see
+[Fields with conditions](../../language-reference/book/items/annotations.html#fields-with-conditions).
 
 `doc` is the text that editors show for the field, for example for a help text. `default` is code: spliced into a
 template, it is computed where the template puts it, and its names are looked up where the user wrote it. This generator

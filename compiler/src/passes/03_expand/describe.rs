@@ -1,6 +1,6 @@
 //! The description a generator receives (`std.meta::Struct`, `Enum` or `Item`), written as an oof expression that
 //! the function the expansion adds passes to the generator. It is built from the syntax tree of the requesting type
-//! as the user wrote it: names, types and default values are the user's text (`meta::source`), doc comments their lines,
+//! as the user wrote it: names, types, default values and conditions are the user's text (`meta::source`), doc comments their lines,
 //! and the helper attributes of the generator's trait carry their constant arguments (`Value`s), one per parameter of the
 //! attribute's declaration.
 //!
@@ -122,10 +122,11 @@ impl Writer<'_> {
             .enumerate()
             .map(|(i, f)| {
                 let (name, ty) = (source_code(&f.name.name), source_code(&self.type_text(&f.ty)));
-                let default = f.default.as_ref().map(|e| format!("some({})", source_code(self.text(e.span))));
-                let default = default.unwrap_or_else(|| "none".into());
+                let optional = |code: Option<String>| code.map_or_else(|| "none".into(), |code| format!("some({code})"));
+                let default = optional(f.default.as_ref().map(|e| source_expr(self.text(e.span))));
+                let cond = optional(f.cond.as_ref().map(|e| source_code(self.text(e.span))));
                 let (doc, attrs, span) = (self.doc(&f.attrs, f.span), self.attrs(&f.attrs), self.span(f.name.span));
-                format!("Field({name}, {i}, {ty}, {}, {attrs}, {span}, {doc}, {default})", f.is_pub)
+                format!("Field({name}, {i}, {ty}, {}, {attrs}, {span}, {doc}, {default}, {cond})", f.is_pub)
             })
             .collect();
         list("Field", &fields)
@@ -252,6 +253,14 @@ fn is_int_type(name: &str) -> bool {
 /// `source("text")`: code as the user wrote it.
 fn source_code(text: &str) -> String {
     format!("source({})", literal(text))
+}
+
+/// An expression as the user wrote it that sees no variable of the generated code around it (`Origin::UserExpr`): `Code`
+/// with the mark at its start doubled. Like `std.meta::source`, it leaves out the marks in `text`: one in a string of the
+/// user would end the part, and the generator's rights would hold for what follows.
+fn source_expr(text: &str) -> String {
+    let text = text.replace(['\x01', '\x02', '\x03'], "");
+    format!("Code({})", literal(&format!("\x01\x01{text}\x02")))
 }
 
 /// The list literal of `items`, of element type `elem`: `new [elem]` if it is empty.

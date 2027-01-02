@@ -41,6 +41,23 @@ pub struct Scope {
     pub span: Span,
     /// where the names in `span` resolve
     pub resolves_in: ModuleId,
+    /// whether the code in `span` can use the variables of the code around it (see [`Origin`])
+    pub origin: Origin,
+}
+
+/// Who wrote a piece of code. This tells the variables it can use: code sees those that code of the same origin
+/// declares, since equal names of different origins are different names (hygiene). It also tells what it may do: only
+/// [`Origin::Own`] code of a generator sees the private items of the generator's module ([`Expansions::privileged_at`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Origin {
+    /// code outside of the expansions, or of the template
+    Own,
+    /// a name, type or condition of the user's declaration: a condition sees the variables that the template declares
+    /// with the names of the fields
+    User,
+    /// an expression of the user's declaration that stands for itself, a default value: it sees no variable around it.
+    /// Expressions are told apart by their offsets
+    UserExpr(usize),
 }
 
 /// The expansions of a program and the scopes of the code they added.
@@ -58,9 +75,7 @@ impl Expansions {
 
     /// The module where the names at `span` of `module` resolve: `module` itself unless a scope says otherwise.
     pub fn scope_at(&self, module: ModuleId, span: Span) -> ModuleId {
-        let containing = self.scopes.iter().filter(|s| s.module == module && s.span.contains(span));
-        // (of two scopes of the same code, the generator returned nothing but a part from the user)
-        containing.min_by_key(|s| (s.span.hi - s.span.lo, s.resolves_in != module)).map_or(module, |s| s.resolves_in)
+        self.innermost(module, span).map_or(module, |s| s.resolves_in)
     }
 
     /// The modules among `privileged` whose private items the code at `span` of `module` sees too: all of them, or none if a
@@ -68,14 +83,23 @@ impl Expansions {
     /// and so does an expression that contains it: `$(source) + 0` is a value of the user too.
     pub fn privileged_at<'a>(&self, module: ModuleId, span: Span, privileged: &'a [ModuleId]) -> &'a [ModuleId] {
         let overlaps = |s: &Scope| s.span.lo < span.hi && span.lo < s.span.hi;
-        let spliced = self.scopes.iter().any(|s| s.module == module && s.resolves_in == module && overlaps(s));
+        let spliced = self.scopes.iter().any(|s| s.module == module && s.origin != Origin::Own && overlaps(s));
         if spliced { &[] } else { privileged }
     }
 
-    /// Whether the text at `span` of `module` is a part of generated code that came from the user's declaration.
-    pub fn is_spliced(&self, module: ModuleId, span: Span) -> bool {
-        let Some(e) = self.at(module, span.lo) else { return false };
-        self.scopes.iter().any(|s| s.module == module && s.span != e.region && s.span.contains(span))
+    /// The innermost scope that contains `span` of `module`.
+    fn innermost(&self, module: ModuleId, span: Span) -> Option<&Scope> {
+        let containing = self.scopes.iter().filter(|s| s.module == module && s.span.contains(span));
+        // (of two scopes of the same code, the generator returned nothing but a part from the user)
+        containing.min_by_key(|s| (s.span.hi - s.span.lo, s.origin == Origin::Own))
+    }
+
+    /// Who wrote the code at `span` of `module`.
+    pub fn origin_at(&self, module: ModuleId, span: Span) -> Origin {
+        match self.at(module, span.lo) {
+            Some(_) => self.innermost(module, span).map_or(Origin::Own, |s| s.origin),
+            None => Origin::Own,
+        }
     }
 
     /// The modules other than `module` that names resolve in somewhere within `span` of `module` (in a scope that
@@ -171,8 +195,8 @@ mod tests {
             generator: "derive".into(),
             missing: false,
         };
-        let scope = Scope { module: user, span: Span::new(20, 60), resolves_in: library };
-        let inner = Scope { module: user, span: Span::new(30, 34), resolves_in: user };
+        let scope = Scope { module: user, span: Span::new(20, 60), resolves_in: library, origin: Origin::Own };
+        let inner = Scope { module: user, span: Span::new(30, 34), resolves_in: user, origin: Origin::User };
         Expansions { list: vec![e], scopes: vec![scope, inner] }
     }
 
@@ -183,6 +207,8 @@ mod tests {
         assert_eq!(x.scope_at(ModuleId(0), Span::new(31, 33)), ModuleId(0));
         assert_eq!(x.scope_at(ModuleId(0), Span::new(2, 5)), ModuleId(0));
         assert_eq!(x.scope_at(ModuleId(1), Span::new(22, 25)), ModuleId(1));
+        assert_eq!(x.origin_at(ModuleId(0), Span::new(22, 25)), Origin::Own);
+        assert_eq!(x.origin_at(ModuleId(0), Span::new(31, 33)), Origin::User);
     }
 
     #[test]

@@ -175,7 +175,7 @@ impl<'p> Checker<'p> {
         if name == "bool" {
             return renamed_bool(d);
         }
-        let locals = self.b.scopes.iter().flat_map(|s| s.keys().map(|n| n.trim_start_matches(SPLICED)));
+        let locals = self.b.scopes.iter().flat_map(|s| s.keys().map(|n| n.rsplit(SPLICED).next().unwrap_or(n)));
         let names: Vec<&str> = locals.chain(self.program.visible_names(self.module)).collect();
         self.suggestion_hint(d, name, names, otherwise)
     }
