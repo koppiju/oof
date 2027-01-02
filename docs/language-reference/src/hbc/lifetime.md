@@ -403,7 +403,9 @@ Storage of a type keeps its checks in `lock` blocks if, somewhere in the program
   [inner lock](../concurrency.md#hierarchical-locks) (their installations are not followed yet).
 
 Storage that owns `sync` objects (`*mut sync T` fields) is not treated as a region either: links to those objects
-are values that tasks may hold at any time. Nor is storage that the block itself could destroy: only a `sync`
+are values that tasks may hold at any time. Nor is storage that can hold links itself (such as `sync [&sync Job] jobs`,
+or a type with a function pointer in it), as such a link stays there after the block. The same holds for storage that the
+block itself could destroy: only a `sync`
 variable or global, or the object behind a `&mut sync` link in a function that reaches no owner of `sync` objects
 (`lock *db` with `db` a `&mut sync Todos` parameter), is a region of its block. An object locked through its owner
 (`lock *p`, `lock *v[0]`) keeps its checks, since overwriting `p` or clearing `v` inside the block would free the

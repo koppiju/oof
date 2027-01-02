@@ -37,9 +37,8 @@
 //! Given the invariant, the owning body runs the same steps on the same heap as the body, and its lock value
 //! starts like a local that was just given a value nothing links into: the region invariant of `regions` holds
 //! for the region of `v` at the binding (no link into its heap storage exists) and is preserved by every step,
-//! as for any local. What the block reads from `S` may hold `&sync` links (the only links `sync` storage
-//! stores); they point at other `sync` variables and objects, never into heap storage of `S` (the types below),
-//! and reading one yields a link of unknown origin ([`LinkFlow::owning_locks`]). So the verdicts of the region
+//! as for any local. What the block reads from `S` holds no links (*Links stored in the storage*, below); a link read
+//! there nevertheless would be one of unknown origin ([`LinkFlow::owning_locks`]). So the verdicts of the region
 //! analysis on the owning body — on the checks inside the block, on the storage moved out of it, and on the
 //! regions passed to callees (the parameter facts) — hold for the program. So does its summary: what leaves
 //! the block was owned by the lock value, so every link into it is one of the block, labelled with the lock
@@ -64,8 +63,8 @@
 //!      ending block are links of its bindings, which end with it);
 //!    - a `sync` local, a `sync` object or a `sync` global is initialized from regions that are not tracked or
 //!      that a holder is labelled with;
-//!    - a write binding that has no lock value (an inner lock, a locked type that owns `sync` objects): what is
-//!      stored through it is not judged, so everything its storage may own is dirty.
+//!    - a write binding that has no lock value (an inner lock, a locked type that owns `sync` objects or may store
+//!      links): what is stored through it is not judged, so everything its storage may own is dirty.
 //!
 //!    A binding keeps its lock value only if no heap root type its storage may own is dirty. The owning bodies,
 //!    the summaries, the parameter facts and the dirty types depend on each other; `regions::analyze` iterates
@@ -75,6 +74,12 @@
 //!    execution: up to a step, the invariant held at every acquisition, so the region invariants held, so every
 //!    installation judged clean was one of storage without links; the links into `sync` storage of a type that is
 //!    not dirty are therefore all of kind (1).)
+//!
+//! *Links stored in the storage.* The locked storage outlives the block, and so do the links that the block stores in it
+//! (`lock links as mut v { v.push(&*z) }`, a `&sync` link in a global). In the owning body they would end with the
+//! lock value, and the destruction of their target after the block would look unlinked. A binding gets a lock value
+//! only if no link can be stored through it, which its type decides ([`TypeRel::may_store_links`]): neither the storage
+//! nor what it owns has room for one. A type that is not known has.
 //!
 //! *Objects behind `sync` owners.* A link to a `sync` object that `S` owns (`&mut sync C` made from a `*mut sync C`
 //! field) is a link into heap storage of `S` that tasks and other `sync` storage may hold at any time. A binding
@@ -222,8 +227,8 @@ impl LockRegions {
     }
 
     /// Builds the owning body of `f` from its `body`, with lock values for the write bindings whose storage lives
-    /// as long as the block and owns no heap storage of a `dirty` root type; the storage of the other write
-    /// bindings is unjudged.
+    /// as long as the block, stores no links and owns no heap storage of a `dirty` root type; the storage of the other
+    /// write bindings is unjudged.
     fn build(&mut self, rel: &TypeRel, f: DefId, body: &Body, dirty: &TySet) {
         let mut plan = Plan::default();
         let mut locals = body.locals.clone();
@@ -231,7 +236,8 @@ impl LockRegions {
         let bindings = bindings(rel, body, owners);
         for binding in bindings.iter().filter(|b| b.mutable) {
             let roots = rel.heap_roots_of_value(binding.ty);
-            let own_lock = !owns_sync_objects(rel, &roots) && !roots.intersects(dirty);
+            let own_lock =
+                !owns_sync_objects(rel, &roots) && !rel.may_store_links(binding.ty) && !roots.intersects(dirty);
             match binding.block {
                 _ if roots.is_empty() => {}
                 Some(block) if own_lock && binding.lasting => {

@@ -1,0 +1,14 @@
+// A link that is taken out of the `sync` global again no longer keeps its object.
+use std.io
+struct K(i64 v)
+sync [&sync K] links = new [&sync K]
+u8 main() {
+    for i in 1i64..=3 {
+        *mut sync K z = new K(i)
+        lock links as mut v { v.push(&*z) }
+        l := lock links as v { v[0] }
+        lock *l as v { io::println(f"{v.v}") }
+        lock links as mut v { v.clear() }
+    }
+    0
+}

@@ -1,0 +1,14 @@
+//@ panic: the object is destroyed or relocated while links to it still exist
+// A link stored in a locked `sync` global stays there after the block: the object it points to cannot be destroyed.
+use std.io
+struct K(i64 v)
+sync [&sync K] links = new [&sync K]
+u8 main() {
+    {
+        *mut sync K z = new K(3)
+        lock links as mut v { v.push(&*z) }
+    }
+    l := lock links as v { v[0] }
+    lock *l as v { io::println(f"{v.v}") }
+    0
+}
