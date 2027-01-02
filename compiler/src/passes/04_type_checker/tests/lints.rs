@@ -140,7 +140,8 @@ fn lost_changes_of_values_taken_out_of_places() {
 fn lost_changes_of_copies() {
     let src = |body: &str| {
         format!(
-            "pub struct Item(u32 n, [u8; 2] b)\nimpl Item {{ pub u0 mut.inc() {{ this.n += 1 }} }}\n\
+            "pub struct Item(u32 n, [u8; 2] b)\nimpl Item {{ pub u0 mut.inc() {{ this.n += 1 }}\n    \
+             pub u32 mut.count_up() {{ this.n += 1; this.n }}\n    pub u0 mut.log([]mut u8 to) {{ to[0] = this.n as u8 }} }}\n\
              pub u0 f(&mut [Item] xs, &mut Item link, []mut u8 bytes) {{ {body} }}\nu8 main() {{ 0 }}"
         )
     };
@@ -152,17 +153,23 @@ fn lost_changes_of_copies() {
     lost("mut x := xs[0]\nx.n += 1", "link to the place to change its value: `x := &mut xs[0]`");
     lost("mut x := xs[0]\nx.b[1] = 1", "link to the place to change its value: `x := &mut xs[0]`");
     lost("mut x := *link\nx.n = 2", "link to the place to change its value: `x := &mut *link`");
+    lost("mut x := xs[0]\nx.inc()", "link to the place to change its value: `x := &mut xs[0]`");
     let in_loop = "loop over links to change the elements in place: `for x in &mut xs`";
     lost("for mut x in xs { x.n += 5 }", in_loop);
+    lost("for mut x in xs { x.inc() }", in_loop);
     // the place cannot be changed as it is
     let remove = |place: &str| format!("remove the change: `{place}` is read-only here, so it cannot be changed in place either");
     lost("ys := [xs[0]]\nfor mut x in ys { x.n += 5 }", "declare `ys` `mut` and loop over links to change the elements in place: `for x in &mut ys`");
     lost("ys := [xs[0]]\nmut x := ys[0]\nx.n += 5", "declare `ys` `mut` and link to the place to change its value: `x := &mut ys[0]`");
     lost("l := &xs[0]\nmut x := *l\nx.n += 5", &remove("*l"));
+    // a type that is declared `@copy` says that changing a copy with its functions is wanted
+    let declared = messages(&src("mut x := xs[0]\nx.inc()").replace("pub struct Item", "@copy pub struct Item"));
+    assert!(!declared.iter().any(|m| m.contains("lost")), "{declared:?}");
     for used in [
         "mut x := xs[0]\nx.n += 1\nxs[1] = x",
         "mut x := xs[0]\nx.n += 1\n_y := x.n",
-        "mut x := xs[0]\nx.inc()",
+        "mut x := xs[0]\n_n := x.count_up()",
+        "mut x := xs[0]\nx.log(bytes)",
         "for mut x in xs { x.n += 5\n_y := x }",
         "for x in &mut xs { x.n += 5 }",
         "x := &mut xs[0]\nx.n += 1",
@@ -239,6 +246,170 @@ fn loops_over_a_copied_payload() {
     clean(&main("while some(j) = q.pending { q.done += j.id }").replace("pub struct Job", "@affine pub struct Job"));
     let allowed = main("while some(j) = q.pending { q.done += j.id }").replace("pub u0 f(", "@allow(unchanged_condition)\npub u0 f(");
     clean(&allowed);
+}
+
+/// Taking a value out of an optional leaves `none` only if the value is moved. With an inferred copy type it stays, which is
+/// reported where the code shows that it should not.
+#[test]
+fn optionals_that_keep_a_taken_value() {
+    let src = |f: &str| {
+        format!(
+            "pub struct Job(u32 id)\npub struct Queue(?Job next, [?Job] all, u32 done)\npub u0 run(Job j) {{ _j := j }}\n\
+             pub u0 look(&Job j) {{ _j := j }}\nimpl Queue {{\n    pub u0 mut.count() {{ this.done += 1 }}\n    \
+             pub u0 mut.count_twice() {{ this.count(); this.count() }}\n    \
+             pub u0 mut.clear() {{ this.next = none }}\n    pub u0 mut.clear_all() {{ this.count(); this.clear() }}\n    {f}\n}}\n\
+             u8 main() {{ 0 }}"
+        )
+    };
+    let stays = |f: &str, place: &str, take: &str| {
+        let d = only(&src(f));
+        assert_eq!(d.msg, format!("`{place}` keeps the value that is taken here"), "{f}");
+        assert!(d.hints().contains(&format!("write `{take}` to take the value out").as_str()), "{f}: {:?}", d.hints());
+        assert!(d.hints().contains(&"declare `Job` `@copy` if the copy is wanted, or `@affine` to move its values"), "{f}");
+        // both declarations end the warning, and so does the first hint
+        for decl in ["@copy pub struct Job", "@affine pub struct Job"] {
+            clean(&src(f).replace("pub struct Job", decl));
+        }
+        clean(&src(&f.replacen(take.trim_start_matches("replace(").trim_start_matches("&mut ").split(", none)").next().unwrap(), "\u{1}", 1).replace(
+            if take.ends_with("?!") { "\u{1}?!" } else { "\u{1}" },
+            take,
+        )));
+    };
+    let next = "replace(&mut this.next, none)";
+    stays("pub ?Job mut.take() { this.next }", "this.next", next);
+    stays("pub ?Job mut.take() { return this.next }", "this.next", next);
+    stays("pub ?Job mut.take(u1 c) { if c { this.next } else { none } }", "this.next", next);
+    stays("pub ?Job mut.take() { t := this.next\nthis.done += 1\nt }", "this.next", next);
+    stays("pub Job mut.take() { this.next?! }", "this.next", "replace(&mut this.next, none)?!");
+    stays("pub Job mut.pop() { j := this.next else { return Job(0) }\nj }", "this.next", next);
+    stays("pub ?Job mut.take_next() { this.count_twice()\nthis.next }", "this.next", next);
+    stays("pub Job mut.try_pop() { match this.next { some(j) => j, none => Job(0) } }", "this.next", next);
+    // a mutable link that serves only to take the value
+    let link = "replace(&mut *s, none)";
+    stays("pub ?Job mut.last() { s := &mut this.next\n*s }", "*s", link);
+    stays("pub u0 mut.tick() { for s in &mut this.all { if some(j) = *s { run(j) } } }", "*s", link);
+    // (the link itself is what `replace` needs)
+    let each = "pub u0 mut.tick() { for &mut slot in this.all { if some(j) = slot { run(j) } } }";
+    let d = only(&src(each));
+    let hints = ["write `replace(slot, none)` to take the value out", "write `&*slot` to only look at the value"];
+    assert_eq!((d.msg.as_str(), &d.hints()[..2]), ("`slot` keeps the value that is taken here", &hints[..]));
+    clean(&src(&each.replace("= slot", "= replace(slot, none)")));
+    clean(&src(&each.replace("= slot", "= &*slot")));
+    stays("pub u0 tick(&mut ?Job s) { if some(j) = *s { run(j) } }", "*s", link);
+    for f in [
+        // only looked at
+        "pub ?Job .peek() { this.next }",
+        "pub u0 mut.tick() { if some(j) = this.next { this.done += j.id } }",
+        "pub u0 mut.tick() { if some(j) = this.next { look(&j) } }",
+        "pub u0 mut.tick() { if some(j) = &this.next { run(j) } }",
+        "pub u0 mut.tick() { if this.next != none { this.done += 1 } }",
+        "pub u0 mut.tick() { t := this.next\nif some(j) = t { this.done += j.id } }",
+        // used again, which is no reason to warn
+        "pub ?Job mut.newest() { this.next }",
+        "pub Job mut.must() { this.next?! }",
+        "pub u0 mut.tick() { if some(j) = this.next { run(j) } }",
+        "pub u0 mut.tick() { if some(j) = this.next { run(j)\nthis.count_twice() } }",
+        "pub u0 mut.tick() { for i in 0..this.all.len { if some(j) = this.all[i] { run(j) } } }",
+        "pub u0 tick(mut Queue q) { q.count()\nif some(j) = q.next { run(j) }\nif some(j) = &q.next { look(&j) } }",
+        // the result is another value
+        "pub u32 mut.take_all() { if some(j) = this.next { run(j) }\nthis.done }",
+        // the link has another use, or the place is written
+        "pub u0 mut.tick() { for s in &mut this.all { if some(j) = *s { run(j)\n*s = none } } }",
+        "pub ?Job mut.last() { s := &mut this.next\nt := *s\nthis.next = none\nt }",
+        "pub ?Job mut.last() { s := &mut *this\ns.done += 1\ns.next }",
+        "pub u0 mut.tick() { for s in &this.all { if some(j) = *s { run(j) } } }",
+        // written in the function
+        "pub ?Job mut.take() { j := this.next\nthis.next = none\nj }",
+        "pub ?Job mut.take() { j := this.next\nthis.clear()\nj }",
+        "pub ?Job mut.take() { j := this.next\nthis.clear_all()\nj }",
+        "pub ?Job mut.take() { j := this.next\n*this = Queue(none, [], 0)\nj }",
+        "pub ?Job mut.take() { s := &mut *this\nj := this.next\ns.next = none\nj }",
+        // nobody sees the variable again
+        "pub ?Job take_last(mut Queue q) { q.count()\nq.next }",
+    ] {
+        clean(&src(f));
+    }
+    clean(&src("@allow(inferred_copy)\n    pub ?Job mut.take() { this.next }"));
+    // the colors of an enum without payloads are values like numbers
+    clean("pub enum Color(Red, Green)\npub struct Pen(?Color c)\nimpl Pen { pub ?Color mut.take() { this.c } }\nu8 main() { 0 }");
+}
+
+/// `for x in it` over an iterator that is copied runs over a copy.
+#[test]
+fn iterators_that_are_used_after_a_loop() {
+    let src = |body: &str| {
+        format!(
+            "pub struct Count(u32 i, u32 n)\nimpl Iterator[u32] for Count {{\n    ?u32 mut.next() {{\n        \
+             if this.i == this.n {{ return none }}\n        this.i += 1\n        some(this.i)\n    }}\n}}\n\
+             pub u0 f() {{ {body} }}\nu8 main() {{ 0 }}"
+        )
+    };
+    let copied = |body: &str, hint: &str| {
+        let found = lint(&src(body));
+        let d = found.iter().find(|d| d.msg == "this loop does not advance `c`");
+        let d = d.unwrap_or_else(|| panic!("{body}: {:?}", messages(&src(body))));
+        assert!(d.hints().contains(&hint), "{body}: {:?}", d.hints());
+        assert!(messages(&src(body).replace("pub struct Count", "@copy pub struct Count")).iter().all(|m| !m.contains("advance")));
+    };
+    let in_place = "iterate over it in place to advance it: `in &mut c`";
+    copied("mut c := Count(0, 5)\ndiscard c.next()\nfor x in c { if x == 3 { break } }\nfor _ in c {}", in_place);
+    copied("c := Count(0, 5)\nfor _ in c { break }\nfor _ in c {}", &format!("declare `c` `mut` and {in_place}"));
+    copied("c := Count(0, 5)\nfor _ in 0..3u8 { for _ in c { break } }", &format!("declare `c` `mut` and {in_place}"));
+    for body in [
+        "for _ in Count(0, 5) {}",
+        "c := Count(0, 5)\nfor _ in c { break }",
+        // the whole range again
+        "c := Count(0, 5)\nfor _ in c {}\nfor _ in c {}",
+        "c := Count(0, 5)\nfor _ in c { for _ in c {} }",
+        "c := Count(0, 5)\nfor _ in c { for _ in 0..3u8 { break } }\nfor _ in c {}",
+        "mut c := Count(0, 5)\nfor _ in &mut c { break }\nfor _ in c {}",
+        "for i in 0..3u32 { c := Count(i, 5)\nfor _ in c {} }",
+        "mut c := Count(0, 5)\nfor _ in c { break }\nc = Count(1, 5)",
+    ] {
+        assert!(messages(&src(body)).iter().all(|m| !m.contains("advance")), "{body}");
+    }
+}
+
+/// `free(Self self)` of a type that is copied: the caller keeps its value.
+#[test]
+fn copied_types_with_functions_that_end_their_values() {
+    let src = |f: &str| format!("pub struct Buf(usize addr)\nimpl Buf {{ {f} }}\nu8 main() {{ 0 }}");
+    let d = only(&src("pub u0 free(Self self) { _a := self.addr }"));
+    assert_eq!(d.msg, "values of `Buf` can still be used after `free`");
+    assert_eq!(d.hints(), ["declare `Buf` `@affine` if `free` ends the value, or `@copy` if copies are wanted"]);
+    for decl in ["@copy pub struct Buf", "@affine pub struct Buf", "@allow(inferred_copy)\npub struct Buf"] {
+        clean(&src("pub u0 free(Self self) { _a := self.addr }").replace("pub struct Buf", decl));
+    }
+    // by what it does, whatever its name is, where it is declared and how the resource is named
+    let handle = "extern \"C\" { i32 fclose(usize f); }\n";
+    let heap = "use sal.heap\n";
+    let dealloc = "unsafe heap::dealloc(b.addr as #mut u32 as #own u32)";
+    for (uses, f) in [
+        (heap, format!("pub u0 done(Self b) {{ {dealloc} }}")),
+        (heap, "pub u0 done(Self b) { p := b.addr as #mut u32\nunsafe heap::dealloc(p as #own u32) }".into()),
+        (heap, format!("pub u32 done(u32 x, Self b) {{ {dealloc}\nx }}")),
+        (heap, format!("pub u0 done(Self b) {{ end(b) }}\n}}\nu0 end(Buf b) {{ {dealloc} }}\nimpl Buf {{")),
+        (handle, "pub i32 done(Self self) { unsafe fclose(self.addr) }".into()),
+    ] {
+        let found = messages(&format!("{uses}{}", src(&f)));
+        assert_eq!(found, ["warning: values of `Buf` can still be used after `done`"], "{f}");
+    }
+    let generic = "pub struct Id[T](usize n)\nimpl Id[T] { pub u0 close(Self self) { _n := self.n } }\nu8 main() { 0 }";
+    assert_eq!(messages(generic), ["warning: values of `Id` can still be used after `close`"]);
+    let free = "pub struct Buf(usize addr)\npub u0 free(Buf b) { _a := b.addr }\nu8 main() { 0 }";
+    assert_eq!(messages(free), ["warning: values of `Buf` can still be used after `free`"]);
+    // the value can be used again, but nothing is lost
+    for f in [
+        "pub Self moved(Self self) { Buf(self.addr + 1) }",
+        "pub u0 .show() { _a := this.addr }",
+        "pub usize len2(Self self) { self.addr * self.addr }",
+        "pub usize close(Self self, Self to) { self.addr - to.addr }",
+        "pub u0 log(Self self) { _a := self.addr }",
+        "pub ?Self release(Self self) { some(self) }",
+        "pub u32 load(Self self) { unsafe *(self.addr as #u32) }",
+    ] {
+        clean(&src(f));
+    }
 }
 
 /// Arguments out of order are held by variables of the compiler, which must not hide the names in them.

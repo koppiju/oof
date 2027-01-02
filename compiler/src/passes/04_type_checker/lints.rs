@@ -13,6 +13,7 @@
 //!   returning `never`, ...),
 //! - `duplicate_keys`: map literals that give a constant key twice,
 //! - `loops`: loop conditions that take a copied value out of a place that the loop never changes,
+//! - `inferred_copies`: code that relies on values being moved whose type is copied only because all its fields can be,
 //! - `constants`: arithmetic on constants that always overflows, divisions by a constant zero and shifts by a
 //!   constant amount not below the width (errors: the operation would panic whenever it runs).
 //!
@@ -22,6 +23,7 @@
 pub(crate) mod constants;
 mod duplicate_keys;
 mod imports;
+mod inferred_copies;
 mod items;
 mod locals;
 mod loops;
@@ -62,10 +64,13 @@ pub enum Lint {
     /// a move in a generic item that empties an optional for some type arguments only (reported on its check instance:
     /// `mir_build::type_dependent_takes`)
     TypeDependentMove,
+    /// code that is most likely written for values that are moved, although their type is copied by inference
+    /// (`inferred_copies`)
+    InferredCopy,
 }
 
 impl Lint {
-    pub const ALL: [Lint; 10] = [
+    pub const ALL: [Lint; 11] = [
         Lint::UnusedVariable,
         Lint::UnusedMut,
         Lint::UnusedImport,
@@ -76,6 +81,7 @@ impl Lint {
         Lint::InferredErrorSet,
         Lint::UnchangedCondition,
         Lint::TypeDependentMove,
+        Lint::InferredCopy,
     ];
 
     /// The name of the lint in `@allow(..)`.
@@ -91,6 +97,7 @@ impl Lint {
             Lint::InferredErrorSet => "inferred_error_set",
             Lint::UnchangedCondition => "unchanged_condition",
             Lint::TypeDependentMove => "type_dependent_move",
+            Lint::InferredCopy => "inferred_copy",
         }
     }
 
@@ -152,6 +159,7 @@ pub fn lint_modules(
     for m in program.modules.iter().filter(|m| select(m)) {
         let in_templates = cx.names_in_templates(m.id);
         cx.unused_items(m.id, &in_templates);
+        cx.copies_after_consumption(m.id);
         cx.unused_imports(m.id, &in_templates);
     }
     cx.diags
@@ -263,8 +271,12 @@ impl<'a> Lints<'a> {
         if !self.allowed(def, Lint::DuplicateKey) {
             self.duplicate_keys(def, body);
         }
-        if !self.allowed(def, Lint::UnchangedCondition) {
-            self.unchanged_conditions(def, body);
+        let unchanged = match self.allowed(def, Lint::UnchangedCondition) {
+            true => Vec::new(),
+            false => self.unchanged_conditions(def, body),
+        };
+        if !self.allowed(def, Lint::InferredCopy) {
+            self.inferred_copies(def, body, &unchanged);
         }
         self.constant_failures(def, body);
     }

@@ -114,6 +114,30 @@ the slot keeps its value if `T` is a copy type such as `u32`. Write `x := replac
 every `T`, or take a link, `&this.slot`, to leave the value there. There is no warning if the function assigns to the slot, or if
 the bounds of `T` allow only copy types.
 
+### `inferred_copy`
+
+A struct or enum without an attribute is [copied](../../language-reference/book/ownership/copy-move.html#copy) if all its
+fields can be copied. The value then stays where it was, and it can be used again. That alone is no reason for this warning. It
+is given where a change gets lost, or where something may happen twice that should happen once:
+
+- An optional is read to empty it, but keeps its value. The compiler assumes that it should be emptied in two cases. In a function
+  whose name starts with `take`, `pop`, `dequeue` or `remove`, such as `?Job mut.take() { this.pending }`, the function returns
+  the value. Or the code makes a mutable link and uses it only to get the value:
+  `for slot in &mut this.slots { if some(job) = *slot { run(job) } }`. To empty the place, write
+  `replace(&mut this.pending, none)`. There is no warning if the function writes to the place.
+- `for x in counter { .. break .. }` runs over a copy of the iterator `counter`, and later code uses `counter`, which has not
+  advanced. `for x in &mut counter { .. }` advances it.
+- A function ends the value that it consumes: it passes a part of it to an unsafe function that frees or closes something, or it
+  returns nothing and its name starts with `close`, `free`, `dealloc`, `release`, `destroy` or `dispose`. After
+  `buffer->free()`, the caller can still use `buffer`, or free it again.
+
+In all three cases, the type can also say what is meant: with `@affine` its values are moved, and with `@copy` the copies are
+wanted. Neither gets this warning, and neither do enums without payloads.
+
+Other code can depend on moves, too, and gets no warning: `if some(job) = this.pending { run(job) }` runs the job again the next
+time, exactly like code that wants to show a selected item each time. So declare a type `@affine` if its values stand for
+something that exists or happens only once.
+
 ### `cancel_without_check`
 
 `f->cancel()` is called for a thread that never looks whether it was cancelled. `cancel` cannot interrupt a thread: it asks it

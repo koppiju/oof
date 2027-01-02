@@ -5,6 +5,7 @@ A call runs a function with the given arguments. There are three forms, dependin
 ```oof
 use std.io
 
+@affine
 struct Counter(u32 n)
 
 impl Counter {

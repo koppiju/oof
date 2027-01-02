@@ -142,6 +142,7 @@ If its first parameter is `Self self`, it takes the value itself and uses it up.
 with `->`:
 
 ```oof
+@affine
 struct Ticket(u32 number)
 
 impl Ticket {

@@ -306,6 +306,7 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
             "inferred_error_set",
             "unchanged_condition",
             "type_dependent_move",
+            "inferred_copy",
         ],
         optional_args: false,
         doc: "silences the named warnings in the item",

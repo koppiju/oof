@@ -1,0 +1,24 @@
+//@ run
+//@ warning: `this.pending` keeps the value that is taken here
+// `Job` is copied, so `take` returns the job and leaves it in the queue. `take_out` empties the queue as well.
+use std.io
+
+struct Job(u32 id)
+struct Queue(?Job pending)
+
+impl Queue {
+    ?Job mut.take() { this.pending }
+
+    ?Job mut.take_out() { replace(&mut this.pending, none) }
+}
+
+u8 main() {
+    mut q := Queue(some(Job(1)))
+    for _ in 0..2u8 {
+        if some(j) = q.take() { io::println(f"got {j.id}") }
+    }
+    for _ in 0..2u8 {
+        if some(j) = q.take_out() { io::println(f"took {j.id}") }
+    }
+    0
+}

@@ -47,6 +47,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   - The code of a task cannot change a captured variable of such a type: the task gets a copy.
   - A pattern gets a copy of a payload that it matches through a `&mut` link: write `Run(mut i)` instead of `Run(i)` to change
     the payload in place.
+- New warning `inferred_copy` for code that loses a change, or repeats an effect, because a type is copied without being declared
+  `@copy`: a function like `?Job mut.take() { this.pending }` that does not empty the place, a loop that leaves an iterator
+  early and does not advance it, and a function that frees or closes what its argument stands for. `@copy` or `@affine` on the
+  type settles it.
 - New warnings: `unchanged_condition` for a loop such as
   `while some(job) = this.pending { .. }` that gets a copy and never changes the place, and
   `type_dependent_move` for generic code that empties an optional

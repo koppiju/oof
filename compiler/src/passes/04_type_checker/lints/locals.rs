@@ -77,7 +77,9 @@ impl LocalUses {
                     if target.is_none() {
                         uses.reads[l.0 as usize] += 1;
                     }
-                    match assignment_through(lints, body, &parents, id) {
+                    let change = assignment_through(lints, body, &parents, id)
+                        .or_else(|| changing_call(lints, body, &parents, id));
+                    match change {
                         Some(span) => uses.assignments[l.0 as usize].push(span),
                         None => uses.only_assigned[l.0 as usize] = false,
                     }
@@ -291,6 +293,19 @@ fn assignment_through(lints: &Lints<'_>, body: &hir::Body, parents: &[Option<Exp
             _ => return None,
         }
     }
+}
+
+/// The span of the call that gets a `&mut` link to the variable at its use `u` and does nothing but change it, as far as its
+/// types tell: it returns nothing, and no other argument lets it change something else. Only for a type that is copied by
+/// inference: without that, the variable would hold the value itself.
+fn changing_call(lints: &Lints<'_>, body: &hir::Body, parents: &[Option<ExprId>], u: ExprId) -> Option<Span> {
+    lints.inferred_copy_type(body.expr(u).ty)?;
+    let link = parents[u.0 as usize].filter(|p| matches!(body.expr(*p).kind, ExprKind::Link { mutable: true, .. }))?;
+    let call = body.expr(parents[link.0 as usize]?);
+    let ExprKind::Call { args, .. } = &call.kind else { return None };
+    let only_this = args.iter().all(|a| *a == link || !lints.reaches_others(body.expr(*a).ty));
+    let copy_reaches_others = lints.reaches_others(body.expr(u).ty);
+    (call.ty == lints.typed.common.unit && only_this && !copy_reaches_others).then_some(call.span)
 }
 
 /// The variables that the expression `kind` declares as copies of the value in a place.

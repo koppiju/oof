@@ -17,7 +17,9 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::Diag;
 
 impl Lints<'_> {
-    pub(super) fn unchanged_conditions(&mut self, def: DefId, body: &hir::Body) {
+    /// Warns about the loops of `body` whose condition never changes; returns the places that these conditions match.
+    pub(super) fn unchanged_conditions(&mut self, def: DefId, body: &hir::Body) -> Vec<ExprId> {
+        let mut unchanged = Vec::new();
         for e in &body.exprs {
             let ExprKind::While { cond: Cond::Pattern { pat, expr }, body: inner, .. } = &e.kind else { continue };
             let Some(binding) = self.copied_binding(body, *pat) else { continue };
@@ -25,8 +27,10 @@ impl Lints<'_> {
             if !leaves_loop(body, *inner) && !self.may_change(body, *inner, &read) {
                 let d = self.unchanged_condition(def, body, *expr, binding);
                 self.diags.push(d);
+                unchanged.push(*expr);
             }
         }
+        unchanged
     }
 
     /// The first binding of a copied value in the pattern `pat`.
@@ -62,7 +66,7 @@ impl Lints<'_> {
     }
 
     /// Whether code that gets a value of the type `ty` may change places of others with it.
-    fn reaches_others(&self, ty: TyId) -> bool {
+    pub(super) fn reaches_others(&self, ty: TyId) -> bool {
         let types = &self.typed.types;
         let (mut seen, mut open) = (HashSet::new(), vec![ty]);
         while let Some(ty) = open.pop() {
@@ -131,7 +135,7 @@ impl Lints<'_> {
     }
 
     /// The struct or enum `ty` if one of the checked modules declares it.
-    fn own_type(&self, ty: TyId) -> Option<DefId> {
+    pub(super) fn own_type(&self, ty: TyId) -> Option<DefId> {
         let (TyKind::Struct { def, .. } | TyKind::Enum { def, .. }) = self.typed.types.kind(ty) else { return None };
         (self.select)(self.program.module(self.program.def(*def).module)).then_some(*def)
     }

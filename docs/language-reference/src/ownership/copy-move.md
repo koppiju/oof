@@ -150,7 +150,9 @@ A struct or enum is a copy type if it can be one: all its fields (or payloads) a
   its values are used. So write `@copy` on the types that other modules use.
 - **`@affine`** makes its values move although they could be copied. Use it if a value stands for something that exists
   once, such as the ticket above, or if a copy would be a trap: a copied iterator hands out the same elements again, and
-  a copied counter counts on its own. A struct with an `@affine` field moves, too.
+  a copied counter counts on its own. A struct with an `@affine` field moves, too. The attribute also helps a struct with links
+  (`&T`) that unsafe code keeps in raw memory: `x := unsafe *slot` copies it, so its links in the slot still count, and
+  the program panics when the object they lead to is destroyed. The value of an `@affine` struct is moved out of the slot.
 
 ```oof,error
 use std.io
@@ -190,7 +192,9 @@ For a generic type, the answer depends on the type arguments: after `struct Box[
 Whether a type is copied also decides whether an optional is [emptied](#moving-through-a-link): `x := this.slot` leaves `none`
 in the slot if the value is moved, but the value stays there if it is copied. If the slot must be empty afterwards, use
 [`replace`](#explicit-moves-and-swaps), which empties it for every type: `x := replace(&mut this.slot, none)`. The compiler
-[warns](../../compiler-reference/book/warnings.html#type_dependent_move) if this depends on a type parameter.
+[warns](../../compiler-reference/book/warnings.html#type_dependent_move) if this depends on a type parameter, and
+[also](../../compiler-reference/book/warnings.html#inferred_copy) if the type is copied without being declared `@copy` and a
+function named like `take` returns the value without emptying the slot.
 
 The size makes no difference: a struct with a field `[u8; 4096]` is copied, too, and each copy costs time. Pass a link to it.
 
