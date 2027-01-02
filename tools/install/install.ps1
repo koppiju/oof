@@ -96,7 +96,7 @@ if (-not (Test-Program 'rustup')) {
     Remove-Item $setup
     Update-Path
 }
-# this toolchain brings its own linker; it is installed next to others and does not become the default
+# this toolchain brings its own linker (see RUSTFLAGS); it is installed next to others and does not become the default
 Invoke-Program 'rustup' @('toolchain', 'install', $RustToolchain, '--profile', 'minimal', '--no-self-update')
 Write-Host "Rust: $(& cargo "+$RustToolchain" --version)"
 
@@ -124,6 +124,9 @@ Write-Host "z3: $z3Bin"
 
 # --- compiler and poof -----------------------------------------------------------------------------------------
 $env:Z3_LIBRARY_PATH_OVERRIDE = $z3Bin
+# Rust prefers a `x86_64-w64-mingw32-gcc` in the PATH to its own linker. The one of LLVM-MinGW is clang and lacks the
+# libraries of GCC that this toolchain links (libgcc, libgcc_eh), so Rust is told to use its own.
+$env:RUSTFLAGS = "$env:RUSTFLAGS -C link-self-contained=yes".Trim()
 foreach ($tool in @(@('oofc', 'compiler'), @('poof', 'tools\poof'))) {
     Step "building and installing $($tool[0])"
     Invoke-Program 'cargo' @("+$RustToolchain", 'install', '--locked', '--force', '--path', (Join-Path $Root $tool[1]))

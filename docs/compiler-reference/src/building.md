@@ -16,6 +16,10 @@ as a library, which proves the conditions the compiler's own facts do not:
 Without a system z3, `cargo build --features bundled-z3` builds it from source and links it statically. That is slow and
 needs CMake and a C++ compiler.
 
+To run `cargo build` by hand on Windows, set the two variables that `install.ps1` sets: `Z3_LIBRARY_PATH_OVERRIDE` to the folder
+`bin` of z3, and `RUSTFLAGS` to `-C link-self-contained=yes`. Without the second, Rust links with the
+`x86_64-w64-mingw32-gcc` of LLVM-MinGW, which lacks the libraries of GCC (`unable to find library -lgcc_eh`).
+
 ```sh
 cd compiler
 cargo build
