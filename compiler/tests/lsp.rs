@@ -2497,6 +2497,55 @@ fn completion_offers_the_variants_of_the_matched_enum_in_patterns() {
     client.shutdown();
 }
 
+/// Constants in patterns are the constants of expressions: completion offers those of the matched type first, hover, go
+/// to definition, rename and the semantic tokens treat both alike.
+#[test]
+fn constants_in_patterns_are_uses_of_the_constants() {
+    let dir = workspace("constant_patterns");
+    let codes_text = "/// Nothing has this name.\npub i64 NOT_FOUND = 2\npub i64 DENIED = 3\n";
+    std::fs::write(dir.join("codes.oof"), codes_text).unwrap();
+    let (main, codes) = (uri(&dir.join("main.oof")), uri(&dir.join("codes.oof")));
+    let text = "use .codes\ni64 LIMIT = 9\n[]char NAME = \"x\"\nu32 f(i64 code) {\n    match code {\n        \
+                codes::NOT_FOUND => 1,\n        LIMIT..=i64::MAX => 2,\n        _ => 0,\n    }\n}\n\
+                u8 main() { if NAME.len == 1 { f(LIMIT) as u8 } else { 1 } }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    assert_eq!(client.diagnostics(&main), Vec::<Value>::new());
+    let hover = client.hover(&main, text, "NOT_FOUND", 0).unwrap();
+    assert!(hover.contains("i64 NOT_FOUND") && hover.contains("Nothing has this name."), "{hover}");
+    let hover = client.hover(&main, text, "MAX", 0).unwrap();
+    assert!(hover.contains("i64 MAX = 9223372036854775807") && hover.contains("*associated constant* of `i64`"), "{hover}");
+    let (path, contents, start) = client.definition_in_file(&main, text, "NOT_FOUND", 0);
+    assert!(path.ends_with("codes.oof"), "{}", path.display());
+    assert_eq!(start, position(&contents, "NOT_FOUND", 0));
+
+    let mut params = at(&main, text, "LIMIT", 1);
+    params["newName"] = json!("HIGHEST");
+    let found = edits(&client.request("textDocument/rename", params));
+    let expected: Vec<_> = (0..3).map(|n| (main.clone(), position(text, "LIMIT", n), "HIGHEST".to_string())).collect();
+    assert_eq!(found, expected);
+    let mut params = at(&main, text, "NOT_FOUND", 0);
+    params["newName"] = json!("MISSING");
+    let found = edits(&client.request("textDocument/rename", params));
+    let expected = [(main.clone(), position(text, "NOT_FOUND", 0)), (codes, position(codes_text, "NOT_FOUND", 0))];
+    let mut places: Vec<_> = found.into_iter().map(|(uri, start, _)| (uri, start)).collect();
+    places.sort_by_key(|(uri, _)| *uri != main);
+    assert_eq!(places, expected);
+
+    let tokens = semantic_tokens(&mut client, &main, text);
+    let limits: Vec<_> = tokens.iter().filter(|(t, ..)| t == "LIMIT").collect();
+    assert_eq!(limits.len(), 3, "{tokens:?}");
+    // the token of the pattern is that of the expression `f(LIMIT)`
+    assert_eq!(limits[1], limits[2]);
+
+    let items = client.completions_after(&main, text, "        LI", 0);
+    let rank = |name: &str| items.iter().position(|i| i.starts_with(name)).unwrap_or_else(|| panic!("{name}: {items:#?}"));
+    assert!(rank("LIMIT: ") < rank("NAME: "), "{items:#?}");
+    let items = client.completions_after(&main, text, "codes::", 0);
+    assert!(items.iter().any(|i| i.starts_with("DENIED: ")), "{items:#?}");
+    client.shutdown();
+}
+
 /// D228: in a pattern on a stored result, `Ok` and `Err` are offered; on a caught error of an enum set, the variants
 /// of its enums.
 #[test]

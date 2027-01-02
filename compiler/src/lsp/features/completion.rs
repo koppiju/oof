@@ -180,11 +180,11 @@ impl FileView<'_> {
     /// The names in scope at `offset` (in `body`, if it lies in one) and the keywords that may follow.
     fn scope_items(&self, body: Option<&BodyAt>, offset: usize, statement: bool) -> Vec<CompletionItem> {
         let mut items = Vec::new();
+        // in a pattern: the type of the matched value
+        let matched = body.and_then(|b| Some(b.body.expr(b.scrutinee_at(offset)?).ty));
+        // its variants, which bare names match (D116)
+        items.extend(matched.into_iter().flat_map(|ty| self.pattern_items(ty)));
         if let Some(body) = body {
-            // in a pattern: the variants of the matched value, which bare names match (D116)
-            if let Some(scrutinee) = body.scrutinee_at(offset) {
-                items.extend(self.pattern_items(body.body.expr(scrutinee).ty));
-            }
             // where a value of an enum is expected: its variants, which may be written without the enum (D120)
             let unresolved = body.body.unresolved_names.iter().find(|(span, _)| span.lo <= offset && offset <= span.hi);
             if let Some((_, expected)) = unresolved {
@@ -199,9 +199,15 @@ impl FileView<'_> {
         // binds (`parser` for `use src.parser`), never by its module path, which is valid only in `use` items
         let program = &self.analysis.program;
         for name in program.visible_names(self.module) {
-            if let Some(binding) = program.lookup(self.module, name) {
-                items.extend(self.binding_items(&binding).into_iter().map(|item| bound_as(item, name)));
-            }
+            let found = match program.lookup(self.module, name) {
+                // the constants that fit the matched value first
+                Some(Binding::Def(d)) if matched.is_some_and(|ty| self.is_constant_of(d, ty)) => {
+                    self.def_items(std::iter::once(d), Rank::Local)
+                }
+                Some(binding) => self.binding_items(&binding),
+                None => Vec::new(),
+            };
+            items.extend(found.into_iter().map(|item| bound_as(item, name)));
         }
         // the types declared inside the struct that `offset` belongs to need no prefix there
         let nested = program.nested_types_at(self.module, Span::new(offset, offset));
@@ -217,6 +223,14 @@ impl FileView<'_> {
         let keyword = |k: &str| plain_item(k, CompletionItemKind::KEYWORD, "keyword", Rank::Keyword);
         items.extend(keywords.into_iter().map(keyword));
         items
+    }
+
+    /// Whether `def` is an immutable global of the type `ty`, which can be a pattern for a matched value of this type.
+    fn is_constant_of(&self, def: DefId, ty: TyId) -> bool {
+        self.analysis.typed.as_ref().is_some_and(|typed| {
+            let mutable = [&typed.mut_statics, &typed.sync_statics, &typed.tls_statics].iter().any(|s| s.contains(&def));
+            !mutable && typed.statics.get(&def).is_some_and(|(of, _)| *of == dereferenced(typed, ty))
+        })
     }
 
     /// The variants of the enum, or of the enums of the set, that a matched value of type `ty` holds (after

@@ -39,27 +39,42 @@ impl FileView<'_> {
 
     /// The associated constant `def` (symbol `id`) as named by the use whose name spans `name`: with
     /// the type and the value of that use in the checked body, owned by the type written before `::`. `None` if no
-    /// checked expression there uses the constant (its declaration, a use in code that was not checked).
+    /// checked expression or pattern there uses the constant (its declaration, a use in code that was not checked).
     pub(super) fn constant_use_view(&self, id: SymbolId, def: DefId, name: Span) -> Option<ConstantView> {
         let body = self.body_at(name.lo)?;
+        let contains = |span: Span| span.lo <= name.lo && name.hi <= span.hi;
+        if let Some(c) = body.body.pattern_constants.iter().find(|c| c.def == def && contains(c.span)) {
+            return Some(self.constant_named_at(id, def, (c.span, name), &ConstantInstance { ty: c.ty, value: c.value }));
+        }
         let folded = |e: ExprId| body.body.folded_constants.iter().any(|(f, c)| *f == e && *c == def);
         let uses = body.body.written_exprs().filter(|(id, e)| {
             let names = matches!(e.kind, ExprKind::Call { callee, .. } if callee == def) || folded(*id);
-            names && e.span.lo <= name.lo && name.hi <= e.span.hi
+            names && contains(e.span)
         });
         let (_, e) = uses.min_by_key(|(_, e)| e.span.hi - e.span.lo)?;
         let value = match &e.kind {
             ExprKind::Lit(lit) => Some(*lit),
             _ => None,
         };
-        let instance = ConstantInstance { ty: e.ty, value };
+        Some(self.constant_named_at(id, def, (e.span, name), &ConstantInstance { ty: e.ty, value }))
+    }
+
+    /// The constant `def` (symbol `id`) as its instance `instance`, named by the path at `path`, whose last segment is at
+    /// `name`.
+    fn constant_named_at(
+        &self,
+        id: SymbolId,
+        def: DefId,
+        (path, name): (Span, Span),
+        instance: &ConstantInstance,
+    ) -> ConstantView {
         let source = &self.analysis.program.module(self.module).source;
-        let qualifier = source.get(e.span.lo..name.lo).unwrap_or_default().trim_end().trim_end_matches("::").trim();
+        let qualifier = source.get(path.lo..name.lo).unwrap_or_default().trim_end().trim_end_matches("::").trim();
         let owner = match qualifier {
             "" | "Self" => self.impl_owner(id),
             written => written.to_string(),
         };
-        Some(ConstantView { declaration: self.constant_declaration(id, def, Some(&instance)), owner })
+        ConstantView { declaration: self.constant_declaration(id, def, Some(instance)), owner }
     }
 
     /// `u8 MAX = 255`: the constant `def` (symbol `id`) as an instance of it has it. A constant that is not folded
