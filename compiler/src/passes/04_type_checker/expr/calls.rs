@@ -337,6 +337,11 @@ impl<'p> Checker<'p> {
             Some(t) => fs.first().and_then(|f| self.impl_args_for(*f, t)).unwrap_or_default(),
             None => self.args_of_path(path, fs, explicit),
         };
+        let site = CallSite { span, name: name_span(path), origin };
+        if let Some(&hidden) = fs.first().filter(|_| !fs.iter().any(|f| self.sees_fn(*f, site.name))) {
+            let error = self.private_constant(hidden, &path_str(path), (self.module, site.name));
+            return self.reject(error, origin);
+        }
         let covering = match ty {
             Some(_) => fs.first().map(|f| (*f, known.clone())),
             None => self.covering_constant(fs, &known),
@@ -346,7 +351,6 @@ impl<'p> Checker<'p> {
         {
             return value;
         }
-        let site = CallSite { span, name: name_span(path), origin };
         self.call_fns(&path_str(path), fs, &PathArgs::of_type(known), &[], ex, site)
     }
 

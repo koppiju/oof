@@ -102,3 +102,33 @@ fn instances_without_a_replacing_init_keep_the_field_wise_constructor() {
     let lib = "@copy pub struct T[A: Copy](pub A n)\nimpl T[i32] { pub Self init(u1 b) { Self(1) } }";
     accepted(lib, "T", "T[B] make[B: Copy](B n) { T[B](n) }");
 }
+
+#[test]
+fn private_functions_are_not_values_in_other_modules() {
+    let lib = "@copy pub struct Cents(i64 value)\nimpl Cents { pub Self zero() { Self(0) }\n Self raw(i64 v) { Self(v) } }";
+    accepted(lib, "Cents", "Cents make() { f := Cents::zero; f() }");
+    let foreign = "trait Forge { Self .forge() }\nimpl Forge for Cents { Self .forge() { f := Self::raw; f(-1) } }";
+    for code in ["Cents make() { f := Cents::raw; f(-1) }", foreign] {
+        let error = only_error(lib, "Cents", code);
+        assert!(error.msg.contains("raw` is private"), "{error:#?}");
+    }
+    ok(&format!("{lib}\nCents make() {{ f := Cents::raw; f(-1) }}\nu8 main() {{ 0 }}"));
+}
+
+#[test]
+fn private_constants_are_not_read_in_other_modules() {
+    let lib = "pub struct T(usize at)\nimpl T { pub usize SEEN = 2\n usize HID = 9\n pub usize NEXT = Self::HID + 1 }";
+    accepted(lib, "T", "u8 first([u8; T::SEEN] a) { a[0] }\nusize G = T::NEXT\nusize g() { T::SEEN + G }");
+    for code in [
+        "usize g() { T::HID }",
+        "usize G = T::HID + 1",
+        "u8 first([u8; T::HID] a) { a[0] }",
+        "u0 g() { [u8; T::HID] a = [0; 9]\n discard a }",
+        "trait Mk { usize mk() }\nimpl Mk for T { usize mk() { Self::HID } }",
+    ] {
+        let diags = check_with_lib(lib, "T", code);
+        let error = diags.errors().next().unwrap_or_else(|| panic!("{code}: no error"));
+        assert!(error.msg.ends_with("::HID` is private"), "{code}: {error:#?}");
+    }
+    ok(&format!("{lib}\nusize g() {{ T::HID }}\nu8 main() {{ 0 }}"));
+}

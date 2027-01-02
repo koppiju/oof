@@ -50,10 +50,11 @@ mod type_patterns;
 mod unpacking;
 mod user_index;
 
+use self::calls::CallSite;
 use super::infer::{InferTable, beyond_float_range};
 use super::types::{int_suffix_ty, primitive};
 use super::body::OutcomeUse;
-use super::{Checker, path_str};
+use super::{Checker, name_span, path_str};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, ExprId, ExprKind, Lit};
 use crate::datastructures::span::Span;
@@ -446,7 +447,7 @@ impl<'p> Checker<'p> {
             }
             Some(Binding::Fns(fs)) => {
                 let known = self.args_of_path(path, &fs, &explicit);
-                self.fn_ref(&name, &fs, &known, ex, span, origin)
+                self.fn_ref(&name, &fs, &known, ex, CallSite { span, name: name_span(path), origin })
             }
             Some(Binding::Def(d)) => match self.program.def(d).kind {
                 DefKind::Static => {
@@ -549,8 +550,7 @@ impl<'p> Checker<'p> {
         fs: &[DefId],
         known: &[TyId],
         ex: Expect,
-        span: Span,
-        origin: ast::NodeId,
+        CallSite { span, name: name_span, origin }: CallSite,
     ) -> ExprId {
         if let Some(kind) = fs.first().and_then(|f| self.program.intrinsics.get(f)).copied()
             && kind.is_memory_predicate()
@@ -564,9 +564,10 @@ impl<'p> Checker<'p> {
                 .hint(format!("wrap the call in a function or lambda: `(x) => {name}(..)`"));
             return self.reject(d, origin);
         }
+        let fs = self.check_visible_fns(name, fs, name_span, None);
         let expected = ex.ty().map(|t| self.resolve(t));
         let mut fn_tys = Vec::new();
-        let of_instance = self.fns_of_instance(name, fs, known, span);
+        let of_instance = self.fns_of_instance(name, &fs, known, span);
         if of_instance.is_empty() {
             return self.error_expr(span, origin);
         }
@@ -623,7 +624,7 @@ impl<'p> Checker<'p> {
             None => {
                 let msg = format!("`{}` is overloaded; cannot determine which function is meant", name);
                 let mut d = self.err(span, msg);
-                for f in fs {
+                for f in &fs {
                     d = d.with_label(self.def_label(*f, format!("an overload of `{name}` is declared here")));
                 }
                 let d = d

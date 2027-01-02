@@ -17,7 +17,7 @@ use super::const_errors::{self, ConstError};
 use super::expr::unparen;
 use super::infer::default_int_ty;
 use super::types::int_suffix_ty;
-use super::{Checker, path_str};
+use super::{Checker, name_span, path_str};
 use crate::datastructures::const_values::ConstSite;
 use crate::datastructures::cix::CixOp;
 use crate::datastructures::ir::{ast, hir};
@@ -428,6 +428,11 @@ impl<'p> Checker<'p> {
         span: Span,
     ) -> Option<(Result<i128, ConstError>, Option<IntTy>)> {
         let (f, args) = self.assoc_constant_in(scope, path, type_args)?;
+        let name = name_span(path);
+        if scope.module != self.program.def(f).module && !self.sees_fn(f, name) {
+            let error = self.private_constant(f, &path_str(path), (scope.module, name));
+            return Some((Err(ConstError::NotConstant(error)), None));
+        }
         let value = match self.assoc_constant_folded(f, &args) {
             Some(ConstValue::Int(v)) => Ok(v),
             _ => {

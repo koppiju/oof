@@ -21,6 +21,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::resolver::Binding;
+use crate::utils::diag::Diag;
 
 /// The value of a folded constant.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -62,6 +63,18 @@ impl Checker<'_> {
         };
         let known = self.args_of_path(path, &fs, explicit);
         self.covering_constant(&fs, &known)
+    }
+
+    /// The error of naming the constant `hidden`, private to its module, as `name` at the place `at` in another module.
+    pub(super) fn private_constant(&self, hidden: DefId, name: &str, at: (ModuleId, Span)) -> Diag {
+        let d = Diag::error(at.0, at.1, format!("constant `{name}` is private"))
+            .with_label(self.def_label(hidden, format!("`{name}` is declared here without `pub`")))
+            .note("a constant without `pub` can only be used in the module that declares it")
+            .hint(format!("declare the constant `pub` to use it in other modules: `pub .. {name} = ..`"));
+        match self.sut_hint(hidden) {
+            Some(h) => d.hint(h),
+            None => d,
+        }
     }
 
     /// The one of the associated constants `fs` (of one name and type) whose impl covers the type with the arguments

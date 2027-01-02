@@ -129,6 +129,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   private functions and fields of the generator's module. `meta::ident` accepts only names.
   Each piece of code from the user must be one complete name, type or expression: an open quote in it no longer turns code
   of the template into a text.
+- A private associated function of another module can no longer be used as a value (`f := Cents::raw`).
+- A private associated constant can no longer be read in other modules (`T::HIDDEN`).
 - `@implicit_discardable` also works for functions that can fail: `f()!`, `f()!!` and `f() catch {}` may ignore the value.
   The call needs no `;` any more, also at the end of a block without a value: `for x in xs { set.insert(x) }`.
 - `@stack_size(256_000)` on a function of an `extern` block states how much stack the C function needs. The compiler makes the

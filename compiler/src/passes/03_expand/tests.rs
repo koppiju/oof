@@ -307,6 +307,7 @@ fn spliced_code_sees_what_the_user_sees() {
         ("describe::Secret(1).value", "cannot find"),
         // the end of the marked part cannot be written in the text
         ("0 \\x02 + closed()", "cannot find"),
+        ("describe::Cents::SECRET", "constant `describe::Cents::SECRET` is private"),
     ] {
         let f = spliced(SOURCE, text);
         assert!(errors(&f).first().is_some_and(|d| d.msg.contains(message)), "{text}: {:#?}", f.diags);
