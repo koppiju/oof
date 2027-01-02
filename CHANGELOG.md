@@ -149,6 +149,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   private functions and fields of the generator's module. `meta::ident` accepts only names.
   Each piece of code from the user must be one complete name, type or expression: an open quote in it no longer turns code
   of the template into a text.
+- An `unsafe` block in the code of a generator no longer holds for the code of the user in it, which needs its own
+  `unsafe { .. }`. A generator whose own code contains `unsafe` must be marked `@implements(unsafe Trait)`.
 - Type parameters of the user's type no longer change the meaning of names in the code of a generator: with
   `struct Own[usize LIM](..)`, `LIM` in a template is still the constant of the library.
 - A private trait of a library and a trait of the user with a method of the same name no longer make calls in generated code

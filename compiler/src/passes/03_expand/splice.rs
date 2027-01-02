@@ -19,6 +19,8 @@ pub(super) struct UserPart {
     pub(super) span: Span,
     /// it is an expression that stands for itself (`Origin::UserExpr`)
     pub(super) is_expr: bool,
+    /// where the user wrote it, if it is found there (`parts::locate`)
+    pub(super) written: Option<Span>,
 }
 
 const USER_START: char = '\x01';
@@ -42,7 +44,7 @@ pub(super) fn read(rendered: &str) -> Output {
             USER_START => open = Some((text.len(), open.is_some())),
             USER_END => {
                 if let Some((lo, is_expr)) = open.take() {
-                    user.push(UserPart { span: Span::new(lo, text.len()), is_expr });
+                    user.push(UserPart { span: Span::new(lo, text.len()), is_expr, written: None });
                 }
             }
             _ => text.push(c),
@@ -59,7 +61,7 @@ mod tests {
     fn user_code_is_unmarked_and_located() {
         let out = read("impl P for \x01Opts\x02 { x := \x01\x01a\x02 }");
         let text = "impl P for Opts { x := a }".to_string();
-        let part = |lo, hi, is_expr| UserPart { span: Span::new(lo, hi), is_expr };
+        let part = |lo, hi, is_expr| UserPart { span: Span::new(lo, hi), is_expr, written: None };
         assert_eq!(out, Output::Code { text, user: vec![part(11, 15, false), part(23, 24, true)] });
     }
 

@@ -29,7 +29,7 @@ struct Enclosing {
     error_ty: Option<TyId>,
     lambda_errors: Vec<TyId>,
     lambda_failures: Vec<(ExprId, TyId)>,
-    unsafe_depth: u32,
+    unsafe_blocks: Vec<Span>,
     context_depth: u32,
     held_locks: Vec<super::inner_locks::HeldBlock>,
 }
@@ -166,7 +166,7 @@ impl<'p> Checker<'p> {
             error_ty,
             lambda_errors: std::mem::take(&mut self.b.lambda_errors),
             lambda_failures: std::mem::take(&mut self.b.lambda_failures),
-            unsafe_depth: std::mem::replace(&mut self.b.unsafe_depth, 0),
+            unsafe_blocks: std::mem::take(&mut self.b.unsafe_blocks),
             context_depth: std::mem::replace(&mut self.b.context_depth, 0),
             held_locks: std::mem::take(&mut self.b.held_locks),
         }
@@ -218,7 +218,7 @@ impl<'p> Checker<'p> {
         self.b.loops = enclosing.loops;
         self.b.held_locks = enclosing.held_locks;
         self.b.error_ty = enclosing.error_ty;
-        self.b.unsafe_depth = enclosing.unsafe_depth;
+        self.b.unsafe_blocks = enclosing.unsafe_blocks;
         self.b.context_depth = enclosing.context_depth;
         let ret = cx.ret.unwrap_or_else(|| self.lambda_value_ty(value));
         (ret, error_ty)

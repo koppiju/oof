@@ -48,6 +48,7 @@ mod templates;
 mod tuples;
 mod type_patterns;
 mod unpacking;
+mod unsafe_code;
 mod user_index;
 
 use self::calls::CallSite;
@@ -179,9 +180,9 @@ impl<'p> Checker<'p> {
             K::Tuple { elems, names } => self.check_tuple(elems, names, ex, span, origin),
             K::Block(b) => self.check_block(b, ex),
             K::Unsafe(inner) => {
-                self.b.unsafe_depth += 1;
+                self.b.unsafe_blocks.push(span);
                 let v = self.check_expr(inner, ex);
-                self.b.unsafe_depth -= 1;
+                self.b.unsafe_blocks.pop();
                 let ty = self.ety(v);
                 self.add_expr(ExprKind::Unsafe(v), ty, span, origin)
             }

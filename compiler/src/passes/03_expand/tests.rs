@@ -647,6 +647,49 @@ fn no_errors(f: &FrontEnd) {
 }
 
 #[test]
+fn unsafe_code_of_a_template_does_not_hold_for_the_user() {
+    let items = "pub unsafe i64 peek(i64 at) { at }\npub i64 WORD = 3";
+    let safe = library("unsafe Help", items, "unsafe { $t + peek(1) }");
+    no_errors(&helped(&safe, "@via(\"describe::WORD\")\nstruct Own(i64 own)"));
+    no_errors(&helped(&safe, "@via(\"unsafe { describe::peek(2) }\")\nstruct Own(i64 own)"));
+    for (text, message) in [
+        ("describe::peek(2)", "call to unsafe function `describe::peek` requires an unsafe context"),
+        ("*((1 as usize) as #i64)", "dereferencing a raw pointer requires an unsafe context"),
+        ("unsafe { 1 } + describe::peek(2)", "call to unsafe function"),
+        ("{ f := describe::peek; f(1) }", "a call through an `unsafe fn` pointer requires an unsafe context"),
+    ] {
+        let f = helped(&safe, &format!("@via(\"{text}\")\nstruct Own(i64 own)"));
+        let d = errors(&f)[0];
+        assert!(d.msg.starts_with(message), "{text}: {:#?}", f.diags);
+        // at the text of the user, with the reason
+        assert_eq!(located(&f, d), format!("\"{text}\""));
+        assert!(d.notes.iter().any(|n| n.contains("does not hold for code that you wrote")), "{d:#?}");
+    }
+    // the user names the function that the template calls; a default value is code of the user as well
+    let called = library("unsafe Help", items, "unsafe { $t(1) }");
+    assert_eq!(errors(&helped(&called, "@via(\"describe::peek\")\nstruct Own(i64 own)")).len(), 1);
+    let default = library("unsafe Help", items, "unsafe { $d + peek(1) }");
+    let f = helped(&default, "struct Own(i64 own = describe::peek(2))");
+    assert!(!errors(&f).is_empty() && errors(&f).iter().all(|d| d.msg.starts_with("call to unsafe function")), "{:#?}", f.diags);
+}
+
+#[test]
+fn a_generator_declares_that_its_code_is_unsafe() {
+    let items = "unsafe i64 peek(i64 at) { at }";
+    let two = "struct Own(i64 own)\n@impl(Help)\nstruct Other(i64 own)";
+    no_errors(&helped(&library("unsafe Help", items, "unsafe { peek(1) }"), two));
+    let f = helped(&library("Help", items, "unsafe { peek(1) }"), two);
+    let [d] = errors(&f)[..] else { panic!("{:#?}", f.diags) };
+    assert_eq!(d.msg, "the generator `derive_help` produces `unsafe` code, but is not declared so");
+    assert_eq!(located(&f, d), "@implements(Help)");
+    let hidden = library("Help", "pub unsafe i64 peek(i64 at) { at }", "$(meta::source(\"unsafe { describe::peek(1) }\"))");
+    assert!(errors(&helped(&hidden, two))[0].msg.contains("produces `unsafe` code"));
+    // `unsafe` of the user is no matter of the generator
+    let f = helped(&library("Help", "pub unsafe i64 peek(i64 at) { at }", "$t"), "@via(\"unsafe { describe::peek(1) }\")\nstruct Own(i64 own)");
+    no_errors(&f);
+}
+
+#[test]
 fn parameters_of_the_type_are_names_of_the_user() {
     // the names in the template are those of the library, although the parameters are called alike
     let items = "usize LIM = 5\n@copy struct Cents(i64 value)\ni64 first[T: Copy](T x) { discard x; 1 }";

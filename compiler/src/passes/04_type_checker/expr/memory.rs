@@ -41,11 +41,12 @@ impl<'p> Checker<'p> {
                 self.add_expr(ExprKind::Deref(v), target, span, origin)
             }
             TyKind::Raw { target, .. } => {
-                if self.b.unsafe_depth == 0 {
+                if !self.allows_unsafe(span) {
                     let d = self
                         .err(span, "dereferencing a raw pointer requires an unsafe context")
                         .note("a raw pointer may dangle or be null; the compiler cannot check it")
                         .hint("wrap the expression in `unsafe` after checking that the pointer is valid");
+                    let d = self.explain_unsafe_around(d, span);
                     self.emit(d);
                 }
                 self.add_expr(ExprKind::Deref(v), target, span, origin)

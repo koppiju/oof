@@ -49,9 +49,10 @@ impl<'p> Checker<'p> {
                 self.emit(d);
                 continue;
             };
-            let (allows_unsafe, path) = match &arg.kind {
-                ast::ExprKind::Unsafe(inner) => (true, inner.as_ref()),
-                _ => (false, arg),
+            // (the expansion compares the generated code with `unsafe`)
+            let path = match &arg.kind {
+                ast::ExprKind::Unsafe(inner) => inner.as_ref(),
+                _ => arg,
             };
             let ast::ExprKind::Path { path, type_args } = &path.kind else {
                 let msg = "the argument of `@implements` must be a trait name";
@@ -72,7 +73,7 @@ impl<'p> Checker<'p> {
                 self.emit(d);
                 continue;
             }
-            let generator = Generator { func, module, allows_unsafe, span: attr.span, input: None, settings: Vec::new() };
+            let generator = Generator { func, module, span: attr.span, input: None, settings: Vec::new() };
             if let Some(first) = self.annotations.generators.get(&tr) {
                 let name = &self.program.def(tr).name;
                 let d = self

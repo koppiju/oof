@@ -14,6 +14,10 @@ pub(super) struct Generator<'p> {
     pub(super) trait_: DefId,
     pub(super) module: ModuleId,
     pub(super) name: String,
+    /// its attribute `@implements(..)`
+    pub(super) declared: Span,
+    /// it is declared `@implements(unsafe Trait)`: its code may contain `unsafe`
+    pub(super) allows_unsafe: bool,
     /// it takes a `&Item` (a struct or an enum) rather than a `&Struct` or `&Enum`
     pub(super) takes_item: bool,
     /// its settings, the parameters after the description of the type
@@ -60,9 +64,9 @@ pub(super) fn generators(program: &Program) -> Vec<Generator<'_>> {
             let ItemKind::Fn(f) = &item.kind else { continue };
             for attr in item.attrs.iter().filter(|a| a.name.name == "implements") {
                 let [arg] = attr.args.as_slice() else { continue };
-                let arg = match &arg.kind {
-                    ast::ExprKind::Unsafe(inner) => inner.as_ref(),
-                    _ => arg,
+                let (allows_unsafe, arg) = match &arg.kind {
+                    ast::ExprKind::Unsafe(inner) => (true, inner.as_ref()),
+                    _ => (false, arg),
                 };
                 let Some((trait_, _)) = trait_of(program, m.id, arg) else { continue };
                 if found.iter().any(|g| g.trait_ == trait_) {
@@ -70,7 +74,9 @@ pub(super) fn generators(program: &Program) -> Vec<Generator<'_>> {
                 }
                 let takes_item = f.sig.params.first().is_some_and(|p| type_name(&p.ty) == Some("Item"));
                 let settings = f.sig.params.get(1..).unwrap_or_default();
-                found.push(Generator { trait_, module: m.id, name: f.sig.name.name.clone(), takes_item, settings });
+                let name = f.sig.name.name.clone();
+                let declared = attr.span;
+                found.push(Generator { trait_, module: m.id, name, declared, allows_unsafe, takes_item, settings });
             }
         }
     }

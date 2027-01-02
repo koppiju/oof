@@ -5,6 +5,7 @@
 //! `push` and `pop`; futures have none (they are consumed by `p->join()`, see `move_calls.rs`).
 
 use super::Expect;
+use super::calls::CallSite;
 use super::concurrency::is_future_fn;
 use super::memory::{is_builtin_receiver, is_sequence};
 use super::overloads::Cand;
@@ -424,7 +425,7 @@ impl<'p> Checker<'p> {
             let what = format!("cannot call the mutating method `{}` on this place", name);
             self.require_mutable_place(recv.place, recv.span, &what);
         }
-        self.check_unsafe_call(def, name, span);
+        self.check_unsafe_call(def, name, CallSite { span, name: m.name.span, origin });
         let link = self.link_to(recv.place, recv.ty, mutable);
         self.finish_call(def, resolved, vec![link], span, origin)
     }

@@ -150,7 +150,7 @@ impl Checker<'_> {
         let Some(resolved) = self.resolve_overload(&called, &named, args, span) else {
             return self.error_expr(span, origin);
         };
-        self.finish_ctor_call(def, named[resolved.cand].def, resolved, span, origin)
+        self.finish_ctor_call(def, named[resolved.cand].def, resolved, site)
     }
 
     /// The call `Name(x)` of the extension type `ext` made from `original`: the conversion of `x`, which `as` would

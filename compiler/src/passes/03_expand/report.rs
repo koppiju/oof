@@ -86,6 +86,15 @@ pub(super) fn reported(request: &Request, generator: &Generator, trait_name: &st
         .hint(format!("change the declaration as the message says, or remove `{trait_name}` from `@impl(..)`"))
 }
 
+/// The code that `generator` returned for `request` contains `unsafe`, which its declaration does not allow.
+pub(super) fn undeclared_unsafe(request: &Request, generator: &Generator, trait_name: &str) -> Diag {
+    let name = &generator.name;
+    Diag::error(generator.module, generator.declared, format!("the generator `{name}` produces `unsafe` code, but is not declared so"))
+        .label(request.module, request.span, format!("the code for this `@impl({trait_name})` contains `unsafe`"))
+        .note("whoever writes `@impl(..)` does not see the generated code, so the generator must say that its author vouches for it")
+        .hint(format!("write `@implements(unsafe {trait_name})`, or produce code without `unsafe`"))
+}
+
 /// The code that `generator` returned for `request`, written in `source`, contains the part `bad` of the user.
 pub(super) fn bad_part(request: &Request, generator: &Generator, trait_name: &str, source: &str, bad: &BadPart) -> Diag {
     let uses = |d: Diag| d.local_label(request.span, format!("`{}` uses this code for `@impl({trait_name})`", generator.name));

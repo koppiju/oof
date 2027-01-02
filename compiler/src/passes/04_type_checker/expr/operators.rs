@@ -743,7 +743,7 @@ impl<'p> Checker<'p> {
     /// `p as #own T` of a plain raw pointer or an address `from` asserts that the memory is owned by the result: it
     /// requires an unsafe context (D128).
     fn check_owning_cast(&mut self, from: TyId, target: TyId, span: Span) {
-        if self.b.unsafe_depth > 0 {
+        if self.allows_unsafe(span) {
             return;
         }
         let (fs, ts) = (self.ty_str(from), self.ty_str(target));
@@ -751,6 +751,7 @@ impl<'p> Checker<'p> {
             .err(span, format!("converting `{fs}` to the owning raw pointer `{ts}` requires an unsafe context"))
             .note("the owning pointer will be responsible for the memory; the compiler cannot check that nothing else is")
             .hint("wrap the conversion in `unsafe` after making sure the memory is owned by nothing else");
+        let d = self.explain_unsafe_around(d, span);
         self.emit(d);
     }
 

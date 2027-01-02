@@ -6,6 +6,7 @@
 //! a call with receiver syntax; futures are consumed by `p->join()` and `p->cancel()`.
 
 use super::Expect;
+use super::calls::CallSite;
 use super::concurrency::is_future_fn;
 use super::methods::MemberCall;
 use super::overloads::Cand;
@@ -64,7 +65,7 @@ impl<'p> Checker<'p> {
         let def = cands[resolved.cand].def;
         let first = self.types.subst(firsts[resolved.cand], &resolved.ty_args);
         let value = self.coerce(value, first);
-        self.check_unsafe_call(def, &name.name, span);
+        self.check_unsafe_call(def, &name.name, CallSite { span, name: name.span, origin });
         let path = format!("{}::{}", self.ty_str(ty), name.name);
         self.check_destructor_call(def, &path, span);
         self.finish_call(def, resolved, vec![value], span, origin)

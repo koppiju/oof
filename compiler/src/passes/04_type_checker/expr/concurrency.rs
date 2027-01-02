@@ -318,7 +318,7 @@ impl<'p> Checker<'p> {
             _ => None,
         });
         let loops = std::mem::take(&mut self.b.loops);
-        let unsafe_depth = std::mem::replace(&mut self.b.unsafe_depth, 0);
+        let unsafe_blocks = std::mem::take(&mut self.b.unsafe_blocks);
         // a task holds none of the locks of the code that starts it
         let held = std::mem::take(&mut self.b.held_locks);
         self.b.context_depth += 1;
@@ -326,7 +326,7 @@ impl<'p> Checker<'p> {
         self.b.context_depth -= 1;
         self.b.held_locks = held;
         self.b.loops = loops;
-        self.b.unsafe_depth = unsafe_depth;
+        self.b.unsafe_blocks = unsafe_blocks;
         let t = self.ety_default(v);
         let t = if t == self.common.never { self.common.unit } else { t };
         let ty = self.types.intern(TyKind::Future(t));

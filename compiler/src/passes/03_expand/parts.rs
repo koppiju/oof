@@ -11,8 +11,9 @@ use super::requests::Request;
 use super::splice::UserPart;
 use crate::datastructures::ir::ast::{self, ExprKind, ItemKind, Lit, VariantKind};
 use crate::datastructures::span::Span;
-use crate::passes::lexer::{Token, TokenKind, lex};
+use crate::passes::lexer::{Keyword, Token, TokenKind, lex};
 use crate::passes::parser::{self, PartSyntax, with_parser_stack};
+use crate::utils::fx_hash::FxHashMap;
 
 /// The generated code `text` with each of its parts `user` standing for itself, and the parts with their ranges in it.
 pub(super) fn isolate(text: &str, user: &[UserPart]) -> Result<(String, Vec<UserPart>), BadPart> {
@@ -90,6 +91,18 @@ fn separate(text: &str, parts: &[UserPart]) -> Result<(), BadPart> {
     Ok(())
 }
 
+/// Whether the generated code `text` contains an `unsafe` that is not found in the user's declaration: outside of the
+/// user's `parts`, or in one that the generator put together itself.
+pub(super) fn has_own_unsafe(text: &str, parts: &[UserPart]) -> bool {
+    let is_user = |span: Span| {
+        let next = parts.partition_point(|p| p.span.hi < span.hi);
+        parts.get(next).is_some_and(|p| p.written.is_some() && p.span.contains(span))
+    };
+    // (most code does not contain the word at all)
+    text.contains("unsafe")
+        && lex(text).0.iter().any(|t| t.kind == TokenKind::Keyword(Keyword::Unsafe) && !is_user(Span::new(t.loc.lo, t.loc.hi)))
+}
+
 /// Where the user wrote the character at the offset `at` of the part `text`, in the request's module: in the argument of a
 /// helper attribute with this content (the whole argument if the character cannot be found in it). `None` if the generator put the text together.
 pub(super) fn place_of(request: &Request, source: &str, text: &str, at: usize) -> Option<Span> {
@@ -103,6 +116,39 @@ pub(super) fn place_of(request: &Request, source: &str, text: &str, at: usize) -
         });
     }
     found
+}
+
+/// Notes for each of the parts `user` of the code `text` where the user wrote it in `source`, the source of the request's
+/// module: a type, default value or condition of the declaration, or the text of a helper attribute.
+pub(super) fn locate(request: &Request, source: &str, text: &str, user: &mut [UserPart]) {
+    // the first place of each text
+    let mut written: FxHashMap<Vec<u8>, Span> = FxHashMap::default();
+    let fields = fields_of(request.item);
+    let conditions = fields.iter().filter_map(|f| f.cond.as_ref());
+    let values = fields.iter().filter_map(|f| f.default.as_ref()).chain(conditions).map(|e| e.span);
+    for span in fields.iter().map(|f| f.ty.span).chain(values) {
+        written.entry(source.as_bytes()[span.lo..span.hi].to_vec()).or_insert(span);
+    }
+    for argument in attributes(request.item).flat_map(|a| &a.args).chain(request.settings.iter().map(|a| &a.value)) {
+        for_each_text(argument, &mut |content, span| {
+            written.entry(content.to_vec()).or_insert(span);
+        });
+    }
+    for part in user {
+        part.written = written.get(&text.as_bytes()[part.span.lo..part.span.hi]).copied();
+    }
+}
+
+/// The fields of the struct or enum `item`, of all its variants.
+fn fields_of(item: &ast::Item) -> Vec<&ast::FieldDef> {
+    match &item.kind {
+        ItemKind::Struct(s) => s.fields.iter().collect(),
+        ItemKind::Enum(e) => {
+            let records = e.variants.iter().filter_map(|v| if let VariantKind::Record(fields) = &v.kind { Some(fields) } else { None });
+            records.flatten().collect()
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// The attributes of the struct or enum `item` and of its fields and variants.
@@ -158,7 +204,7 @@ mod tests {
     use super::*;
 
     fn part(lo: usize, hi: usize) -> UserPart {
-        UserPart { span: Span::new(lo, hi), is_expr: true }
+        UserPart { span: Span::new(lo, hi), is_expr: true, written: None }
     }
 
     /// The part `text` in `x := $(..).y`.
@@ -202,6 +248,16 @@ mod tests {
         for text in ["", "  ", "// $", "/* a */"] {
             assert!(matches!(put(text), Err(BadPart::Empty { .. })), "{text}");
         }
+    }
+
+    #[test]
+    fn unsafe_code_of_the_template_is_found() {
+        assert!(has_own_unsafe("unsafe { f() }", &[]));
+        assert!(has_own_unsafe("g(a); unsafe { a }", &[part(2, 3), part(15, 16)]));
+        assert!(has_own_unsafe("g(unsafe { f() }); b", &[part(2, 16), part(19, 20)]));
+        let written = |lo, hi| UserPart { written: Some(Span::new(0, 1)), ..part(lo, hi) };
+        assert!(!has_own_unsafe("g(unsafe { f() }); b", &[written(2, 16), part(19, 20)]));
+        assert!(!has_own_unsafe("unsafely(\"unsafe\") // unsafe", &[]));
     }
 
     #[test]

@@ -47,8 +47,6 @@ pub struct Generator {
     pub func: DefId,
     /// the module declaring it, where the names of its templates resolve (hygiene)
     pub module: ModuleId,
-    /// declared `@implements(unsafe Trait)`: its output may contain `unsafe` code
-    pub allows_unsafe: bool,
     /// the `@implements(..)` attribute
     pub span: Span,
     /// what it takes; `None` while its signature is not checked or if the signature is wrong

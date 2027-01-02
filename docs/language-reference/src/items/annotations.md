@@ -71,7 +71,8 @@ A function with the attribute `@implements(Trait)` is the generator of `Trait`.
 3. A trait has at most one generator. `Copy`, `Clone`, `Fmt`, `Eq`, `Ord` and `Hash` cannot have one, because the
    compiler implements them itself.
 4. A generator that takes `&Struct` cannot be used for an enum, and the other way round.
-5. The generated code must be safe, unless the generator is marked `@implements(unsafe Trait)`. The
+5. The generated code must be safe, unless the generator is marked `@implements(unsafe Trait)`. Without this mark, `unsafe`
+   in the code of the generator is an error at its declaration. `unsafe` that the user wrote does not count. The
    [report](../hbc/report.md) then names the `@impl` that each piece of unsafe code comes from.
 
 ## Templates
@@ -122,6 +123,8 @@ Code derive_field_count(&Struct s) {
      still the constant `LIM` of the library.
    - The methods of a trait can be called where the trait is in scope: in a template, the traits that the library declares
      or imports, and in the user's code, those of the user's module.
+   - An `unsafe` block of a template does not hold for the user's code in it. If that code does something unsafe, the user has
+     to write `unsafe { .. }` too.
 7. Each piece of code from the user must be one complete name, type or expression. An open quote or bracket, or
    `1; x = 2`, is an error at the user's text. For several statements, the user writes a block: `{ a(); b() }`.
    An expression such as `a + b`, `&a` or a block keeps its value next to operators of the template, as if it were in

@@ -90,7 +90,8 @@ pub(super) struct BodyCx {
     /// the locals in scope by name, those declared by a part of the user in generated code after a mark ([`SPLICED`])
     pub scopes: Vec<FxHashMap<String, LocalId>>,
     pub loops: Vec<LoopCx>,
-    pub unsafe_depth: u32,
+    /// the `unsafe` expressions around the code being checked, innermost last
+    pub unsafe_blocks: Vec<Span>,
     pub this_local: Option<LocalId>,
     /// nesting depth of `context` blocks
     pub context_depth: u32,

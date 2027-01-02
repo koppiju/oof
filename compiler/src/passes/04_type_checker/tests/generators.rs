@@ -31,12 +31,10 @@ fn generator_of(src: &str, trait_name: &str) -> Generator {
 fn generators_are_recorded_with_their_input() {
     let g = generator_of(&format!("{PARSER}u8 main() {{ 0 }}"), "Parser");
     assert_eq!(g.input, Some(GeneratorInput::Struct));
-    assert!(!g.allows_unsafe);
     let src = "use std.meta::{Code, Item}\ntrait Raw { u32 size(); }\n\
                @implements(unsafe Raw) Code derive_raw(&Item i) { Code::empty() }\nu8 main() { 0 }";
     let g = generator_of(src, "Raw");
     assert_eq!(g.input, Some(GeneratorInput::Item));
-    assert!(g.allows_unsafe);
 }
 
 #[test]

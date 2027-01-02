@@ -16,7 +16,7 @@ use std::cmp::Reverse;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::ModuleId;
 use crate::passes::resolver::Program;
-use crate::utils::diag::Diag;
+use crate::utils::diag::{Diag, Label};
 use crate::utils::excerpt;
 
 /// The code one generator produced for one `@impl(Trait)`.
@@ -46,12 +46,14 @@ pub struct Scope {
     pub resolves_in: ModuleId,
     /// whether the code in `span` can use the variables of the code around it (see [`Origin`])
     pub origin: Origin,
+    /// where the user wrote the code in `span`, in the source of `module`, if it is a part of the user and that is known
+    pub written: Option<Span>,
 }
 
 impl Scope {
     /// The scope of code of a generator, or of the compiler, at `span` of `module`, whose names resolve in `resolves_in`.
     pub fn own(module: ModuleId, span: Span, resolves_in: ModuleId) -> Scope {
-        Scope { module, span, resolves_in, origin: Origin::Own }
+        Scope { module, span, resolves_in, origin: Origin::Own, written: None }
     }
 }
 
@@ -132,6 +134,16 @@ impl Expansions {
         self.around(module, span.lo).filter(move |s| span.lo < s.span.hi && s.span.lo < span.hi).chain(inside)
     }
 
+    /// The part of generated code that contains `span` of `module` and came from the user's declaration.
+    pub fn user_part_at(&self, module: ModuleId, span: Span) -> Option<Span> {
+        self.innermost(module, span).filter(|s| s.origin != Origin::Own).map(|s| s.span)
+    }
+
+    /// Where the user wrote the code at `span` of `module`, if it lies in a part of generated code that came from the user.
+    fn written_at(&self, module: ModuleId, span: Span) -> Option<Span> {
+        self.innermost(module, span).and_then(|s| s.written)
+    }
+
     /// Whether the code at `span` of `module` is a part of generated code that came from the user.
     pub fn is_spliced(&self, module: ModuleId, span: Span) -> bool {
         self.origin_at(module, span) != Origin::Own
@@ -166,8 +178,8 @@ impl Expansions {
     }
 
     /// The diagnostic `d` with its locations moved out of generated code (see the module documentation): the primary
-    /// location to the `@impl(..)`, with a note that quotes the generated line; a label inside generated code is
-    /// moved likewise. `source` gives the text of a module.
+    /// location to where the user wrote the code, or else to the `@impl(..)`, with a note that quotes the generated line;
+    /// a label inside generated code is moved likewise. `source` gives the text of a module.
     pub fn relocate<'s>(&self, mut d: Diag, source: &dyn Fn(ModuleId) -> &'s str) -> Diag {
         if self.list.is_empty() {
             return d;
@@ -181,12 +193,19 @@ impl Expansions {
                     e.generator, e.trait_name, e.type_name, line
                 ),
             );
-            d.span = e.request;
+            let used = Label {
+                module: e.module,
+                span: e.request,
+                msg: format!("`{}` uses this code for `@impl({})`", e.generator, e.trait_name),
+            };
+            let written = self.written_at(d.module, d.span);
+            d.labels.extend(written.is_some().then_some(used));
+            d.span = written.unwrap_or(e.request);
             d.fixes.clear();
         }
         for l in &mut d.labels {
             if let Some(e) = self.at(l.module, l.span.lo) {
-                l.span = e.request;
+                l.span = self.written_at(l.module, l.span).unwrap_or(e.request);
                 l.msg = format!("{} (in the code generated for `@impl({})`)", l.msg, e.trait_name);
             }
         }
@@ -238,7 +257,7 @@ mod tests {
             missing: false,
         };
         let scope = Scope::own(user, Span::new(20, 60), library);
-        let inner = Scope { origin: Origin::User, ..Scope::own(user, Span::new(30, 34), user) };
+        let inner = Scope { origin: Origin::User, written: Some(Span::new(12, 16)), ..Scope::own(user, Span::new(30, 34), user) };
         Expansions::new(vec![e], vec![inner, scope])
     }
 
@@ -286,5 +305,10 @@ mod tests {
         let d = x.relocate(d, &|_| source.as_str());
         assert_eq!(d.span, Span::new(2, 8));
         assert_eq!(d.notes[0], "in the code `derive` generated for `@impl(Parser)` on `Opts`: `x := 1`");
+        // to the code of the user in it, if the error is there
+        let d = x.relocate(Diag::error(ModuleId(0), Span::new(31, 32), "unknown name"), &|_| source.as_str());
+        assert_eq!((d.span, d.labels[0].span), (Span::new(12, 16), Span::new(2, 8)));
+        assert_eq!(x.shown_at(ModuleId(0), 50), 2);
+        assert_eq!(x.shown_at(ModuleId(0), 10), 10);
     }
 }

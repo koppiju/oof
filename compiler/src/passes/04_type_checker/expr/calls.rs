@@ -212,7 +212,7 @@ impl<'p> Checker<'p> {
                 DefKind::Static => return None,
                 DefKind::AssocFn if self.member_trait(d).is_some() => {
                     let known_self = if path.segments[0].name == "Self" { self.self_ty } else { None };
-                    self.call_trait_fn(d, known_self, args, ex, span, origin)
+                    self.call_trait_fn(d, known_self, args, ex, site)
                 }
                 _ => {
                     let kind = self.program.def(d).kind;
@@ -233,7 +233,7 @@ impl<'p> Checker<'p> {
                 self.reject_call(args, span, origin)
             }
             None => match self.type_path_trait_fn(path) {
-                Ok(Some((member, self_ty))) => self.call_trait_fn(member, Some(self_ty), args, ex, span, origin),
+                Ok(Some((member, self_ty))) => self.call_trait_fn(member, Some(self_ty), args, ex, site),
                 Ok(None) if self.reports_unknown_module(path, callee.span) => self.reject_call(args, span, origin),
                 Ok(None) if path_str(path) == "panic" => {
                     self.report_panic_call(callee.span, args, span);
@@ -488,12 +488,13 @@ impl<'p> Checker<'p> {
                 None => self.check_expr(&a.value, Expect::None),
             });
         }
-        if f.is_unsafe && self.b.unsafe_depth == 0 {
+        if f.is_unsafe && !self.allows_unsafe(self.ex(callee).span) {
             let d = self
                 .err(span, "a call through an `unsafe fn` pointer requires an unsafe context")
                 .note("an `unsafe fn` may break memory safety if its contract is not kept; the compiler cannot check \
                        it")
                 .hint("wrap the call in `unsafe` after checking the function's contract");
+            let d = self.explain_unsafe_around(d, self.ex(callee).span);
             self.emit(d);
         }
         self.check_pointer_caps(callee, f, span);
@@ -644,8 +645,9 @@ impl<'p> Checker<'p> {
         known: &PathArgs,
         args: &[ast::Arg],
         ex: Expect,
-        CallSite { span, name: name_span, origin }: CallSite,
+        site: CallSite,
     ) -> ExprId {
+        let CallSite { span, name: name_span, origin } = site;
         if let Some(kind) = fs.first().and_then(|f| self.program.intrinsics.get(f)).copied() {
             return match kind {
                 Intrinsic::Replace | Intrinsic::Swap => self.call_replace_swap(name, kind, args, span, origin),
@@ -676,7 +678,7 @@ impl<'p> Checker<'p> {
             return self.error_expr(span, origin);
         };
         let def = cands[resolved.cand].def;
-        self.check_unsafe_call(def, name, span);
+        self.check_unsafe_call(def, name, site);
         self.check_destructor_call(def, name, span);
         self.finish_call(def, resolved, vec![], span, origin)
     }
@@ -735,16 +737,16 @@ impl<'p> Checker<'p> {
         known_self: Option<TyId>,
         args: &[ast::Arg],
         ex: Expect,
-        span: Span,
-        origin: ast::NodeId,
+        site: CallSite,
     ) -> ExprId {
+        let CallSite { span, origin, .. } = site;
         let name = self.program.def(member).name.clone();
         let known = known_self.map_or_else(Vec::new, |t| self.trait_member_args(member, t));
         let cand = self.cand_of(member, true, &known, ex);
         let Some(resolved) = self.resolve_overload(&name, &[cand], args, span) else {
             return self.error_expr(span, origin);
         };
-        self.check_unsafe_call(member, &name, span);
+        self.check_unsafe_call(member, &name, site);
         self.finish_call(member, resolved, vec![], span, origin)
     }
 
@@ -891,19 +893,6 @@ impl<'p> Checker<'p> {
         }
     }
 
-    pub(super) fn check_unsafe_call(&mut self, def: DefId, name: &str, span: Span) {
-        if self.fns[&def].is_unsafe && self.b.unsafe_depth == 0 {
-            let label = self.def_label(def, format!("`{name}` is declared `unsafe` here"));
-            let d = self
-                .err(span, format!("call to unsafe function `{}` requires an unsafe context", name))
-                .with_label(label)
-                .note("an unsafe function may break memory safety if its contract is not kept; the compiler cannot \
-                       check it")
-                .hint(format!("wrap the call in `unsafe` after checking the contract: `unsafe {}(..)`", name));
-            self.emit(d);
-        }
-    }
-
     /// `Self(..)` in an impl of a struct: a call of the field-wise constructor (never of an `init`, so that
     /// a constructor builds its value without recursion or ambiguity; D71), with the type arguments of `Self` unless
     /// given explicitly. An impl of a trait may be in another module than the struct, where that constructor may be
@@ -943,7 +932,7 @@ impl<'p> Checker<'p> {
                 return Some(self.reject_call(args, site.span, site.origin));
             }
         }
-        Some(self.resolve_ctor_call(def, &cands, args, site.span, site.origin))
+        Some(self.resolve_ctor_call(def, &cands, args, site))
     }
 
     /// `T(..)` (at `span`) inside the constructor of `def` it calls: an endless recursion, for a struct most likely
@@ -1006,7 +995,7 @@ impl<'p> Checker<'p> {
             return self.reject_call(args, span, origin);
         }
         let before = self.diags.list.len();
-        let call = self.resolve_ctor_call(def, &cands, args, span, origin);
+        let call = self.resolve_ctor_call(def, &cands, args, site);
         if known.is_empty()
             && self.diags.list.len() > before
             && self.explain_ctor_of_some_instances(def, args, before, span)
@@ -1024,14 +1013,13 @@ impl<'p> Checker<'p> {
         def: DefId,
         cands: &[Cand],
         args: &[ast::Arg],
-        span: Span,
-        origin: ast::NodeId,
+        site: CallSite,
     ) -> ExprId {
         let name = self.program.def(def).name.clone();
-        let Some(resolved) = self.resolve_overload(&name, cands, args, span) else {
-            return self.error_expr(span, origin);
+        let Some(resolved) = self.resolve_overload(&name, cands, args, site.span) else {
+            return self.error_expr(site.span, site.origin);
         };
-        self.finish_ctor_call(def, cands[resolved.cand].def, resolved, span, origin)
+        self.finish_ctor_call(def, cands[resolved.cand].def, resolved, site)
     }
 
     /// The call of `chosen`, a constructor `init` of `def` or `def` itself for the field-wise one.
@@ -1040,9 +1028,9 @@ impl<'p> Checker<'p> {
         def: DefId,
         chosen: DefId,
         resolved: ResolvedCall,
-        span: Span,
-        origin: ast::NodeId,
+        site: CallSite,
     ) -> ExprId {
+        let CallSite { span, origin, .. } = site;
         let name = self.program.def(def).name.clone();
         if chosen == def {
             return self.finish_field_wise_ctor(def, resolved, span, origin);
@@ -1050,7 +1038,7 @@ impl<'p> Checker<'p> {
         if self.b.owner == Some(chosen) {
             self.warn_recursive_ctor(def, &name, span);
         }
-        self.check_unsafe_call(chosen, &name, span);
+        self.check_unsafe_call(chosen, &name, site);
         self.finish_call(chosen, resolved, vec![], span, origin)
     }
 

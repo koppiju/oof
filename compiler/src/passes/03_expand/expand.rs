@@ -59,6 +59,15 @@ pub struct Expanded {
     regions: Vec<Region>,
 }
 
+/// A part of the generated code that came from the user's declaration.
+#[derive(Debug, Clone, Copy)]
+struct SplicedPart {
+    span: Span,
+    origin: Origin,
+    /// where the user wrote it, if that is known
+    written: Option<Span>,
+}
+
 /// The code generated for one request, located by module names (the program is loaded again with it).
 #[derive(Debug, Clone)]
 struct Region {
@@ -68,7 +77,7 @@ struct Region {
     /// the code in the module's extended source
     span: Span,
     /// the parts of `span` that came from the user's declaration
-    user: Vec<(Span, Origin)>,
+    user: Vec<SplicedPart>,
     request: Span,
     trait_name: String,
     type_name: String,
@@ -87,7 +96,13 @@ impl Expanded {
                 continue;
             };
             scopes.push(Scope::own(module, r.span, names_of));
-            scopes.extend(r.user.iter().map(|&(span, origin)| Scope { module, span, resolves_in: module, origin }));
+            scopes.extend(r.user.iter().map(|&SplicedPart { span, origin, written }| Scope {
+                module,
+                span,
+                resolves_in: module,
+                origin,
+                written,
+            }));
             list.push(Expansion {
                 module,
                 region: r.span,
@@ -129,27 +144,46 @@ pub fn run(program: &Program, sources: Sources, diags: &mut Diags) -> Option<Exp
     for (i, request) in requests.iter().enumerate() {
         let generator = &generators[request.generator];
         let trait_name = program.def(generator.trait_).name.clone();
-        let declared = generator_span(program, generator);
-        match run_one(&checked, program, request, i) {
-            Ok(Output::Code { text, user }) => match parts::isolate(&text, &user) {
-                Ok((text, user)) => expanded.add(program, request, generator, text, user),
-                Err(bad) => {
-                    diags.push(report::bad_part(request, generator, &trait_name, &program.module(request.module).source, &bad));
-                    expanded.add_placeholder(program, request, generator);
-                }
-            },
+        let produced = match run_one(&checked, program, request, i) {
+            Ok(Output::Code { text, user }) => checked_code(program, request, generator, &trait_name, (text, user)),
             Ok(Output::Error { at, message }) => {
                 let at = stage.descriptions[i].spans.get(at).copied().unwrap_or(request.span);
-                diags.push(report::reported(request, generator, &trait_name, at, &message));
-                expanded.add_placeholder(program, request, generator);
+                Err(report::reported(request, generator, &trait_name, at, &message))
             }
             Err(failure) => {
-                diags.push(report::failed(request, generator, &trait_name, declared, &failure));
+                Err(report::failed(request, generator, &trait_name, generator_span(program, generator), &failure))
+            }
+        };
+        match produced {
+            Ok((text, user)) => expanded.add(program, request, generator, text, user),
+            Err(d) => {
+                // (what is wrong with the generator itself is reported once for all its requests)
+                if !diags.list.iter().any(|e| (e.module, e.span, &e.msg) == (d.module, d.span, &d.msg)) {
+                    diags.push(d);
+                }
                 expanded.add_placeholder(program, request, generator);
             }
         }
     }
     Some(expanded)
+}
+
+/// The code `text` that `generator` returned for `request`, with the parts `user` that came from the user, once each of them
+/// stands for itself; or the error that it cannot be used.
+fn checked_code(
+    program: &Program,
+    request: &Request,
+    generator: &Generator,
+    trait_name: &str,
+    (text, mut user): (String, Vec<UserPart>),
+) -> Result<(String, Vec<UserPart>), Diag> {
+    let source = &program.module(request.module).source;
+    parts::locate(request, source, &text, &mut user);
+    let code = parts::isolate(&text, &user).map_err(|bad| report::bad_part(request, generator, trait_name, source, &bad))?;
+    if !generator.allows_unsafe && parts::has_own_unsafe(&code.0, &code.1) {
+        return Err(report::undeclared_unsafe(request, generator, trait_name));
+    }
+    Ok(code)
 }
 
 impl Expanded {
@@ -162,7 +196,7 @@ impl Expanded {
     /// Appends the impl that stands in for the one that `generator` did not produce for `request`.
     fn add_placeholder(&mut self, program: &Program, request: &Request, generator: &Generator) {
         let (text, ty) = placeholder::placeholder(program, request, generator);
-        self.append(program, request, generator, (program.def(generator.trait_).module, text, vec![UserPart { span: ty, is_expr: false }]), true);
+        self.append(program, request, generator, (program.def(generator.trait_).module, text, vec![UserPart { span: ty, is_expr: false, written: None }]), true);
     }
 
     /// Appends `text`, whose names are those of the module `names_of` except in the ranges `user`, to the module of
@@ -183,7 +217,8 @@ impl Expanded {
         appended.push('\n');
         let user_part = |part: UserPart| {
             let span = Span::new(lo + part.span.lo, lo + part.span.hi);
-            (span, if part.is_expr { Origin::UserExpr(span.lo) } else { Origin::User })
+            let origin = if part.is_expr { Origin::UserExpr(span.lo) } else { Origin::User };
+            SplicedPart { span, origin, written: part.written }
         };
         self.regions.push(Region {
             module: m.name.clone(),
