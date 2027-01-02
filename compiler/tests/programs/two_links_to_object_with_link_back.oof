@@ -1,0 +1,22 @@
+//@ compile-fail: destroying `x` at the end of the scope, but `v` may still link into it and is used afterwards
+// Two links of `v` point to `x`, and `x` links back. When the destructor of `x` runs, the compiler knows that `v.g` is not
+// `none`, but not yet where it points: that must not rule the path out on which `v` still links to `x`.
+use std.io
+struct S(i64 a, ?&mut T b)
+impl S { @implicit pub u0 drop(Self self) { io::println(f"~S {self.a}") } }
+struct T(?&mut S f, ?&mut S g)
+
+u8 main() {
+    mut v := T(none, none)
+    {
+        x := new S(11, none)
+        v.f = some(&mut *x)
+        v.g = some(&mut *x)
+        x.b = some(&mut v)
+    }
+    match v.f {
+        some(s) => { io::println(f"read {s.a}") }
+        none => { }
+    }
+    0
+}

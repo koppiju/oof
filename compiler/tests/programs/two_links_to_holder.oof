@@ -1,0 +1,28 @@
+//@ panic: runtime check L0001 in close_item failed
+// Two links of the item point to its panel, and the panel has a link to the item beside the owner: that link is left
+// when the item is closed. The check stays, and it fails.
+use std.io
+struct Item(u32 id, ?&mut Panel parent, ?&mut Panel window)
+struct Panel(u32 id, ?*mut Item item, ?&mut Item focus)
+u0 attach(&mut Panel p, *mut Item c) {
+    c.parent = some(&mut *p)
+    c.window = some(&mut *p)
+    p.item = some(c)
+}
+u0 set_focus(&mut Panel p) {
+    ?&mut Item i = p.item
+    p.focus = i
+}
+u0 close_item(&mut Panel p) { p.item = none }
+u32 twice(u32 d) { if d > 0 { return twice(d - 1) + 2 }
+    0 }
+u8 main() {
+    p := new Panel(1, none, none)
+    attach(&mut *p, new Item(2, none, none))
+    set_focus(&mut *p)
+    discard twice(2)
+    close_item(&mut *p)
+    _other := new Item(77, none, none)
+    if some(f) = p.focus { io::println(f"focus {f.id}") }
+    0
+}
