@@ -27,6 +27,7 @@ mod error_releases;
 pub mod hover;
 mod implicit_calls;
 mod inferred_attributes;
+mod inferred_copy;
 mod navigation;
 mod rename;
 mod semantic_tokens;
@@ -110,7 +111,7 @@ impl<'a> FileView<'a> {
 
     /// The inlay hints of this file in `range`, in source order: the values given up at error exits and, if the
     /// `settings` ask for them, the inferred types, the implicit constructor calls and the inferred attributes of
-    /// the functions.
+    /// the functions and types.
     pub fn inlay_hints(&self, range: Range, settings: Settings) -> Vec<InlayHint> {
         let mut hints = self.error_release_hints(range);
         if settings.type_hints {
@@ -121,16 +122,21 @@ impl<'a> FileView<'a> {
         }
         if settings.inferred_attributes == AttributeDisplay::Inlay {
             hints.extend(self.inferred_attribute_hints(range));
+            hints.extend(self.inferred_copy_hints(range));
         }
         hints.sort_by_key(|h| (h.position.line, h.position.character));
         hints
     }
 
-    /// The code lenses of this file, the document `uri`: the inferred attributes of the functions, if the
+    /// The code lenses of this file, the document `uri`: the inferred attributes of the functions and types, if the
     /// `settings` show them as code lenses.
     pub fn code_lenses(&self, uri: &Url, settings: Settings) -> Vec<CodeLens> {
         match settings.inferred_attributes {
-            AttributeDisplay::CodeLens => self.inferred_attribute_lenses(uri),
+            AttributeDisplay::CodeLens => {
+                let mut lenses = self.inferred_attribute_lenses(uri);
+                lenses.extend(self.inferred_copy_lenses(uri));
+                lenses
+            }
             AttributeDisplay::Inlay | AttributeDisplay::Off => Vec::new(),
         }
     }

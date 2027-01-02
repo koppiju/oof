@@ -37,8 +37,9 @@ default.
 
 ### `oof.inferredAttributes` {#setting-attributes}
 
-Where to show the [attributes](#what-a-function-guarantees) that the compiler has found for a function: `codelens`, the
-default, shows them in a line above the function, `inlay` in front of its return type, and `off` only when the mouse is over the
+Where to show the [attributes](#what-a-function-guarantees) that the compiler has found for a function, and `@copy` for
+structs and enums: `codelens`, the default, shows them in a line above the function or type, `inlay` in front of the return
+type or the declaration, and `off` only when the mouse is over the
 name.
 
 ### `oof.diagnostics.delay` {#setting-delay}
@@ -207,6 +208,13 @@ In VS Code, rest the mouse on an attribute to see what it means and why it holds
 attribute into the code. From then on the compiler makes sure that it stays true. When the mouse is over the name of a
 function, you also see why an attribute does *not* hold: "not `@nopanic`: `a / b`: a division by zero (or an overflow) is
 not excluded (line 2)".
+
+A struct or enum whose fields can all be copied is a [copy type](../../language-reference/book/ownership/copy-move.html#copy), and
+the editor shows `inferred: @copy` above it. A click writes `@copy`, so that a later field that cannot be copied is an error at
+the type, not where its values are used. Write `@affine` instead if the values must be moved. Several types on one line are
+told apart by their names: `inferred for Kind: @copy`. A generic type that is copied for some type arguments only has no such
+line: when the mouse is over its name, you see which type parameters matter. For a type that is `pub`, you also see there that
+other modules can rely on the copies.
 
 The attributes do not appear for generic functions. While the program has errors, see
 [Functions without errors](#despite-errors).

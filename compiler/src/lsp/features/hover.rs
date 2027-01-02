@@ -142,6 +142,11 @@ impl FileView<'_> {
         {
             text.push_str(&format!("\n\n{attributes}"));
         }
+        if let Entity::Def(def) = self.table().entity(id)
+            && let Some(note) = self.inferred_copy_text(def)
+        {
+            text.push_str(&format!("\n\n{note}"));
+        }
         if let (Entity::Def(def), Some(typed)) = (self.table().entity(id), &self.analysis.typed)
             && matches!(symbol.kind, SymbolKind::Function | SymbolKind::Method | SymbolKind::AssocFn)
             && let tests = sut::tests_of(&self.analysis.program, typed, def)

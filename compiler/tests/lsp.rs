@@ -1388,6 +1388,41 @@ fn inferred_attributes_show_as_code_lenses() {
     client.shutdown();
 }
 
+/// A struct or enum that is inferred to be a copy type has a code lens that writes `@copy` above all its attributes; with
+/// several types on a line, the lens names its type. Hover says so too.
+#[test]
+fn inferred_copy_types_have_a_code_lens() {
+    let main = uri(&workspace("copy_lenses").join("main.oof"));
+    let text = "pub struct Point(i32 x)\n    @impl(Fmt)\n    enum Kind(A(u8 v), B)\nstruct P(u8 x); struct Q(u8 y)\n\
+                @copy\nstruct C(u8 x)\n@affine\nstruct A(u8 x)\nstruct N([char] s, pub enum Part(L(u8 v), R) part)\nstruct Box[T](T v)\nstruct W(&mut u8 x)\n\
+                u8 main() { 0 }\n";
+    let mut client = Client::start();
+    client.open(&main, text);
+    client.diagnostics(&main);
+    let lenses: Vec<Value> = client.code_lenses(&main).into_iter().filter(|l| l.to_string().contains("@copy")).collect();
+    assert_eq!(lens_titles(&lenses, 0), ["inferred: @copy"]);
+    assert_eq!(lens_titles(&lenses, 1), ["inferred: @copy"], "above the attributes");
+    assert_eq!(lens_titles(&lenses, 3), ["inferred for P: @copy", "inferred for Q: @copy"]);
+    // a type declared inside a struct
+    let line = text.lines().position(|l| l.contains("Part")).unwrap() as u64;
+    assert_eq!(lens_titles(&lenses, line), ["inferred for N::Part: @copy"]);
+    let (at, text_) = lens_insertion(&lenses, &main, line, "inferred for N::Part: @copy");
+    assert_eq!((at, text_.as_str()), (json!({ "line": line, "character": 19 }), "@copy\n"));
+    assert_eq!(lenses.len(), 5, "{lenses:#?}");
+    let (at, text_) = lens_insertion(&lenses, &main, 1, "inferred: @copy");
+    assert_eq!((at, text_.as_str()), (json!({ "line": 1, "character": 4 }), "@copy\n    "));
+    let (at, text_) = lens_insertion(&lenses, &main, 3, "inferred for Q: @copy");
+    assert_eq!((at, text_.as_str()), (json!({ "line": 3, "character": 16 }), "@copy\n"));
+    assert!(lenses[0]["data"]["tooltip"].as_str().unwrap().contains("Click to write @copy"));
+    let point = client.hover(&main, text, "Point", 0).unwrap();
+    assert!(point.contains("// inferred: @copy") && point.contains("Other modules can rely on"), "{point}");
+    let generic = client.hover(&main, text, "Box", 0).unwrap();
+    assert!(generic.contains("// copied if T can be copied"), "{generic}");
+    let affine = client.hover(&main, text, "A(u8 x", 0).unwrap();
+    assert!(affine.contains("@affine struct A") && !affine.contains("inferred"), "{affine}");
+    client.shutdown();
+}
+
 /// Clicking a code lens runs `oof.insertAttributes`, and the server has the client apply the edit of the lens.
 #[test]
 fn code_lens_commands_have_the_client_apply_their_edit() {

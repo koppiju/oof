@@ -198,8 +198,8 @@
           "type": "string",
           "enum": ["codelens", "inlay", "off"],
           "enumDescriptions": [
-            "A code lens above the function (`inferred: @pure | @nopanic | … | insert all`); clicking an attribute writes it on a line of its own above the signature.",
-            "An inlay hint before the return type (`@pure @nopanic u32 f()`).",
+            "A code lens above the function (`inferred: @pure | @nopanic | … | insert all`); clicking an attribute writes it on a line of its own above the signature. `inferred: @copy` above a struct or enum that is copied.",
+            "An inlay hint before the return type (`@pure @nopanic u32 f()`), and `@copy` before a struct or enum that is copied.",
             "Not shown; hovering the function still names them."
           ],
           "default": "codelens",

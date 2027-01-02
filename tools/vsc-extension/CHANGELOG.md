@@ -31,6 +31,8 @@
   the signature; `inlay` shows them as an inlay hint before the return type instead, `off` not at all. Writing one
   of them keeps the lenses of the others. Hovering a lens says what its attribute means and why
   it holds. The hover of a function names them, and why the others do not hold.
+- *(preview)* The same setting shows `inferred: @copy` above a struct or enum that is a copy type without being declared
+  `@copy`; clicking it writes the attribute.
 - *(preview)* The arithmetic checks that remain (an overflow, a division by a divisor that may be 0, a shift amount
   that may be out of range, a negation of the minimum) are shown as entries of the instrumentation report, like the
   other runtime checks (information, source `oof-hbc`), with a hover that explains them and names a way to remove

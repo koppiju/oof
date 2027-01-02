@@ -131,7 +131,7 @@ the files in `themes/`.
 - `oof.inferredAttributes` (default `codelens`): where the attributes the compiler infers for each function that it
   does not declare (`@pure`, `@nopanic`, `@noalloc`, `@nowait`, `@halts`) show: `codelens` above the function
   (`inferred: @pure | @nopanic | … | insert all`; clicking an attribute writes it on a line of its own above the
-  signature), `inlay` as an inlay hint before the return type, or `off`. Hovering a function names its inferred and
+  signature; `inferred: @copy` above a struct or enum that is copied), `inlay` as an inlay hint before the return type, or `off`. Hovering a function names its inferred and
   declared attributes, and why the others do not hold, in any case.
 
 ## Grammar
