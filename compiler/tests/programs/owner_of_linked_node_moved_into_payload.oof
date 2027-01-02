@@ -1,0 +1,17 @@
+//@ compile-fail: `lk` may still link into it and is used afterwards
+// `lk` links to `a`, which hangs below `w`, and `w` is moved into the payload of `g`: `lk` cannot be used once `g` is
+// destroyed.
+use std.io
+enum Slot(Empty, Full(*mut Node))
+struct Node(u32 id, ?*mut Node next, Slot box)
+u8 main() {
+    a := new Node(1, none, Slot::Empty)
+    lk := &*a
+    w := new Node(2, some(a), Slot::Empty)
+    g := new Node(3, none, Slot::Empty)
+    g.box = Slot::Full(w)
+    { _h := g }
+    _f := new Node(77, none, Slot::Empty)
+    io::println(f"{lk.id}")
+    0
+}
