@@ -58,7 +58,7 @@ impl<'p> Checker<'p> {
     }
 
     /// The constructors `init` of the struct `def` with exactly its field types: one replaces the field-wise constructor
-    /// for calls `T(..)` of the instances that its impl covers (D140).
+    /// for calls `T(..)` of the instances that its impl covers (D140), and in generic code of those that it may cover.
     pub(super) fn replacing_ctors(&mut self, def: DefId) -> Vec<DefId> {
         let Some(sig) = self.structs.get(&def) else { return Vec::new() };
         let fields: Vec<TyId> = sig.fields.iter().map(|f| f.ty).collect();

@@ -65,3 +65,40 @@ fn self_constructor_that_an_init_replaces() {
     assert!(error.notes.iter().any(|n| n.contains("the constructor `init` needs `B: Ord`")), "{error:#?}");
     accepted(lib, "T", &blanket("Copy + Ord", "T"));
 }
+
+/// A type whose field-wise constructor is replaced for one instance only.
+const REPLACED_FOR_I32: &str =
+    "@copy pub struct T[A: Copy](pub A n)\nimpl T[i32] { pub Self init(i32 n) { if n < 0 { return Self(0) }\n Self(n) } }";
+
+#[test]
+fn constructors_replaced_for_some_instances_are_not_called_by_generic_code() {
+    // for `T[i32]`, both would go around `init`
+    let depends = "which constructor `T(..)` calls depends on the type arguments of `T[B]`";
+    let error = only_error(REPLACED_FOR_I32, "T", "T[B] make[B: Copy](B n) { T[B](n) }");
+    assert_eq!(error.msg, depends);
+    assert!(error.labels.iter().any(|l| l.msg.contains("replaces the field-wise one for `T[i32]`")), "{error:#?}");
+    // without type arguments too
+    for call in ["T(n)", "T(n: n)"] {
+        let error = only_error(REPLACED_FOR_I32, "T", &format!("T[B] make[B: Copy](B n) {{ {call} }}"));
+        assert_eq!(error.msg, depends);
+    }
+    let blanket = "trait Same { Self .same() }\nimpl Same for T[B: Copy] { Self .same() { Self(this.n) } }";
+    let error = only_error(REPLACED_FOR_I32, "T", blanket);
+    assert_eq!(error.msg, "the field-wise constructor of `T` is private to its module");
+    assert!(error.notes.iter().any(|n| n.contains("take the `T` as a parameter")), "{error:#?}");
+    // the module of the type as well: only `Self(..)` in its impls goes around `init`
+    err(&format!("{REPLACED_FOR_I32}\nT[B] make[B: Copy](B n) {{ T[B](n) }}\nu8 main() {{ 0 }}"), depends);
+    ok(&format!("{REPLACED_FOR_I32}\nimpl T[B: Copy] {{ Self of(B n) {{ Self(n) }} }}\nu8 main() {{ 0 }}"));
+}
+
+#[test]
+fn instances_without_a_replacing_init_keep_the_field_wise_constructor() {
+    let known = "trait Forge { Self .forge() }\nimpl Forge for T[u8] { Self .forge() { Self(1) } }\nT[u8] make() { T[u8](1) }";
+    accepted(REPLACED_FOR_I32, "T", known);
+    // `P[[B]]` is never a `P[i32]`
+    let lib = "pub struct P[A](pub A n)\nimpl P[i32] { pub Self init(i32 n) { Self(n) } }";
+    accepted(lib, "P", "P[[B]] list[B: Affine]([B] xs) { P[[B]](xs) }");
+    // an `init` of other types replaces nothing
+    let lib = "@copy pub struct T[A: Copy](pub A n)\nimpl T[i32] { pub Self init(u1 b) { Self(1) } }";
+    accepted(lib, "T", "T[B] make[B: Copy](B n) { T[B](n) }");
+}

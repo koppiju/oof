@@ -122,6 +122,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   type built a value from any field values, although `T(..)` is rejected there. Libraries whose `unsafe` code relies on
   their private fields could read or write outside of arrays. For the same reason, `Self(..)` no longer goes around an
   `init` with the field types in another module: call `T(..)`.
+- Generic code can no longer go around an `init` that replaces the constructor of some instances of a generic type:
+  `R[T](a, b)`, and `Self(a, b)` in an `impl` for `R[T]` in another module, are errors if there is such an `init` for
+  `R[i32]`, as `T` may be `i32`.
 - `@implicit_discardable` also works for functions that can fail: `f()!`, `f()!!` and `f() catch {}` may ignore the value.
   The call needs no `;` any more, also at the end of a block without a value: `for x in xs { set.insert(x) }`.
 - `@stack_size(256_000)` on a function of an `extern` block states how much stack the C function needs. The compiler makes the

@@ -932,9 +932,20 @@ impl<'p> Checker<'p> {
         self.struct_items.get(&def).is_some_and(|(_, item, s)| item.is_pub && s.fields.iter().all(|f| f.is_pub))
     }
 
-    /// The constructor `init` with the field types that replaces the field-wise one of `def[known]` (D140), if one does.
+    /// The constructor `init` with the field types that replaces the field-wise one of `def[known]` (D140), if one does:
+    /// its impl covers the instance, or may cover it for some type arguments of the generic code being checked. Generic
+    /// code is checked once for all its instances, and none of them may go around an `init`.
     fn replacing_ctor(&mut self, def: DefId, known: &[TyId]) -> Option<DefId> {
-        self.replacing_ctors(def).into_iter().find(|f| self.path_type_args(*f, known).is_some())
+        let ctors = self.replacing_ctors(def);
+        let covering = ctors.iter().copied().find(|f| self.path_type_args(*f, known).is_some());
+        covering.or_else(|| ctors.into_iter().find(|f| self.may_cover_generic(*f, known)))
+    }
+
+    /// Whether the leading type arguments `known` of a type contain type parameters for which the impl of `f` may cover it.
+    fn may_cover_generic(&mut self, f: DefId, known: &[TyId]) -> bool {
+        let instance = self.instance_of_path(f, known);
+        let covered = self.fns.get(&f).and_then(|s| s.self_ty);
+        self.types.has_params(instance) && covered.is_some_and(|covered| self.may_overlap(covered, instance))
     }
 
     /// A constructor call `T(..)` of the struct or enum `def` (D71,
@@ -958,6 +969,12 @@ impl<'p> Checker<'p> {
         }
         let before = self.diags.list.len();
         let call = self.resolve_ctor_call(def, &cands, args, span, origin);
+        if known.is_empty()
+            && self.diags.list.len() == before + 1
+            && self.explain_ctor_of_some_instances(def, args, before, span)
+        {
+            return self.error_expr(span, origin);
+        }
         self.note_ctors_of_other_instances(def, &known, args, before);
         call
     }
@@ -1031,7 +1048,7 @@ impl<'p> Checker<'p> {
     /// `pub`; D71, `docs/language-reference/src/items/visibility.md#construction`). If no accessible constructor takes the arguments
     /// (by number and names) but an inaccessible one does, or no constructor is accessible at all, that is reported
     /// and the inaccessible ones are candidates too (to continue checking the call). Empty after reporting that no
-    /// constructor is declared for the instance.
+    /// constructor is declared for the instance, or that it depends on the instance which one the call means.
     pub(super) fn ctor_cands(&mut self, def: DefId, known: &[TyId], ex: Expect, args: &[ast::Arg], span: Span) -> Vec<Cand> {
         let mut accessible = Vec::new();
         let mut hidden = Vec::new();
@@ -1042,9 +1059,15 @@ impl<'p> Checker<'p> {
             cands.push(self.cand_of(*f, false, &known, ex));
         }
         // an `init` with the field types replaces the field-wise constructor (D140); an enum has none
-        if self.structs.contains_key(&def) && self.replacing_ctor(def, known).is_none() {
+        if self.structs.contains_key(&def) {
             let field_wise = self.field_wise_cand(def, known, ex);
-            if self.sees_privates_of(self.program.def(def).module) || self.ctor_is_public(def) {
+            if let Some(init) = self.replacing_ctor(def, known) {
+                let meant = accepts_args(&field_wise, args) && !accessible.iter().any(|c| accepts_args(c, args));
+                if meant && self.path_type_args(init, known).is_none() {
+                    self.report_ctor_of_some_instances(init, known, span);
+                    return Vec::new();
+                }
+            } else if self.sees_privates_of(self.program.def(def).module) || self.ctor_is_public(def) {
                 accessible.push(field_wise);
             } else {
                 hidden.push(field_wise);
@@ -1066,6 +1089,56 @@ impl<'p> Checker<'p> {
             accessible = hidden;
         }
         accessible
+    }
+
+    /// Replaces the only error since `before`, about the constructor call `T(..)` of `def` without type arguments, by the
+    /// reason if it is that of [`Self::report_ctor_of_some_instances`]: the arguments fit the fields, and the type
+    /// arguments that they show depend on the instance of the generic code. Returns whether it is.
+    fn explain_ctor_of_some_instances(&mut self, def: DefId, args: &[ast::Arg], before: usize, span: Span) -> bool {
+        let field_wise = self.field_wise_cand(def, &[], Expect::None);
+        if self.replacing_ctors(def).is_empty() || !accepts_args(&field_wise, args) {
+            return false;
+        }
+        let mut shown = vec![None; self.generics_of(def).len()];
+        for (i, arg) in args.iter().enumerate() {
+            let Some(param) = (match &arg.name {
+                Some(name) => field_wise.params.iter().find(|p| p.name == name.name),
+                None => field_wise.params.get(i),
+            }) else {
+                continue;
+            };
+            let arg = self.silently(|this| {
+                let e = this.check_expr(&arg.value, Expect::None);
+                this.ety(e)
+            });
+            self.match_ty(param.ty, arg, &mut shown);
+        }
+        let Some(known) = shown.into_iter().collect::<Option<Vec<TyId>>>() else { return false };
+        let Some(init) = self.replacing_ctor(def, &known) else { return false };
+        if self.path_type_args(init, &known).is_some() {
+            return false;
+        }
+        self.diags.list.truncate(before);
+        self.report_ctor_of_some_instances(init, &known, span);
+        true
+    }
+
+    /// Reports a constructor call `T[known](..)` in generic code, where `init` replaces the field-wise constructor for some
+    /// of the instances that the type may be.
+    fn report_ctor_of_some_instances(&mut self, init: DefId, known: &[TyId], span: Span) {
+        let instance = self.instance_of_path(init, known);
+        let covered = self.fns.get(&init).and_then(|s| s.self_ty).unwrap_or(self.common.error);
+        let (instance, covered) = (self.ty_str(instance), self.ty_str(covered));
+        let name = instance.split('[').next().unwrap_or(&instance);
+        let d = self
+            .err(span, format!("which constructor `{name}(..)` calls depends on the type arguments of `{instance}`"))
+            .with_label(self.def_label(init, format!("this constructor replaces the field-wise one for `{covered}`")))
+            .note(format!(
+                "generic code is checked once for all its instances: `{instance}` may be `{covered}`, whose values are \
+                 built by its `init`"
+            ))
+            .hint(generic_ctor_hint(name));
+        self.emit(d);
     }
 
     /// Adds to the error about a constructor call of `T[known]` that was reported since `before`, if there is one, where
@@ -1145,6 +1218,9 @@ impl<'p> Checker<'p> {
                 "call a public function that returns a `{name}`, or declare the constructor `init` `pub` and call it as \
                  `{name}(..)`"
             );
+        }
+        if self.path_type_args(init, known).is_none() {
+            return generic_ctor_hint(name);
         }
         match self.missing_ctor_bound(init, known) {
             Some(bound) => format!("the constructor `init` needs `{bound}`: add this bound, and call it as `{name}(..)`"),
@@ -1253,4 +1329,12 @@ impl<'p> Checker<'p> {
 /// The error for a call of the field-wise constructor of the struct `name` where it is not accessible.
 fn private_field_wise_msg(name: &str) -> String {
     format!("the field-wise constructor of `{name}` is private to its module")
+}
+
+/// How to get a value of the generic struct `name` in generic code, where a constructor `init` replaces the field-wise one
+/// for some instances only.
+fn generic_ctor_hint(name: &str) -> String {
+    format!(
+        "take the `{name}` as a parameter, or build it by a function of a trait that is implemented for each instance"
+    )
 }

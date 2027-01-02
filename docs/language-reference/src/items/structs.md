@@ -340,6 +340,21 @@ init_decl = { attribute } [ "pub" ] "Self" "init" "(" [ params ] ")" [ error_cla
    -1/2
    ```
 
+   An `init` in an `impl` for some instances of a generic type replaces the constructor of these instances. Generic code
+   that may be used for one of them cannot call the field-wise constructor, because it would go around the `init`:
+
+   ```oof,error
+   @copy
+   struct Sorted[T: Copy](T low, T high)
+
+   impl Sorted[i32] {
+       pub Self init(i32 low, i32 high) { if low <= high { Self(low, high) } else { Self(high, low) } }
+   }
+
+   pub Sorted[u8] bytes(u8 a, u8 b) { Sorted[u8](a, b) }              // fine: `Sorted[u8]` has no `init`
+   pub Sorted[T] both[T: Copy](T a, T b) { Sorted[T](a, b) }          // error: `T` may be `i32`
+   ```
+
 5. A constructor can fail. It then has an error clause, and a call is handled like that of every function that can fail
    ([Error handling](../errors.md)):
 
