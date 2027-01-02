@@ -705,15 +705,41 @@ impl Parser {
         })
     }
 
-    /// True if the current token starts a type that is not also an expression.
+    /// True if a type starts here that is not also an expression: its first token can only start a type, or that of a
+    /// type inside of it can (`[?T]`, `&[]T`, `(u32, ?T)`).
     fn at_type_only_start(&self) -> bool {
-        match self.peek() {
+        if self.at_sync_qualifier() {
+            return true;
+        }
+        // whether a type or operand starts at the token, and the brackets open there
+        let (mut starts, mut depth) = (true, 0usize);
+        for offset in 0.. {
+            if starts && self.nth_starts_type_only(offset) {
+                return true;
+            }
+            match self.peek_at(offset) {
+                // (brackets after a name are read on their own, with its postfix operators)
+                TokenKind::Punct(Punct::LBracket | Punct::LParen) if starts => depth += 1,
+                TokenKind::Punct(Punct::Star | Punct::And | Punct::AndAnd) => {}
+                TokenKind::Keyword(Keyword::Mut) => {}
+                TokenKind::Punct(Punct::Comma) if depth > 0 => starts = true,
+                TokenKind::Punct(Punct::RBracket | Punct::RParen) if depth > 1 => (starts, depth) = (false, depth - 1),
+                TokenKind::Ident(_) | TokenKind::Punct(Punct::ColonColon) if depth > 0 => starts = false,
+                _ => return false,
+            }
+        }
+        unreachable!("the token stream ends with `Eof`")
+    }
+
+    /// True if the token at `offset`, where an operand or type starts, can only start a type.
+    fn nth_starts_type_only(&self, offset: usize) -> bool {
+        match self.peek_at(offset) {
             TokenKind::Punct(Punct::Question | Punct::Hash) => true,
-            TokenKind::Punct(Punct::LBracket) => self.nth_is(1, Punct::RBracket),
-            TokenKind::Punct(Punct::Star) => self.nth_is_kw(1, Keyword::Mut),
+            TokenKind::Punct(Punct::LBracket) => self.nth_is(offset + 1, Punct::RBracket),
+            TokenKind::Punct(Punct::Star) => self.nth_is_kw(offset + 1, Keyword::Mut),
             TokenKind::Keyword(Keyword::Fn) => true,
-            TokenKind::Keyword(Keyword::Unsafe) => self.nth_is_kw(1, Keyword::Fn),
-            _ => self.at_sync_qualifier(),
+            TokenKind::Keyword(Keyword::Unsafe) => self.nth_is_kw(offset + 1, Keyword::Fn),
+            _ => false,
         }
     }
 

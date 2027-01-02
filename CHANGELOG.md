@@ -101,6 +101,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   function types".
 - Generators (`std.meta`) can read doc comments and default values. `doc` of a `Struct`, `Enum`, `Field` and `Variant` is the
   text of its `///` lines, and `default` of a `Field` is the code after `=`, or `none`.
+- `count[[?u8]](x)`: type arguments may contain a type such as `?T` or `[]T` at any depth.
 - Imports and private items that only the templates `code { .. }` of a generator name are no longer reported as unused. This
   also holds for templates in the modules that the generator uses, as their names are looked up in its module.
 - After an error that a generator reports, the compiler no longer reports each use of the missing implementation too

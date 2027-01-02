@@ -770,6 +770,11 @@ fn paths_and_generic_arguments() {
     assert_eq!(e("Pair[u32, u1](1, true)"), "(call Pair::[u32, u1] 1 true)");
     assert_eq!(e("f[?u32](none)"), "(call f::[?u32] none)");
     assert_eq!(e("f[[]u8]"), "f::[[]u8]");
+    // a type inside of the argument may be what no expression can be
+    assert_eq!(e("f[[?u8]](x)"), "(call f::[[?u8]] x)");
+    assert_eq!(e("f[&[]u8, *?T]"), "f::[&[]u8, *?T]");
+    assert_eq!(e("f[(u8, [u8], ?u8)]"), "f::[(u8, [u8], ?u8)]");
+    assert_eq!(e("a[[b[?u8](x)][0]]"), "(idx a (idx [(call b::[?u8] x)] 0))");
     assert_eq!(expr_errors("a::").len(), 1);
 }
 
