@@ -56,6 +56,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `type_dependent_move` for generic code that empties an optional
   for some type arguments only. Changes to a copy that nothing reads (`mut p := points[0]; p.x = 5`,
   `for mut p in points { p.x = 5 }`) are reported as lost.
+- **Breaking:** the random number generator `Rng` is `@affine`: passing it by value moves it, since a copy would give the same
+  numbers again. Pass `&mut rng`.
 - `@copy`, `@affine` and other attributes without arguments reject arguments: `@affine(4)` was accepted.
 - `@affine` is back: the values of such a type are moved, even if all its fields could be copied, and destroyed implicitly. In
   the standard library, atomic integers and the iterators over links to maps, sets, queues and heaps are `@affine`.

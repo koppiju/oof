@@ -90,13 +90,14 @@ Why the system provided no random bytes. The type is declared in [`sal.random`](
 ### `Rng` {#Rng}
 
 ```oof,item
-@copy
+@affine
 pub struct Rng
 ```
 
 A pseudo-random generator (the algorithm is xorshift64). Its whole sequence follows from its seed, so it is **not
-suitable for cryptography**. `Rng` is a [copy type](../../language-reference/book/ownership/copy-move.html): a copy continues
-the same sequence independently of the original.
+suitable for cryptography**. The values of `Rng` are
+[moved](../../language-reference/book/ownership/copy-move.html), never copied: a copy would give the same numbers again. Pass
+`&mut rng` to a function that needs random numbers.
 
 ### `Rng::seeded` {#rng-seeded}
 

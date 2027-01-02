@@ -29,12 +29,12 @@ pub u64 try_next() !RandomErr {
     v
 }
 
-/// A pseudo-random generator (xorshift64): fast and reproducible from its seed, not for cryptography. A copy type: a
-/// copy continues the same sequence independently.
+/// A pseudo-random generator (xorshift64): fast and reproducible from its seed, not for cryptography. Its
+/// values are moved, not copied: a copy would give the same numbers again.
 ///
 ///     mut rng := Rng::seeded(42)
 ///     die := rng.below(6) + 1
-@copy
+@affine
 pub struct Rng(u64 state)
 
 impl Rng {
