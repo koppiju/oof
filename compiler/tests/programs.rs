@@ -285,6 +285,11 @@ fn check_warnings(expected: &[String], warnings: &[String]) -> Result<(), String
     }
 }
 
+/// Whether `OOF_PROGRAM` selects the program: it does if the name of the program contains it, or if it is not set.
+fn selected(program: &Path) -> bool {
+    std::env::var("OOF_PROGRAM").map_or(true, |part| program.file_stem().unwrap().to_string_lossy().contains(&part))
+}
+
 /// Runs every program (or those whose name contains `$OOF_PROGRAM`) with the given ownership representation,
 /// location of the metadata and use of mirrors.
 fn run_all(repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) {
@@ -296,12 +301,11 @@ fn run_all(repr: OwnershipRepr, metadata: Metadata, mirrors: MirrorTier) {
         .filter(|p| p.extension().is_some_and(|e| e == "oof"))
         .collect();
     files.sort();
-    let filter = std::env::var("OOF_PROGRAM").ok();
     let mut failures = Vec::new();
     let mut passed = 0;
     for f in &files {
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
-        if filter.as_ref().is_some_and(|flt| !name.contains(flt.as_str())) {
+        if !selected(f) {
             continue;
         }
         match run_program(f, lowering) {
@@ -374,8 +378,7 @@ fn programs_llvm() {
         .filter(|p| p.extension().is_some_and(|e| e == "oof"))
         .collect();
     files.sort();
-    let filter = std::env::var("OOF_PROGRAM").ok();
-    files.retain(|f| filter.as_ref().is_none_or(|flt| f.file_stem().unwrap().to_string_lossy().contains(flt.as_str())));
+    files.retain(|f| selected(f));
     let lowering = Lowering { backend: Backend::Llvm, ..Lowering::c(OwnershipRepr::Parent, Metadata::Table, MirrorTier::default()) };
     // the programs run on a few threads: each build waits for clang and the C compiler
     let results: Vec<(String, Result<(), String>)> = std::thread::scope(|scope| {
@@ -393,7 +396,7 @@ fn programs_llvm() {
     });
     let unsupported: Vec<&String> =
         results.iter().filter(|(_, r)| r.as_ref().is_err_and(|e| e.contains(LLVM_UNSUPPORTED))).map(|(n, _)| n).collect();
-    if std::env::var("OOF_LLVM_SKIPPED").as_deref() == Ok("update") && filter.is_none() {
+    if std::env::var("OOF_LLVM_SKIPPED").as_deref() == Ok("update") && std::env::var_os("OOF_PROGRAM").is_none() {
         let mut text = String::from(
             "# The programs the LLVM backend does not compile yet (`programs_llvm` in tests/programs.rs), with the\n\
              # construct it names; regenerate with `OOF_LLVM_SKIPPED=update cargo test --test programs programs_llvm`.\n",
@@ -451,16 +454,16 @@ fn run_programs_where(select: impl Fn(&Path, &str) -> bool) -> Vec<PathBuf> {
     files
 }
 
-/// Builds every program of `files` with the sanitizer flags `cflags` (through `OOFC_CFLAGS`) in both modes of hybrid
-/// borrow checking (only in the one its `//@ hbc` directive names, if any) and runs it. Returns the runs that fail
-/// otherwise than their `//@ panic` / `//@ exit` directives expect or whose stderr mentions `sanitizer`, or `None` if
-/// the C compiler cannot build with the sanitizer.
+/// Builds every program of `files` that `OOF_PROGRAM` selects with the sanitizer flags `cflags` (through `OOFC_CFLAGS`)
+/// in both modes of hybrid borrow checking (only in the one its `//@ hbc` directive names, if any) and runs it. Returns
+/// the runs that fail otherwise than their `//@ panic` / `//@ exit` directives expect or whose stderr mentions
+/// `sanitizer`, or `None` if the C compiler cannot build with the sanitizer.
 fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(&str, &str)]) -> Option<Vec<String>> {
     disable_core_dumps();
     let out_dir = common::target_tmp().join(format!("programs-{}", sanitizer.to_lowercase()));
     std::fs::create_dir_all(&out_dir).unwrap();
     let mut failures = Vec::new();
-    for f in files {
+    for f in files.iter().filter(|f| selected(f)) {
         let name = f.file_stem().unwrap().to_string_lossy().into_owned();
         let d = directives(&std::fs::read_to_string(f).unwrap());
         let modes = match (d.hbc_full, d.hbc_optimized) {
@@ -495,7 +498,8 @@ fn sanitized_failures(files: &[PathBuf], cflags: &str, sanitizer: &str, env: &[(
                 None => run.status.code() == Some(d.exit.unwrap_or(0)),
             };
             if !expected || stderr.contains(sanitizer) {
-                failures.push(format!("{name} ({mode}):\n{stderr}"));
+                // (a program killed for lack of memory writes nothing: only its status says so)
+                failures.push(format!("{name} ({mode}), {}:\n{stderr}", run.status));
             }
         }
     }
