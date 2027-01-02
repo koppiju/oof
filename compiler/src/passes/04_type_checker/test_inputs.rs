@@ -188,20 +188,24 @@ impl Checker<'_> {
         globals
     }
 
-    /// Reports every call of `test::any()` that is not the value of a test's global input
-    /// ([`test_input_assignments`]).
+    /// Reports every use of `test::any` that is not a call for the value of a test's global input
+    /// ([`test_input_assignments`]), also as a function value or in the initializer of a global.
     pub(super) fn check_test_any_uses(&mut self) {
         let Some(any) = self.lang.test_any else { return };
         let mut misplaced = Vec::new();
-        for (owner, body) in self.bodies.iter() {
+        let statics = self.statics.iter().map(|(global, (_, body))| (global, body));
+        for (owner, body) in self.bodies.iter().chain(statics) {
             let allowed: Vec<hir::ExprId> = match self.tests.contains(owner) {
                 true => test_input_assignments(body, any).into_iter().map(|(_, call, _)| call).collect(),
                 false => Vec::new(),
             };
             for (i, e) in body.exprs.iter().enumerate() {
-                if matches!(e.kind, hir::ExprKind::Call { callee, .. } if callee == any)
-                    && !allowed.contains(&hir::ExprId(i as u32))
-                {
+                let names_any = match e.kind {
+                    hir::ExprKind::Call { callee, .. } => callee == any,
+                    hir::ExprKind::FnRef { def, .. } => def == any,
+                    _ => false,
+                };
+                if names_any && !allowed.contains(&hir::ExprId(i as u32)) {
                     misplaced.push((*owner, e.span));
                 }
             }

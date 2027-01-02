@@ -130,6 +130,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   Each piece of code from the user must be one complete name, type or expression: an open quote in it no longer turns code
   of the template into a text.
 - A private associated function of another module can no longer be used as a value (`f := Cents::raw`).
+- `test::any` is an error as a function value and in the initializer of a global, as in all other places that are not the
+  value of a test's global input.
 - A private associated constant can no longer be read in other modules (`T::HIDDEN`).
 - `@implicit_discardable` also works for functions that can fail: `f()!`, `f()!!` and `f() catch {}` may ignore the value.
   The call needs no `;` any more, also at the end of a block without a value: `for x in xs { set.insert(x) }`.

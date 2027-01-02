@@ -338,6 +338,9 @@ fn parameterized_tests() {
         ("use std.test\n@tls mut u32 g = 5\n@test\nu0 f() {\n g = test::any()\n g = test::any()\n}", "an input of the test already"),
         ("use std.test\n@tls mut u32 g = 5\nu0 f() {\n g = test::any()\n}", "only allowed as the value of a test's global input"),
         ("use std.test\n@tls mut u32 g = 5\n@test\nu0 f(u1 b) {\n if b { g = test::any() }\n}", "only allowed as the value"),
+        ("use std.test\n@test\nu0 f() {\n any := test::any[u32]\n _ := any()\n}", "only allowed as the value"),
+        ("use std.test\nu32 call(fn() u32 f) { f() }\nu32 g() { call(test::any[u32]) }", "only allowed as the value"),
+        ("use std.test\nu32 G = test::any()", "only allowed as the value"),
     ] {
         err(&format!("{decl}\nu8 main() {{ 0 }}"), why);
     }
