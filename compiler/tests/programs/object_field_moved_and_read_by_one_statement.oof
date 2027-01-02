@@ -1,0 +1,18 @@
+//@ run
+// The first operand of `A(..)` is moved out of a variable and the last one is read through a link, in one statement.
+// The invariants of the fields consider that the link may point to the storage the first one has just left, and the
+// compiler panicked there.
+struct B(i32 v, ?&B o, ?*mut A next)
+struct A(B b, i32 w, ?&B f)
+@tls mut ?*mut A slot = none
+i32 f(&B b, &mut A a) { a.w }
+u0 g(&mut B b, &B c) {
+    b.next = some(new A(B(1, none, none), f(c, &mut *slot?!), c.o))
+}
+u8 main() {
+    mut b := B(1, none, none)
+    c := B(2, none, none)
+    slot = some(new A(B(3, none, none), 4, none))
+    g(&mut b, &c)
+    0
+}
