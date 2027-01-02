@@ -101,6 +101,7 @@ Square(side: 2) or Shape::Square(side: 2)
 ### `Formatter` {#Formatter}
 
 ```oof,item
+@affine
 pub struct Formatter
 ```
 
@@ -123,6 +124,7 @@ text. A part of the text may already have been written.
 ### `ErrorTrace` {#ErrorTrace}
 
 ```oof,item
+@copy
 pub struct ErrorTrace
 ```
 

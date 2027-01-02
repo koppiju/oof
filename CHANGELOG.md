@@ -41,7 +41,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   still makes sure that a type is a copy type. A type with a field that gives write access (`&mut T`, `[]mut T`, `#mut T`)
   is only copied if it is declared `@copy`. An `impl Clone` for a type that is now copied is an error: remove it, or declare the
   type `@affine`.
-- `@affine` is back: the values of such a type are moved, even if all its fields could be copied, and destroyed implicitly.
+- `@affine` is back: the values of such a type are moved, even if all its fields could be copied, and destroyed implicitly. In
+  the standard library, atomic integers and the iterators over links to maps, sets, queues and heaps are `@affine`.
 - "Use of moved value" names the only field that prevents a type from being copied, or its `@affine`.
 - `if some(mut e) = this.slot { e.count += 1 }` warns that the change is lost if `e` is a copy, too, not only if it was moved.
   Without `mut`, the error says how to change the value in place.

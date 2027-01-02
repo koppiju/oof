@@ -16,6 +16,8 @@ use rt.sys
 usize max_bytes() { 0x7fff_ffff_ffff_ffff }
 
 /// A text buffer: its bytes (`data`, of `cap` bytes, `len` of them written) and whether a write ran out of memory.
+/// It is `@affine`: it owns `data`, and only one value may free it.
+@affine
 struct Text(#mut u8 data, usize len, usize cap, u1 failed)
 
 /// A new, empty text buffer. Panics if no memory is left.

@@ -518,6 +518,8 @@ mut Ahead STDIN_AHEAD = Ahead([0; BUFFER_SIZE], 0, 0)
 
 /// Bytes read ahead from standard input: `bytes[pos..len]` are not handed out yet. A fixed array, so that
 /// refilling it moves nothing that a link could point into.
+/// It is `@affine`: a copy would hand out the same input a second time.
+@affine
 struct Ahead([u8; BUFFER_SIZE] bytes, usize pos, usize len)
 
 impl Ahead {

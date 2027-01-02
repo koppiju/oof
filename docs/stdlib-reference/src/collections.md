@@ -471,18 +471,25 @@ through a collection by hand, call `mut it := m.iter()` and then `it.next()`. Se
 ### `MapIter`, `SetIter`, `DequeIter`, `HeapIter` {#MapIter}
 
 ```oof,item
+@affine
 pub struct MapIter[K, V]
+@affine
 pub struct SetIter[T]
+@affine
 pub struct DequeIter[T]
+@affine
 pub struct HeapIter[T]
 ```
 
-Returned by `iter()`, for `for x in &c`: visit links to the elements.
+Returned by `iter()`, for `for x in &c`: visit links to the elements. An iterator is moved, not copied: a copy would
+visit the same elements again.
 
 ### `MapIterMut`, `DequeIterMut` {#MapIterMut}
 
 ```oof,item
+@affine
 pub struct MapIterMut[K, V]
+@affine
 pub struct DequeIterMut[T]
 ```
 

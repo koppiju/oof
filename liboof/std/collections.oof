@@ -273,6 +273,8 @@ impl Map[K, V] {
 
 /// An iterator over links to the entries of a map, in the order of the entries: `for (k, v) in &m` (`m.iter()`).
 /// It links to the map, which therefore cannot be changed while the iterator is used.
+/// It is `@affine`: a copy would hand out the same elements a second time.
+@affine
 pub struct MapIter[K, V](&Map[K, V] map, usize i)
 
 impl Iterator[(&K, &V)] for MapIter[K, V] {
@@ -289,6 +291,8 @@ impl Iterator[(&K, &V)] for MapIter[K, V] {
 
 /// An iterator over the entries of a map with mutable links to the values: `for (k, v) in &mut m`
 /// (`m.iter_mut()`). The keys stay read-only, since changing one would misplace its entry.
+/// It is `@affine`: a copy would give out a second `&mut` link to each element.
+@affine
 pub struct MapIterMut[K, V](&mut Map[K, V] map, usize i)
 
 impl Iterator[(&K, &mut V)] for MapIterMut[K, V] {
@@ -410,6 +414,8 @@ impl Set[T] {
 
 /// An iterator over links to the elements of a set, in the order of insertion: `for x in &s` (`s.iter()`). It
 /// links to the set, which therefore cannot be changed while the iterator is used.
+/// It is `@affine`: a copy would hand out the same elements a second time.
+@affine
 pub struct SetIter[T](&Set[T] set, usize i)
 
 impl Iterator[&T] for SetIter[T] {
@@ -592,6 +598,8 @@ impl Deque[T] {
 
 /// An iterator over links to the elements of a queue, from front to back: `for x in &q` (`q.iter()`). It links to
 /// the queue, which therefore cannot be changed while the iterator is used.
+/// It is `@affine`: a copy would hand out the same elements a second time.
+@affine
 pub struct DequeIter[T](&Deque[T] queue, usize i)
 
 impl Iterator[&T] for DequeIter[T] {
@@ -615,6 +623,8 @@ impl Iterator[&T] for DequeIter[T] {
 
 /// An iterator over mutable links to the elements of a queue, from front to back: `for x in &mut q`
 /// (`q.iter_mut()`).
+/// It is `@affine`: a copy would give out a second `&mut` link to each element.
+@affine
 pub struct DequeIterMut[T](&mut Deque[T] queue, usize i)
 
 impl Iterator[&mut T] for DequeIterMut[T] {
@@ -767,6 +777,8 @@ impl Heap[T: Ord] {
 
 /// An iterator over links to the elements of a heap, in the order of its array (not sorted): `for x in &h`
 /// (`h.iter()`). It links to the heap, which therefore cannot be changed while the iterator is used.
+/// It is `@affine`: a copy would hand out the same elements a second time.
+@affine
 pub struct HeapIter[T](&Heap[T] heap, usize i)
 
 impl Iterator[&T] for HeapIter[T] {

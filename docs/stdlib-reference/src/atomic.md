@@ -47,10 +47,12 @@ The methods with a suffix promise less and can be faster:
 ### `Atomic` {#Atomic}
 
 ```oof,item
+@affine
 pub struct Atomic[T: int]
 ```
 
-An integer of the type `T` that is only accessed atomically.
+An integer of the type `T` that is only accessed atomically. It is moved, not copied: threads that count in a copy would
+not see each other's changes. `x.load()` copies its value.
 
 ### `Atomic()` {#atomic-init}
 
