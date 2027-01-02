@@ -108,8 +108,8 @@ impl Builder<'_, '_> {
             ForIter::Consume { seq } => {
                 // the sequence is moved into an unscoped temporary; its elements are moved out one by one, the
                 // elements not reached (after `break`) are destroyed after the loop, where the storage of the
-                // temporary ends (a consumed buffer is emptied after the loop and then destroyed with its scope,
-                // which frees its storage)
+                // temporary ends (a consumed buffer is emptied after the loop, unless its elements are copied,
+                // and then destroyed with its scope, which frees its storage)
                 let sty = self.ty(*seq);
                 let buffer = matches!(self.kind(sty), TyKind::Buffer(_));
                 let s = if buffer { self.temp(sty) } else { self.temp_unscoped(sty) };
@@ -402,10 +402,11 @@ impl Builder<'_, '_> {
     }
 
     /// At `at`: a growable array at `base` forgets all its elements (`pop` into a zero-sized destination only
-    /// shortens it) until its length is 0, then continues at `exit`; for an array, nothing is to be done.
+    /// shortens it) until its length is 0, then continues at `exit`; for an array, nothing is to be done. Elements of a
+    /// copy type have not been moved out: they stay and are destroyed with the array, which gives back the links in them.
     fn forget_elements(&mut self, base: &Place, at: BlockId, exit: BlockId) {
         self.cur = at;
-        if !matches!(self.place_kind(base), Some(TyKind::Buffer(_))) {
+        if !matches!(self.place_kind(base), Some(TyKind::Buffer(elem)) if !self.tcx.is_copy(*elem)) {
             self.goto(exit);
             return;
         }

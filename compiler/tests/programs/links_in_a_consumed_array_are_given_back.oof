@@ -1,0 +1,35 @@
+//@ run
+// A loop that takes the elements out of a growable array copies elements of a copy type. The array still holds them, and the
+// links in them end with it: `discard leaf` must not find any left.
+use std.io
+use std.collections::Map
+
+struct Leaf(u32 v)
+@copy struct Ref(&Leaf leaf, u32 k)
+
+[Ref] refs(&Leaf leaf) { new [Ref(leaf, 1), Ref(leaf, 2), Ref(leaf, 3)] }
+
+/// The loop ends early, with elements left.
+u32 first(&Leaf leaf) {
+    for r in refs(leaf) { return r.k }
+    0
+}
+
+u8 main() {
+    leaf := new Leaf(5)
+    mut sum := 0u32
+    {
+        for r in refs(&*leaf) { sum += r.k }
+        for r in [Ref(&*leaf, 10)] as [Ref] {
+            if r.k == 10 { break }
+        }
+        for (k, r) in [(1u32, Ref(&*leaf, 20))] as [(u32, Ref)] { sum += k + r.k }
+        for l in [&*leaf] as [&Leaf] { sum += l.v }
+        Map[u32, Ref] by_key = [(1, Ref(&*leaf, 1)), (2, Ref(&*leaf, 2))]
+        Map[u32, &Leaf] leaves = [(1, &*leaf)]
+        sum += by_key.len() as u32 + leaves.len() as u32 + first(&*leaf)
+    }
+    io::println(f"{sum}")
+    discard leaf
+    0
+}
