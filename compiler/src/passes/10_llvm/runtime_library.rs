@@ -9,8 +9,9 @@
 //! library's win over. The bridge is linked in as internal copies (`-mlink-builtin-bitcode`).
 //!
 //! **No data of its own.** The library takes nothing from the C parts of its program: an `rt` module with exports
-//! has no globals and no string literals (constants are functions), since those live in the C parts. A reference
-//! to such a symbol is a compiler error naming it ([`undefined_program_symbols`]).
+//! has no string literals and no globals, since those live in the C parts, except for constants that the compiler
+//! replaces with their values wherever they are used (integers such as `u8 ALIGN_RIGHT = 2`). A reference to
+//! any other is a compiler error naming it ([`undefined_program_symbols`]).
 //!
 //! **Selection.** While the C runtime still has its versions of the exported functions (weak definitions), the
 //! environment variable `OOFC_RUNTIME` chooses between them: by default builds link the library, which replaces

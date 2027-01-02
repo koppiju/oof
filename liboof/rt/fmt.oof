@@ -13,19 +13,19 @@ use rt.sys
 struct Spec(u8 fill, u8 align, u8 zero, u8 radix, u8 alternate, u32 width, i32 precision)
 
 // The alignments (`OOFRT_ALIGN_*`; `AUTO` is to the right for numbers and to the left for everything else) and the
-// radixes (`OOFRT_RADIX_*`). Functions, not globals: the runtime library has no data of its own
-// (`passes::llvm::runtime_library`).
-u8 align_auto() { 0 }
-u8 align_right() { 2 }
-u8 align_center() { 3 }
-u8 radix_decimal() { 0 }
-u8 radix_hex() { 1 }
-u8 radix_hex_upper() { 2 }
-u8 radix_octal() { 3 }
-u8 radix_binary() { 4 }
+// radixes (`OOFRT_RADIX_*`). The compiler replaces such constants with their values, so they are no data, which the
+// runtime library must not have (`passes::llvm::runtime_library`).
+u8 ALIGN_AUTO = 0
+u8 ALIGN_RIGHT = 2
+u8 ALIGN_CENTER = 3
+u8 RADIX_DECIMAL = 0
+u8 RADIX_HEX = 1
+u8 RADIX_HEX_UPPER = 2
+u8 RADIX_OCTAL = 3
+u8 RADIX_BINARY = 4
 
 /// The specification of a hole without one (`{x}`): no width, no precision, decimal.
-Spec default_spec() { Spec(32, align_auto(), 0, radix_decimal(), 0, 0, -1) }
+Spec default_spec() { Spec(32, ALIGN_AUTO, 0, RADIX_DECIMAL, 0, 0, -1) }
 
 /// The specification `spec` points to, or the default one for null.
 unsafe Spec spec_of(#u8 spec) {
@@ -35,10 +35,12 @@ unsafe Spec spec_of(#u8 spec) {
 /// The letter of the prefix (`0x`, `0o`, `0b`) of an integer written in the alternate form of its radix, or 0.
 u8 prefix_letter(Spec spec) {
     if spec.alternate == 0 { return 0 }
-    if spec.radix == radix_hex() || spec.radix == radix_hex_upper() { return 'x' as u8 }
-    if spec.radix == radix_octal() { return 'o' as u8 }
-    if spec.radix == radix_binary() { return 'b' as u8 }
-    0
+    match spec.radix {
+        RADIX_HEX | RADIX_HEX_UPPER => 'x' as u8,
+        RADIX_OCTAL => 'o' as u8,
+        RADIX_BINARY => 'b' as u8,
+        _ => 0,
+    }
 }
 
 /// Writes `n` copies of the byte `byte` to `sink`.
@@ -66,9 +68,15 @@ impl Layout {
         width := spec.width as usize
         if width <= len { return Layout(0, 0, 0, spec.fill) }
         pad := width - len
-        if numeric && spec.zero != 0 && spec.align == align_auto() { return Layout(0, pad, 0, spec.fill) }
-        align := if spec.align != align_auto() { spec.align } else if numeric { align_right() } else { 0 }
-        before := if align == align_right() { pad } else if align == align_center() { pad / 2 } else { 0 }
+        if numeric && spec.zero != 0 && spec.align == ALIGN_AUTO {
+            return Layout(0, pad, 0, spec.fill)
+        }
+        align := if spec.align != ALIGN_AUTO { spec.align } else if numeric { ALIGN_RIGHT } else { 0 }
+        before := match align {
+            ALIGN_RIGHT => pad,
+            ALIGN_CENTER => pad / 2,
+            _ => 0,
+        }
         Layout(before, 0, pad - before, spec.fill)
     }
 }
@@ -85,10 +93,14 @@ struct Digits([u8; 64] bytes, usize len, u8 sign, u8 letter)
 impl Digits {
     /// `v` in the radix of `spec`, without sign and prefix.
     Digits of(u64 v, Spec spec) {
-        hex := spec.radix == radix_hex() || spec.radix == radix_hex_upper()
-        u64 radix = if hex { 16 } else if spec.radix == radix_octal() { 8 } else if spec.radix == radix_binary() { 2 } else { 10 }
+        u64 radix = match spec.radix {
+            RADIX_HEX | RADIX_HEX_UPPER => 16,
+            RADIX_OCTAL => 8,
+            RADIX_BINARY => 2,
+            _ => 10,
+        }
         if radix == 0 { return Digits([0; 64], 0, 0, 0) } // never: what proves the divisions below
-        letters := if spec.radix == radix_hex_upper() { 'A' as u8 } else { 'a' as u8 }
+        letters := if spec.radix == RADIX_HEX_UPPER { 'A' as u8 } else { 'a' as u8 }
         // the digits from the last one (one division each), then turned around
         mut out := Digits([0; 64], 0, 0, 0)
         mut rest := v
