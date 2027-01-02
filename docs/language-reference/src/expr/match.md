@@ -347,6 +347,43 @@ Without a `&mut` link, `mut n` is a copy that the arm may change for itself. A c
 change what was taken out: `if some(mut slot) = this.slots[i] { slot.count += 1 }` changes a copy, or, if the slot has a
 move type, empties the array element, and loses the change. The compiler warns about it.
 
+A copied part stays as it was when the pattern matched, also if the arm changes the original in another way:
+
+```oof
+use std.io
+
+enum State(Running(u32 steps), Idle)
+
+struct Machine(State state)
+impl Machine {
+    u0 mut.step() {
+        if Running(mut n) = &mut this.state { n += 1 }
+    }
+
+    u0 mut.run() {
+        match &this.state {
+            Running(n) => {
+                this.step()
+                io::println(f"{n}")                         // the old number: `n` is a copy
+                if Running(now) = &this.state { io::println(f"{now}") }
+            }
+            Idle => {}
+        }
+    }
+}
+
+u8 main() {
+    mut m := Machine(State::Running(1))
+    m.run()
+    0
+}
+```
+
+```text
+1
+2
+```
+
 ### Links into a payload beyond the arm
 
 A link into a matched value may live longer than the arm. This makes it possible to write functions that search and
