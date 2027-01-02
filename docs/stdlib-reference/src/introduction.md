@@ -111,4 +111,4 @@ The library consists of three parts, each built on the ones after it:
 
 `sal` and `cix` are open to all programs, but only low-level code such as a memory allocator needs them.
 
-The library supports Linux and macOS.
+The library supports Linux, macOS and Windows.

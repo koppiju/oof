@@ -37,8 +37,10 @@ true
 ## Ports
 
 The interface described here is the same on every system. What is behind it is called a *port*. There is one port, `posix`,
-for Linux and macOS; it uses the C library. The compiler selects it by itself, and checks that it offers exactly this
-interface.
+for Linux, macOS and Windows; it uses the C library, and on Windows also the functions of the system. The compiler selects it
+by itself, and checks that it offers exactly this interface.
+
+Unix sockets, owners and groups of files, and permissions other than read-only do not exist on Windows.
 
 ## sal.console
 

@@ -225,7 +225,7 @@ the other categories: `--static=memory,bounds,arith,contract`.
 
 `oofc check`, the language server and the playground do not build the program, so they show no numbers.
 
-On Linux and macOS, the checks know where the stack of a thread ends, from the
+On Linux, macOS and Windows, the checks know where the stack of a thread ends, from the
 [system layer](../stdlib/sal.md#the-port-posix) of the library. On other systems, the checks always pass, and only the
 protection of the system itself remains.
 
