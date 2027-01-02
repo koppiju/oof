@@ -87,8 +87,8 @@ impl<'p> Checker<'p> {
     }
 
     /// The const parameter `name` in scope: its type and the type of its values.
-    pub(super) fn lookup_const_param(&mut self, name: &str) -> Option<(TyId, TyId)> {
-        let index = self.generics.params.iter().position(|p| p.name == name)?;
+    pub(super) fn lookup_const_param(&mut self, name: &ast::Ident) -> Option<(TyId, TyId)> {
+        let index = self.param_index(name)?;
         let kind = self.generics.params[index].kind?;
         Some((self.param_ty(index), kind))
     }
@@ -113,7 +113,7 @@ impl<'p> Checker<'p> {
         use ast::ExprKind as K;
         match &e.kind {
             K::Path { path, type_args } if path.segments.len() == 1 && type_args.is_empty() => {
-                self.generics.params.iter().any(|p| p.is_const() && p.name == path.segments[0].name)
+                self.param_index(&path.segments[0]).is_some_and(|i| self.generics.params[i].is_const())
             }
             K::Paren(inner) | K::Unary { operand: inner, .. } => self.mentions_const_param(inner),
             K::Binary { lhs, rhs, .. } => self.mentions_const_param(lhs) || self.mentions_const_param(rhs),
@@ -129,7 +129,7 @@ impl<'p> Checker<'p> {
         }
         match &e.kind {
             K::Paren(inner) => self.lower_const_expr(inner),
-            K::Path { path, .. } => match self.lookup_const_param(&path.segments[0].name) {
+            K::Path { path, .. } => match self.lookup_const_param(&path.segments[0]) {
                 Some((param, _)) => param,
                 None => self.common.error,
             },
@@ -196,7 +196,7 @@ impl<'p> Checker<'p> {
 
     /// The value of the const parameter `name` used in an expression (`for i in 0..N`), if `name` is one in scope.
     /// Monomorphization replaces it by the instance's value.
-    pub(super) fn const_param_value(&mut self, name: &str, span: Span, origin: ast::NodeId) -> Option<hir::ExprId> {
+    pub(super) fn const_param_value(&mut self, name: &ast::Ident, span: Span, origin: ast::NodeId) -> Option<hir::ExprId> {
         let (param, kind) = self.lookup_const_param(name)?;
         Some(self.add_expr(hir::ExprKind::ConstArg(param), kind, span, origin))
     }

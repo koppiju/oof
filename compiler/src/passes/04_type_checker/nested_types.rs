@@ -108,8 +108,8 @@ impl Checker<'_> {
     fn names_in_scope(&mut self, name: &ast::Ident) -> bool {
         let path = ast::Path { segments: vec![name.clone()], span: name.span };
         name.name == "Self"
-            || self.b.lookup(&name.name).is_some()
-            || self.lookup_param(&name.name).is_some()
+            || self.local_at(&name.name, name.span).is_some()
+            || self.lookup_param(name).is_some()
             || self.lookup_path(&path).is_some()
     }
 

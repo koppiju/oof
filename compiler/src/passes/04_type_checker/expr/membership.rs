@@ -168,7 +168,8 @@ impl<'p> Checker<'p> {
     fn collection_contains(&mut self, elem: &ast::Expr, seq: &ast::Expr, span: Span, origin: ast::NodeId) -> ExprId {
         let c = self.check_expr(seq, Expect::None);
         let c = self.autoderef(c, |k| !matches!(k, TyKind::Link { .. } | TyKind::Owner { .. }));
-        let c = self.container_with_contains(c);
+        let contains = ast::Ident { name: CONTAINS.into(), span };
+        let c = self.container_with_contains(c, &contains);
         let ct = self.ety_default(c);
         let bool_ty = self.common.bool;
         match self.kind_of(ct) {
@@ -179,19 +180,18 @@ impl<'p> Checker<'p> {
                 self.check_expr(elem, Expect::None);
                 self.add_expr(ExprKind::Error, bool_ty, span, origin)
             }
-            _ if self.has_method(ct, CONTAINS) => {
+            _ if self.has_method(ct, &contains) => {
                 // `c.contains(&x)`; the link node stands for the `in` expression
                 let link = ast::Expr {
                     id: origin,
                     kind: ast::ExprKind::Link { mutable: false, operand: Box::new(elem.clone()) },
                     span: elem.span,
                 };
-                let name = ast::Ident { name: CONTAINS.into(), span };
                 let args = [ast::Arg { name: None, value: link }];
                 let call = MemberCall {
                     receiver: seq,
                     op: CallOp { moves: false, span },
-                    name: &name,
+                    name: &contains,
                     type_args: &[],
                     args: &args,
                 };
@@ -214,12 +214,12 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// The value `c`, viewed as the representation of its `ext` type unless that type has a method `contains` itself.
-    fn container_with_contains(&mut self, mut c: ExprId) -> ExprId {
+    /// The value `c`, viewed as the representation of its `ext` type unless that type has the method `contains` itself.
+    fn container_with_contains(&mut self, mut c: ExprId, contains: &ast::Ident) -> ExprId {
         loop {
             let ty = self.ety_default(c);
             let Some(repr) = self.ext_repr(ty) else { return c };
-            if self.has_method(ty, CONTAINS) {
+            if self.has_method(ty, contains) {
                 return c;
             }
             c = self.reinterpret(c, repr);

@@ -189,7 +189,7 @@ impl<'p> Checker<'p> {
             {
                 return s;
             }
-            if let Some(param) = self.lookup_param(name) {
+            if let Some(param) = self.lookup_param(&path.segments[0]) {
                 if !args.is_empty() {
                     self.error_hint(
                         t.span,

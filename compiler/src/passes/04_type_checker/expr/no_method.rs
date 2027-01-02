@@ -20,7 +20,7 @@ impl Checker<'_> {
     /// tells whether the call passes arguments.
     pub(super) fn report_no_method(&mut self, ty: TyId, name: &ast::Ident, receiver: Span, has_args: bool) {
         let ts = self.ty_str(ty);
-        if let Some(tr) = self.unmet_trait_with_method(ty, &name.name) {
+        if let Some(tr) = self.unmet_trait_with_method(ty, name) {
             let d = self.err(name.span, format!("the trait bound `{ts}: {}` is not satisfied", self.program.def(tr).name));
             let d = self.unmet_trait_of_method(d, ty, tr, &name.name);
             return self.emit(d);
@@ -51,7 +51,7 @@ impl Checker<'_> {
             d.hint("`len` is a field: write `x.len`")
         } else if let Some(ext) = is_text.then(|| self.text_ext_with_method(&name.name)).flatten() {
             self.convert_text_hint(d, ext, &name.name, has_args, receiver)
-        } else if let Some(tr) = self.unimported_trait_with_method(ty, &name.name) {
+        } else if let Some(tr) = self.unimported_trait_with_method(ty, name) {
             self.import_trait_hint(d, tr, &name.name, &ts)
         } else if let Some(tr) = self.unloaded_trait_with_method(ty, &name.name) {
             self.import_unloaded_trait_hint(d, &tr, &ts)
@@ -75,7 +75,7 @@ impl Checker<'_> {
             ))
             .hint(format!("implement {unmet} for `{ts}`, or declare the method in an `impl {ts}` block"))
         } else if matches!(kind, TyKind::Tuple(_)) {
-            self.tuple_method_hint(d, ty, &name.name, has_args, receiver)
+            self.tuple_method_hint(d, ty, name, has_args, receiver)
         } else {
             d.note(format!("the methods of `{ts}` are declared in its `impl` blocks and in the traits it implements"))
                 .hint(format!("check the spelling, or declare the method in an `impl {ts}` block"))
@@ -85,9 +85,10 @@ impl Checker<'_> {
 
     /// The note and hint for a method `name` (called with arguments if `has_args`) that the tuple type `ty` of the receiver
     /// at `receiver` lacks: a tuple with other element names may have it.
-    fn tuple_method_hint(&mut self, d: Diag, ty: TyId, name: &str, has_args: bool, receiver: Span) -> Diag {
+    fn tuple_method_hint(&mut self, d: Diag, ty: TyId, name: &ast::Ident, has_args: bool, receiver: Span) -> Diag {
         let ts = self.ty_str(ty);
-        let in_scope = self.traits_in_scope();
+        let in_scope = self.traits_in_scope(name.span);
+        let name = &name.name;
         let has_method = |c: &mut Self, tr| in_scope.contains(&tr) && c.trait_member(tr, name).is_some();
         if let Some((renamed, tr)) = self.renamed_tuple_with(ty, has_method) {
             let (text, target) = (self.source_text(receiver), self.ty_str(renamed));
@@ -103,13 +104,14 @@ impl Checker<'_> {
     /// A trait that is not in scope here, has a method `name` and is implemented for `ty` (the first by declaration
     /// order if several are). Only the traits of the loaded modules are considered here; those of the other library
     /// modules by [`Checker::unloaded_trait_with_method`].
-    pub(super) fn unimported_trait_with_method(&mut self, ty: TyId, name: &str) -> Option<DefId> {
+    pub(super) fn unimported_trait_with_method(&mut self, ty: TyId, name: &ast::Ident) -> Option<DefId> {
         let ty = self.trait_hint_receiver(ty)?;
+        let can_import = |t: DefId| self.program.def(t).is_pub || self.program.def(t).module == self.module;
         let mut traits: Vec<DefId> =
-            self.traits.keys().copied().filter(|t| !self.sees_trait(*t)).collect();
+            self.traits.keys().copied().filter(|t| can_import(*t) && !self.sees_trait(*t, name.span)).collect();
         traits.sort();
         traits.into_iter().find(|tr| {
-            let member = self.trait_member(*tr, name);
+            let member = self.trait_member(*tr, &name.name);
             let is_method = member.is_some_and(|m| self.fns.get(&m).is_some_and(|s| s.receiver.is_some()));
             is_method && self.implements(ty, *tr)
         })

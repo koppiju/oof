@@ -637,7 +637,7 @@ impl Checker<'_> {
         let fields = scope.fields.iter().map(|(n, ..)| n);
         let names: Vec<String> = scope.names.iter().map(|(n, ..)| n).chain(fields).map(|n| format!("`{n}`")).collect();
         let Some(d) = global else {
-            if self.lookup_const_param(name).is_some() {
+            if self.lookup_const_param(&ast::Ident { name: name.to_string(), span }).is_some() {
                 let d = self
                     .err(span, format!("a condition cannot read the const parameter `{name}` yet"))
                     .note("conditions are proven per instance, but their terms are places and literals so far (D164)")

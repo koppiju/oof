@@ -118,6 +118,10 @@ Code derive_field_count(&Struct s) {
    write or set private fields of its types, although it is a part of the generated code. The same holds for an expression
    of the template that contains such code: in `take($(meta::source(s)) + 1)`, the sum is not converted by a private
    `@implicit` constructor.
+   - The type parameters of the user's type are names of the user. For `struct Own[usize LIM](..)`, `LIM` in a template is
+     still the constant `LIM` of the library.
+   - The methods of a trait can be called where the trait is in scope: in a template, the traits that the library declares
+     or imports, and in the user's code, those of the user's module.
 7. Each piece of code from the user must be one complete name, type or expression. An open quote or bracket, or
    `1; x = 2`, is an error at the user's text. For several statements, the user writes a block: `{ a(); b() }`.
    An expression such as `a + b` keeps its value next to operators of the template, as if it were in parentheses.

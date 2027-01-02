@@ -574,8 +574,8 @@ const PRIVATE: [(&str, &str); 6] = [
     ("Cents(1, 0).get()", "the field-wise constructor of `Cents` is private"),
     ("Cents::zero().value", "field `value` of `Cents` is private"),
     ("describe::Cents::SECRET", "constant `describe::Cents::SECRET` is private"),
-    // the trait is in scope in the generated code, but private
-    ("Cents::zero().quiet()", "function `quiet` is private: it belongs to the private trait `Quiet`"),
+    // the trait is in scope for the template only
+    ("Cents::zero().quiet()", "no method `quiet` on type `Cents`"),
 ];
 
 #[test]
@@ -610,9 +610,8 @@ fn default_values_and_conditions_have_the_rights_of_the_user() {
     assert!(errors(&accepted).is_empty(), "{:#?}", accepted.diags);
     for (text, message) in PRIVATE {
         let found = with_setting(default, "", &format!("i64 own = {text}"));
-        // (the declaration of the field is wrong too, where the trait is not even in scope)
-        let expected = |d: &&Diag| d.msg.contains(message) || d.msg == "no method `quiet` on type `Cents`";
-        assert!(!errors(&found).is_empty() && errors(&found).iter().all(expected), "{text}: {:#?}", found.diags);
+        // (the declaration of the field is wrong too)
+        assert!(!errors(&found).is_empty() && errors(&found).iter().all(|d| d.msg.contains(message)), "{text}: {:#?}", found.diags);
     }
     // the end of the marked part in a string of the user ends nothing
     let found = first(&with_setting(default, "", "i64 own = \"\u{2}\".len as i64 + closed()"));
@@ -622,6 +621,59 @@ fn default_values_and_conditions_have_the_rights_of_the_user() {
         let f = with_setting(if field.contains(':') { cond } else { default }, "", field);
         assert!(first(&f).starts_with("cannot find") && first(&f).contains("`c`"), "{field}: {:#?}", f.diags);
     }
+}
+
+/// A library module whose generator, declared `@implements(TRAIT)`, uses the text of the attribute `@via(..)` as `t` and the
+/// default value of the first field as `d` in `HOLE`; `ITEMS` are further items of the module.
+fn library(implements: &str, items: &str, hole: &str) -> String {
+    format!(
+        "use std.meta::{{ Code, Struct }}\nuse std.meta\n{items}\npub trait Help {{ i64 help() }}\n\
+         pub attr(struct) for Help via([char] text = \"0\")\n@implements({implements})\nCode derive_help(&Struct s) {{\n\
+         a := s.attr[via] else via(\"0\")\n    t := meta::source(&a.text)\n\
+         d := if some(x) = &s.fields[0].default {{ x.copy() }} else {{ code {{ 0 }} }}\n\
+         code {{ impl Help for $(s.ty.copy()) {{ i64 help() {{\n        {hole}\n    }} }} }}\n}}\n"
+    )
+}
+
+/// The front end of a program that names the items `Help` and `describe` of `library` and asks for its generator with `item`,
+/// a declaration with its attributes.
+fn helped(library: &str, item: &str) -> FrontEnd {
+    front(&format!("use .describe::{{ Help }}\nuse .describe\n@impl(Help)\n{item}\nu8 main() {{ 0 }}\n"), library)
+}
+
+#[track_caller]
+fn no_errors(f: &FrontEnd) {
+    assert!(errors(f).is_empty(), "{:#?}", f.diags);
+}
+
+#[test]
+fn parameters_of_the_type_are_names_of_the_user() {
+    // the names in the template are those of the library, although the parameters are called alike
+    let items = "usize LIM = 5\n@copy struct Cents(i64 value)\ni64 first[T: Copy](T x) { discard x; 1 }";
+    let hole = "[u8; LIM] five = [0; LIM]\nCents c = Cents(five.len as i64 - 5)\nc.value + (LIM - 5) as i64 + first(2) + $t";
+    for item in ["Own[usize LIM](pub [u8; LIM] own)", "Own[Cents](Cents own)", "Own[T](T own)", "Own(i64 own)"] {
+        no_errors(&helped(&library("Help", items, hole), &format!("struct {item}")));
+    }
+    // the user's names are the parameters
+    let f = helped(&library("Help", items, hole), "@via(\"LIM as i64\")\nstruct Own[usize LIM](pub [u8; LIM] own)");
+    no_errors(&f);
+    let f = helped(&library("Help", "", "$t + (LIM as i64)"), "struct Own[usize LIM](pub [u8; LIM] own)");
+    assert_eq!(errors(&f)[0].msg, "cannot find value `LIM` in this scope", "{:#?}", f.diags);
+}
+
+#[test]
+fn methods_of_traits_are_those_in_scope_where_the_code_was_written() {
+    let trait_ = |name: &str, by: u32| {
+        format!("trait {name} {{ i64 .twice() }}\nimpl {name} for i64 {{ i64 .twice() {{ *this * {by} }} }}\n")
+    };
+    // of the library's private trait and that of the user with the same method
+    let library = library("Help", &trait_("Hidden", 2), "5i64.twice() + $t");
+    let mine = |item: &str| helped(&library, &format!("{item}\n{}", trait_("Mine", 9)));
+    no_errors(&mine("struct Own(i64 own)"));
+    no_errors(&mine("@via(\"3i64.twice()\")\nstruct Own(i64 own)"));
+    let f = helped(&library, "@via(\"3i64.twice()\")\nstruct Own(i64 own)");
+    assert_eq!(errors(&f)[0].msg, "no method `twice` on type `i64`", "{:#?}", f.diags);
+    assert!(!format!("{:?}", errors(&f)[0]).contains("Hidden"), "{:#?}", f.diags);
 }
 
 /// Collecting code in a loop takes time for the code, not for all of it in every step.

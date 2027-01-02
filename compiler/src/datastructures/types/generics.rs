@@ -33,12 +33,14 @@ pub struct GenericParam {
     /// the name in the declaration (in the module of the declaring item; empty for the parameters the compiler
     /// synthesizes, like `Self` of a trait)
     pub span: Span,
+    /// a part of generated code that came from the user declares it: only the names in such parts denote it
+    pub spliced: bool,
 }
 
 impl GenericParam {
     /// A type parameter.
     pub fn ty(name: impl Into<String>, bounds: Vec<DefId>) -> Self {
-        GenericParam { name: name.into(), bounds, kind: None, span: Span::default() }
+        GenericParam { name: name.into(), bounds, kind: None, span: Span::default(), spliced: false }
     }
 
     /// Whether it is a const parameter.

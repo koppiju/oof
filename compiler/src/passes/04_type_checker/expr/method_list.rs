@@ -7,6 +7,8 @@
 use std::collections::BTreeSet;
 
 use super::methods::MethodLookup;
+use crate::datastructures::ir::ast;
+use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::TyId;
 use crate::passes::type_checker::Checker;
@@ -31,7 +33,8 @@ impl Checker<'_> {
     pub(crate) fn methods_of(&mut self, ty: TyId) -> Vec<DefId> {
         let mut found: Vec<Listed> = Vec::new();
         for name in self.method_names() {
-            found.extend(self.methods_named(ty, &name));
+            // (no place in generated code: the user asks)
+            found.extend(self.methods_named(ty, &ast::Ident { name, span: Span::default() }));
         }
         found.sort();
         found.into_iter().map(|(.., f)| f).collect()
@@ -57,7 +60,7 @@ impl Checker<'_> {
 
     /// What a call of the method `name` on a receiver of type `ty` resolves to, as [`Self::method_call_on`] looks it
     /// up; if nothing, the method of a trait out of scope that the receiver (at some step) implements.
-    fn methods_named(&mut self, ty: TyId, name: &str) -> Vec<Listed> {
+    fn methods_named(&mut self, ty: TyId, name: &ast::Ident) -> Vec<Listed> {
         let mut unimported: Option<Listed> = None;
         let (mut ty, mut step) = (ty, 0);
         loop {
@@ -72,7 +75,7 @@ impl Checker<'_> {
                 MethodLookup::AssocOnly | MethodLookup::None => {}
             }
             if unimported.is_none() {
-                let member = self.unimported_trait_with_method(ty, name).and_then(|tr| self.trait_member(tr, name));
+                let member = self.unimported_trait_with_method(ty, name).and_then(|tr| self.trait_member(tr, &name.name));
                 unimported = member.map(at(Origin::Unimported));
             }
             let Some(next) = self.receiver_step(ty, name) else { break };

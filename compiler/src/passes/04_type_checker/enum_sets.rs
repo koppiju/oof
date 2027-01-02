@@ -413,7 +413,7 @@ impl<'p> Checker<'p> {
     fn unknown_error_type(&mut self, path: &ast::Path) -> bool {
         let is_type = |name: &str| primitive(name).is_some() || name == "Self";
         let declared = self.lookup_path(path).is_some()
-            || matches!(path.segments.as_slice(), [n] if is_type(&n.name) || self.lookup_param(&n.name).is_some());
+            || matches!(path.segments.as_slice(), [n] if is_type(&n.name) || self.lookup_param(n).is_some());
         if !declared {
             self.report_unknown_error_type(path);
         }

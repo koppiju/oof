@@ -146,7 +146,7 @@ impl<'p> Checker<'p> {
                 }
                 _ => {}
             }
-            match self.lookup_method(ty, &name.name) {
+            match self.lookup_method(ty, name) {
                 MethodLookup::Inherent(methods) => {
                     let before = self.diags.list.len();
                     let call = self.call_inherent_method(methods, recv, &m, args, ex, span, origin);
@@ -167,7 +167,7 @@ impl<'p> Checker<'p> {
                 }
                 MethodLookup::None => {}
             }
-            match self.receiver_step(ty, &name.name) {
+            match self.receiver_step(ty, name) {
                 Some(ReceiverStep::Deref(target)) => place = self.deref_expr(place, target),
                 Some(ReceiverStep::Slice(slice)) => place = self.view_as_slice(place, slice, receiver.span, &name.name),
                 Some(ReceiverStep::Repr(repr)) => place = self.reinterpret(place, repr),
@@ -186,7 +186,7 @@ impl<'p> Checker<'p> {
 
     /// Where the lookup of the method `name` continues for a receiver of type `ty` that has no such method itself
     /// (one step of the automatic dereferencing); `None` if it ends there.
-    pub(super) fn receiver_step(&mut self, ty: TyId, name: &str) -> Option<ReceiverStep> {
+    pub(super) fn receiver_step(&mut self, ty: TyId, name: &ast::Ident) -> Option<ReceiverStep> {
         let kind = self.kind_of(ty);
         match kind {
             TyKind::Owner { target, .. } | TyKind::Link { target, .. } => Some(ReceiverStep::Deref(target)),
@@ -205,7 +205,7 @@ impl<'p> Checker<'p> {
     /// The slice type of elements `elem` that has a method `name` (of the standard library or of a trait implemented
     /// for the slice, `impl Hash for []char`), for a receiver of kind `kind`: the read-only slice `[]elem` first, then,
     /// for an array or growable array, `[]mut elem`.
-    fn slice_with_method(&mut self, kind: TyKind, elem: TyId, name: &str) -> Option<TyId> {
+    fn slice_with_method(&mut self, kind: TyKind, elem: TyId, name: &ast::Ident) -> Option<TyId> {
         let views: &[bool] = if matches!(kind, TyKind::Slice { .. }) { &[false] } else { &[false, true] };
         for &mutable in views {
             let slice = self.types.intern(TyKind::Slice { mutable, elem });
@@ -321,7 +321,7 @@ impl<'p> Checker<'p> {
     /// functions as `T::f(..)`.
     fn report_assoc_fn_as_method(&mut self, ty: TyId, name: &ast::Ident, dot: Span) {
         let type_name = self.ty_str(ty);
-        if let Some(f) = self.self_taking_fns(ty, &name.name).first() {
+        if let Some(f) = self.self_taking_fns(ty, name).first() {
             let msg = format!(
                 "`{}` takes `{}` by value and is not a method: methods never consume their receiver",
                 name.name, type_name
@@ -484,21 +484,21 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether a receiver of type `ty` has a method `name` (without dereferencing).
-    pub(super) fn has_method(&mut self, ty: TyId, name: &str) -> bool {
+    pub(super) fn has_method(&mut self, ty: TyId, name: &ast::Ident) -> bool {
         !matches!(self.lookup_method(ty, name), MethodLookup::None | MethodLookup::AssocOnly)
     }
 
     /// What `name` denotes as a method of a receiver of type `ty` (one step of the automatic dereferencing): the
     /// inherent methods first, then the methods of the traits
     /// (`docs/language-reference/src/items/traits.md#method-resolution`).
-    pub(in crate::passes::type_checker) fn lookup_method(&mut self, ty: TyId, name: &str) -> MethodLookup {
-        let builtin = self.builtin_methods_named(ty, name);
+    pub(in crate::passes::type_checker) fn lookup_method(&mut self, ty: TyId, name: &ast::Ident) -> MethodLookup {
+        let builtin = self.builtin_methods_named(ty, &name.name);
         if !builtin.is_empty() {
             return MethodLookup::Inherent(builtin);
         }
         let mut assoc_only = false;
         if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } | TyKind::Ext { def, .. } = self.kind_of(ty) {
-            let fs = self.program.assoc_fns(def, name);
+            let fs = self.program.assoc_fns(def, &name.name);
             let methods: Vec<DefId> =
                 fs.iter().copied().filter(|f| self.fns.get(f).is_some_and(|s| s.receiver.is_some())).collect();
             if !methods.is_empty() {
@@ -510,7 +510,7 @@ impl<'p> Checker<'p> {
         match members.as_slice() {
             [m] => MethodLookup::Trait(*m),
             [] => {
-                let blanket = self.blanket_methods_named(ty, name);
+                let blanket = self.blanket_methods_named(ty, &name.name);
                 if !blanket.is_empty() {
                     MethodLookup::Inherent(blanket)
                 } else if assoc_only || !self.trait_members_named(ty, name, false).is_empty() {

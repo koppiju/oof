@@ -42,7 +42,7 @@ impl<'p> Checker<'p> {
             }
             _ => {}
         }
-        let fns = self.self_taking_fns(ty, &name.name);
+        let fns = self.self_taking_fns(ty, name);
         if fns.is_empty() {
             self.report_not_self_taking(ty, name, op.span);
             return self.reject_call(args, span, origin);
@@ -73,10 +73,10 @@ impl<'p> Checker<'p> {
     /// The associated functions named `name` that take a value of type `ty` as their first parameter: those of the
     /// inherent impls of its struct or enum or of the built-in type that cover `ty`, or else those of the traits in
     /// scope implemented for it.
-    pub(super) fn self_taking_fns(&mut self, ty: TyId, name: &str) -> Vec<DefId> {
+    pub(super) fn self_taking_fns(&mut self, ty: TyId, name: &ast::Ident) -> Vec<DefId> {
         let takes_self = |c: &Checker, f: &DefId| c.fns.get(f).is_some_and(|s| s.takes_self());
-        let mut fs = self.inherent_fns_of(ty, name);
-        fs.extend(self.builtin_fns_named(ty, name, false));
+        let mut fs = self.inherent_fns_of(ty, &name.name);
+        fs.extend(self.builtin_fns_named(ty, &name.name, false));
         fs.retain(|f| takes_self(self, f));
         if !fs.is_empty() {
             return fs;
@@ -110,7 +110,7 @@ impl<'p> Checker<'p> {
                 let fs = self.program.assoc_fns(def, &name.name);
                 fs.into_iter().partition(|f| self.fns.get(f).is_some_and(|s| s.receiver.is_some()))
             }
-            _ => (self.trait_members_named(ty, &name.name, true), Vec::new()),
+            _ => (self.trait_members_named(ty, name, true), Vec::new()),
         };
         let try_name = format!("try_{}", name.name);
         let try_form = match self.kind_of(ty) {

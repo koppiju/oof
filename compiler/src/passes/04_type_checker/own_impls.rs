@@ -5,6 +5,7 @@
 //! (D150): what a method, an operator, a loop or an f-string does would depend on a bound otherwise, silently.
 
 use super::Checker;
+use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::ExprId;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::implements;
@@ -64,16 +65,16 @@ impl<'p> Checker<'p> {
     /// The trait that has a method `name` which `ty` lacks although it has an impl of the trait of its own, because a
     /// bound of the impl does not hold: a trait in scope, or the bound of a method that the standard library declares for
     /// all types with it. The call is an error then: the method of the representation would be another one.
-    pub(super) fn unmet_trait_with_method(&mut self, ty: TyId, name: &str) -> Option<DefId> {
+    pub(super) fn unmet_trait_with_method(&mut self, ty: TyId, name: &ast::Ident) -> Option<DefId> {
         if !matches!(self.kind_of(ty), TyKind::Struct { .. } | TyKind::Enum { .. } | TyKind::Ext { .. }) {
             return None;
         }
-        let mut traits = self.traits_in_scope();
+        let mut traits = self.traits_in_scope(name.span);
         traits.retain(|tr| {
-            let member = self.trait_member(*tr, name);
+            let member = self.trait_member(*tr, &name.name);
             member.is_some_and(|m| self.fns.get(&m).is_some_and(|s| s.receiver.is_some()))
         });
-        for f in self.std_impl_fns_named(name, true) {
+        for f in self.std_impl_fns_named(&name.name, true) {
             if self.is_blanket_impl_fn(f) {
                 traits.extend(self.generics_of(f).params.iter().flat_map(|p| p.bounds.clone()));
             }

@@ -382,7 +382,7 @@ impl<'p> Checker<'p> {
         });
         let mut ok = true;
         for p in &imp.generics {
-            let index = self.generics.params.iter().position(|g| g.name == p.name.name);
+            let index = self.param_index(&p.name);
             if index.is_some_and(|i| !used[i]) {
                 self.error_because(
                     p.name.span,

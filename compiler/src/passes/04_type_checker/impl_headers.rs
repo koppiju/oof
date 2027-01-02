@@ -30,13 +30,13 @@ impl<'p> Checker<'p> {
         }
         let mut params: Vec<ast::GenericParam> = Vec::new();
         for HeaderName { name, at } in names {
-            if params.iter().any(|p| p.name.name == name.name) {
+            if params.iter().any(|p| self.same_param(&p.name, name)) {
                 continue;
             }
-            if let Some(p) = imp.generics.iter().find(|p| p.name.name == name.name) {
+            if let Some(p) = imp.generics.iter().find(|p| self.same_param(&p.name, name)) {
                 params.push(p.clone());
             } else if !self.names_something(name) {
-                let bounds = imp.header_bounds.iter().find(|b| b.name.name == name.name);
+                let bounds = imp.header_bounds.iter().find(|b| self.same_param(&b.name, name));
                 let bounds = bounds.map(|b| b.bounds.clone()).unwrap_or_default();
                 // a name given for a const parameter of the type is a const parameter of the impl (D164)
                 let kind = at.and_then(|(path, index)| self.const_param_kind_at(path, index, name.span));
@@ -47,14 +47,21 @@ impl<'p> Checker<'p> {
             }
         }
         for b in &imp.header_bounds {
-            if self.names_something(&b.name) && !imp.generics.iter().any(|p| p.name.name == b.name.name) {
+            if self.names_something(&b.name) && !imp.generics.iter().any(|p| self.same_param(&p.name, &b.name)) {
                 self.report_bounded_type(b);
             }
         }
         let listed_only: Vec<_> =
-            imp.generics.iter().filter(|g| !params.iter().any(|p| p.name.name == g.name.name)).cloned().collect();
+            imp.generics.iter().filter(|g| !params.iter().any(|p| self.same_param(&p.name, &g.name))).cloned().collect();
         params.extend(listed_only);
         params
+    }
+
+    /// Whether two names in an impl header are the same parameter: they are equal, and the same author wrote both (in generated
+    /// code, a parameter of the template is another one than that of the user's type).
+    fn same_param(&self, a: &ast::Ident, b: &ast::Ident) -> bool {
+        let spliced = |name: &ast::Ident| self.program.expansions.is_spliced(self.module, name.span);
+        a.name == b.name && spliced(a) == spliced(b)
     }
 
     /// The type of the const parameter at the position `index` of the generic type `path` names, as a type written

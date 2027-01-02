@@ -131,6 +131,11 @@ impl Expansions {
         self.around(module, span.lo).filter(move |s| span.lo < s.span.hi && s.span.lo < span.hi).chain(inside)
     }
 
+    /// Whether the code at `span` of `module` is a part of generated code that came from the user.
+    pub fn is_spliced(&self, module: ModuleId, span: Span) -> bool {
+        self.origin_at(module, span) != Origin::Own
+    }
+
     /// Who wrote the code at `span` of `module`.
     pub fn origin_at(&self, module: ModuleId, span: Span) -> Origin {
         self.innermost(module, span).map_or(Origin::Own, |s| s.origin)

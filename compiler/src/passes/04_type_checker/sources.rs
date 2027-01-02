@@ -251,7 +251,7 @@ impl<'p> Checker<'p> {
     /// `x::..` (`use .x::{ A }`, `use std.x::*`) but does not bind `x`: only `use P` and `use P as m` do (Q116b).
     pub(super) fn items_only_import(&self, path: &ast::Path) -> Option<(&'p ast::Item, &'p ast::UseItem)> {
         let [first, _, ..] = path.segments.as_slice() else { return None };
-        if self.program.lookup(self.module, &first.name).is_some() {
+        if self.program.lookup_at(self.module, &first.name, first.span).is_some() {
             return None;
         }
         item_import_of(self.program.module(self.module), &first.name)

@@ -274,8 +274,8 @@ impl Checker<'_> {
     }
 
     /// The built-in type that the single name `name` denotes as a type alias (`use u32 as Word`: `Word::MAX`).
-    pub(in crate::passes::type_checker) fn builtin_type_alias(&mut self, name: &str) -> Option<TyId> {
-        let alias = match self.program.lookup(self.module, name)? {
+    pub(in crate::passes::type_checker) fn builtin_type_alias(&mut self, name: &ast::Ident) -> Option<TyId> {
+        let alias = match self.program.lookup_at(self.module, &name.name, name.span)? {
             Binding::Def(d) if self.program.def(d).kind == DefKind::TypeAlias => d,
             _ => return None,
         };

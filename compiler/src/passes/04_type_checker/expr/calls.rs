@@ -158,7 +158,7 @@ impl<'p> Checker<'p> {
             return Some(self.call_fns(&path_str(path), &fs, &PathArgs::of_type(known), args, ex, site));
         }
         if let [m, f] = path.segments.as_slice()
-            && (m.name == "context" || m.name == "thread" && f.name == "cancelled" && self.names_std_thread())
+            && (m.name == "context" || m.name == "thread" && f.name == "cancelled" && self.names_std_thread(m.span))
         {
             return Some(self.call_cancelled(m, f, args, span, origin));
         }
@@ -299,7 +299,7 @@ impl<'p> Checker<'p> {
             (name, _) => match primitive(name) {
                 Some(kind) => self.types.intern(kind),
                 // a type parameter, whose bounds admit the impl: `T::MAX` for `T: int`
-                None => self.lookup_param(name).or_else(|| self.builtin_type_alias(name))?,
+                None => self.lookup_param(ty).or_else(|| self.builtin_type_alias(ty))?,
             },
         };
         let fs = self.builtin_fns_named(ty, &f.name, false);
@@ -364,7 +364,7 @@ impl<'p> Checker<'p> {
         {
             self.self_ty
         } else if let [ty_name] = ty_path
-            && let Some(p) = self.lookup_param(&ty_name.name)
+            && let Some(p) = self.lookup_param(ty_name)
         {
             Some(p)
         } else if ty_path.is_empty() {
@@ -383,8 +383,8 @@ impl<'p> Checker<'p> {
             }
         };
         let Some(ty) = ty else { return Ok(None) };
-        let mut members = self.trait_members_named(ty, &f.name, false);
-        members.extend(self.trait_members_named(ty, &f.name, true));
+        let mut members = self.trait_members_named(ty, f, false);
+        members.extend(self.trait_members_named(ty, f, true));
         match members.as_slice() {
             [] => Ok(None),
             [m] => {
@@ -547,7 +547,7 @@ impl<'p> Checker<'p> {
     /// not bind `io`); returns whether it did.
     fn reports_unknown_module(&mut self, path: &ast::Path, span: Span) -> bool {
         let [first, .., _] = path.segments.as_slice() else { return false };
-        let known = self.lookup_param(&first.name).is_some() || self.program.lookup(self.module, &first.name).is_some();
+        let known = self.lookup_param(first).is_some() || self.program.lookup_at(self.module, &first.name, first.span).is_some();
         if first.name == "Self" || known || primitive(&first.name).is_some() {
             return false;
         }

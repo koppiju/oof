@@ -18,7 +18,7 @@ impl<'p> Checker<'p> {
     pub(super) fn declare_named_type(&mut self, def: DefId, named: &ast::NamedType, what: &str) {
         self.reject_primitive_name(&named.name, &format!("an {what}"));
         for p in &named.generics {
-            if self.program.lookup(self.module, &p.name.name).is_some() {
+            if self.program.lookup_at(self.module, &p.name.name, p.name.span).is_some() {
                 let msg = format!(
                     "`{}` names something visible here, so it cannot be a parameter of `{}`",
                     p.name.name, named.name.name

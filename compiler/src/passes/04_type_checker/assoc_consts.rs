@@ -50,7 +50,7 @@ impl Checker<'_> {
     /// `T::BITS`, `Self::LIMIT`, `Point::ORIGIN`, `Pair[u8]::ZERO`) and the type arguments of its impl, if it names one.
     pub(super) fn assoc_constant_of_path(&mut self, path: &ast::Path, explicit: &[TyId]) -> Option<(DefId, Vec<TyId>)> {
         if let [ty, name] = path.segments.as_slice()
-            && let Some(ty) = self.builtin_type_named(&ty.name)
+            && let Some(ty) = self.builtin_type_named(ty)
         {
             return self.builtin_constant(ty, &name.name);
         }
@@ -102,13 +102,13 @@ impl Checker<'_> {
     }
 
     /// The built-in type a path names before `::` (`u32`, a type parameter, `Self` in an impl of a built-in type).
-    fn builtin_type_named(&mut self, name: &str) -> Option<TyId> {
-        match (name, self.self_ty) {
+    fn builtin_type_named(&mut self, ty: &ast::Ident) -> Option<TyId> {
+        match (ty.name.as_str(), self.self_ty) {
             ("Self", Some(st)) if is_builtin_receiver(&self.kind_of(st)) => Some(st),
             ("Self", _) => None,
             (name, _) => match primitive(name) {
                 Some(kind) => Some(self.types.intern(kind)),
-                None => self.lookup_param(name).or_else(|| self.builtin_type_alias(name)),
+                None => self.lookup_param(ty).or_else(|| self.builtin_type_alias(ty)),
             },
         }
     }

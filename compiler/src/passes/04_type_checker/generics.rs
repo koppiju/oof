@@ -49,7 +49,8 @@ impl<'p> Checker<'p> {
         out.inherited = inherited.len();
         for p in params {
             self.reject_primitive_name(&p.name, "a generic parameter");
-            if out.params.iter().any(|q| q.name == p.name.name) {
+            let spliced = self.program.expansions.is_spliced(self.module, p.name.span);
+            if out.params.iter().any(|q| q.name == p.name.name && q.spliced == spliced) {
                 self.error_hint(
                     p.name.span,
                     format!("the generic parameter `{}` is declared more than once", p.name.name),
@@ -59,7 +60,7 @@ impl<'p> Checker<'p> {
             let bounds = p.bounds.iter().filter_map(|b| self.lower_bound(b)).collect();
             let bounds = self.with_supertraits(bounds);
             let kind = p.kind.as_ref().map(|k| self.lower_const_kind(k, &p.name));
-            out.params.push(GenericParam { kind, span: p.name.span, ..GenericParam::ty(p.name.name.clone(), bounds) });
+            out.params.push(GenericParam { kind, span: p.name.span, spliced, ..GenericParam::ty(p.name.name.clone(), bounds) });
         }
         self.lower_const_bounds(&mut out, params);
         out
@@ -99,9 +100,19 @@ impl<'p> Checker<'p> {
         self.types.identity_args(g)
     }
 
-    /// The type parameter named `name` in scope.
-    pub(super) fn lookup_param(&mut self, name: &str) -> Option<TyId> {
-        let index = self.generics.params.iter().position(|p| p.name == name)?;
+    /// The generic parameter in scope that `name` denotes. In generated code, the parameters of the user's type are those
+    /// of the user's names: `LIM` in a template is what the generator's module calls so, although the type may be
+    /// `Table[usize LIM]`.
+    pub(super) fn param_index(&self, name: &ast::Ident) -> Option<usize> {
+        let mut named = self.generics.params.iter().enumerate().filter(|(_, p)| p.name == name.name).peekable();
+        named.peek()?;
+        let spliced = self.program.expansions.is_spliced(self.module, name.span);
+        named.find(|(_, p)| p.spliced == spliced).map(|(index, _)| index)
+    }
+
+    /// The type parameter in scope that `name` denotes ([`Self::param_index`]).
+    pub(super) fn lookup_param(&mut self, name: &ast::Ident) -> Option<TyId> {
+        let index = self.param_index(name)?;
         Some(self.param_ty(index))
     }
 

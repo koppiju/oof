@@ -388,7 +388,7 @@ impl<'p> Checker<'p> {
             if let Some(l) = self.local_at(&segment.name, segment.span) {
                 return self.local_expr(l, span, origin);
             }
-            if let Some(value) = self.const_param_value(&segment.name, span, origin) {
+            if let Some(value) = self.const_param_value(segment, span, origin) {
                 return value;
             }
             if primitive(&segment.name).is_some() {

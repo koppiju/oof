@@ -125,7 +125,7 @@ impl Checker<'_> {
         self.no_calls_in_types(name.span, scope)?;
         let (base, mut path, mut ty) = self.cond_place(receiver, scope)?;
         loop {
-            let cands: Vec<(DefId, Vec<TyId>)> = match self.lookup_method(ty, &name.name) {
+            let cands: Vec<(DefId, Vec<TyId>)> = match self.lookup_method(ty, name) {
                 MethodLookup::Inherent(methods) => methods
                     .into_iter()
                     .filter_map(|f| {

@@ -100,7 +100,7 @@ impl Checker<'_> {
     /// Every type parameter of an intrinsic must be bounded by a numeric marker.
     fn check_intrinsic_generics(&mut self, f: &ast::FnItem) {
         for p in &f.sig.generics {
-            let index = self.generics.params.iter().position(|g| g.name == p.name.name);
+            let index = self.param_index(&p.name);
             let bounded = index.is_some_and(|i| self.lang.num.strongest(&self.generics.params[i].bounds).is_some());
             if !bounded {
                 let d = self

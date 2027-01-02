@@ -333,15 +333,15 @@ impl<'p> Checker<'p> {
         self.add_expr(ExprKind::Context { body: v, executor }, ty, span, origin)
     }
 
-    /// Whether the name `thread` of the current module is the module `std.thread`.
-    pub(super) fn names_std_thread(&self) -> bool {
-        matches!(self.program.lookup(self.module, "thread"),
+    /// Whether the name `thread` at `at` is the module `std.thread`.
+    pub(super) fn names_std_thread(&self, at: Span) -> bool {
+        matches!(self.program.lookup_at(self.module, "thread", at),
             Some(Binding::Module(m)) if self.program.module(m).name == STD_THREAD)
     }
 
     /// Reports `thread::spawn` (at `span`) in a module that does not import `std.thread`, with the fix.
     fn require_std_thread(&mut self, span: Span) {
-        if self.names_std_thread() {
+        if self.names_std_thread(span) {
             return;
         }
         let d = self

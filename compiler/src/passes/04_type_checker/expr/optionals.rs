@@ -301,7 +301,7 @@ impl Checker<'_> {
                 // a further `?.` goes on with the payload, in place
                 ast::ExprKind::OptBind(_) => ty = self.payload_ty_through_links(ty)?,
                 ast::ExprKind::MethodCall { op, name, .. } if !op.moves => {
-                    let mutates = self.method_mutates(ty, &name.name);
+                    let mutates = self.method_mutates(ty, name);
                     return mutates.then(|| format!("call the mutating method `{}`", name.name));
                 }
                 _ => return None,
@@ -343,9 +343,9 @@ impl Checker<'_> {
 
     /// Whether the method `name` of a receiver of type `ty` (found by the automatic dereferencing of method calls)
     /// takes its receiver as `mut.`: then the call changes the receiver.
-    fn method_mutates(&mut self, mut ty: TyId, name: &str) -> bool {
+    fn method_mutates(&mut self, mut ty: TyId, name: &ast::Ident) -> bool {
         loop {
-            if matches!(self.kind_of(ty), TyKind::Buffer(_)) && matches!(name, "push" | "pop" | "swap_remove") {
+            if matches!(self.kind_of(ty), TyKind::Buffer(_)) && matches!(name.name.as_str(), "push" | "pop" | "swap_remove") {
                 return true;
             }
             let receiver_mut = |c: &Self, f| c.fns.get(f).is_some_and(|s| s.receiver == Some(true));

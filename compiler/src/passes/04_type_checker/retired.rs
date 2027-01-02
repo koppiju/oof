@@ -73,7 +73,7 @@ impl Checker<'_> {
         }
         if let [ty] = prefix
             && last.name == MUL_ADD
-            && (matches!(primitive(&ty.name), Some(TyKind::Float(_))) || self.lookup_param(&ty.name).is_some())
+            && (matches!(primitive(&ty.name), Some(TyKind::Float(_))) || self.lookup_param(ty).is_some())
         {
             return Some(Former::Removed { why: MUL_ADD_WHY, hint: MUL_ADD_METHOD_HINT.to_string() });
         }

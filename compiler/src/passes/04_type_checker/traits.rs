@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Checker, CodeScope, FnInfo};
+use super::{Checker, FnInfo};
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
@@ -611,7 +611,7 @@ impl<'p> Checker<'p> {
     /// a type parameter; otherwise the traits in scope and their supertraits that are implemented for the type, slices included
     /// (`impl Hash for []char`). Trait impls of link types are not considered: method syntax looks through links to
     /// their targets.
-    pub(super) fn trait_members_named(&mut self, ty: TyId, name: &str, methods: bool) -> Vec<DefId> {
+    pub(super) fn trait_members_named(&mut self, ty: TyId, name: &ast::Ident, methods: bool) -> Vec<DefId> {
         let ty = self.resolve(ty);
         let traits: Vec<DefId> = match self.kind_of(ty) {
             TyKind::Param { index, .. } => {
@@ -629,11 +629,11 @@ impl<'p> Checker<'p> {
                 bounds
             }
             TyKind::Link { .. } | TyKind::Error => return vec![],
-            _ => self.traits_in_scope(),
+            _ => self.traits_in_scope(name.span),
         };
         let mut out = Vec::new();
         for tr in traits {
-            let Some(member) = self.trait_member(tr, name) else { continue };
+            let Some(member) = self.trait_member(tr, &name.name) else { continue };
             let is_method = self.fns.get(&member).is_some_and(|s| s.receiver.is_some());
             if is_method == methods && (matches!(self.kind_of(ty), TyKind::Param { .. }) || self.implements(ty, tr)) {
                 out.push(member);
@@ -642,20 +642,21 @@ impl<'p> Checker<'p> {
         out
     }
 
-    /// The traits in scope, in the order of their declaration, and their supertraits: a trait in scope brings them into
-    /// scope (D-2026-12-22o).
-    pub(super) fn traits_in_scope(&self) -> Vec<DefId> {
-        let mut traits: Vec<DefId> = self.traits.keys().copied().filter(|t| self.sees_trait(*t)).collect();
+    /// The traits in scope at `at`, in the order of their declaration, and their supertraits: a trait in scope brings them
+    /// into scope (D-2026-12-22o).
+    pub(super) fn traits_in_scope(&self, at: Span) -> Vec<DefId> {
+        let mut traits: Vec<DefId> = self.traits.keys().copied().filter(|t| self.sees_trait(*t, at)).collect();
         traits.sort();
         self.with_supertraits(traits)
     }
 
-    /// Whether the trait `tr` itself is in scope in the code being checked: in its module, as the trait that the
-    /// enclosing impl implements, or in generated code where the code was written.
-    pub(super) fn sees_trait(&self, tr: DefId) -> bool {
-        let CodeScope { trait_impl, modules } = &self.code_scope;
-        *trait_impl == Some(tr)
-            || std::iter::once(&self.module).chain(modules).any(|m| self.program.trait_in_scope(*m, tr))
+    /// Whether the trait `tr` itself is in scope at `at` in the code being checked: in the module where the code was written
+    /// (in generated code, the generator's or the user's), or as the trait that the enclosing impl implements, which the
+    /// author of the impl named.
+    pub(super) fn sees_trait(&self, tr: DefId, at: Span) -> bool {
+        let expansions = &self.program.expansions;
+        self.trait_impl == Some(tr) && !expansions.is_spliced(self.module, at)
+            || self.program.trait_in_scope(expansions.scope_at(self.module, at), tr)
     }
 
     /// The member `name` of the trait `tr`.
