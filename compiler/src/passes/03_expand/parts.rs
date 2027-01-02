@@ -85,7 +85,9 @@ fn separate(text: &str, parts: &[UserPart]) -> Result<(), BadPart> {
         let starts = tokens.get(first).is_some_and(|t| t.loc.lo == part.lo);
         let ends = behind > 0 && tokens[behind - 1].loc.hi == part.hi;
         if !starts || !ends {
-            return Err(BadPart::Joined { text: text[part.lo..part.hi].to_string() });
+            let joined = tokens[..first].last().filter(|t| t.loc.hi > part.lo).map(|t| &text[t.loc.lo..part.lo]);
+            let sign = joined.filter(|before| before.chars().all(|c| c.is_ascii_punctuation() && c != '_'));
+            return Err(BadPart::Joined { text: text[part.lo..part.hi].to_string(), sign: sign.map(str::to_string) });
         }
     }
     Ok(())
@@ -279,5 +281,7 @@ mod tests {
         // `/*` starts a comment, but `*a` is put in parentheses
         assert!(!joined("1 /*a", 3, 5));
         assert!(!joined("Set[a]", 4, 5));
+        // `??` is one token
+        assert!(matches!(isolate("??a x", &[part(1, 3)]), Err(BadPart::Joined { sign: Some(sign), .. }) if sign == "?"));
     }
 }

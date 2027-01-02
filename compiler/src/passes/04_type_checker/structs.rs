@@ -280,6 +280,15 @@ impl<'p> Checker<'p> {
                 self.redundant_plain_enum_fmt(ty, attr, index);
             }
         } else if self.annotations.generators.contains_key(&tr) {
+            if self.program.expansions.at(self.module, at.lo).is_some() {
+                self.error_because(
+                    at,
+                    format!("the generator of `{tn}` does not run for `{name}`, which a generator produced"),
+                    "generators run once, for the types that the program declares itself, and do not see each other's code; in \
+                     generated code, `@impl` can name only the traits that the compiler implements",
+                    format!("write the `impl {tn} for {name}` in the template, or declare the type in the program"),
+                );
+            }
             let settings = settings.unwrap_or_default().to_vec();
             let request = GeneratorRequest { module: self.module, span: at, is_struct: ty.keyword == "struct", settings };
             self.annotations.requests.insert((def, tr), request);

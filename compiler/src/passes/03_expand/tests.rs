@@ -791,3 +791,25 @@ fn types_may_have_many_fields() {
     let f = front(&main, LIBRARY);
     assert!(errors(&f).is_empty(), "{:#?}", errors(&f)[0]);
 }
+
+#[test]
+fn generators_do_not_run_for_generated_types() {
+    let library = library("Help", "", "$t").replace("code { impl Help", "code { @impl(Help)\n struct Made(i64 n)\n impl Help");
+    let f = helped(&library, "struct Own(i64 own)");
+    assert!(errors(&f)[0].msg.starts_with("the generator of `Help` does not run for `Made`"), "{:#?}", f.diags);
+}
+
+#[test]
+fn numbers_out_of_range_are_explained_with_the_range() {
+    let lib = library("Help", "", "$t").replace("(&Struct s)", "(&Struct s, u8 lim = 1)");
+    let f = front("use .describe::{ Help }\n@impl(Help(lim = 300))\nstruct Own(i64 own)\nu8 main() { 0 }\n", &lib);
+    let [d] = errors(&f)[..] else { panic!("{:#?}", f.diags) };
+    assert!(d.notes.iter().any(|n| n.ends_with("a `u8` is a number from 0 to 255")), "{d:#?}");
+}
+
+#[test]
+fn a_sign_next_to_code_of_the_user_needs_parentheses() {
+    let hole = "?$t x = none\ndiscard x\n1";
+    let f = helped(&library("Help", "", hole), "@via(\"?i64\")\nstruct Own(i64 own)");
+    assert!(errors(&f)[0].notes.iter().any(|n| n.ends_with("put the hole in parentheses: `?($t)`")), "{:#?}", f.diags);
+}

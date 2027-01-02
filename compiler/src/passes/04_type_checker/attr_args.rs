@@ -98,7 +98,7 @@ impl Checker<'_> {
             let d = self
                 .err(e.span, format!("the default value of `{name}` must be a `{ts}` constant"))
                 .note(format!("it stands for an argument that is left out, and arguments are literals: {LITERALS}"))
-                .hint(format!("write a `{ts}` literal"));
+                .hint(self.literal_hint(ty));
             self.emit(d);
         }
         param(value.or(Some(AttrValue::None)))
@@ -218,7 +218,7 @@ impl Checker<'_> {
                     TakerKind::Helper => "an argument of a helper attribute",
                     TakerKind::Generator => "a setting in `@impl(..)`",
                 };
-                (value.span, format!("{what} is a literal: {LITERALS}"), format!("write a `{ty}` literal"))
+                (value.span, format!("{what} is a literal: {LITERALS}"), self.literal_hint(param.ty))
             }
         };
         let d = self
@@ -227,6 +227,22 @@ impl Checker<'_> {
             .note(why)
             .hint(hint);
         self.emit(d);
+    }
+
+    /// How a constant of type `ty` is written, with the range of its numbers.
+    fn literal_hint(&mut self, ty: TyId) -> String {
+        let written = format!("write a `{}` literal", self.ty_str(ty));
+        let mut number = ty;
+        while let TyKind::Optional(t) | TyKind::Buffer(t) = self.types.kind(number) {
+            number = *t;
+        }
+        match self.types.kind(number) {
+            TyKind::Int(int) => {
+                let (lo, hi) = int.range();
+                format!("{written}: a `{}` is a number from {lo} to {hi}", self.ty_str(number))
+            }
+            _ => written,
+        }
     }
 
     /// Parameters of `taker` that have no default value got no value in `values`, from the arguments written at `span`.

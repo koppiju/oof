@@ -31,7 +31,11 @@ pub(super) enum BadPart {
     /// `text` is empty, or only blanks and comments
     Empty { text: String },
     /// the generator put `text` directly next to code with which it becomes one token
-    Joined { text: String },
+    Joined {
+        text: String,
+        /// the sign before `text`, if this is what it becomes one token with (`?` before `?i64`)
+        sign: Option<String>,
+    },
 }
 
 /// The start of every message: "the generator `derive` of `Parser` failed for `Opts`".
@@ -114,11 +118,14 @@ pub(super) fn bad_part(request: &Request, generator: &Generator, trait_name: &st
                 .note(format!("the generator `{}` puts it into its own code in the place of a name, a type or an expression", generator.name))
                 .hint("write one expression or type");
         }
-        BadPart::Joined { text } => {
+        BadPart::Joined { text, sign } => {
             let text = excerpt::start(text);
             return Diag::error(request.module, request.span, headline(generator, trait_name, request))
                 .note(format!("in the code it returned, `{text}` from your code runs into the code next to it"))
-                .hint("separate the hole from the code next to it, or make a new name with `meta::ident(f\"opt_{name}\")`");
+                .hint(match sign {
+                    Some(sign) => format!("put the hole in parentheses: `{sign}($t)`"),
+                    None => "separate the hole from the code next to it, or make a new name with `meta::ident(f\"opt_{name}\")`".into(),
+                });
         }
     };
     let msg = format!("`{}` is not one complete expression or type: {}", excerpt::start(text), error.msg);

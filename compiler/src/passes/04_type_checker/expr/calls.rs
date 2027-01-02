@@ -576,15 +576,18 @@ impl<'p> Checker<'p> {
         true
     }
 
-    /// The function `name`, written at `span`, belongs to the trait `tr`, which is private to its module. Only a part from
-    /// the user in generated code gets here: elsewhere, a private trait of another module is not in scope.
+    /// The function `name`, written at `span`, belongs to the trait `tr`, which is private to its module.
     fn report_private_trait_fn(&mut self, name: &str, tr: DefId, span: Span) {
         let tr_name = self.program.def(tr).name.clone();
+        let why = match self.program.expansions.is_spliced(self.module, span) {
+            true => "your code in the code of a generator can use what it can use elsewhere, not the private items of the library",
+            false => "the functions of a trait without `pub` can only be called in the module that declares the trait",
+        };
         let d = self
             .err(span, format!("function `{name}` is private: it belongs to the private trait `{tr_name}`"))
             .with_label(self.def_label(tr, format!("the trait `{tr_name}` is declared here without `pub`")))
-            .note("your code in the code of a generator can use what it can use elsewhere, not the private items of the library")
-            .hint("call a public function of the library instead");
+            .note(why)
+            .hint(format!("declare the trait `pub`, or call a public function of the module `{}`", self.program.module(self.program.def(tr).module).display_name()));
         self.emit(d);
     }
 
