@@ -9,6 +9,7 @@ use std::collections::{HashMap, HashSet};
 use super::annotations::Annotations;
 use super::aliases::TypeAliases;
 use super::conditions::{Condition, Measure, ParamNames};
+use super::copying::{Copying, WhyMoved};
 use super::def::{DefId, ModuleId};
 use super::defaults::DefaultValues;
 use super::generics::GenericItems;
@@ -58,8 +59,8 @@ pub struct Destructor {
 #[derive(Debug, Clone)]
 pub struct StructSig {
     pub fields: Vec<FieldSig>,
-    /// implements `Copy`: declared `@copy struct` (or a tuple of copy types)
-    pub is_copy: bool,
+    /// whether its values are copied (of a tuple: if its elements are)
+    pub copying: Copying,
     pub destructor: Option<Destructor>,
     /// the struct monomorphization made for a tuple type (D153): its fields are named `0`, `1`, ..; its values are
     /// shown and written like tuples, `(1, a)`
@@ -106,8 +107,8 @@ pub struct EnumSig {
     pub variants: Vec<VariantSig>,
     /// integer type of the discriminant
     pub repr: TyId,
-    /// implements `Copy`: declared `@copy enum` (`docs/language-reference/src/items/enums.md`)
-    pub is_copy: bool,
+    /// whether its values are copied (`docs/language-reference/src/items/enums.md`)
+    pub copying: Copying,
     pub destructor: Option<Destructor>,
 }
 
@@ -147,11 +148,11 @@ impl EnumSig {
     }
 
     /// Whether a set with this enum among its atoms holds the values of its members ([`EnumSetTy::holds_values`]) and not
-    /// only variant ids: a value of this enum has a payload, or a destructor that must run.
+    /// only variant ids: a value of this enum has a payload, a destructor that must run, or must not be duplicated (`@affine`).
     ///
     /// [`EnumSetTy::holds_values`]: super::ty::EnumSetTy::holds_values
     pub fn needs_value_in_sets(&self) -> bool {
-        self.is_sum_type() || self.destructor.is_some()
+        self.is_sum_type() || self.destructor.is_some() || self.copying == Copying::Never(WhyMoved::Affine)
     }
 }
 
@@ -410,8 +411,12 @@ impl Typed {
             TyKind::Array { elem: t, .. } | TyKind::Optional(t) => is_copy(*t),
             // the error is carried next to the value (D228)
             TyKind::Result { ok, err } => is_copy(*ok) && is_copy(*err),
-            TyKind::Struct { def, .. } => self.structs.get(def).is_some_and(|s| s.is_copy),
-            TyKind::Enum { def, .. } => self.enums.get(def).is_none_or(|e| e.is_copy),
+            TyKind::Struct { def, args } => {
+                self.structs.get(def).is_some_and(|s| self.copies(&s.copying, args, copy_params))
+            }
+            TyKind::Enum { def, args } => {
+                self.enums.get(def).is_none_or(|e| self.copies(&e.copying, args, copy_params))
+            }
             TyKind::Owner { .. }
             | TyKind::Buffer(_)
             | TyKind::Future(_)
@@ -423,6 +428,12 @@ impl Typed {
             TyKind::Ext { .. } => unreachable!("`ext` types are erased before their values are used"),
             TyKind::Tuple(elems) => elems.iter().all(|e| is_copy(*e)),
         }
+    }
+
+    /// Whether `copying` holds for the type arguments `args` (an instance has none: its conditions name the arguments).
+    fn copies(&self, copying: &Copying, args: &[TyId], copy_params: bool) -> bool {
+        let Copying::Where(conditions) = copying else { return false };
+        conditions.iter().all(|c| self.is_copy_assuming(self.types.param_arg(*c, args), copy_params))
     }
 
     /// Whether the variants of the enum `def` have variant ids (it is a plain enum: not generic, no payloads).

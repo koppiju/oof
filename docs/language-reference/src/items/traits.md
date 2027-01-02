@@ -520,7 +520,8 @@ times.
 
 1. Numbers, `u1`, `char`, links, raw pointers, function types, and sets of enums without payloads are copy types. So are
    arrays, optionals and tuples of copy types.
-2. A struct or enum is a copy type exactly if it is declared `@copy`.
+2. A struct or enum is a copy type if all its fields are, it has no destructor, and it is not declared `@affine` or
+   `@linear`. If a field gives write access (`&mut T`, `[]mut T`, `#mut T`), it must be declared `@copy`.
 3. Owners, growable arrays, futures, and everything that contains one are not.
 4. `impl Copy for T` is an error.
 
@@ -531,7 +532,7 @@ out of scope, be overwritten or be `discard`ed. The other types are linear, at l
 ([Linear structs](structs.md#linear-structs)). A bound `T: Affine` allows generic code to drop values of the type `T`.
 
 1. Copy types are `Affine`.
-2. A struct or enum without `@copy` and `@linear` is `Affine`. One that is `@linear`, or whose `@implicit` destructor
+2. A struct or enum that is not `@linear` is `Affine`. One that is `@linear`, or whose `@implicit` destructor
    is private, is not.
 3. Owners, arrays, growable arrays and optionals are `Affine` if their content is. Futures never are.
 4. The type parameters of a struct or enum without an attribute can only be replaced by `Affine` types, because its
@@ -548,7 +549,8 @@ trait Clone {
 
 `clone` makes an independent copy of a value, including the memory it owns.
 
-1. Every copy type has `Clone`; its clone is a plain copy. It cannot be implemented by hand for these types.
+1. Every copy type has `Clone`; its clone is a plain copy. It cannot be implemented by hand for these types;
+   declare a type `@affine` if its `clone` has to do more.
 2. An owner `*T`, a growable array `[T]` and an array `[T; N]` have it if `T` does. The clone owns new memory.
 3. An optional `?T` has it if `T` is a copy type, or an owner of a type with `Clone`.
 4. All other structs and enums get it with [`@impl(Clone)`](#compiler-implemented-traits) or an `impl Clone for T`.

@@ -17,13 +17,6 @@ pub(super) enum TypeModifier {
     Linear,
 }
 
-/// The modifiers of a struct or enum declaration (at most one is set).
-#[derive(Clone, Copy, Default)]
-struct TypeModifiers {
-    copy: Option<Span>,
-    linear: Option<Span>,
-}
-
 /// Where an item appears; impl, trait and extern blocks contain only functions.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Ctx {
@@ -463,8 +456,8 @@ impl Parser {
     /// The removed prefixes `copy` / `linear` before `struct` / `enum` of the item starting at `item_lo` (D146): each is
     /// an error with a fix that writes the attribute on the line above; they are still recorded, so that checking
     /// continues.
-    fn type_modifiers(&mut self, item_lo: usize) -> TypeModifiers {
-        let mut modifiers = TypeModifiers::default();
+    fn type_modifiers(&mut self, item_lo: usize) -> TypeAttrs {
+        let mut modifiers = TypeAttrs::default();
         while let Some(modifier) = self.at_type_modifier() {
             let span = self.bump();
             let word = match modifier {
@@ -485,7 +478,7 @@ impl Parser {
             let msg = format!("`{word} {keyword}` is written with the attribute `@{word}`: `@{word} {keyword} ..` (since 0.0.7)");
             self.push_error(ParseError {
                 notes: vec![
-                    "the kind of a type is an attribute: `@copy` (copied), `@linear` (consumed explicitly), none (affine)"
+                    "the kind of a type is an attribute: `@copy` (copied), `@affine` (moved) or `@linear` (consumed explicitly)"
                         .into(),
                 ],
                 fixes: vec![fix],
@@ -499,29 +492,36 @@ impl Parser {
         modifiers
     }
 
-    /// The struct or enum `kind` with the kind its attributes `@copy` / `@linear` give it (D146); both together are an
-    /// error labelling both.
+    /// The struct or enum `kind` with the kind its attributes `@copy`, `@affine` and `@linear` give it (D146); two of them
+    /// together are an error labelling both, and the first one counts.
     pub(super) fn type_kind_attrs(&mut self, mut kind: ItemKind, attrs: &[Attribute]) -> ItemKind {
-        let find = |name: &str| attrs.iter().find(|a| a.name.name == name && a.args.is_empty()).map(|a| a.span);
-        // `@linear(R)` makes a type linear only through its type parameter `R`: it is declared affine
-        let (copy, linear) = (find("copy"), find("linear"));
-        let (item_copy, item_linear) = match &mut kind {
-            ItemKind::Struct(s) => (&mut s.copy, &mut s.linear),
-            ItemKind::Enum(e) => (&mut e.copy, &mut e.linear),
+        let declared = match &mut kind {
+            ItemKind::Struct(s) => &mut s.kind,
+            ItemKind::Enum(e) => &mut e.kind,
             _ => return kind,
         };
-        *item_copy = item_copy.or(copy);
-        *item_linear = item_linear.or(linear);
-        if let (Some(c), Some(l)) = (*item_copy, *item_linear) {
-            let (first, second) = if c.lo < l.lo { (c, l) } else { (l, c) };
-            let msg = "a type is either `@copy` or `@linear`: copy values are duplicated freely, linear values must be \
-                       consumed explicitly";
+        let is_kind = |a: &&Attribute| ["copy", "affine", "linear"].contains(&a.name.name.as_str());
+        let mut written = attrs.iter().filter(is_kind);
+        let Some(first) = written.next() else { return kind };
+        match first.name.name.as_str() {
+            "copy" => declared.copy = Some(first.span),
+            "affine" => declared.affine = Some(first.span),
+            // `@linear(R)` makes a type linear only through its type parameter `R`
+            _ if first.args.is_empty() => declared.linear = Some(first.span),
+            _ => {}
+        }
+        if let Some(second) = written.find(|a| a.name.name != first.name.name) {
+            let (one, other) = (&first.name.name, &second.name.name);
             self.push_error(ParseError {
-                labels: vec![(first, "the type is declared with this attribute".into())],
-                notes: vec!["hint: keep one of the attributes".into()],
-                ..ParseError::new(msg, second)
+                labels: vec![(first.span, format!("the type is declared `@{one}` here"))],
+                notes: vec![
+                    "values of a `@copy` type are duplicated freely, those of an `@affine` type are moved and may be \
+                     forgotten, those of a `@linear` type are moved and must be consumed explicitly"
+                        .into(),
+                    "hint: keep one of the attributes".into(),
+                ],
+                ..ParseError::new(format!("a type is either `@{one}` or `@{other}`"), second.span)
             });
-            *item_linear = None;
         }
         kind
     }
@@ -590,12 +590,12 @@ impl Parser {
     /// `struct S [generics] ( [field {, field} [,]] )` (D68: the field list is written like the
     /// parameter list of the field-wise constructor `S(..)`), or `struct S` without a field list (opaque, for SAL
     /// reference modules); the modifier has been parsed already
-    fn struct_item(&mut self, modifiers: TypeModifiers) -> PResult<StructItem> {
+    fn struct_item(&mut self, modifiers: TypeAttrs) -> PResult<StructItem> {
         self.bump();
         let (name, generics) = self.type_head()?;
         let opaque = !self.at(Punct::LParen);
         let fields = if opaque { Vec::new() } else { self.field_defs(&name, &generics)? };
-        Ok(StructItem { copy: modifiers.copy, linear: modifiers.linear, name, generics, fields, opaque })
+        Ok(StructItem { kind: modifiers, name, generics, fields, opaque })
     }
 
     /// The name and the type parameters of a struct or enum. A type declared inside a struct is named by its path and
@@ -652,17 +652,17 @@ impl Parser {
 
     /// `enum E [generics] ( variant {, variant} [,] )` (D96: listed like the fields of a struct); the
     /// modifier has been parsed already. The old form with braces is reported and parsed, so that checking continues.
-    fn enum_item(&mut self, modifiers: TypeModifiers) -> PResult<EnumItem> {
+    fn enum_item(&mut self, modifiers: TypeAttrs) -> PResult<EnumItem> {
         self.delimited(false, |p| p.enum_item_inner(modifiers))
     }
 
-    fn enum_item_inner(&mut self, modifiers: TypeModifiers) -> PResult<EnumItem> {
+    fn enum_item_inner(&mut self, modifiers: TypeAttrs) -> PResult<EnumItem> {
         self.expect_kw(Keyword::Enum)?;
         self.enum_rest(modifiers)
     }
 
     /// An enum declaration after the keyword: its name, generics and variants.
-    fn enum_rest(&mut self, modifiers: TypeModifiers) -> PResult<EnumItem> {
+    fn enum_rest(&mut self, modifiers: TypeAttrs) -> PResult<EnumItem> {
         let (name, generics) = self.type_head()?;
         let braces = self.at(Punct::LBrace);
         let open = self.span();
@@ -680,7 +680,7 @@ impl Parser {
         if braces {
             self.braced_list_error("enum variants", "enum Foo(A, B)", open, close_span);
         }
-        Ok(EnumItem { copy: modifiers.copy, linear: modifiers.linear, name, generics, variants })
+        Ok(EnumItem { kind: modifiers, name, generics, variants })
     }
 
     /// One variant of an enum: `Name [= discriminant]`, `Name(T, ..)` or `Name(T name, ..)`.
@@ -788,7 +788,7 @@ impl Parser {
             };
             let title = format!("declare `{name}` as `{text} {name}(..)`");
             self.removed_errset_error(keyword, Fix { title, edits: vec![edit] });
-            let modifiers = TypeModifiers { copy: Some(keyword), linear: None };
+            let modifiers = TypeAttrs { copy: Some(keyword), ..TypeAttrs::default() };
             return Ok(ItemKind::Enum(self.enum_rest(modifiers)?));
         }
         let name = self.expect_ident()?;
@@ -1232,8 +1232,7 @@ fn attr_record(item: &Item) -> Option<Item> {
         span: p.span,
     };
     let record = StructItem {
-        copy: None,
-        linear: None,
+        kind: TypeAttrs::default(),
         name: decl.name.clone(),
         generics: Vec::new(),
         fields: decl.params.iter().map(field).collect(),

@@ -84,7 +84,7 @@ io::println(f"{names}")      // error: `names` has moved to `others`
 | all primitive types | owners `*T` |
 | links, slices, function pointers | growable arrays `[T]` |
 | raw pointers `#T`, `#mut T` | owning raw pointers `#own T` |
-| structs and enums declared `@copy` | all other structs and enums |
+| structs and enums whose fields can all be copied | structs and enums with another field or a destructor, and those declared `@affine` or `@linear` |
 | arrays, optionals, tuples and results of copy types | arrays, optionals, tuples and results of move types |
 
 [Copy, move and clone](../ownership/copy-move.md) describes both in detail.

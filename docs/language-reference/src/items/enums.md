@@ -49,10 +49,11 @@ An enum whose variants all have no payload is called a *C-like enum*. All others
 
 ## Copied, moved or linear
 
-An enum is moved when it is passed on, unless it is declared `@copy`. This also holds for enums without payloads. As for
+An enum is copied when it is passed on if all its payloads can be copied and it has no destructor, so an enum without
+payloads is copied. `@copy` makes sure that it stays so, and `@affine` makes it move. As for
 [structs](structs.md#choosing-the-kind), there are three kinds:
 
-| | `@copy enum` | `enum` | `@linear enum` |
+| | `@copy enum` | `@affine enum` | `@linear enum` |
 |---|---|---|---|
 | passing a value on | copies it | moves it | moves it |
 | going out of scope | nothing happens | the value is destroyed | is an error: the value must be used up |
@@ -62,7 +63,7 @@ An enum is moved when it is passed on, unless it is declared `@copy`. This also 
 @copy
 enum Color(Red, Green, Blue)                     // plain data
 
-enum Tree(Leaf, Node(*Tree, *Tree))              // owns its subtrees
+enum Tree(Leaf, Node(*Tree, *Tree))              // owns its subtrees: affine without an attribute
 
 @linear
 // must be used up, for example by `Request::drop(r)`

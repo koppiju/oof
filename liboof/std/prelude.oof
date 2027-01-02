@@ -66,7 +66,8 @@ impl FromError[E] for Result[T, E] {
 }
 
 /// The values of the type are duplicated bit by bit on every transfer instead of being moved. The compiler implements
-/// it for the numbers, `u1`, `char`, links, and structs and enums declared `@copy`; it cannot be implemented by hand.
+/// it for the numbers, `u1`, `char`, links, and the structs and enums that hold nothing else, unless they have a destructor or
+/// are declared `@affine` or `@linear`; it cannot be implemented by hand.
 pub trait Copy {}
 
 /// Values of the type may be destroyed implicitly where they go out of scope: copy types, structs and enums declared

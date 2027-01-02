@@ -2,6 +2,7 @@
 // A callee given `&mut` to a growable array can write its elements in place: the enums stored in the element
 // storage are frozen too.
 use std.io
+@affine
 struct E(i64 a, i64 b)
 ?&mut E inner(&mut ?E o) {
     if some(e) = &mut *o { return some(&mut e) }

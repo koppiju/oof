@@ -73,7 +73,8 @@ impl<'p> Checker<'p> {
                 let Some(fd) = self.def_of(module, f.id) else { continue };
                 fields.push(FieldSig { def: fd, name: f.name.name.clone(), ty, is_pub: f.is_pub, cond: None });
             }
-            self.structs.insert(def, StructSig { fields, is_copy: s.copy.is_some(), destructor: None, is_tuple: false });
+            let copying = self.declared_copying(def);
+            self.structs.insert(def, StructSig { fields, copying, destructor: None, is_tuple: false });
             self.implicit_destructors = OnceCell::new();
         }
     }
@@ -91,7 +92,8 @@ impl<'p> Checker<'p> {
             }
             let variants = self.enum_variants(module, e);
             let repr = self.enum_repr(e, &variants);
-            self.enums.insert(def, EnumSig { variants, repr, is_copy: e.copy.is_some(), destructor: None });
+            let copying = self.declared_copying(def);
+            self.enums.insert(def, EnumSig { variants, repr, copying, destructor: None });
             self.implicit_destructors = OnceCell::new();
         }
     }

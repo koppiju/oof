@@ -178,17 +178,18 @@ fn linear_types_have_private_destructors() {
     ok("@linear struct A(i32 v)\nimpl A { @implicit(on_error) pub u0 give_up(Self self) {} }\nu8 main() { 0 }");
 }
 
-/// `@affine` was removed (D137): an error whose fix deletes it.
+/// `@affine`: moved even if every field could be copied, and destroyed implicitly like any other affine type.
 #[test]
-fn the_affine_attribute_is_removed() {
-    err("@affine struct A(i32 v)\nu8 main() { 0 }", "the attribute `@affine` does not exist any more");
-    assert_eq!(fixed("@affine struct A(i32 v)\nu8 main() { 0 }", "`@affine`"), "struct A(i32 v)\nu8 main() { 0 }");
-    err_labeled(
-        "@affine @linear enum E(A)\nu8 main() { 0 }",
-        "the attribute `@affine` does not exist any more",
-        &["`@linear` asks for the opposite: values that must be consumed explicitly"],
+fn affine_types() {
+    ok("@affine struct A(i32 v)\nu8 main() { a := A(1); b := a; 0 }");
+    ok("@affine enum E(A, B)\nu8 main() { e := E::A; 0 }");
+    ok("@affine struct F(i32 fd)\nimpl F { @implicit pub u0 drop(Self self) {} }\nu8 main() { 0 }");
+    err("@affine\nu8 main() { 0 }", "`@affine` cannot be written on functions");
+    err(
+        "@affine struct F(i32 fd)\nimpl F { u0 drop(Self self) {} }\nu8 main() { 0 }",
+        "the destructor of the affine type `F` must be `@implicit`",
     );
-    err("@affine\nu8 main() { 0 }", "the attribute `@affine` does not exist any more");
+    err("@linear struct L(i32 v)\n@affine struct A(L l)\nu8 main() { 0 }", "`A`");
 }
 
 /// The type parameters of an affine type without a written destructor are implicitly bounded by `Affine`; the

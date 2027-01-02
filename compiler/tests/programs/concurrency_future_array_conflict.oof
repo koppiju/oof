@@ -2,6 +2,7 @@
 // Two contexts started in a loop both write `p`: the second start finds the view of the first one, whose future is
 // still in the array, and fails at run time.
 use std.thread
+@affine
 struct Point(u32 x, u32 y)
 
 u8 main() {

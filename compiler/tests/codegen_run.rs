@@ -20,6 +20,7 @@ use oof::datastructures::types::consts::ArrayLen;
 use oof::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use oof::passes::resolver::{ModuleData, Program};
 use oof::passes::report::failures::Failures;
+use oof::datastructures::types::copying::{Copying, WhyMoved};
 use oof::datastructures::types::sigs::{Destructor, FieldSig, StructSig, Typed};
 use oof::datastructures::types::ty::{TyId, TyKind, Types};
 use oof::datastructures::ir::ast::{self, BinOp, NodeId};
@@ -121,13 +122,13 @@ impl World {
         (def, ty)
     }
 
-    /// Declares the fields of the struct `def` (a plain struct without destructor).
+    /// Declares the fields of the struct `def` (an `@affine` struct without destructor).
     fn define_fields(&mut self, def: DefId, fields: &[(&str, TyId)]) {
         let fields = fields
             .iter()
             .map(|(n, t)| FieldSig { def: self.def(DefKind::Field, n, Some(def)), name: n.to_string(), ty: *t, is_pub: true, cond: None })
             .collect();
-        self.typed.structs.insert(def, StructSig { fields, is_copy: false, destructor: None, is_tuple: false });
+        self.typed.structs.insert(def, StructSig { fields, copying: Copying::Never(WhyMoved::Affine), destructor: None, is_tuple: false });
     }
 
     /// The struct `Node(i32 val, ?*Node next)` of a singly linked list.
@@ -850,7 +851,7 @@ fn enum_payloads_via_downcast() {
                 oof::datastructures::types::sigs::VariantSig { def: empty, name: "Empty".into(), fields: vec![], field_names: vec![], discriminant: 2 },
             ],
             repr: c.u8,
-            is_copy: true,
+            copying: Copying::ALWAYS,
             destructor: None,
         },
     );
@@ -948,7 +949,7 @@ fn destroy_group_with_mutual_links() {
                     FieldSig { def: f0, name: "val".into(), ty: c.i32, is_pub: true, cond: None },
                     FieldSig { def: f1, name: "other".into(), ty: opt_link, is_pub: true, cond: None },
                 ],
-                is_copy: false,
+                copying: Copying::Never(WhyMoved::Destructor),
                 destructor: Some(Destructor { def: dtor, implicit: true, on_error: None, provided: false }),
                 is_tuple: false,
             },

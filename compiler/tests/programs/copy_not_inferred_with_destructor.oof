@@ -1,0 +1,24 @@
+//@ run
+// A type with a destructor is moved, and so is a type that holds one: each value is destroyed once.
+use std.io
+
+struct Fd(i32 fd)
+impl Fd {
+    @implicit
+    pub u0 drop(Self self) { io::println(f"close {self.fd}") }
+}
+struct Holder(Fd fd, u32 x)
+struct Box[T](T value)
+
+u0 keep[T](T _value) { io::println("keep") }
+
+u8 main() {
+    h := Holder(Fd(1), 2)
+    keep(h)
+    b := Box(Fd(3))
+    c := b
+    ?Fd o = Fd(4)
+    p := o
+    io::println(f"{c.value.fd} {o == none} {p == none}")
+    0
+}

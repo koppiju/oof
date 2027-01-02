@@ -1286,7 +1286,7 @@ u8 main() {{
 fn an_optional_struct_set_to_none_holds_no_struct() {
     let kept = |clear: &str| {
         let src = format!(
-            r#"struct Mark(i64 row, u1 set)
+            r#"@affine struct Mark(i64 row, u1 set)
 struct Node(?Mark mark, u32 id, ?*mut Node next, ?&mut Node prev)
 struct List(?*mut Node head)
 impl List {{

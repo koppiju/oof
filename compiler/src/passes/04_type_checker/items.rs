@@ -187,10 +187,10 @@ impl<'p> Checker<'p> {
                         item.span,
                         "`Copy` cannot be implemented explicitly",
                         vec![
-                            "the copy types are the primitive types, links, the types declared `@copy`, and arrays \
-                             and optionals of copy types"
+                            "a struct or enum is a copy type if all its fields are, it has no destructor, and it is not \
+                             declared `@affine` or `@linear`"
                                 .into(),
-                            "hint: declare the type as `@copy struct` or `@copy enum` to make it a copy type".into(),
+                            "hint: remove the impl; `@copy` on the declaration makes sure that it is a copy type".into(),
                         ],
                     );
                     continue;

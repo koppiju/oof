@@ -1,0 +1,41 @@
+//@ run
+// A struct or enum without an attribute is copied if all its fields can be and it has no destructor; a generic one for the type
+// arguments that allow it. The copies are independent of each other.
+use std.io
+
+struct Point(i32 x, i32 y)
+enum Shape(Dot(Point at), Line(Point from, Point to), Empty)
+struct Box[T](T value)
+struct Pair[A, B](Box[A] a, ?Box[B] b)
+struct Seen(&[char] text, u32 times)
+ext u32 as Id
+
+i32 sum(Point p) { p.x + p.y }
+
+u8 main() {
+    mut p := Point(1, 2)
+    q := p
+    p.x = 10
+    io::println(f"{sum(p)} {sum(p)} {sum(q)}")
+
+    line := Shape::Line(p, q)
+    same := line
+    for s in [line, same, Shape::Empty] {
+        match s {
+            Dot(at) => io::println(f"dot {at.x}"),
+            Line(from, to) => io::println(f"line {from.x} {to.x}"),
+            Empty => io::println("empty"),
+        }
+    }
+
+    pair := Pair(Box(3u32 as Id), some(Box(q)))
+    other := pair
+    io::println(f"{pair.a.value as u32} {other.b?!.value.y}")
+
+    text := new ['a', 'b']
+    mut seen := Seen(&text, 1)
+    before := seen
+    seen.times += 1
+    io::println(f"{seen.text[0]} {seen.times} {before.times}")
+    0
+}

@@ -408,6 +408,7 @@ fn every_check_of_a_function_has_a_note() {
 const TWO_CHECKS_PER_KIND: &str = r#"use std.process
 
 struct Node(u32 v, ?*Node next)
+@affine
 struct P(i32 x)
 enum Slot(Full(P v), Empty)
 
@@ -2696,8 +2697,8 @@ fn completion_offers_the_attributes_valid_at_the_position() {
         labels
     };
     let text = "@\nstruct P(i32 x)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@"), ["allow", "copy", "impl", "linear"]);
-    // D146: a type is either `@copy` or `@linear`
+    assert_eq!(labels(&mut client, text, "@"), ["affine", "allow", "copy", "impl", "linear"]);
+    // a type is either `@copy`, `@affine` or `@linear`
     let text = "@copy\n@\nstruct P(i32 x)\nu8 main() { 0 }\n";
     assert_eq!(labels(&mut client, text, "@copy\n@"), ["allow", "impl"]);
     let text = "@\nmut i32 counter = 0\nu8 main() { 0 }\n";
@@ -2753,7 +2754,7 @@ fn completion_offers_the_attributes_valid_at_the_position() {
     assert_eq!(labels(&mut client, text, "@impl("), ["Eq", "Fmt", "Hash", "Ord"]);
     // the arguments of `@impl` are a snippet, every item says what the attribute does
     let text = "@\nstruct P(i32 x)\nu8 main() { 0 }\n";
-    assert_eq!(labels(&mut client, text, "@"), ["allow", "copy", "impl", "linear"]);
+    assert_eq!(labels(&mut client, text, "@"), ["affine", "allow", "copy", "impl", "linear"]);
     let offset = json!({ "line": 0, "character": 1 });
     let result = client.request("textDocument/completion", json!({ "textDocument": { "uri": main }, "position": offset }));
     let item = result.as_array().unwrap().iter().find(|i| i["label"] == "impl").expect("`impl`");
@@ -2814,13 +2815,13 @@ fn completion_offers_consuming_functions_of_movable_receivers() {
     client.shutdown();
 }
 
-const AFFINE_PROGRAM: &str = "struct Pt(u32 x)\nimpl Pt {\n    pub u0 consume(Self self) {}\n    \
+const AFFINE_PROGRAM: &str = "@affine struct Pt(u32 x)\nimpl Pt {\n    pub u0 consume(Self self) {}\n    \
     pub Self with_x(Self self, u32 x) { Pt(x) }\n    pub u32 .get() { this.x }\n}\n\
-    struct Box[T](T v)\nimpl Box[T] { u0 consume(Self self) {} }\nimpl Box[u32] { u32 open(Self self) { self.v } }\n\
+    @affine struct Box[T](T v)\nimpl Box[T] { u0 consume(Self self) {} }\nimpl Box[u32] { u32 open(Self self) { self.v } }\n\
     struct Line(Pt from, Pt to)\nu8 main() {\n    p := Pt(1)\n    a := Box(1u32)\n    b := Box(1i64)\n    \
     l := Line(Pt(1), Pt(2))\n";
 
-/// D101 for affine structs (the default kind, D137), fields, temporaries and generic instances: the functions taking
+/// D101 for affine structs, fields, temporaries and generic instances: the functions taking
 /// `Self` by value are offered after `.` as `->name`.
 #[test]
 fn completion_offers_consuming_functions_of_affine_values() {
@@ -2983,7 +2984,7 @@ fn completion_after_the_dot_of_a_module_offers_its_items() {
     accepted.insert_str(dot + 2, "alloc");
     assert!(accepted.contains("p := heap::alloc\n"), "{accepted}");
     // a local of the same name is no module
-    let text = "use sal.heap\nstruct S(u32 n)\nu8 main() {\n    heap := S(1)\n    k := heap.\n    0\n}\n";
+    let text = "use sal.heap\n@affine\nstruct S(u32 n)\nu8 main() {\n    heap := S(1)\n    k := heap.\n    0\n}\n";
     client.change(&main, 2, text);
     assert_eq!(client.completions_after(&main, text, "heap.", 0), ["n: u32 n"]);
     client.shutdown();

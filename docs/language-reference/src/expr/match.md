@@ -408,19 +408,19 @@ its payload:
 ```oof,error
 use std.io
 
-struct Point(i32 x, i32 y)
+struct Player([char] name, i32 score)
 
-?&mut Point first(&mut ?Point o) {
+?&mut Player first(&mut ?Player o) {
     if some(p) = &mut *o { return some(&mut p) }
     none
 }
 
 u8 main() {
-    mut ?Point o = some(Point(1, 2))
+    mut ?Player o = some(Player("Ada", 1))
     p := first(&mut o)?!
-    p.x = 5             // through the link: fine
+    p.score = 5         // through the link: fine
     o = none            // error: `p` links into the payload of `o` and is used below
-    io::println(f"{p.x}")
+    io::println(f"{p.score}")
     0
 }
 ```
@@ -430,18 +430,18 @@ A link variable ends at its last use, so the program is accepted once `p` is use
 ```oof
 use std.io
 
-struct Point(i32 x, i32 y)
+struct Player([char] name, i32 score)
 
-?&mut Point first(&mut ?Point o) {
+?&mut Player first(&mut ?Player o) {
     if some(p) = &mut *o { return some(&mut p) }
     none
 }
 
 u8 main() {
-    mut ?Point o = some(Point(1, 2))
+    mut ?Player o = some(Player("Ada", 1))
     p := first(&mut o)?!
-    p.x = 5
-    io::println(f"{p.x}")
+    p.score = 5
+    io::println(f"{p.score}")
     o = none            // `p` is no longer used
     0
 }

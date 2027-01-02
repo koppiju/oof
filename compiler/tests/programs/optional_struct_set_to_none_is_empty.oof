@@ -3,6 +3,7 @@
 // `victim` links to the node that is destroyed.
 use std.io
 
+@affine
 struct Mark(i64 row, u1 set)
 struct Node(u32 id, ?Mark mark, ?*mut Node next, ?&mut Node prev)
 

@@ -1,6 +1,7 @@
 //@ compile-fail: overwriting `o` may change the variant of an enum while `v` links into its payload
 // `inner2` returns what `inner` returns: the result pins the variant of its argument (summary, transitively).
 use std.io
+@affine
 struct E(i64 a, i64 b)
 ?&mut E inner(&mut ?E o) {
     if some(e) = &mut *o { return some(&mut e) }

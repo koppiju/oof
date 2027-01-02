@@ -1,12 +1,13 @@
 //! Affine and linear move types (`docs/language-reference/src/ownership/lifecycle.md#destructors`, D82b).
 //!
-//! A struct or enum declared without `@copy` is a move type. Whether its values may be destroyed implicitly
-//! (*affine*) or must be consumed explicitly (*linear*) depends on its modifier and destructor (D137):
+//! Which structs and enums are copied is decided in `copying.rs`; all others are move types. Whether the values of a move type
+//! may be destroyed implicitly (*affine*) or must be consumed explicitly (*linear*) depends on its attribute and destructor
+//! (D137):
 //!
-//! - declared without a modifier and without a written destructor: the type is affine; its implicit, public,
+//! - declared `@affine` or without an attribute, and without a written destructor: the type is affine; its implicit, public,
 //!   field-wise destruction needs every field to be affine everywhere (type parameters are implicitly bounded by
 //!   `Affine`),
-//! - without a modifier and with a written destructor: it must be `@implicit pub` (it consumes the fields that are
+//! - the same with a written destructor: it must be `@implicit pub` (it consumes the fields that are
 //!   not affine, e.g. an owning raw pointer `#own T`),
 //! - declared `@linear` without a written destructor: the compiler provides an explicit, private, field-wise
 //!   destructor (`resolver::destructors`); it destroys the fields implicitly, so every field must be affine in the
@@ -108,7 +109,7 @@ impl<'p> Checker<'p> {
     pub(super) fn check_type_kind_rules(&mut self, def: DefId, members: &[Member]) {
         match self.type_decl(def) {
             Some(TypeDecl::Copy(copy)) => self.check_copy_type(def, copy, members),
-            Some(TypeDecl::Affine) => self.check_affine_type(def, members),
+            Some(TypeDecl::Affine(_) | TypeDecl::Inferred) => self.check_affine_type(def, members),
             Some(TypeDecl::Linear(linear)) => self.check_linear_type(def, linear, members),
             None => {}
         }
@@ -169,7 +170,7 @@ impl<'p> Checker<'p> {
         self.diags.list.extend(diags);
     }
 
-    /// An affine type (declared without `@copy` and `@linear`, D137): without a written destructor, every member must
+    /// An affine type (declared `@affine` or without an attribute, D137): without a written destructor, every member must
     /// be affine; a written destructor must be `@implicit pub`. A type declared `@linear(R)` is affine with the
     /// members that depend on its type parameters checked for each instance.
     fn check_affine_type(&mut self, def: DefId, members: &[Member]) {

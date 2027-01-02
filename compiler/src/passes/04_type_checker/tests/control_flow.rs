@@ -264,7 +264,7 @@ fn duplicate_pattern_bindings_name_the_first_one() {
 /// the place, never `mut e` (the warning about lost changes is a lint, `tests/lints.rs`).
 #[test]
 fn changes_of_values_moved_out_of_places() {
-    let table = "struct Slot(u32 count)\nstruct Table(?Slot slot)\nimpl Table {\n";
+    let table = "@affine struct Slot(u32 count)\nstruct Table(?Slot slot)\nimpl Table {\n";
     let src = |body: &str| format!("{table}    u0 mut.bump() {{ {body} }}\n}}\nu8 main() {{ 0 }}");
     err_labeled(
         &src("if some(e) = this.slot { e.count += 1 }"),

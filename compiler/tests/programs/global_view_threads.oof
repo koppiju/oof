@@ -4,6 +4,7 @@
 // checks; a link to a global given to a function that matches it in place registers the view on the global's root.
 use std.io
 use std.thread
+@affine
 struct C(i64 n)
 @tls mut ?C T = some(C(1))
 @tls mut C U = C(0)

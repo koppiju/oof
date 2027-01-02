@@ -25,6 +25,7 @@ impl List {
         this.len += 1
     }
 }
+@affine
 struct P(i64 a, i64 b)
 struct H[T](T p, i64 k)
 struct Keep(?&mut i64 r, i64 k)

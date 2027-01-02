@@ -240,16 +240,16 @@ holds:
 ```oof
 # use std.io
 # use std.thread
-struct Point(i32 x, i32 y)
+struct Page([char] title, i32 visits)
 
 u0 finish(Future[u0] f) { f->join() }
 
 # u8 main() {
-mut point := Point(23, 56)
-f := thread::spawn { point.x += 1 }
+mut page := Page("home", 23)
+f := thread::spawn { page.visits += 1 }
 finish(f)                             // joins the task ...
-point.x += 1                          // ... so `point` can be used again
-#     io::println(f"{point.x}")
+page.visits += 1                      // ... so `page` can be used again
+#     io::println(f"{page.visits}")
 #     0
 # }
 ```

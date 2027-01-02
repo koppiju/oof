@@ -1,6 +1,7 @@
 //@ run
 // Accepted: two local variables: the link points into one, the other (never linked) is set to `none`; the link comes from an accessor.
 use std.io
+@affine
 struct P(i64 x)
 ?&P first(&?P o) { if some(p) = o { return some(&p) }
     none }

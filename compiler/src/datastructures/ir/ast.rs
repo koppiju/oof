@@ -209,7 +209,20 @@ impl GenericParam {
     }
 }
 
-/// A `struct` (`docs/language-reference/src/items/structs.md`): a move type, or a copy type if declared `@copy struct`.
+/// The spans of the attributes that say whether the values of a struct or enum are copied and how they end; at most one is
+/// written. Without one, the type is a copy type if it can be one, and affine otherwise.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct TypeAttrs {
+    /// `@copy`: copied
+    pub copy: Option<Span>,
+    /// `@affine`: moved, and destroyed implicitly
+    pub affine: Option<Span>,
+    /// `@linear`: moved, and consumed explicitly (D137). Not `@linear(R)`, which makes only some instances linear
+    pub linear: Option<Span>,
+}
+
+/// A `struct` (`docs/language-reference/src/items/structs.md`): copied if its fields can be, unless declared `@affine` or
+/// `@linear`.
 ///
 /// A struct or enum declared as the type of a field (`struct LexerErr(enum Kind(..) kind)`) is an item of its own that
 /// directly follows the outer struct in [`Module::items`]: its `name` is the path below the outer struct
@@ -217,10 +230,8 @@ impl GenericParam {
 /// that name.
 #[derive(Debug, Clone, PartialEq)]
 pub struct StructItem {
-    /// the span of the `copy` modifier of a copy type
-    pub copy: Option<Span>,
-    /// the span of the `linear` modifier of a linear type (D137; without a modifier the type is affine)
-    pub linear: Option<Span>,
+    /// the attributes `@copy`, `@affine` and `@linear`
+    pub kind: TypeAttrs,
     pub name: Ident,
     pub generics: Vec<GenericParam>,
     pub fields: Vec<FieldDef>,
@@ -248,14 +259,12 @@ pub struct FieldDef {
     pub span: Span,
 }
 
-/// An `enum` (`docs/language-reference/src/items/enums.md`): a move type, or a copy type if declared `@copy enum`. One
-/// declared as the type of a struct field is described at [`StructItem`].
+/// An `enum` (`docs/language-reference/src/items/enums.md`): copied if its payloads can be, unless declared `@affine` or
+/// `@linear`. One declared as the type of a struct field is described at [`StructItem`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct EnumItem {
-    /// the span of the `copy` modifier of a copy type
-    pub copy: Option<Span>,
-    /// the span of the `linear` modifier of a linear type (D137; without a modifier the type is affine)
-    pub linear: Option<Span>,
+    /// the attributes `@copy`, `@affine` and `@linear`
+    pub kind: TypeAttrs,
     pub name: Ident,
     pub generics: Vec<GenericParam>,
     pub variants: Vec<Variant>,

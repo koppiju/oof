@@ -1,6 +1,7 @@
 //@ compile-fail: a link into the payload bound in place by `p` is kept where its variant cannot be guarded: it is stored into storage a parameter gives access to
 // D121 with the frozen-variant duty: a link into a payload bound in place may outlive its arm in variables of the
 // function and as a returned link, but not stored behind a parameter, where the callers could not see it.
+@affine
 struct P(i32 x)
 enum Opt(Some(P v), Nothing)
 struct Keeper(?&P kept)

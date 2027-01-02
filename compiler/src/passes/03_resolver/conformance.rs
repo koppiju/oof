@@ -8,7 +8,7 @@
 //! - functions (also the public functions of `impl` blocks) by their signatures, without bodies;
 //! - structs, enums and global variables by their whole declarations and attributes;
 //! - a field-less struct of the reference (`@linear pub struct File`) is opaque: the port supplies the fields, and
-//!   only the attributes (the kind: `@copy`, `@linear`) and the name must agree.
+//!   only the attributes (the kind: `@copy`, `@affine`, `@linear`) and the name must agree.
 //!
 //! Port modules without a reference module (`sal.sys`, `sal.codes`) are internal to the port.
 

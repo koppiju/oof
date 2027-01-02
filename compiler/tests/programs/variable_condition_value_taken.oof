@@ -1,5 +1,6 @@
 //@ compile-fail: the condition `value(&o) > 0` of `o` is not known to hold after the value is taken here, which leaves `none`
 // The condition of `o` was still believed after its value was taken, and the check of the division left out.
+@affine
 struct K(usize n)
 @pure usize value(&?K k) { if some(it) = k { it.n } else { 0 } }
 u32 share(u32 a, usize b: b > 0) { a / b as u32 }

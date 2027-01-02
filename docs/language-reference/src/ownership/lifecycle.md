@@ -119,7 +119,8 @@ What a type is depends on its declaration:
 
 | Declaration | Type | Its values end |
 |---|---|---|
-| `struct T(..)` | affine | anywhere |
+| `struct T(..)` whose fields can all be copied | copied | without destruction ([Copy](copy-move.md#copy)) |
+| `struct T(..)` with other fields, `@affine struct T(..)` | affine | anywhere |
 | ... with `@implicit pub u0 drop(Self self) { .. }` | affine | anywhere; the destructor runs |
 | `@linear struct T(..)`, with or without `u0 drop(Self self) { .. }` | linear | when `x->drop()` or another consuming function is called |
 | `@linear(R) struct T[R](..)` | linear if `R` is | see [Structs](../items/structs.md#linear-through-a-type-parameter) |

@@ -382,13 +382,13 @@ fn isolation_of_values_without_links_is_proven() {
 /// the join do not read it.
 #[test]
 fn context_views_without_observers_are_erased() {
-    let owner = "struct Point(u32 x, u32 y)\nu8 main() { mut p := Point(23, 56)\n future := thread::spawn { p.x += 1 }\n \
+    let owner = "@affine struct Point(u32 x, u32 y)\nu8 main() { mut p := Point(23, 56)\n future := thread::spawn { p.x += 1 }\n \
                  future->join()\n p.x += 1\n 0 }";
     let o = run(owner);
     assert!(o.all_proven("main", RtKind::ViewRegistration));
     assert!(o.all_proven("main", RtKind::AccessCheck));
     // a write through a link that may point to `p` while the task runs is checked against the view
-    let o = run("struct Point(u32 x, u32 y)\nu0 f(u1 b) { mut p := Point(23, 56)\n mut q := Point(1, 2)\n \
+    let o = run("@affine struct Point(u32 x, u32 y)\nu0 f(u1 b) { mut p := Point(23, 56)\n mut q := Point(1, 2)\n \
                  &mut Point l = if b { &mut p } else { &mut q }\n future := thread::spawn { p.x += 1 }\n \
                  l.y += 1\n future->join() }\nu8 main() { f(true)\n 0 }");
     assert!(o.verdicts("f", RtKind::ViewRegistration).iter().all(|v| matches!(v, Verdict::Residual(_))));
@@ -399,7 +399,7 @@ fn context_views_without_observers_are_erased() {
 /// consuming loop over an array of futures: destroying the linked locals afterwards needs no lifetime check.
 #[test]
 fn links_given_to_contexts_end_at_the_join() {
-    let point = "struct Point(u32 x, u32 y)\n";
+    let point = "@affine struct Point(u32 x, u32 y)\n";
     let joined = [
         "u8 main() { mut p := Point(23, 56)\n future := thread::spawn { p.x += 1 }\n future->join()\n p.x += 1\n 0 }",
         "u0 finish(Future[u0] p) { p->join() }\n\

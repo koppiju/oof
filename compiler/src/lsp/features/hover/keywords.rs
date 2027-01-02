@@ -241,7 +241,7 @@ pub const SYNTAX: &[SyntaxDoc] = &[
         "enum",
         "enum Name(A, B(T), C(T x, U y))",
         "Declares an enum: a C-like enumeration or a sum type whose variants carry tuple or record payloads. \
-         Affine unless declared `@copy` or `@linear`.",
+         Copied if all payloads can be copied and it has no destructor, unless declared `@affine` or `@linear`.",
         "enum Shape(Circle(f32 r), Rect(f32 w, f32 h))",
         "language-reference/src/items/enums.md",
         "",
@@ -442,8 +442,9 @@ pub const SYNTAX: &[SyntaxDoc] = &[
     doc(
         "struct",
         "struct Name(T a, U b)",
-        "Declares a struct: a named product type with its fields in parentheses. Affine (moved, destroyed \
-         implicitly) unless declared `@copy` (duplicated) or `@linear` (consumed explicitly).",
+        "Declares a struct: a named product type with its fields in parentheses. Copied if all fields can be \
+         copied and it has no destructor, unless declared `@affine` (moved, destroyed implicitly) or `@linear` (consumed \
+         explicitly).",
         "struct Buffer([u8] data)",
         "language-reference/src/items/structs.md",
         "",
@@ -956,6 +957,12 @@ pub const SYNTAX: &[SyntaxDoc] = &[
 /// The reference sections and examples of the attributes, one for each of `datastructures::attributes::ATTRIBUTES`.
 pub const ATTRIBUTE_DOCS: &[AttrDoc] = &[
     attr("copy", "@copy struct Point(i32 x, i32 y)", "language-reference/src/items/structs.md", "since 0.0.7"),
+    attr(
+        "affine",
+        "@affine struct Ticket(u32 id)",
+        "language-reference/src/ownership/copy-move.md#copy",
+        "preview",
+    ),
     attr(
         "linear",
         "@linear struct File(i32 fd)\n@linear(R) struct BufReader[R: Read](R inner, [u8] buf)",

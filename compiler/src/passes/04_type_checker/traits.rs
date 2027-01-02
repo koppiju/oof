@@ -8,6 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
+use super::structs::TypeDecl;
 use super::{Checker, FnInfo};
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::ast;
@@ -475,8 +476,21 @@ impl<'p> Checker<'p> {
         if Some(tr) == self.lang.clone && self.is_copy(self_ty) {
             let d = self
                 .err(span, format!("`{}` is a copy type and cannot implement `Clone` explicitly", ts))
-                .note("copy types are cloned by copying")
-                .hint("remove the impl");
+                .note("copy types are cloned by copying");
+            let adt = match self.kind_of(self_ty) {
+                TyKind::Struct { def, .. } | TyKind::Enum { def, .. } => Some(def),
+                _ => None,
+            };
+            let inferred = adt.filter(|d| self.type_decl(*d) == Some(TypeDecl::Inferred));
+            let d = match inferred {
+                Some(ty_def) => {
+                    let label = self.def_label(ty_def, "copied, since all its fields can be copied and it has no destructor");
+                    d.with_label(label).hint(
+                        "remove the impl, or declare the type `@affine` if its values must not be copied without calling `clone`",
+                    )
+                }
+                None => d.hint("remove the impl"),
+            };
             self.emit(d);
             return;
         }

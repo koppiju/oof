@@ -45,16 +45,19 @@ described under [Generics](../types/generics.md#generic-structs).
 There are three kinds of structs. They differ in what happens when a value is passed on, and when it is no longer
 needed:
 
-| | `@copy struct` | `struct` | `@linear struct` |
+| | `@copy struct` | `@affine struct` | `@linear struct` |
 |---|---|---|---|
 | passing a value on | copies it | moves it: the old variable cannot be used any more | moves it |
 | going out of scope | nothing happens | the value is destroyed: its memory is freed, its [destructor](../ownership/lifecycle.md#destructors) runs | is an error: the value must be used up |
 | what the fields can be | copy types only | everything that may be destroyed implicitly | everything |
 | typical use | points, colors, small records | lists, buffers, trees | file handles, tickets, open requests |
 
-- **`@copy struct`** is for plain data. Copying it copies its bits, so it cannot own memory.
-- **`struct`** without an attribute is the usual choice for everything else. Such a type is also called *affine*: a
-  value can be used up once, or simply be forgotten.
+- **`struct`** without an attribute is the usual choice. It is a copy type if all its fields can be copied and it has no
+  destructor, and otherwise *affine*: a value can be used up once, or simply be forgotten.
+- **`@copy struct`** is for plain data. Copying it copies its bits, so it cannot own memory. The attribute makes sure that
+  the struct can be copied, also after a later change.
+- **`@affine struct`** is for values that must not be copied although their fields could be, such as a ticket with a
+  number.
 - **`@linear struct`** is for values that nobody may forget. The compiler checks that every value is used up on
   every path (see [Linear structs](#linear-structs)).
 
@@ -82,7 +85,9 @@ How values are copied and moved is explained in [Copy, move and clone](../owners
    ```
 
 5. A copy struct cannot have a destructor: there may be many copies of a value, so none of them is its end.
-6. A struct without `@copy` is never copied, even if all its fields are copy types.
+6. A struct without an attribute is copied if rules 4 and 5 allow it and no field gives write access
+   (`&mut T`, `[]mut T`, `#mut T`). `@affine` and `@linear` structs are never copied ([Copy](../ownership/copy-move.md#copy)).
+   A struct has at most one of the three attributes.
 7. A struct may have no fields: `struct Marker()`. Its only value is `Marker()`.
 
 A field may have a condition that holds for every value of the struct
@@ -420,8 +425,8 @@ The rules are described under [Conversions](../types/conversions.md#implicit-con
 
 ## Affine structs
 
-A struct without an attribute is *affine*: its values may be destroyed implicitly, wherever they go out of scope, are
-overwritten or are part of another value that is destroyed.
+A struct is *affine* if it is declared `@affine`, or has no attribute and is no copy type. Its values may be destroyed
+implicitly, wherever they go out of scope, are overwritten or are part of another value that is destroyed.
 
 If the struct has no destructor of its own, destroying a value destroys its fields one after the other. So every field
 must allow that. A field of a linear type does not, and neither does an owning raw pointer (`#own T`), which only the
@@ -613,8 +618,8 @@ Book(title: Emma, pages: 474) true
 
 Every field must have the trait itself. A type [declared inside the struct](#types-declared-inside-a-struct) gets the
 traits of the struct's `@impl` as well. The rules for each trait are described under
-[Compiler-implemented traits](traits.md#compiler-implemented-traits). Copy structs have `Copy` and `Clone` without
-asking.
+[Compiler-implemented traits](traits.md#compiler-implemented-traits). Structs that are copied have
+`Copy` and `Clone` without asking.
 
 ## Layout
 

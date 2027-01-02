@@ -51,8 +51,8 @@ pub trait Copy {}
 ```
 
 The values of the type are copied bit by bit where they are assigned or passed on, instead of being moved. The compiler
-implements this trait for numbers, `u1`, `char`, links, and structs and enums declared `@copy`; it cannot be implemented
-by hand. See [copy, move and clone](../../language-reference/book/ownership/copy-move.html).
+implements this trait for numbers, `u1`, `char`, links, and the structs and enums that hold nothing else, unless they have
+a destructor or are declared `@affine` or `@linear`; it cannot be implemented by hand. See [copy, move and clone](../../language-reference/book/ownership/copy-move.html).
 
 ### `Clone` {#Clone}
 

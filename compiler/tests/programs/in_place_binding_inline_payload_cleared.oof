@@ -2,6 +2,7 @@
 // The arm holds a view on the storage that holds the matched element, also when the payload owns nothing: after
 // `m.slots[0] = none` the binding `e` would read a field of a value that no longer exists.
 use std.io
+@affine
 struct E(u64 key)
 struct M([?E] slots)
 u64 f(&mut M m) { if m.slots.len == 0 { return 0 }

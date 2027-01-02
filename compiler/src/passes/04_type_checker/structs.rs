@@ -1,8 +1,8 @@
-//! Copy types versus move types (`docs/language-reference/src/items/structs.md`, `docs/language-reference/src/items/enums.md`): a struct or
-//! enum declared `@copy` is a copy type, so all its fields (payloads) must be copy types, it cannot have a destructor,
-//! and its type parameters are implicitly bounded by `Copy`; every other struct or enum is moved. Structs may ask
-//! the compiler to implement traits for them with `@impl(Trait, ...)`. Whether a move type is affine or linear is
-//! decided in `affinity.rs`.
+//! The declarations of structs and enums (`docs/language-reference/src/items/structs.md`,
+//! `docs/language-reference/src/items/enums.md`): their attributes, `@impl(Trait, ...)`, which asks the compiler to implement
+//! traits, and the rules of types declared `@copy`: all their fields (payloads) must be copy types, they cannot have a
+//! destructor, and their type parameters are implicitly bounded by `Copy`. Which other types are copy types is decided in
+//! `copying.rs`, and whether a move type is affine or linear in `affinity.rs`.
 //!
 //! The implicit bounds of the type parameters of a type (`Copy` for copy types, `Affine` for affine types without a
 //! written destructor) are also *implied* where the type is applied to type parameters in the header of an impl
@@ -34,15 +34,17 @@ struct DeclaredType<'a> {
     keyword: &'static str,
 }
 
-/// How a struct or enum is declared (D137), with the span of its modifier.
+/// How a struct or enum is declared (D137), with the span of its attribute.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum TypeDecl {
     /// `@copy struct` / `@copy enum`
     Copy(Span),
     /// `@linear struct` / `@linear enum`
     Linear(Span),
-    /// without a modifier
-    Affine,
+    /// `@affine struct` / `@affine enum`
+    Affine(Span),
+    /// without an attribute: a copy type if it can be one (`copying.rs`), otherwise affine
+    Inferred,
 }
 
 /// Where the attributes of an item of kind `kind` apply (`None`: the item takes no attributes).
@@ -87,7 +89,7 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// Checks the attributes of `item` against the attribute table (`datastructures::attributes`): removed ones
-    /// (`@clone`, `@affine`), unknown ones and ones that do not apply to the kind of item.
+    /// (`@clone`), unknown ones and ones that do not apply to the kind of item.
     pub(super) fn check_item_attrs(&mut self, item: &ast::Item) {
         let target = attr_target(&item.kind);
         for a in &item.attrs {
@@ -98,8 +100,6 @@ impl<'p> Checker<'p> {
                     "it was replaced by a keyword or another attribute",
                     hint,
                 );
-            } else if a.name.name == "affine" {
-                self.removed_affine(item, a.span);
             } else if a.name.name == "pub_init"
                 || a.name.name == "explicit" && target == Some(AttrTarget::Fn)
             {
@@ -150,30 +150,12 @@ impl<'p> Checker<'p> {
         }
     }
 
-    /// `@affine` (at `attr`) was removed by D137: structs and enums are affine unless declared `@linear`.
-    fn removed_affine(&mut self, item: &ast::Item, attr: Span) {
-        let linear = match &item.kind {
-            ast::ItemKind::Struct(s) => s.linear,
-            ast::ItemKind::Enum(e) => e.linear,
-            _ => None,
-        };
-        let mut d = self
-            .err(attr, "the attribute `@affine` does not exist any more")
-            .note("structs and enums are affine by default: their values are destroyed implicitly where they go out of scope")
-            .note("only types declared `@linear struct` / `@linear enum` must be destroyed explicitly");
-        if let Some(linear) = linear {
-            d = d.local_label(linear, "`@linear` asks for the opposite: values that must be consumed explicitly");
-        }
-        let d = d.fix(self.removal("remove `@affine`", attr));
-        self.emit(d);
-    }
-
     /// Records the traits that `@impl(Trait, ...)` asks the compiler to implement for structs and enums (D143):
     /// `Clone`, `Fmt` (D115), `Eq`, `Hash` and `Ord`; `Clone` (and `Copy`) on a copy type is redundant, and so is `@impl(Fmt)` on
     /// a plain enum (D228). A trait with a generator is a request for its generator (D239, `generators.rs`).
     pub(super) fn collect_impl_requests(&mut self) {
-        let structs = self.struct_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, &s.name, s.copy, "struct"));
-        let enums = self.enum_items.iter().map(|(d, (m, i, e))| (*d, *m, *i, &e.name, e.copy, "enum"));
+        let structs = self.struct_items.iter().map(|(d, (m, i, s))| (*d, *m, *i, &s.name, s.kind.copy, "struct"));
+        let enums = self.enum_items.iter().map(|(d, (m, i, e))| (*d, *m, *i, &e.name, e.kind.copy, "enum"));
         let items: Vec<_> = structs.chain(enums).collect();
         for (def, module, item, name, copy, keyword) in items {
             self.enter_module(module);
@@ -261,10 +243,11 @@ impl<'p> Checker<'p> {
                 .note(format!("hint: remove `{}` from `@impl`", tn));
             self.diags.push(d);
         } else if Some(tr) == self.lang.copy {
-            let msg = format!("the move type `{}` cannot implement `Copy`", name);
+            let msg = "`Copy` cannot be requested with `@impl`";
             let d = Diag::error(self.module, arg.span, msg)
                 .label(self.module, ty.name.span, format!("`{}` is declared without `@copy`", name))
-                .note(format!("hint: declare `copy {} {}` if all its fields are copy types", ty.keyword, name));
+                .note("a type whose fields can all be copied is a copy type, unless it is declared `@affine` or `@linear`")
+                .note(format!("hint: write `@copy {} {}` to make sure that it is one", ty.keyword, name));
             self.diags.push(d);
         } else if let Some(derived) = self.derived_set_mut(tr) {
             derived.insert(def);
@@ -305,28 +288,29 @@ impl<'p> Checker<'p> {
     // --------------------------------------------------------------------------------------------
 
     /// The bound that the declaration of the struct or enum `def` puts on its type parameters implicitly: `Copy` for a
-    /// copy type (so that every instance is a copy type), `Affine` for an affine type (declared without `@linear`,
-    /// D137) without a written destructor (so that its field-wise implicit destructor can destroy every field of
+    /// copy type (so that every instance is a copy type), `Affine` for a type without `@copy` and `@linear`
+    /// (D137) without a written destructor (so that its field-wise implicit destructor can destroy every field of
     /// every instance).
     pub(super) fn implicit_param_bound(&self, def: DefId) -> Option<DefId> {
         match self.type_decl(def)? {
             TypeDecl::Copy(_) => self.lang.copy,
-            TypeDecl::Affine if self.program.assoc_fns(def, DROP).is_empty() => self.lang.affine,
+            TypeDecl::Affine(_) | TypeDecl::Inferred if self.program.assoc_fns(def, DROP).is_empty() => self.lang.affine,
             _ => None,
         }
     }
 
-    /// How the struct or enum `def` is declared: `copy`, `linear` or (without a modifier) affine.
+    /// How the struct or enum `def` is declared.
     pub(super) fn type_decl(&self, def: DefId) -> Option<TypeDecl> {
-        let (copy, linear) = match (self.struct_items.get(&def), self.enum_items.get(&def)) {
-            (Some((_, _, s)), _) => (s.copy, s.linear),
-            (None, Some((_, _, e))) => (e.copy, e.linear),
+        let attrs = match (self.struct_items.get(&def), self.enum_items.get(&def)) {
+            (Some((_, _, s)), _) => s.kind,
+            (None, Some((_, _, e))) => e.kind,
             (None, None) => return None,
         };
-        Some(match (copy, linear) {
-            (Some(copy), _) => TypeDecl::Copy(copy),
-            (None, Some(linear)) => TypeDecl::Linear(linear),
-            (None, None) => TypeDecl::Affine,
+        Some(match attrs {
+            ast::TypeAttrs { copy: Some(copy), .. } => TypeDecl::Copy(copy),
+            ast::TypeAttrs { affine: Some(affine), .. } => TypeDecl::Affine(affine),
+            ast::TypeAttrs { linear: Some(linear), .. } => TypeDecl::Linear(linear),
+            _ => TypeDecl::Inferred,
         })
     }
 

@@ -3,6 +3,7 @@
 // node: the list can't be destroyed while the link is used.
 use std.io
 
+@affine
 struct Mark(i64 row, u1 set)
 struct Node(?Mark mark, ?*mut Node next, ?&mut Node prev)
 struct List(?*mut Node head)

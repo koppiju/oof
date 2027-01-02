@@ -391,12 +391,10 @@ impl<'p> Checker<'p> {
                 "hint: declare `{by}` `@linear`, or write an `@implicit pub u0 drop(Self self)` for it, to allow type \
                  arguments that are not affine"
             ),
-            _ if is_copy => "`Copy` cannot be implemented: the copy types are the primitive types, links, the types \
-                declared `@copy`, and arrays and optionals of copy types"
-                .to_string(),
+            _ if is_copy => self.why_not_copied(ob.ty),
             _ if self.lang.num.class_of(ob.trait_).is_some() => self.marker_note(ob.trait_).unwrap_or_default(),
             _ if Some(ob.trait_) == self.lang.affine => "`Affine` cannot be implemented: the affine types are the copy \
-                types, structs and enums declared without `@linear`, and types with an `@implicit pub` destructor"
+                types, structs and enums that are not `@linear`, and types with an `@implicit pub` destructor"
                 .to_string(),
             TyKind::Link { .. } => "hint: use the value the link leads to: `*x`, or a slice `x[..]` of an array or a text"
                 .to_string(),

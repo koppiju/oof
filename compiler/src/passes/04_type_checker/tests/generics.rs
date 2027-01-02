@@ -143,7 +143,7 @@ fn generic_structs_take_copy_types() {
                     types; hint: remove `@copy` from `W` to allow type arguments that are not copy types]";
     err("@copy struct W[T](T v)\nu8 main() { W[*i32] a = W(new 1); 0 }", not_copy);
     err("@copy struct W[T](T v)\nu0 f(W[*i32] w) { }\nu8 main() { 0 }", not_copy);
-    err("struct C(i32 v)\n@copy struct W[T](T v)\nu8 main() { a := W(C(1)); 0 }", "the trait bound `C: Copy` is not satisfied");
+    err("@affine struct C(i32 v)\n@copy struct W[T](T v)\nu8 main() { a := W(C(1)); 0 }", "the trait bound `C: Copy` is not satisfied");
     err("@copy struct W[T](*T v)\nu8 main() { 0 }", "field `v` of the copy type `W` has type `*T`, which is not a copy type");
     ok("struct B[T](T v)\nu8 main() { a := B(new 1); b := B(1); 0 }");
     // the bound is implied by struct types in the header of an impl and in function signatures

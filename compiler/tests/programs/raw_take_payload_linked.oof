@@ -1,12 +1,13 @@
 //@ panic: links to it still exist
 //@ metadata: table
-//@ stderr: raw_take_payload_linked.oof:28:
+//@ stderr: raw_take_payload_linked.oof:29:
 // A link to the payload of an enum stops `mem::take`, although nothing has to be destroyed: another variant may be stored in
 // the same place next, whose payload the link would read. The message names the line of the call.
 use sal.heap
 use std.io
 use std.mem
 
+@affine
 struct Callback(fn u32 () run)
 enum Event(Call(Callback c), Number(u64 n))
 

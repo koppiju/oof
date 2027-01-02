@@ -1,5 +1,6 @@
 // A link into a payload kept in a variable beyond its arm; the value is only read through another path meanwhile.
 use std.io
+@affine
 struct E(i64 a, i64 b)
 
 u8 main() {

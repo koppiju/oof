@@ -24,7 +24,7 @@ fn range_values_are_typed_by_their_bounds() {
 fn range_value_errors() {
     err_main("r := 2..", "an open range is not a value [`lo..`, `..hi` and `..` can only slice");
     err_main("r := ..5", "an open range is not a value");
-    err("struct P(i32 x)\nu8 main() { r := P(1)..P(2); 0 }", "the bounds of a range value must be copy values, found `P`");
+    err("@affine struct P(i32 x)\nu8 main() { r := P(1)..P(2); 0 }", "the bounds of a range value must be copy values, found `P`");
 }
 
 /// `for i in r` over a range value is a counting loop like a written range, for integers and characters only;

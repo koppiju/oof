@@ -6,6 +6,7 @@ use crate::datastructures::capabilities::Capability;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::consts::ArrayLen;
 use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TupleTy, TyId, TyKind, Types};
+use crate::datastructures::types::copying::Copying;
 use super::infer::InferTable;
 use crate::passes::lexer::IntSuffix;
 use crate::datastructures::types::display::{ItemName, render_ty, render_ty_aliased};
@@ -364,20 +365,23 @@ impl<'p> Checker<'p> {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             // a set holding values is copied if all its members are copy types
             TyKind::EnumSet(set) => {
-                set.atoms.iter().all(|a| self.enums.get(a).is_none_or(|e| e.is_copy))
+                set.atoms.iter().all(|a| self.enums.get(a).is_none_or(|e| matches!(e.copying, Copying::Where(_))))
                     && set.values.into_iter().all(|v| self.is_copy(v))
             }
-            // a result is copied like a pair of its value and error (D228)
-            TyKind::Enum { def, args } if Some(def) == self.lang.result => args.into_iter().all(|a| self.is_copy(a)),
-            // a copy type (its type arguments are bounded by `Copy`)
-            TyKind::Enum { def, .. } => self.enums.get(&def).is_none_or(|e| e.is_copy),
+            TyKind::Enum { def, args } => {
+                let copying = self.enums.get(&def).map_or(Copying::ALWAYS, |e| e.copying.clone());
+                self.copies(copying, &args)
+            }
             TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { own: false, .. } | TyKind::Fn(_) => true,
             TyKind::Raw { own: true, .. } => false,
             TyKind::Array { elem, .. } => self.is_copy(elem),
             TyKind::Tuple(elems) => elems.into_iter().all(|e| self.is_copy(e)),
-            TyKind::Optional(inner) | TyKind::Result { ok: inner, .. } => self.is_copy(inner),
-            // a copy type (its type arguments are bounded by `Copy`)
-            TyKind::Struct { def, .. } => self.structs.get(&def).is_some_and(|s| s.is_copy),
+            TyKind::Optional(inner) => self.is_copy(inner),
+            TyKind::Result { ok, err } => self.is_copy(ok) && self.is_copy(err),
+            TyKind::Struct { def, args } => {
+                let copying = self.structs.get(&def).map(|s| s.copying.clone());
+                copying.is_some_and(|c| self.copies(c, &args))
+            }
             TyKind::Ext { .. } => self.ext_repr(ty).is_some_and(|r| self.is_copy(r)),
             // a type parameter bounded by `Copy` or by a numeric marker
             TyKind::Param { index, .. } => {
@@ -391,6 +395,15 @@ impl<'p> Checker<'p> {
             // const arguments are no types of values
             TyKind::ConstValue(_) | TyKind::ConstExpr { .. } => false,
         }
+    }
+
+    /// Whether `copying` holds for the type arguments `args`. (`u0`, the type of the value of a `!u0 E`, does not prevent it.)
+    fn copies(&mut self, copying: Copying, args: &[TyId]) -> bool {
+        let Copying::Where(params) = copying else { return false };
+        params.into_iter().all(|p| {
+            let arg = self.types.param_arg(p, args);
+            arg == self.common.unit || self.is_copy(arg)
+        })
     }
 
     /// Whether the type is a copy type that stores no links or slices (plain data): destroying a value of it does

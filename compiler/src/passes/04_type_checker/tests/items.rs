@@ -148,7 +148,7 @@ fn struct_rules() {
     err("@copy struct Holder(*u32 p)\nu8 main() { 0 }", "which is not a copy type");
 }
 
-/// A `@copy struct` is a copy type, every other struct is moved (`docs/language-reference/src/items/structs.md`).
+/// The fields of a `@copy struct` are copy types (`docs/language-reference/src/items/structs.md`).
 #[test]
 fn copy_types_hold_copy_types_only() {
     ok("@copy enum Color(Red, Green)\n@copy struct S(i32 a, &i32 r, ?u8 o, [f32; 2] xy, Color c, ?&mut S next)\n\
@@ -162,8 +162,8 @@ fn copy_types_hold_copy_types_only() {
         &["`Holder` is declared a copy type here"],
     );
     err("@copy struct S([u8] bytes)\nu8 main() { 0 }", "field `bytes` of the copy type `S` has type `[u8]`");
-    err("struct C(i32 v)\n@copy struct S(C c)\nu8 main() { 0 }", "field `c` of the copy type `S` has type `C`");
-    err("struct C(i32 v)\n@copy struct S(?C c)\nu8 main() { 0 }", "field `c` of the copy type `S` has type `?C`");
+    err("@affine struct C(i32 v)\n@copy struct S(C c)\nu8 main() { 0 }", "field `c` of the copy type `S` has type `C`");
+    err("@affine struct C(i32 v)\n@copy struct S(?C c)\nu8 main() { 0 }", "field `c` of the copy type `S` has type `?C`");
     err("@copy struct S(Future[i32] p)\nu8 main() { 0 }", "field `p` of the copy type `S` has type `Future[i32]`");
     err("@copy enum E(A(*i32))\nu8 main() { 0 }", "payload 1 of variant `A` of the copy type `E` has type `*i32`");
     err("@copy enum E(R(*i32 p))\nu8 main() { 0 }", "field `p` of variant `R` of the copy type `E` has type `*i32`");

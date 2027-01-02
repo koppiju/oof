@@ -3,14 +3,15 @@
 
 use super::*;
 use crate::datastructures::ir::hir::Handler;
+use crate::datastructures::types::copying::Copying;
 
 const SHAPE: &str = "@copy enum Shape(Circle(f64), Rect(f64 w, f64 h), Empty)\n";
-const ITEM: &str = "struct Res(i32 id)\nenum Item(Single(Res), Boxed(*Res), Nothing)\n";
+const ITEM: &str = "@affine struct Res(i32 id)\nenum Item(Single(Res), Boxed(*Res), Nothing)\n";
 
 /// Whether the enum named `name` is a copy type.
 fn enum_is_copy(t: &Typed, name: &str) -> bool {
     let e = t.enums.values().find(|e| e.variants.iter().any(|v| v.name == name)).expect("enum");
-    e.is_copy
+    e.copying == Copying::ALWAYS
 }
 
 #[test]

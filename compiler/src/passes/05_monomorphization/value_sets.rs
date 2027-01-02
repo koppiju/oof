@@ -21,6 +21,7 @@ use crate::datastructures::ir::hir::{
     Arm, BindingMode, Body, Coercion, Expr, ExprId, ExprKind, LocalDecl, LocalId, LocalKind, Pat, PatId, PatKind,
 };
 use crate::datastructures::span::Span;
+use crate::datastructures::types::copying::Copying;
 use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{EnumSig, VariantSig};
 use crate::datastructures::types::ty::{EnumSetTy, TyId, TyKind};
@@ -64,9 +65,9 @@ impl Mono<'_> {
             variants.push(VariantSig { def, name: name.clone(), fields: vec![self.value_ty(*member)], field_names: vec![], discriminant });
         }
         self.program.children.insert(wrapper, variants.iter().map(|v| v.def).collect());
-        let is_copy = members.iter().all(|m| self.is_copy_value(*m));
+        let copying = Copying::Where(variants.iter().flat_map(|v| v.fields.iter().copied()).collect());
         let repr = self.typed.common.u8;
-        self.typed.enums.insert(wrapper, EnumSig { variants, repr, is_copy, destructor: None });
+        self.typed.enums.insert(wrapper, EnumSig { variants, repr, copying, destructor: None });
         self.set_wrappers.insert(set.clone(), wrapper);
         self.wrapper_members.insert(wrapper, members);
         self.wrapper_sets.insert(wrapper, set.clone());

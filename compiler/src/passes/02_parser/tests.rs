@@ -1611,7 +1611,7 @@ fn structs_and_fields() {
     assert!(item.is_pub);
     assert_eq!(item.attrs.iter().map(|a| a.name.name.as_str()).collect::<Vec<_>>(), vec!["implicit_discardable", "copy"]);
     let ItemKind::Struct(s) = item.kind else { panic!() };
-    assert!(s.copy.is_some());
+    assert!(s.kind.copy.is_some());
     assert_eq!(s.name.name, "Rgb");
     assert_eq!(s.fields.len(), 3);
     assert!(s.fields[0].is_pub && !s.fields[2].is_pub);
@@ -1639,15 +1639,17 @@ fn move_types() {
     assert_eq!(item.attrs[0].name.name, "impl");
     assert_eq!(item.attrs[0].args.iter().map(sx).collect::<Vec<_>>(), vec!["Clone", "Fmt"]);
     let ItemKind::Struct(s) = item.kind else { panic!() };
-    assert!(s.copy.is_none() && s.linear.is_none());
+    assert!(s.kind.copy.is_none() && s.kind.linear.is_none());
     assert_eq!((s.name.name.as_str(), s.generics.len(), s.fields.len()), ("List", 1, 2));
     assert_eq!(ty_str(&s.fields[0].ty), "[T]");
     let ItemKind::Enum(e) = only_item("@copy enum Color(Red, Green)").kind else { panic!() };
-    assert!(e.copy.is_some());
+    assert!(e.kind.copy.is_some());
     let ItemKind::Enum(e) = only_item("@linear enum Mode(Fast, Slow)").kind else { panic!() };
-    assert!(e.copy.is_none() && e.linear.is_some());
+    assert!(e.kind.copy.is_none() && e.kind.linear.is_some());
     let ItemKind::Struct(s) = only_item("@linear pub struct File(i32 fd)").kind else { panic!() };
-    assert!(s.linear.is_some());
+    assert!(s.kind.linear.is_some());
+    let ItemKind::Struct(s) = only_item("@affine struct Ticket(u32 id)").kind else { panic!() };
+    assert!(s.kind.affine.is_some() && s.kind.copy.is_none());
     // `copy` and `linear` are contextual keywords: elsewhere they are identifiers
     let ItemKind::Fn(f) = only_item("u32 copy(u32 copy) { copy }").kind else { panic!() };
     assert_eq!(f.sig.name.name, "copy");
@@ -1655,17 +1657,25 @@ fn move_types() {
     assert_eq!(f.sig.name.name, "linear");
 }
 
-/// D146: the kind of a type is an attribute; `@copy` and `@linear` exclude each other, and the old prefixes are errors
+/// D146: the kind of a type is an attribute; `@copy`, `@affine` and `@linear` exclude each other, and the old prefixes are errors
 /// whose fix writes the attribute on the line above.
 #[test]
-fn copy_and_linear_are_attributes() {
+fn copy_affine_and_linear_are_attributes() {
     let src = "@copy @linear struct P(i32 x)";
     let (module, errors) = parse_module(src);
     assert_eq!(errors.len(), 1);
     assert!(errors[0].msg.starts_with("a type is either `@copy` or `@linear`"), "{}", errors[0].msg);
     assert_eq!(errors[0].labels.len(), 1, "both attributes are labelled");
     let ItemKind::Struct(s) = &module.items[0].kind else { panic!() };
-    assert!(s.copy.is_some() && s.linear.is_none());
+    assert!(s.kind.copy.is_some() && s.kind.linear.is_none());
+    for (attrs, msg) in [
+        ("@affine @copy", "a type is either `@affine` or `@copy`"),
+        ("@linear @affine", "a type is either `@linear` or `@affine`"),
+        ("@affine @linear(T)", "a type is either `@affine` or `@linear`"),
+    ] {
+        let (_, errors) = parse_module(&format!("{attrs}\nstruct P[T](T x)"));
+        assert_eq!(errors.iter().map(|e| e.msg.as_str()).collect::<Vec<_>>(), [msg]);
+    }
     let src = "pub copy struct P(i32 x)\n  linear enum E(A)";
     let (module, errors) = parse_module(src);
     assert_eq!(errors.len(), 2);
@@ -1673,7 +1683,7 @@ fn copy_and_linear_are_attributes() {
     assert_eq!(errors[0].fixes[0].apply(src), "@copy\npub struct P(i32 x)\n  linear enum E(A)");
     assert_eq!(errors[1].fixes[0].apply(src), "pub copy struct P(i32 x)\n  @linear\n  enum E(A)");
     let ItemKind::Enum(e) = &module.items[1].kind else { panic!() };
-    assert!(e.linear.is_some(), "the kind is kept, so that checking continues");
+    assert!(e.kind.linear.is_some(), "the kind is kept, so that checking continues");
 }
 
 /// `class` is gone (D82b): it is reported with a fix and parsed as `struct`, so that checking continues.
@@ -1686,13 +1696,13 @@ fn class_is_reported_and_parsed_as_struct() {
     let fixed: Vec<String> = errors[0].fixes.iter().map(|f| f.apply(src)).collect();
     assert_eq!(fixed, vec!["pub struct Node(i32 v)", "@linear\npub struct Node(i32 v)"]);
     let ItemKind::Struct(s) = &module.items[0].kind else { panic!() };
-    assert_eq!((s.name.name.as_str(), s.copy), ("Node", None));
+    assert_eq!((s.name.name.as_str(), s.kind.copy), ("Node", None));
     let (module, errors) = parse_module("copy class P(i32 x)");
     assert_eq!(errors.len(), 2, "the prefix `copy` and `class`");
     // a copy type cannot be linear
     assert_eq!(errors[1].fixes.len(), 1);
     let ItemKind::Struct(s) = &module.items[0].kind else { panic!() };
-    assert!(s.copy.is_some());
+    assert!(s.kind.copy.is_some());
     // `class` stays reserved
     let errs = module_errors("u0 f(u32 class) {}");
     assert!(!errs.is_empty());
@@ -1750,7 +1760,7 @@ fn errset_declarations_are_removed() {
     assert_eq!(errors[0].msg, "`errset` declarations were removed: declare an enum or a union enum");
     assert_eq!(errors[0].fixes[0].apply(src), "@copy pub enum IoErr ( NotFound, Denied, )\nu8 main() { 0 }");
     let ItemKind::Enum(e) = &module.items[0].kind else { panic!() };
-    assert!(module.items[0].is_pub && e.copy.is_some() && e.variants.len() == 2);
+    assert!(module.items[0].is_pub && e.kind.copy.is_some() && e.variants.len() == 2);
     let src = "errset App = IoErr | geo::ParseErr;\nu8 main() { 0 }";
     let (module, errors) = parse_module(src);
     assert_eq!(errors[0].fixes[0].apply(src), "enum App = IoErr | geo::ParseErr;\nu8 main() { 0 }");
@@ -2729,7 +2739,7 @@ fn a_nested_declaration_has_the_attributes_and_visibility_written_before_it() {
     let names = |attrs: &[Attribute]| -> Vec<String> { attrs.iter().map(|a| a.name.name.clone()).collect() };
     // `@copy` belongs to the type; an attribute that the language does not know may be a generator's, for the field
     assert_eq!((names(&items[1].attrs), names(&outer.fields[0].attrs)), (vec!["copy".into()], vec!["name".into()]));
-    assert!(items[1].is_pub && outer.fields[0].is_pub && kind.copy.is_some());
+    assert!(items[1].is_pub && outer.fields[0].is_pub && kind.kind.copy.is_some());
     // the item starts with its first attribute, like at the top level, and its name is where it is written
     let text = |s: Span| &src[s.lo..s.hi];
     assert!(text(items[1].span).starts_with("@copy") && text(items[1].span).ends_with(')'));

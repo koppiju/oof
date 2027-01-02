@@ -1,7 +1,7 @@
 Advice: runtime check A0001 in `clear`: write to `*o` while a view may be held, and the compiler cannot prove that no match arm binding in place holds a conflicting view of the value
-   ╭─[ tests/programs/match_in_place_callback_conflict.oof:8:24 ]
+   ╭─[ tests/programs/match_in_place_callback_conflict.oof:9:24 ]
    │
- 8 │ u0 clear(&mut Opt o) { *o = Opt::Nothing }
+ 9 │ u0 clear(&mut Opt o) { *o = Opt::Nothing }
    │                        ────────┬────────  
    │                                ╰────────── access check
    │ 

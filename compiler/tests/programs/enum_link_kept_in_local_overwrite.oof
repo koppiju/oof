@@ -1,5 +1,6 @@
 //@ compile-fail: overwriting `o` may change the variant of an enum while `keep` links into its payload
 // A link into a payload kept in a variable beyond its arm pins the variant within the function as well.
+@affine
 struct E(i64 a, i64 b)
 
 u8 main() {

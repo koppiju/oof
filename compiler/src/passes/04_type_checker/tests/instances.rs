@@ -244,7 +244,7 @@ fn ext_types_have_no_destructor_of_their_own() {
 /// A bound that holds for one of the types that an open literal can take has to hold for the one that it takes.
 #[test]
 fn bounds_hold_for_the_type_that_a_literal_takes() {
-    let decl = "trait Tr { u32 .t()\n u32 d() { 1 } }\nstruct L[T](T x)\nimpl Tr for L[u8] { u32 .t() { 1 } }\n\
+    let decl = "trait Tr { u32 .t()\n u32 d() { 1 } }\n@affine struct L[T](T x)\nimpl Tr for L[u8] { u32 .t() { 1 } }\n\
                 impl Clone for L[u8] { Self .clone() { Self(1) } }\nimpl Eq for L[u8] { u1 .eq(&Self other) { true } }\n\
                 T same[T: Tr + Affine](T a) { a }\nu32 number[T: Tr + Affine](T a) { T::d() }\nu0 copied[T: Clone + Affine](T a) { b := a.clone()\n discard b }\n";
     let program = |body: &str| format!("{decl}u8 main() {{ {body}\n 0 }}");
@@ -263,7 +263,7 @@ fn bounds_hold_for_the_type_that_a_literal_takes() {
 /// The error that a bound does not hold for the type of a literal says why the literal has that type and what to write.
 #[test]
 fn unmet_bounds_of_a_literal_name_the_literal() {
-    let decl = "trait Tag[R] { u32 key(Self s, R r) }\nstruct L[T](T x)\nimpl Clone for L[u8] { Self .clone() { Self(1) } }\n\
+    let decl = "trait Tag[R] { u32 key(Self s, R r) }\n@affine struct L[T](T x)\nimpl Clone for L[u8] { Self .clone() { Self(1) } }\n\
                 impl Tag[u64] for L[u8] { u32 key(Self s, u64 r) { 2 } }\nimpl Tag[char] for L[i32] { u32 key(Self s, char r) { 4 } }\n\
                 u0 copied[T: Clone + Affine](T a) { b := a.clone()\n discard b }\nT same[T: Clone + Affine](T a) { a }\n";
     let program = |body: &str| format!("{decl}u8 main() {{\n {body}\n 0 }}");

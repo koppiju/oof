@@ -2,6 +2,7 @@
 // `clear` writes an element of the growable array while its caller's arm binds that element in place: the access
 // check in `clear` is worded after the caller's view, and names its type as written (`[?E]`).
 use std.io
+@affine
 struct E(u64 key)
 struct M([?E] slots)
 u0 clear(&mut [?E] slots) { slots[0] = none }

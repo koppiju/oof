@@ -120,7 +120,8 @@ An unknown attribute, one in a place where it has no meaning, and one written tw
 
 | Attribute | Meaning |
 |---|---|
-| `@copy` | values are copied, not moved ([Structs](structs.md)) |
+| `@copy` | makes sure that values are copied, not moved ([Copy](../ownership/copy-move.md#copy)) |
+| `@affine` | values are moved, even if all fields could be copied ([Copy](../ownership/copy-move.md#copy)) |
 | `@linear` | values must be used up explicitly ([Linear structs](structs.md#linear-structs)) |
 | `@impl(Trait, ..)` | the compiler writes the implementation of the traits ([Traits](traits.md#compiler-implemented-traits)) |
 

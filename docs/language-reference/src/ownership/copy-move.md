@@ -9,6 +9,7 @@ use std.io
 
 @copy
 struct Point(i32 x, i32 y)
+@affine
 struct Ticket(u32 id)
 
 u8 main() {
@@ -28,7 +29,7 @@ A value is *transferred* when it initializes or is assigned to a variable or fie
 and when it is returned. This is the same everywhere:
 
 - A **copy type** is copied. Copy types are numbers, `char`, `u1`, links, and the [structs](../items/structs.md) and
-  [enums](../items/enums.md) that are declared `@copy`.
+  [enums](../items/enums.md) that hold nothing else ([Copy](#copy)).
 - A **move type** moves: owners (`*T`), growable arrays, futures and all other structs and enums. The old place is then
   *moved-out* and cannot be read. If it is `mut`, it can be given a new value.
 - An **[optional](../types/optionals.md) place** of a move type is `none` after its value has moved out. It can be used
@@ -141,9 +142,50 @@ optional elements. To get elements out of a growable array, use `pop`, `replace`
 
 ## Copy
 
-A struct or enum is a copy type only if it is declared `@copy`. All its fields must then be copy types, and it cannot
-have a destructor. Leave `@copy` out to make values unique even though they only contain numbers, such as the ticket
-above.
+A struct or enum is a copy type if it can be one: all its fields (or payloads) are copied, it has no
+[destructor](lifecycle.md#destructors), and it is not declared `@affine` or `@linear`. Two attributes say what you want:
+
+- **`@copy`** makes sure that it is a copy type. If a field cannot be copied, the declaration is an error that names the
+  field. Without the attribute, adding such a field later turns the type into a move type, and the errors appear where
+  its values are used. So write `@copy` on the types that other modules use.
+- **`@affine`** makes its values move although they could be copied. Use it if a value stands for something that exists
+  once, such as the ticket above, or if a copy would be a trap: a copied iterator hands out the same elements again, and
+  a copied counter counts on its own. A struct with an `@affine` field moves, too.
+
+```oof,error
+use std.io
+
+struct Color(u8 r, u8 g, u8 b)                  // copied: all fields are numbers
+struct Pen(Color color, [char] name)            // moved: `[char]` owns memory
+
+@copy
+struct Label(
+    Color color,
+    [char] text,                                // error: `text` cannot be copied
+)
+
+@affine
+struct Counter(u32 n)                           // moved, although `u32` could be copied
+
+u8 main() {
+    red := Color(255, 0, 0)
+    also_red := red
+    pen := Pen(red, "marker")
+    other := pen
+    io::println(f"{also_red.r} {other.name}")
+    io::println(f"{pen.color.r} {pen.name}")    // error: `pen` has moved because of its field `name`
+    0
+}
+```
+
+A field that gives write access, `&mut T`, `[]mut T` or `#mut T`, can be copied on its own, but its struct is then only copied
+if it is declared `@copy`: two values that write to the same place should not come about by accident.
+
+For a generic type, the answer depends on the type arguments: after `struct Box[T](T value)`, a `Box[u32]` is copied and a
+`Box[[char]]` is moved. `@copy struct Box[T](T value)` allows only copy types for `T`
+([Generic structs](../types/generics.md#generic-structs)).
+
+The size makes no difference: a struct with a field `[u8; 4096]` is copied, too, and each copy costs time. Pass a link to it.
 
 `Copy` is also a [trait](../items/traits.md#copy), which generic code can ask for. It cannot be implemented by hand.
 

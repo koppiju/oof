@@ -1,0 +1,14 @@
+//@ compile-fail: use of moved value `b`
+// `Box[T]` is copied for `u32` and moved for `*u32`, also inside of a generic function.
+struct Box[T](T value)
+
+Box[T] twice[T](Box[T] b) {
+    _first := b
+    b
+}
+
+u8 main() {
+    _numbers := twice(Box(1u32))
+    _owners := twice(Box(new 1u32))
+    0
+}

@@ -404,7 +404,7 @@ mod tests {
         // the `impl` block's keyword is the keyword
         assert_eq!(key(src, "impl P", 0).as_deref(), Some("impl"));
         // an unknown attribute has no entry
-        assert_eq!(key("@affine struct A(i32 x)", "affine", 0), None);
+        assert_eq!(key("@afine struct A(i32 x)", "afine", 0), None);
     }
 
     /// Every primitive type and every root of a module path has an entry, so that a new one cannot be forgotten.

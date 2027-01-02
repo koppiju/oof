@@ -114,12 +114,10 @@ impl FileView<'_> {
                     if t == AttrTarget::Fn && Layer::of_module(module) != Some(Layer::Rt) {
                         written.push("export");
                     }
-                    // a type is either `@copy` or `@linear` (D146)
-                    let excluded = |a: &&AttrSpec| {
-                        written.contains(&a.name)
-                            || a.name == "copy" && written.contains(&"linear")
-                            || a.name == "linear" && written.contains(&"copy")
-                    };
+                    // a type is either `@copy`, `@affine` or `@linear` (D146)
+                    let kinds = ["copy", "affine", "linear"];
+                    let has_kind = kinds.iter().any(|k| written.contains(k));
+                    let excluded = |a: &&AttrSpec| written.contains(&a.name) || has_kind && kinds.contains(&a.name);
                     attributes_for(t).filter(|a| !excluded(a)).flat_map(attribute_items).collect()
                 }
                 Target::FnType => {
@@ -281,8 +279,8 @@ impl FileView<'_> {
         match word.as_str() {
             "struct" => Target::Known(AttrTarget::Struct),
             "enum" => Target::Known(AttrTarget::Enum),
-            "copy" | "linear" if next_word.starts_with("enum") => Target::Known(AttrTarget::Enum),
-            "copy" | "linear" => Target::Known(AttrTarget::Struct),
+            "copy" | "affine" | "linear" if next_word.starts_with("enum") => Target::Known(AttrTarget::Enum),
+            "copy" | "affine" | "linear" => Target::Known(AttrTarget::Struct),
             "impl" => Target::Known(AttrTarget::Impl),
             "use" | "ext" | "trait" | "extern" => Target::None,
             // capabilities right before `fn` qualify the function type (the parser's `at_fn_caps`)

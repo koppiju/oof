@@ -137,7 +137,8 @@ fn impl_requests() {
     warn("@impl(Clone)\n@copy struct S(i32 v)\nu8 main() { 0 }", "`@impl(Clone)` is redundant: `S` is a copy type [every copy type implements `Copy` and `Clone`; hint: remove \
          `Clone` from `@impl`]");
     warn("@impl(Copy)\n@copy struct S(i32 v)\nu8 main() { 0 }", "`@impl(Copy)` is redundant");
-    err("@impl(Copy)\nstruct C(i32 v)\nu8 main() { 0 }", "the move type `C` cannot implement `Copy`");
+    err("@impl(Copy)\nstruct C(i32 v)\nu8 main() { 0 }", "`Copy` cannot be requested with `@impl` [a type whose fields can all be copied is a copy type, unless it is declared \
+         `@affine` or `@linear`; hint: write `@copy struct C` to make sure that it is one]");
     err("@impl(Affine)\nstruct C(i32 v)\nu8 main() { 0 }", "the compiler cannot implement `Affine` for `C` [only `Clone`, `Fmt`, `Eq`, `Hash`, `Ord` and the traits with a generator");
     // D143: `@impl(Eq)` compares the fields with `==`
     ok("@impl(Eq)\n@copy struct P(i32 x, u1 y)\nu8 main() { a := P(1, true) == P(1, true); 0 }");
@@ -220,7 +221,7 @@ fn derived_traits_of_generic_types() {
     let d = error_with(clone, "does not implement `Clone` for any type arguments");
     assert!(d.hints().iter().any(|h| h.contains("impl Clone for V[T: Clone] { Self .clone() { .. } }")), "{d:#?}");
     // an instance that the request does not cover
-    let boxed = "@impl(Fmt, Eq, Clone)\nstruct Box[T](T x)\nstruct S(u32 v)\nu0 need_eq[T: Eq](T a) {}\n";
+    let boxed = "@impl(Fmt, Eq, Clone)\nstruct Box[T](T x)\n@affine struct S(u32 v)\nu0 need_eq[T: Eq](T a) {}\n";
     let covers = "`@impl(Fmt)` of `Box` covers only the instances whose fields implement `Fmt`; field `x` of `Box[S]` has \
                   type `S`, which does not";
     let fmt = format!("{io}{boxed}u8 main() {{ io::println(Box(S(1))); 0 }}");
@@ -431,7 +432,7 @@ fn derived_and_explicit_impls_exclude_each_other() {
         ("Clone", "Self .clone() { loop {} }"),
         ("Ord", "@pure Ordering .cmp(&Self other) { Ordering::Less }"),
     ] {
-        for (decl, covered) in [("struct G[T](T x)", "G[T: Copy]"), ("struct G[T](T x)", "G[u8]"), ("enum G[T](A(T), B)", "G[T]")] {
+        for (decl, covered) in [("@affine struct G[T](T x)", "G[T: Copy]"), ("@affine struct G[T](T x)", "G[u8]"), ("@affine enum G[T](A(T), B)", "G[T]")] {
             err(
                 &format!(
                     "use std.cmp::Ordering\nuse std.hash::{{ Hash, Hasher }}\n@impl({tr})\n{decl}\n\

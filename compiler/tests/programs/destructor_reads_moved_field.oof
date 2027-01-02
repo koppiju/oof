@@ -3,6 +3,7 @@
 // type (since 0.0.6; until 0.0.5 the destructor checked the field at run time, `I`).
 use std.io
 
+@affine
 struct Leaf(i32 id)
 
 struct Guarded(i32 id, Leaf a)

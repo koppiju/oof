@@ -1,6 +1,7 @@
 //@ compile-fail: calling `reset` (which may write the enum) may change the variant of an enum while `v` links into its payload
 // A callee given mutable access to the enum may change its variant: the call breaks the duty.
 use std.io
+@affine
 struct E(i64 a, i64 b)
 ?&mut E inner(&mut ?E o) {
     if some(e) = &mut *o { return some(&mut e) }

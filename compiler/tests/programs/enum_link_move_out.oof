@@ -1,6 +1,7 @@
 //@ compile-fail: taking the value out of `o` may change the variant of an enum while `v` links into its payload
 // Moving the value out leaves `none` behind.
 use std.io
+@affine
 struct E(i64 a, i64 b)
 ?&mut E inner(&mut ?E o) {
     if some(e) = &mut *o { return some(&mut e) }

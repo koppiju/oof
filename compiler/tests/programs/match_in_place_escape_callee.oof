@@ -1,6 +1,7 @@
 //@ compile-fail: overwriting `o` may change the variant of an enum while `k` links into its payload
 // D121 with the frozen-variant duty: a callee that stores the link it is given behind another argument (`k`) keeps
 // a link into the payload beyond the arm; the value must keep its variant while `k` may still hold the link.
+@affine
 struct P(i32 x)
 enum Opt(Some(P v), Nothing)
 struct Keeper(?&P kept)

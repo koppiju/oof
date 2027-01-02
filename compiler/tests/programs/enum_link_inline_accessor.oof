@@ -1,6 +1,7 @@
 // An accessor returning a link into the inline payload of an optional; the caller writes through the link and
 // overwrites the optional after the link's last use.
 use std.io
+@affine
 struct E(i64 a, i64 b)
 ?&mut E inner(&mut ?E o) {
     if some(e) = &mut *o { return some(&mut e) }

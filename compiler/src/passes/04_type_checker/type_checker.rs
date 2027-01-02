@@ -72,6 +72,7 @@ mod sources;
 mod const_errors;
 mod const_generics;
 mod consts;
+mod copying;
 mod ctors;
 pub(crate) mod damage;
 mod derived;
@@ -183,6 +184,7 @@ pub fn check_program_with(program: &Program, diags: &mut Diags, library: Library
     cx.derive_plain_enum_fmt();
     cx.struct_sigs();
     cx.enum_sigs();
+    cx.decide_copying();
     cx.fn_sigs();
     cx.check_generators();
     cx.check_helper_decls();

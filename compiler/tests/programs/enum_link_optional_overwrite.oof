@@ -2,6 +2,7 @@
 // The payload of an optional is inline: `o = none` while a link into it lives would destroy it.
 use std.io
 
+@affine
 struct E(i64 a, i64 b)
 ?&mut E inner(&mut ?E o) {
     if some(e) = &mut *o { return some(&mut e) }

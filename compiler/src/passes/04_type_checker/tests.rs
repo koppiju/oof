@@ -14,6 +14,7 @@ mod conditions;
 mod concurrency;
 mod const_generics;
 mod control_flow;
+mod copying;
 mod default_values;
 mod empty_list;
 mod enum_sets;

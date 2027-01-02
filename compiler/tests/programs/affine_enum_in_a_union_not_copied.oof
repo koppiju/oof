@@ -1,0 +1,14 @@
+//@ compile-fail: use of moved value `either`
+// A union with an `@affine` enum is moved, too: its value could be turned back into the enum twice.
+@affine
+enum Token(Read, Write)
+enum Other(A, B)
+
+u0 use_up(Token | Other _t) {}
+
+u8 main() {
+    Token | Other either = Token::Read
+    use_up(either)
+    use_up(either)
+    0
+}

@@ -2,6 +2,7 @@
 // D243 lexically free parameters: a caller holds an arm on one field and passes a link to another field of the
 // same struct through a function holding no view: not lent, so the write is checked
 use std.io
+@affine
 struct C(i64 n)
 struct K(?C tls, C other)
 // an access through a parameter, the receiver chain of a method

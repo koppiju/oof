@@ -176,7 +176,7 @@ fn signatures_show_the_kind_of_types_and_doc_comments() {
     );
     let p = s.at("P", 0);
     assert_eq!((p.signature.as_str(), p.docs.as_deref()), ("@copy struct P(i32 x)", Some("A point.\nOn a grid.")));
-    assert_eq!(s.at("A", 1).signature, "struct A(i32 a)");
+    assert_eq!(s.at("A", 1).signature, "struct A(i32 a) // inferred: @copy");
     assert_eq!(s.at("L", 0).signature, "@linear struct L(i32 l)");
     let g = s.at("g", 0);
     assert_eq!((g.signature.as_str(), g.docs.as_deref()), ("unsafe u32 g(mut u32 n) !E", Some("Fails.")));

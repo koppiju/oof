@@ -2,6 +2,7 @@
 // After the `lock` block other threads may change the variant of the shared-mutable value: a link into its payload
 // (returned by a call given the binding) must not outlive the block.
 use std.io
+@affine
 struct E(i64 a, i64 b)
 ?&mut E inner(&mut ?E o) {
     if some(e) = &mut *o { return some(&mut e) }

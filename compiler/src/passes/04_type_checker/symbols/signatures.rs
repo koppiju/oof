@@ -3,6 +3,7 @@
 use crate::datastructures::types::conditions::{Condition, TermBase};
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
+use crate::datastructures::types::copying::Copying;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::display::{ItemName, render_ty, render_ty_aliased, with_type_args};
 use crate::datastructures::types::sigs::{Destructor, FieldSig, FnSig, Typed, VariantSig};
@@ -40,7 +41,7 @@ impl<'a> Signatures<'a> {
         let Some(sig) = self.typed.structs.get(&def) else { return format!("struct {}", s.name.name) };
         let fields = sig.fields.iter().enumerate();
         let fields: Vec<String> = fields.map(|(i, f)| format!("{}{}", self.field_decl(f), self.default(def, i))).collect();
-        let (kind, note) = self.affinity(sig.is_copy, sig.destructor);
+        let (kind, note) = self.type_kind(s.kind, &sig.copying, sig.destructor);
         format!("{kind}struct {}({}){note}", type_head(&s.name, &s.generics), fields.join(", "))
     }
 
@@ -48,20 +49,36 @@ impl<'a> Signatures<'a> {
     pub fn enum_(&self, def: DefId, e: &ast::EnumItem) -> String {
         let Some(sig) = self.typed.enums.get(&def) else { return format!("enum {}", e.name.name) };
         let variants: Vec<&str> = sig.variants.iter().map(|v| v.name.as_str()).collect();
-        let (kind, note) = self.affinity(sig.is_copy, sig.destructor);
+        let (kind, note) = self.type_kind(e.kind, &sig.copying, sig.destructor);
         format!("{kind}enum {}({}){note}", type_head(&e.name, &e.generics), variants.join(", "))
     }
 
-    /// The attribute of a struct or enum as written (`@copy `, none for an affine type, `@linear `; decided like
-    /// `type_checker::affinity`) and a note for a type that is affine only inside its module (a private
-    /// `@implicit` destructor).
-    fn affinity(&self, is_copy: bool, destructor: Option<Destructor>) -> (&'static str, &'static str) {
-        match destructor {
-            _ if is_copy => ("@copy ", ""),
-            None => ("", ""),
-            Some(d) if !d.implicit => ("@linear ", ""),
-            Some(d) if self.program.def(d.def).is_pub => ("", ""),
-            Some(_) => ("@linear ", " // affine inside its module"),
+    /// The attribute of a struct or enum as written (`@copy `, `@affine `, `@linear `, or none), and a note for what it does not
+    /// say: that the type is an inferred copy type, or affine only inside its module (a private `@implicit` destructor).
+    fn type_kind(&self, attrs: ast::TypeAttrs, copying: &Copying, dtor: Option<Destructor>) -> (&'static str, String) {
+        let kind = match attrs {
+            ast::TypeAttrs { copy: Some(_), .. } => "@copy ",
+            ast::TypeAttrs { affine: Some(_), .. } => "@affine ",
+            ast::TypeAttrs { linear: Some(_), .. } => "@linear ",
+            _ => "",
+        };
+        let note = match (copying, dtor) {
+            (Copying::Where(params), _) if attrs.copy.is_none() => match self.names(params) {
+                names if names.is_empty() => " // inferred: @copy".to_string(),
+                names => format!(" // copied if {names} can be copied"),
+            },
+            (_, Some(d)) if d.implicit && !self.program.def(d.def).is_pub => " // affine inside its module".to_string(),
+            _ => String::new(),
+        };
+        (kind, note)
+    }
+
+    /// "A", "A and B", "A, B and C": the type parameters `params`.
+    pub fn names(&self, params: &[TyId]) -> String {
+        let names: Vec<String> = params.iter().map(|p| self.plain_ty(*p)).collect();
+        match names.split_last() {
+            Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+            _ => names.concat(),
         }
     }
 

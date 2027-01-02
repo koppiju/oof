@@ -115,7 +115,7 @@ fn changes_that_need_mut() {
 /// changes are lost, and no other warning about the same variable.
 #[test]
 fn lost_changes_of_values_moved_out_of_places() {
-    let table = "struct Slot(u32 count)\npub struct Table(?Slot slot)\nimpl Table {\n";
+    let table = "@affine struct Slot(u32 count)\npub struct Table(?Slot slot)\nimpl Table {\n";
     let src = |body: &str| format!("{table}    pub u0 mut.bump() {{ {body} }}\n}}\nu8 main() {{ 0 }}");
     let d = only(&src("if some(mut e) = this.slot { e.count += 1 }"));
     assert_eq!(d.msg, "the changes to `e` are lost");

@@ -4,6 +4,7 @@ pub mod aliases;
 pub mod annotations;
 pub mod conditions;
 pub mod consts;
+pub mod copying;
 pub mod def;
 pub mod defaults;
 pub mod display;

@@ -1,6 +1,7 @@
 //@ compile-fail: overwriting `v[..]` may change the variant of an enum while `k` links into its payload
 // Rejected although safe (writes are judged by their types, see expr/match.md): two elements of one growable array: the link points into the first, the second is set to `none`; the link comes from an accessor.
 use std.io
+@affine
 struct P(i64 x)
 ?&P first(&?P o) { if some(p) = o { return some(&p) }
     none }

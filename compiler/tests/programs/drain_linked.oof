@@ -1,7 +1,8 @@
 //@ panic: links to it still exist
-//@ stderr: drain_linked.oof:20:
+//@ stderr: drain_linked.oof:21:
 //@ stderr: such a link is created at
 // The check of the array runs inside of `drain`; the message names the line that calls it and where the link comes from.
+@affine
 struct Item(u32 id)
 
 struct Holder(?&Item link)

@@ -3,6 +3,7 @@
 // ends before the futures in `workers` are joined.
 use std.thread
 
+@affine
 struct Point(u32 x, u32 y)
 
 u8 main() {

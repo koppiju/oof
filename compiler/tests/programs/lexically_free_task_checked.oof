@@ -2,6 +2,7 @@
 // D243 lexically free parameters: the views of tasks still count for a link that is not lent
 use std.io
 use std.thread
+@affine
 struct C(i64 n)
 struct K(?C tls, C other)
 // an access through a parameter, the receiver chain of a method

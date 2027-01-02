@@ -39,8 +39,8 @@ pub(super) fn add_provided_destructors(module: &mut ast::Module) {
 /// The name and type parameters of a struct or enum item declared `@linear`.
 fn linear_type_head(item: &Item) -> Option<(&ast::Ident, &[ast::GenericParam])> {
     let (linear, name, generics) = match &item.kind {
-        ItemKind::Struct(s) => (s.linear, &s.name, &s.generics),
-        ItemKind::Enum(e) => (e.linear, &e.name, &e.generics),
+        ItemKind::Struct(s) => (s.kind.linear, &s.name, &s.generics),
+        ItemKind::Enum(e) => (e.kind.linear, &e.name, &e.generics),
         _ => return None,
     };
     linear.map(|_| (name, generics.as_slice()))

@@ -4,6 +4,7 @@
 use super::{Job, MAX_TYPE_DEPTH, Mono};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::conditions::{CondExpr, Term};
+use crate::datastructures::types::copying::Copying;
 use crate::datastructures::types::def::{Def, DefId, DefKind, ModuleId};
 use crate::datastructures::types::display::{ItemName, render_ty, with_type_args};
 use crate::datastructures::types::sigs::{Destructor, EnumSig, FieldSig, FnSig, StructSig, VariantSig};
@@ -111,8 +112,7 @@ impl Mono<'_> {
             fields.push(FieldSig { def, name, ty, is_pub: true, cond: None });
         }
         self.program.children.insert(inst, fields.iter().map(|f| f.def).collect());
-        let is_copy = types.iter().all(|t| self.typed.is_copy(*t));
-        self.typed.structs.insert(inst, StructSig { fields, is_copy, destructor: None, is_tuple: true });
+        self.typed.structs.insert(inst, StructSig { fields, copying: Copying::Where(types), destructor: None, is_tuple: true });
         inst
     }
 
@@ -248,11 +248,6 @@ impl Mono<'_> {
             self.struct_instance(inst, &sig, &args);
         } else if let Some(sig) = self.generic_enums.get(&def).cloned() {
             self.enum_instance(inst, &sig, &args);
-            // a result of copy types is a copy type itself (D228), without the provided destructor
-            if Some(def) == self.generic.lang.result && args.iter().all(|a| self.is_copy_value(*a)) {
-                let sig = self.typed.enums.get_mut(&inst).expect("the instance");
-                (sig.is_copy, sig.destructor) = (true, None);
-            }
         }
         self.current = outer;
         inst
@@ -260,7 +255,8 @@ impl Mono<'_> {
 
     fn struct_instance(&mut self, inst: DefId, sig: &StructSig, args: &[TyId]) {
         // registered before the fields are instantiated: a field may refer to the struct itself (behind an owner)
-        self.typed.structs.insert(inst, StructSig { fields: vec![], is_copy: false, destructor: None, is_tuple: false });
+        let copying = self.copying_instance(&sig.copying, args);
+        self.typed.structs.insert(inst, StructSig { fields: vec![], copying: copying.clone(), destructor: None, is_tuple: false });
         let mut fields = Vec::new();
         for f in &sig.fields {
             let def = self.new_def_like(f.def, DefKind::Field, f.name.clone(), Some(inst));
@@ -268,15 +264,14 @@ impl Mono<'_> {
             fields.push(FieldSig { def, name: f.name.clone(), ty, is_pub: f.is_pub, cond: f.cond.clone() });
         }
         self.program.children.insert(inst, fields.iter().map(|f| f.def).collect());
-        let destructor = sig.destructor.map(|d| self.destructor_instance(d, args));
-        self.typed.structs.insert(inst, StructSig { fields, is_copy: sig.is_copy, destructor, is_tuple: false });
+        let destructor = self.adt_destructor(sig.destructor, &copying, args);
+        self.typed.structs.insert(inst, StructSig { fields, copying, destructor, is_tuple: false });
     }
 
     fn enum_instance(&mut self, inst: DefId, sig: &EnumSig, args: &[TyId]) {
-        self.typed.enums.insert(
-            inst,
-            EnumSig { variants: vec![], repr: sig.repr, is_copy: false, destructor: None },
-        );
+        let copying = self.copying_instance(&sig.copying, args);
+        let incomplete = EnumSig { variants: vec![], repr: sig.repr, copying: copying.clone(), destructor: None };
+        self.typed.enums.insert(inst, incomplete);
         let mut variants = Vec::new();
         for v in &sig.variants {
             let def = self.new_def_like(v.def, DefKind::Variant, v.name.clone(), Some(inst));
@@ -284,8 +279,25 @@ impl Mono<'_> {
             variants.push(VariantSig { def, name: v.name.clone(), fields, field_names: v.field_names.clone(), discriminant: v.discriminant });
         }
         self.program.children.insert(inst, variants.iter().map(|v| v.def).collect());
-        let destructor = sig.destructor.map(|d| self.destructor_instance(d, args));
-        self.typed.enums.insert(inst, EnumSig { variants, repr: sig.repr, is_copy: sig.is_copy, destructor });
+        let destructor = self.adt_destructor(sig.destructor, &copying, args);
+        self.typed.enums.insert(inst, EnumSig { variants, repr: sig.repr, copying, destructor });
+    }
+
+    /// `copying` of a generic struct or enum for the instance with the type arguments `args`. Whether they are copy types is
+    /// not asked yet: a type may refer to itself behind a link, and then its instance is not complete.
+    fn copying_instance(&mut self, copying: &Copying, args: &[TyId]) -> Copying {
+        match copying {
+            Copying::Where(params) => Copying::Where(params.iter().map(|p| self.concrete(*p, args)).collect()),
+            never => never.clone(),
+        }
+    }
+
+    /// The destructor of the instance of a generic struct or enum for the type arguments `args`. An instance that is copied has
+    /// none, although `@linear(T)` provides one for the instances that are linear.
+    fn adt_destructor(&mut self, generic: Option<Destructor>, copying: &Copying, args: &[TyId]) -> Option<Destructor> {
+        let destructor = generic?;
+        let copied = matches!(copying, Copying::Where(conditions) if conditions.iter().all(|c| self.is_copy_value(*c)));
+        (!copied).then(|| self.destructor_instance(destructor, args))
     }
 
     /// The destructor `d` of a generic struct or enum for the instance with the type arguments `args`. An implicit

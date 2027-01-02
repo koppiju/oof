@@ -1,7 +1,7 @@
 Advice: runtime check A0001 in `clear`: write to `slots[..]` while a view may be held, and the compiler cannot prove that no match arm binding in place holds a conflicting view of the value
-   ╭─[ tests/programs/view_conflict_caller_slots.oof:7:29 ]
+   ╭─[ tests/programs/view_conflict_caller_slots.oof:8:29 ]
    │
- 7 │ u0 clear(&mut [?E] slots) { slots[0] = none }
+ 8 │ u0 clear(&mut [?E] slots) { slots[0] = none }
    │                             ───────┬───────  
    │                                    ╰───────── access check
    │ 
@@ -13,9 +13,9 @@ Advice: runtime check A0001 in `clear`: write to `slots[..]` while a view may be
 ───╯
 
 Advice: runtime check B0001 in `clear`: index into `*slots`, and the compiler cannot prove that the index is smaller than the length
-   ╭─[ tests/programs/view_conflict_caller_slots.oof:7:29 ]
+   ╭─[ tests/programs/view_conflict_caller_slots.oof:8:29 ]
    │
- 7 │ u0 clear(&mut [?E] slots) { slots[0] = none }
+ 8 │ u0 clear(&mut [?E] slots) { slots[0] = none }
    │                             ────┬───  
    │                                 ╰───── bounds check
    │ 

@@ -73,7 +73,16 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         targets: &[AttrTarget::Struct, AttrTarget::Enum],
         args: &[],
         optional_args: false,
-        doc: "a copy type: values are duplicated on every transfer; it holds copy types only and has no destructor",
+        doc: "a copy type: values are duplicated on every transfer; it holds copy types only and has no destructor (without \
+              an attribute, a type that can be a copy type is one; `@copy` makes sure that it stays one)",
+    },
+    AttrSpec {
+        name: "affine",
+        targets: &[AttrTarget::Struct, AttrTarget::Enum],
+        args: &[],
+        optional_args: false,
+        doc: "a type whose values are moved, never copied, even if all its fields could be copied; they are destroyed \
+              implicitly",
     },
     AttrSpec {
         name: "linear",
@@ -324,6 +333,6 @@ mod tests {
         let inner: Vec<&str> = attributes_for(AttrTarget::Module).map(|a| a.name).collect();
         assert_eq!(inner, ["static", "strict", "allow"]);
         assert_eq!(attribute("static").unwrap().targets_text(), "functions, `impl` blocks and modules (as `@!name`)");
-        assert!(attribute("affine").is_none());
+        assert_eq!(attribute("affine").unwrap().targets_text(), "structs and enums");
     }
 }

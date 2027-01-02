@@ -684,7 +684,7 @@ fn immutable_variable_assigned_twice_is_an_error() {
 }
 
 /// The structs of the tests of refilling a moved-out value field by field (D-2026-12-21f).
-const REFILL: &str = "struct Leaf(i32 id)\nstruct Node(i32 id, ?*Node tail, Leaf leaf)\n\
+const REFILL: &str = "@affine struct Leaf(i32 id)\nstruct Node(i32 id, ?*Node tail, Leaf leaf)\n\
                       @copy struct Point(i32 x, i32 y)\nstruct Shape(Point pos, Leaf tag)\n";
 
 /// The diagnostics of `body` as the body of `u0 f(u1 c)` after the structs of [`REFILL`]: the message of each.
@@ -1732,7 +1732,7 @@ fn lifted_bodies_keep_only_their_locals() {
 fn contexts_capture_copy_values_by_value() {
     use oof::datastructures::ir::hir::CaptureMode::*;
     let b = build(
-        "use std.io\n@copy struct B(i32 v)\nimpl B { i32 .get() { this.v } }\nstruct M(i32 x)\n\
+        "use std.io\n@copy struct B(i32 v)\nimpl B { i32 .get() { this.v } }\n@affine struct M(i32 x)\n\
          Future[i32] worker(u8 id) {\n b := B(2)\n m := M(3)\n \
          thread::spawn {\n  io::print(f\"{id}\")\n  n := m\n  b.get() + n.x\n }\n}\n\
          u8 main() { i32 r = Future::join(worker(1))\n 0 }",
@@ -1902,7 +1902,7 @@ fn types_only_locked_as_sync_storage_are_not_checked() {
 /// would release the links in them twice.
 #[test]
 fn unpacked_values_are_not_destroyed_as_a_whole() {
-    let types = "struct K(&i64 l)\nstruct Two(K k, K j)\nenum E(One(K k), Both(K k, &i64 l), No)\n";
+    let types = "@affine struct K(&i64 l)\nstruct Two(K k, K j)\nenum E(One(K k), Both(K k, &i64 l), No)\n";
     let b = build(&format!(
         "{types}i64 matched(E e) {{ match e {{ E::One(k) => *k.l, E::Both(k, _) => *k.l, _ => 0 }} }}\n\
          i64 stated(Two two) {{ k, j := two\n *k.l + *j.l }}\n\

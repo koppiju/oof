@@ -506,6 +506,14 @@ impl Types {
         &self.kinds[id.0 as usize]
     }
 
+    /// `ty`, or the type argument for it if it is a type parameter of the declaration that `args` are for.
+    pub fn param_arg(&self, ty: TyId, args: &[TyId]) -> TyId {
+        match self.kind(ty) {
+            TyKind::Param { index, .. } => args.get(*index as usize).copied().unwrap_or(ty),
+            _ => ty,
+        }
+    }
+
     /// The integer type `int`.
     pub fn int(&mut self, int: IntTy) -> TyId {
         self.intern(TyKind::Int(int))

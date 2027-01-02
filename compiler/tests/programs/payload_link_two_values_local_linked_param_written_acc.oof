@@ -1,6 +1,7 @@
 //@ compile-fail: overwriting `*p` may change the variant of an enum while `k` links into its payload
 // Rejected although safe (writes are judged by their types, see expr/match.md): the link points into a local; the payload behind a parameter is set to `none` (the compiler does not know they are apart); the link comes from an accessor.
 use std.io
+@affine
 struct P(i64 x)
 ?&P first(&?P o) { if some(p) = o { return some(&p) }
     none }

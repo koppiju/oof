@@ -5,6 +5,7 @@
 // the metadata in which the view of the arm is recorded.
 use std.io
 use std.process
+@affine
 struct W(i64 o, i64 pad)
 enum EA(Some(W w), Int(i64 k, i64 l))
 enum EB(Some(W w), Int(i64 k, i64 l))

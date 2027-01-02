@@ -1,6 +1,7 @@
 //@ compile-fail: calling `via` (which may write the enum) may change the variant of an enum while `v` links into its payload
 // A callee given a value that carries a `&mut` link into the frozen enum may write through it.
 use std.io
+@affine
 struct E(i64 a, i64 b)
 struct Sh(&mut ?E o)
 ?&mut E inner(&mut ?E o) {

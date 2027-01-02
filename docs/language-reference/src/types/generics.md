@@ -160,8 +160,9 @@ same type cannot define the same name: there is no choice of the "more special" 
 
 ## Generic structs
 
-**Copy types.** A `@copy` struct can only have parts that can be copied. So its type parameters have the bound `Copy`,
-without writing it. In the same way, the type parameters of an ordinary struct without a destructor have the bound
+**Copy types.** A generic struct without an attribute is a copy type for those type arguments that make all its fields copy
+types: `Couple[u8, u1]` below is copied, `Couple[u8, *i32]` is moved. A `@copy` struct can only have parts that can be
+copied. So its type parameters have the bound `Copy`, without writing it. In the same way, the type parameters of an ordinary struct without a destructor have the bound
 [`Affine`](../items/traits.md#affine): their values can be destroyed by themselves. Only a `@linear` struct has no
 such bound.
 

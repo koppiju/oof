@@ -1,6 +1,7 @@
 //@ panic: runtime check A0001 in f failed: access conflicts with a held view
 // an arm binds the payload of a thread-local global in place; a function replaces the global while the arm holds
 use std.io
+@affine
 struct C(i64 n)
 @tls mut ?C T = some(C(1))
 u0 f() { T = none }

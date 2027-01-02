@@ -4,8 +4,8 @@ use super::*;
 use super::super::concurrency::shared_types;
 
 /// Items, slots with an item in them, and boxes with a slot: links to an item may count at each of them, and links to
-/// an `Other` at a box.
-const TYPES: &str = "struct Item(i64 n)\nstruct Other(i32 n)\nstruct Slot(i64 k, Item item)\n\
+/// an `Other` at a box. Items are moved: a guard that starts a task would get a copy of a copied one.
+const TYPES: &str = "@affine struct Item(i64 n)\nstruct Other(i32 n)\nstruct Slot(i64 k, Item item)\n\
                      struct Box(Slot slot, Other other)\nenum State(Full(Item item), Empty)\n\
                      struct Room(u8 k, State state)\ni64 read(&Item i) { i.n }\n";
 

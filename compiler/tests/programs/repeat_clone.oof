@@ -7,6 +7,7 @@ use std.io
 @impl(Clone)
 struct Name([char] text)
 
+@affine
 struct Counter(u32 n)
 
 impl Clone for Counter {

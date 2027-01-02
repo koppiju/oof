@@ -1,6 +1,7 @@
 //@ run
 // Accepted: the link points into the payload a parameter links to; a local that was never linked is set to `none`; the link comes from an accessor.
 use std.io
+@affine
 struct P(i64 x)
 ?&P first(&?P o) { if some(p) = o { return some(&p) }
     none }

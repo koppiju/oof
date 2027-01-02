@@ -10,6 +10,7 @@ struct Tree(
     [i32] tags,
 )
 
+@affine
 struct Counter(i32 n)
 
 impl Clone for Counter {

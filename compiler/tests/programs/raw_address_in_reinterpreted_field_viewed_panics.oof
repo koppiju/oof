@@ -4,6 +4,7 @@
 // another struct: no cast makes a pointer of it, but `g` must keep the metadata in which the arm's view is recorded.
 use std.io
 use std.process
+@affine
 struct Pair(i64 k, i64 l)
 enum A(Some(Pair p), Int(i64 k, i64 l))
 enum B(Some(Pair p), Int(i64 k, i64 l))
