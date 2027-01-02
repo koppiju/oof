@@ -22,7 +22,8 @@ is a method call; if the type has no method `handler` but a field of that name h
 error names the field and proposes the parentheses (*since 0.0.8*).
 
 A function that can fail has its error type in its type: `fn R (A) !E`; calling it through a pointer is subject to
-the usual [error handling](../errors.md) rules. A function marked `unsafe` has the type `unsafe fn R (...)`; calling
+the usual [error handling](../errors.md) rules. A function can also be used where a type with more errors is expected
+([Function pointers](../errors.md#function-pointers)). A function marked `unsafe` has the type `unsafe fn R (...)`; calling
 through such a pointer requires an `unsafe` context.
 
 A lambda captures nothing and the compiler sees the whole program, so it computes for every call through a pointer

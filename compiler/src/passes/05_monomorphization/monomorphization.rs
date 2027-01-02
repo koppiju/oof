@@ -28,6 +28,7 @@
 
 mod check_instances;
 mod derive_glue;
+mod fn_adapters;
 mod fmt_glue;
 mod glue;
 mod instances;
@@ -96,6 +97,10 @@ struct Mono<'a> {
     wrapper_atoms: HashMap<DefId, Vec<DefId>>,
     /// `(generic function, type arguments)` → instance (functions synthesized for intrinsic impls included)
     fn_instances: HashMap<(DefId, Vec<TyId>), DefId>,
+    /// `(function, error type)` → the adapter that calls the function and fails with that type ([`fn_adapters`])
+    fn_adapters: HashMap<(DefId, TyId), DefId>,
+    /// an adapter → the function it calls
+    adapted_fns: HashMap<DefId, DefId>,
     queue: VecDeque<Job>,
     /// the concrete library functions not reached yet, with their bodies (not rewritten yet, see [`reach`])
     deferred: HashMap<DefId, hir::Body>,
@@ -126,6 +131,8 @@ impl<'a> Mono<'a> {
             tuple_structs: HashMap::new(),
             tuple_origin: HashMap::new(),
             fn_instances: HashMap::new(),
+            fn_adapters: HashMap::new(),
+            adapted_fns: HashMap::new(),
             queue: VecDeque::new(),
             deferred: HashMap::new(),
             deferred_statics: HashMap::new(),

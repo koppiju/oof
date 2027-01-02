@@ -71,6 +71,7 @@ impl Mono<'_> {
             }
             body.exprs[i].kind = kind;
         }
+        self.adapt_functions(body);
     }
 
     /// A call of the intrinsic `op` with the concrete type arguments `ty_args` and the arguments `args`: a constant

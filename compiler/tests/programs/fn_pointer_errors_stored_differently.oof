@@ -1,0 +1,12 @@
+//@ compile-fail: because `Coded` can carry a value
+// The function behind a pointer is not known, so its errors cannot be converted to a set that stores them differently.
+@copy
+enum Plain(Bad)
+@copy
+enum Coded(Code(i64 value))
+
+i64 run(fn i64 (i64) !Plain | Coded f) { f(1) catch 0 }
+
+i64 pass_on(fn i64 (i64) !Plain f) { run(f) }
+
+u8 main() { 0 }

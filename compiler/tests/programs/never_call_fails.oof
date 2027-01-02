@@ -1,0 +1,48 @@
+//@ run
+// A function that returns `never` and can fail only comes back with an error: a call has no value on success, whatever
+// type the place it is used in has, and whichever way the error is handled.
+use std.io
+
+@copy
+enum E(Bad, Worse)
+enum Coded(Code([char] text), Other)
+
+never stop(i64 n) !E {
+    if n > 0 { oof::Bad }
+    oof::Worse
+}
+never fail(i64 n) !Coded {
+    if n > 0 { oof::Code("text") }
+    oof::Other
+}
+
+i64 code(E e) { match e { E::Bad => 1, E::Worse => 2 } }
+
+struct Pair(i64 number, [char] text)
+
+i64 number(i64 n) { stop(n) catch e { code(e) } }
+[char] text(i64 n) { stop(n) catch e { if code(e) == 1 { "bad" } else { "worse" } } }
+?i64 optional(i64 n) { stop(n) catch { none } }
+Pair pair(i64 n) { stop(n) catch e { Pair(code(e), "pair") } }
+[char] owned_error(i64 n) {
+    fail(n) catch e {
+        match e {
+            Coded::Code(t) => t.clone(),
+            Coded::Other => "other",
+        }
+    }
+}
+i64 forwarded(i64 n) !E { stop(n)! }
+never forwarded_never(i64 n) !E { stop(n)! }
+i64 stored(Result[never, E] r) { r catch e { code(e) } }
+i64 called(fn never (i64) !E f, i64 n) { f(n) catch e { code(e) } }
+
+u8 main() {
+    io::println(f"{number(1)} {text(0)} {optional(1) else 5} {pair(0).number}")
+    io::println(f"{owned_error(1)} {owned_error(0)}")
+    io::println(f"{forwarded(1) catch e { code(e) }} {forwarded_never(0) catch e { code(e) }} {called(stop, 1)}")
+    r := stop(1)
+    io::println(f"{stored(stop(0))} {r catch e { code(e) }}")
+    stop(1) catch { io::println("a statement") }
+    0
+}

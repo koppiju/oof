@@ -300,6 +300,9 @@ impl<'p> Checker<'p> {
             .err(span, msg)
             .local_label(self.ex(l).span, format!("this operand has type `{ls}`"))
             .local_label(self.ex(r).span, format!("this operand has type `{rs}`"));
+        if let Some((why, hint)) = self.compared_functions_notes(l, r) {
+            return self.emit(d.note(why).hint(hint));
+        }
         let implicit = self.implicit_init_operand_note(l, r);
         let d = match (links, implicit) {
             (true, _) => {
@@ -311,6 +314,18 @@ impl<'p> Checker<'p> {
                 .hint("use `as` to convert one operand explicitly"),
         };
         self.emit(d);
+    }
+
+    /// Why the function pointers `l` and `r` have no common type and what to write instead, if they differ only in how
+    /// their errors are stored (`Checker::fn_error_storage_reason`).
+    fn compared_functions_notes(&mut self, l: ExprId, r: ExprId) -> Option<(String, String)> {
+        let (lt, rt) = (self.ety(l), self.ety(r));
+        let (lk, rk) = (self.kind_of(lt), self.kind_of(rt));
+        let (why, wider) = match self.fn_error_storage_reason(l, &lk, &rk) {
+            Some(why) => (why, rt),
+            None => (self.fn_error_storage_reason(r, &rk, &lk)?, lt),
+        };
+        Some((why, format!("declare both with the type `{}`", self.ty_str(wider))))
     }
 
     pub(super) fn report_undefined_operator(&mut self, op: BinOp, t: TyId, span: Span) {

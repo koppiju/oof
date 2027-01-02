@@ -41,6 +41,12 @@ impl Builder<'_, '_> {
         }
     }
 
+    /// Whether `result` holds the outcome of a function returning `never`: it has no value, so a call that comes back
+    /// has failed.
+    fn holds_only_failure(&self, result: Local) -> bool {
+        self.place_ty_id(&self.result_value_place(result)) == self.tcx.typed.common.never
+    }
+
     /// `dest = call` with the failure of `call` handled by `handler`; on success `dest` receives `ok` (the call's
     /// value, possibly converted). `call` is a call's outcome or a stored result (D228).
     pub(super) fn handle_into(&mut self, dest: &Place, call: ExprId, ok: ExprId, handler: &Handler) {
@@ -51,11 +57,15 @@ impl Builder<'_, '_> {
         let join = self.new_block();
 
         self.cur = split.succeeded;
-        self.call_results.push(result);
-        self.expr_into(dest, ok);
-        self.call_results.pop();
-        self.push(StatementKind::StorageDead(result));
-        self.goto(join);
+        if self.holds_only_failure(result) {
+            self.terminate(TerminatorKind::Unreachable);
+        } else {
+            self.call_results.push(result);
+            self.expr_into(dest, ok);
+            self.call_results.pop();
+            self.push(StatementKind::StorageDead(result));
+            self.goto(join);
+        }
 
         self.cur = split.failed;
         let error_ty = split.error_ty;

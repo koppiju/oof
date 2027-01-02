@@ -626,6 +626,27 @@ fn u32 (u32, u32) !MathErr op = div
 u32 r = op(6, 3)!!
 ```
 
+The errors may carry values, too. A set with such an error is stored in another form, so the compiler then puts a small
+function in between, which calls the original one and converts its error. This needs the name of a function or a
+lambda. A function pointer, e.g. a parameter, does not say which function to call, so it does not convert to such a type:
+
+```oof
+enum ParseErr(BadChar([char] text), Empty)
+
+u32 half(u32 n) !MathErr { n / 2 }
+
+u32 run(fn u32 (u32) !MathErr | ParseErr f) { f(4) catch 0 }
+
+run(half)                   // fine: `half` is known
+
+u32 run_other(fn u32 (u32) !MathErr f) {
+    run(f)                  // error: `f` may be any function
+}
+```
+
+Declare the parameter with the larger error type, or pass a lambda that calls the function: `run((x) => half(x)!)`. If no error of
+the larger set carries a value, function pointers convert like functions.
+
 ## Errors and traits
 
 A required trait function may declare an error type. Implementations may declare a subset of it, including none

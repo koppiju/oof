@@ -1,5 +1,6 @@
 //! Tests of monomorphization: the instances created for small programs.
 
+use crate::datastructures::ir::hir::ExprKind;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::{Program, load_source};
@@ -116,4 +117,61 @@ fn runaway_instantiation_is_reported() {
     let (_, errs) = super::run(&mut program, typed, crate::datastructures::library::LibraryFns::Reached);
     let e = errs.iter().find(|e| e.msg.contains("does not terminate")).expect("the error");
     assert_eq!(e.hints().len(), 1, "{e:#?}");
+}
+
+/// Error types for the conversions of functions: a variant set, sets that hold values, and what they are made of.
+const ERROR_TYPES: [&str; 9] = ["P", "Q", "V", "W", "P | Q", "P | V", "V | W", "P | V | W", "U"];
+
+/// A program with the error types [`ERROR_TYPES`].
+fn with_error_types(rest: &str) -> String {
+    format!("@copy enum P(A)\n@copy enum Q(B, C)\n@copy enum V(D(u32 n))\n@copy enum W(E(u8 a, u64 b), F)\nenum U = P | V\n{rest}")
+}
+
+#[test]
+fn a_function_has_one_adapter_per_error_type() {
+    let (p, t) = mono(&with_error_types(
+        "u32 f(u32 n) !P { n }\nu0 take(fn u32 (u32) !P | V g) { }\nu0 take_ids(fn u32 (u32) !P | Q g) { }\n\
+         u8 main() {\n take(f)\n take(f)\n take_ids(f)\n fn u32 (u32) !U g = f\n\
+         take((f as fn u32 (u32) !P | V))\n fn u32 (u32) !P | V | W h = f as fn u32 (u32) !P | V\n 0 }",
+    ));
+    let names = body_names(&p, &t);
+    let adapters: Vec<&String> = names.iter().filter(|n| n.starts_with("f as ")).collect();
+    assert_eq!(adapters, ["f as fn u32 (u32) !P | V", "f as fn u32 (u32) !P | V | W"]);
+    // an adapter calls the function itself, not another adapter
+    let f = t.bodies.keys().copied().find(|d| p.def(*d).name == "f").expect("`f`");
+    for (_, body) in t.bodies.iter().filter(|(d, _)| p.def(**d).name.starts_with("f as ")) {
+        assert!(body.exprs.iter().any(|e| matches!(e.kind, ExprKind::Call { callee, .. } if callee == f)));
+    }
+}
+
+/// The type checker and monomorphization agree on which error types are stored alike: a function pointer that the type
+/// checker converts never needs an adapter (`Mono::adapt_functions` would panic), and a named function always converts
+/// to a type with more errors.
+#[test]
+fn converted_function_pointers_need_no_adapter() {
+    let accepts = |src: &str| {
+        let mut diags = Diags::default();
+        let program = load_source(src, &mut diags);
+        check_program(&program, &mut diags);
+        !diags.has_errors()
+    };
+    let mut converted = Vec::new();
+    for from in ERROR_TYPES {
+        for to in ERROR_TYPES.into_iter().filter(|to| *to != from) {
+            let named = with_error_types(&format!("u32 f(u32 n) !{from} {{ n }}\nu8 main() {{ fn u32 (u32) !{to} g = f\n 0 }}"));
+            let pointer = with_error_types(&format!(
+                "u32 f(u32 n) !{from} {{ n }}\nu8 main() {{ mut fn u32 (u32) !{from} g = f\n fn u32 (u32) !{to} h = g\n 0 }}"
+            ));
+            let by_name = accepts(&named);
+            if by_name {
+                mono(&named);
+            }
+            if accepts(&pointer) {
+                assert!(by_name, "`{from}` to `{to}`");
+                mono(&pointer);
+                converted.push((from, to));
+            }
+        }
+    }
+    assert_eq!(converted, [("P", "P | Q"), ("Q", "P | Q"), ("P | V", "U"), ("U", "P | V")]);
 }
