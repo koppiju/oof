@@ -1,0 +1,15 @@
+//@ compile-fail: a part of `sync` storage cannot be locked on its own
+// Two tasks would add to the object at the same time: `*s` is not the variable, so there is no lock to take.
+use std.io
+use std.thread
+struct K(i64 a)
+sync *mut K s = new K(0)
+u0 add(i64 n) { for _i in 0..n { lock *s as mut v { v.a += 1 } } }
+u8 main() {
+    a := thread::spawn add(1_000_000)
+    b := thread::spawn add(1_000_000)
+    a->join()
+    b->join()
+    lock s as v { io::println(f"{v.a}") }
+    0
+}

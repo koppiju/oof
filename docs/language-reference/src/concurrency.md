@@ -437,6 +437,23 @@ lock, read or write. A
 locks: the lock, not the place holding the owner or link, protects shared storage
 ([Frozen values](types/indirection.md#frozen-values)).
 
+The lock protects the storage of the variable and everything it owns: fields, elements, payloads, and the objects behind
+its owners. So `*x`, `x.f` and `x[0]` cannot be used, linked to or locked outside of a block either:
+
+```oof,error
+struct Config(u32 limit)
+sync *mut Config config = new Config(10)
+
+# u8 main() {
+c := &*config                   // error: `config` is used outside of a `lock` block
+#     0
+# }
+```
+
+Outside of its blocks, only the variable as a whole can be named, as the target of a `lock` or in a link that lends it
+(`&config`, a `&sync *mut Config`). The owner in a variable that is not `sync` itself belongs to its function, so
+`&*o` and `lock *o as v` are fine for a local `*sync T o`: they name the whole shared object.
+
 Shared storage holds no links to other storage (only values, owners and `&sync` / `&mut sync` links): any thread
 could follow such a link under the lock and reach storage that no view protects. Tasks use shared variables of the
 enclosing function by link (`&mut sync`); shared globals are used directly. Struct fields cannot be declared `sync`
