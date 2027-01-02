@@ -1,0 +1,12 @@
+//@ compile-fail: asks the system for random bytes
+//@ compile-fail: reads the clock
+// The time and the random bytes of the system belong to a run of the program: the compiler's interpreter, whose clock and
+// random source answer the same every time, must not compute them. Without `@const`, these globals get their values when
+// the program starts.
+use std.random
+use std.time
+
+@const u64 SEED = random::next()
+@const i64 START = time::now().unix_secs()
+
+u8 main() { (SEED as i64 +% START) as u8 }
