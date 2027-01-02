@@ -1,28 +1,26 @@
 //! Helper attributes of generators (D239, `docs/language-reference/src/items/annotations.md#helper-attributes`):
 //! `attr(field) for Parser arg(?char short, [char] help)` declares `@arg(..)`, data for the generator of `Parser`,
-//! written on a type declared `@impl(Parser)`, its fields, variants, methods and their parameters.
+//! written on a type declared `@impl(Parser)`, its fields, variants, methods and their parameters. A declaration may
+//! name several traits (`for Serialize, Deserialize`), whose generators all read the attribute.
 //!
 //! A helper attribute is found through the traits that the item's type requests with `@impl(..)`, so a program
 //! needs no import for it. The checker checks the declarations (`check_helper_decls`) and every use: the name, the
 //! request of the trait, the kind of place and the arguments, constants of the declared types
-//! (`check_helper_uses`). The checked uses are kept in [`Annotations::helper_uses`] for the generators.
+//! (`check_helper_uses`; the arguments in `attr_args.rs`). The checked uses are kept in [`Annotations::helper_uses`] for the generators.
 //!
 //! [`Annotations::helper_uses`]: crate::datastructures::types::annotations::Annotations::helper_uses
 
 use std::collections::{BTreeSet, HashMap};
 
 use super::Checker;
+use super::attr_args::{DataTaker, TakerKind};
 use crate::datastructures::attributes::{AttrTarget, attribute};
 use crate::datastructures::ir::ast;
+use crate::datastructures::ir::attr_args::attribute_args;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::annotations::{AttrValue, HelperAttr, HelperSite, HelperTarget, HelperUse};
+use crate::datastructures::types::annotations::{DataParam, HelperAttr, HelperSite, HelperTarget, HelperUse};
 use crate::datastructures::types::def::{DefId, ModuleId};
-use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::suggest::closest;
-
-/// The parameter types a helper attribute may have, for messages.
-const DATA_TYPES: &str =
-    "integers, `u1`, `char`, `f32`, `f64`, text `[char]`, optionals `?T` and growable arrays `[T]` of these";
 
 /// A place with attributes, as the checker visits it.
 struct Site<'a> {
@@ -54,17 +52,11 @@ impl<'p> Checker<'p> {
         for (module, decl) in decls {
             self.enter_module(module);
             let targets = self.helper_targets(decl);
-            let Some(tr) = self.resolve_trait(&decl.trait_, decl.trait_.span) else { continue };
-            let name = &decl.name.name;
-            if !self.annotations.generators.contains_key(&tr) {
-                let trait_name = &self.program.def(tr).name;
-                let d = self
-                    .err(decl.trait_.span, format!("the trait `{trait_name}` has no generator"))
-                    .note(format!("a helper attribute is data for the generator of its trait; nothing reads `@{name}`"))
-                    .hint(format!("declare the generator: `@implements({trait_name}) Code derive(&Struct s) {{..}}`"));
-                self.emit(d);
+            let traits = self.helper_traits(decl);
+            if traits.is_empty() {
                 continue;
             }
+            let name = &decl.name.name;
             if let Some(spec) = attribute(name) {
                 let d = self
                     .err(decl.name.span, format!("`@{name}` is an attribute of the language"))
@@ -73,21 +65,43 @@ impl<'p> Checker<'p> {
                 self.emit(d);
                 continue;
             }
-            if let Some(first) = seen.get(&(tr, name.clone())) {
+            if let Some((tr, first)) = traits.iter().find_map(|t| Some((*t, *seen.get(&(*t, name.clone()))?))) {
                 let trait_name = &self.program.def(tr).name;
                 let d = self
                     .err(decl.name.span, format!("`@{name}` is declared twice for `{trait_name}`"))
-                    .local_label(*first, "first declared here")
+                    .local_label(first, "first declared here")
                     .hint("remove one of the declarations");
                 self.emit(d);
                 continue;
             }
-            seen.insert((tr, name.clone()), decl.name.span);
+            seen.extend(traits.iter().map(|t| ((*t, name.clone()), decl.name.span)));
             let params = self.helper_params(decl);
-            let helper =
-                HelperAttr { trait_: tr, name: name.clone(), targets, params, module, span: decl.name.span };
+            let helper = HelperAttr { traits, name: name.clone(), targets, params, module, span: decl.name.span };
             self.annotations.helpers.push(helper);
         }
+    }
+
+    /// The traits of a declaration, reporting repeated ones and those without a generator.
+    fn helper_traits(&mut self, decl: &ast::AttrDecl) -> Vec<DefId> {
+        let mut traits = vec![];
+        for path in &decl.traits {
+            let Some(tr) = self.resolve_trait(path, path.span) else { continue };
+            let (name, trait_name) = (&decl.name.name, &self.program.def(tr).name);
+            if traits.contains(&tr) {
+                let d = self.err(path.span, format!("the trait `{trait_name}` is listed twice"));
+                let d = d.fix(self.removal(format!("remove `{trait_name}`"), path.span));
+                self.emit(d);
+            } else if self.annotations.generators.contains_key(&tr) {
+                traits.push(tr);
+            } else {
+                let d = self
+                    .err(path.span, format!("the trait `{trait_name}` has no generator"))
+                    .note(format!("a helper attribute is data for the generator of its trait; nothing reads `@{name}`"))
+                    .hint(format!("declare the generator: `@implements({trait_name}) Code derive(&Struct s) {{..}}`"));
+                self.emit(d);
+            }
+        }
+        traits
     }
 
     /// The targets of a declaration, reporting unknown and repeated ones.
@@ -117,15 +131,16 @@ impl<'p> Checker<'p> {
             let d = self
                 .err(decl.name.span, format!("`@{}` can be written nowhere", decl.name.name))
                 .note(format!("the list after `attr` names where it may be written: {keywords}"))
-                .hint(format!("write e.g. `attr(field) for {} {}(..)`", super::path_str(&decl.trait_), decl.name.name));
+                .hint(format!("write e.g. `attr(field) for {} {}(..)`", super::path_str(&decl.traits[0]), decl.name.name));
             self.emit(d);
         }
         targets
     }
 
-    /// The lowered parameters of a declaration, reporting repeated names and types that are no attribute data.
-    fn helper_params(&mut self, decl: &ast::AttrDecl) -> Vec<(String, TyId)> {
-        let mut params: Vec<(String, TyId)> = vec![];
+    /// The lowered parameters of a declaration, reporting repeated names, types that are no attribute data and default
+    /// values that are no constants of the type.
+    fn helper_params(&mut self, decl: &ast::AttrDecl) -> Vec<DataParam> {
+        let mut params: Vec<DataParam> = vec![];
         let mut spans: HashMap<&str, Span> = HashMap::new();
         for p in &decl.params {
             let ty = self.lower_ty(&p.ty);
@@ -138,27 +153,9 @@ impl<'p> Checker<'p> {
                 continue;
             }
             spans.insert(&p.name.name, p.name.span);
-            if !self.is_attr_data(ty, true) && ty != self.common.error {
-                let found = self.ty_str(ty);
-                let d = self
-                    .err(p.ty.span, format!("a helper attribute cannot take a `{found}`"))
-                    .note(format!("its arguments are constants written in the attribute: {DATA_TYPES}"))
-                    .hint("take the value as text or a number");
-                self.emit(d);
-            }
-            params.push((p.name.name.clone(), ty));
+            params.push(self.data_param(&p.name.name, (ty, p.ty.span), p.default.as_deref(), TakerKind::Helper));
         }
         params
-    }
-
-    /// Whether `ty` is a type of attribute data (`DATA_TYPES`); `nested`: an optional or array may wrap it.
-    fn is_attr_data(&self, ty: TyId, nested: bool) -> bool {
-        match self.types.kind(ty) {
-            TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char => true,
-            TyKind::Buffer(e) if *e == self.common.char => true,
-            TyKind::Optional(t) | TyKind::Buffer(t) => nested && self.is_attr_data(*t, false),
-            _ => false,
-        }
     }
 
     // --------------------------------------------------------------------------------------------
@@ -282,11 +279,11 @@ impl<'p> Checker<'p> {
             return;
         }
         let matching: Vec<usize> =
-            declared.iter().copied().filter(|i| requested.contains(&self.annotations.helpers[*i].trait_)).collect();
+            declared.iter().copied().filter(|i| self.annotations.helpers[*i].is_for(&requested)).collect();
         let helper = match matching.as_slice() {
             [] => return self.report_unrequested_helper(site, a, declared[0]),
             [one] => *one,
-            [first, second, ..] => return self.report_ambiguous_helper(a, *first, *second),
+            [first, second, ..] => return self.report_ambiguous_helper(a, *first, *second, &requested),
         };
         let h = self.annotations.helpers[helper].clone();
         if !h.targets.contains(&site.target) {
@@ -294,12 +291,19 @@ impl<'p> Checker<'p> {
             let d = self
                 .err(a.span, format!("`@{name}` cannot be written on {}", site.target.describe()))
                 .label(h.module, h.span, format!("`@{name}` is declared for {} here", allowed.join(", ")))
-                .note(format!("the generator of `{}` reads `@{name}` only there", self.program.def(h.trait_).name))
+                .note(format!("{} `@{name}` only there", self.readers_of(&h)))
                 .fix(self.removal(format!("remove `@{name}`"), a.span));
             self.emit(d);
             return;
         }
-        if let Some(args) = self.helper_args(&h, a) {
+        let taker = DataTaker {
+            kind: TakerKind::Helper,
+            name: format!("@{name}"),
+            params: &h.params,
+            module: h.module,
+            span: h.span,
+        };
+        if let Some(args) = self.data_args(&taker, &attribute_args(a), a.span) {
             let span = a.span;
             let used = HelperUse { helper, site: site.site, module: site.module, span, args };
             self.annotations.helper_uses.push(used);
@@ -313,7 +317,7 @@ impl<'p> Checker<'p> {
             .annotations
             .helpers
             .iter()
-            .filter(|h| requested.contains(&h.trait_) && h.targets.contains(&site.target))
+            .filter(|h| h.is_for(requested) && h.targets.contains(&site.target))
             .map(|h| h.name.as_str())
             .collect();
         let mut d = self.err(a.span, format!("unknown attribute `@{name}`"));
@@ -336,182 +340,58 @@ impl<'p> Checker<'p> {
 
     /// `a` names the helper attribute `helper`, but the type of the site does not request its trait.
     fn report_unrequested_helper(&mut self, site: &Site, a: &ast::Attribute, helper: usize) {
-        let h = &self.annotations.helpers[helper];
-        let (name, trait_name) = (h.name.clone(), self.program.def(h.trait_).name.clone());
+        let h = self.annotations.helpers[helper].clone();
+        let name = &h.name;
+        let wanted = |sep: &str, form: &dyn Fn(&str) -> String| {
+            h.traits.iter().map(|t| form(&self.program.def(*t).name)).collect::<Vec<_>>().join(sep)
+        };
+        let (impls, traits) = (wanted(" or ", &|t| format!("`@impl({t})`")), wanted(" or ", &|t| format!("`{t}`")));
         let mut d = self
-            .err(a.span, format!("`@{name}` needs `@impl({trait_name})`"))
-            .label(h.module, h.span, format!("`@{name}` is data for the generator of `{trait_name}`"));
+            .err(a.span, format!("`@{name}` needs {impls}"))
+            .label(h.module, h.span, format!("`@{name}` is data for the generator of {traits}"));
         d = match site.owner {
             Some(owner) => {
                 let ty = self.program.def(owner);
                 let (ty_name, ty_span, ty_module) = (ty.name.clone(), ty.span, ty.module);
-                d.label(ty_module, ty_span, format!("`{ty_name}` does not request `{trait_name}`"))
-                    .note(format!("`@{name}` only has a meaning where the generator of `{trait_name}` runs"))
-                    .hint(format!("declare `{ty_name}` with `@impl({trait_name})`, or remove `@{name}`"))
+                d.label(ty_module, ty_span, format!("`{ty_name}` does not request {traits}"))
+                    .note(format!("`@{name}` only has a meaning where the generator of {traits} runs"))
+                    .hint(format!("declare `{ty_name}` with {impls}, or remove `@{name}`"))
             }
             None => d
-                .note(format!("`@{name}` is written on the items of a type declared `@impl({trait_name})`"))
+                .note(format!("`@{name}` is written on the items of a type declared {impls}"))
                 .hint(format!("move the function into an `impl` of such a type, or remove `@{name}`")),
         };
         self.emit(d);
     }
 
-    /// Two requested traits declare a helper attribute named like `a`.
-    fn report_ambiguous_helper(&mut self, a: &ast::Attribute, first: usize, second: usize) {
+    /// "the generator of `A` reads" or "the generators of `A` and `B` read", for the traits of `h`.
+    fn readers_of(&self, h: &HelperAttr) -> String {
+        let names: Vec<String> = h.traits.iter().map(|t| format!("`{}`", self.program.def(*t).name)).collect();
+        match names.as_slice() {
+            [one] => format!("the generator of {one} reads"),
+            _ => format!("the generators of {} read", names.join(" and ")),
+        }
+    }
+
+    /// Two declarations of helper attributes named like `a` are for requested traits.
+    fn report_ambiguous_helper(&mut self, a: &ast::Attribute, first: usize, second: usize, requested: &BTreeSet<DefId>) {
         let (f, s) = (&self.annotations.helpers[first], &self.annotations.helpers[second]);
-        let (tf, ts) = (self.program.def(f.trait_).name.clone(), self.program.def(s.trait_).name.clone());
+        let trait_name = |h: &HelperAttr| {
+            let tr = h.traits.iter().find(|t| requested.contains(t)).expect("a requested trait");
+            self.program.def(*tr).name.clone()
+        };
+        let (tf, ts) = (trait_name(f), trait_name(s));
         let d = self
             .err(a.span, format!("`@{}` is ambiguous", a.name.name))
             .label(f.module, f.span, format!("declared for `{tf}` here"))
             .label(s.module, s.span, format!("and for `{ts}` here"))
             .note("both traits are requested with `@impl(..)`, so either generator could read it")
-            .hint("rename one of the helper attributes in its library");
+            .hint(format!(
+                "declare it once for both in the library, `attr(..) for {tf}, {ts} {}(..)`, or rename one of them",
+                a.name.name
+            ));
         self.emit(d);
     }
-
-    // --------------------------------------------------------------------------------------------
-    // arguments
-    // --------------------------------------------------------------------------------------------
-
-    /// The values of the arguments of `a`, a use of `h`, in parameter order (`None` after a reported error). An
-    /// argument is positional or named (`help = "text"`), the named ones after the positional ones.
-    fn helper_args(&mut self, h: &HelperAttr, a: &ast::Attribute) -> Option<Vec<AttrValue>> {
-        let mut values: Vec<Option<AttrValue>> = vec![None; h.params.len()];
-        let mut ok = true;
-        let mut named = false;
-        for (i, arg) in a.args.iter().enumerate() {
-            let (index, value) = match &arg.kind {
-                ast::ExprKind::Assign { op: None, place, value } => {
-                    named = true;
-                    match self.named_param(h, place) {
-                        Some(index) => (index, value.as_ref()),
-                        None => {
-                            ok = false;
-                            continue;
-                        }
-                    }
-                }
-                _ if named => {
-                    let d = self
-                        .err(arg.span, "a positional argument after a named one")
-                        .note("the positional arguments come first, in the order of the parameters")
-                        .hint("name this argument too, `name = value`");
-                    self.emit(d);
-                    ok = false;
-                    continue;
-                }
-                _ if i >= h.params.len() => {
-                    let d = self
-                        .err(arg.span, format!("`@{}` takes {} arguments", h.name, h.params.len()))
-                        .label(h.module, h.span, "declared here")
-                        .fix(self.removal("remove the argument", arg.span));
-                    self.emit(d);
-                    ok = false;
-                    continue;
-                }
-                _ => (i, arg),
-            };
-            if values[index].is_some() {
-                let d = self
-                    .err(arg.span, format!("the parameter `{}` is given twice", h.params[index].0))
-                    .hint("remove one of the arguments");
-                self.emit(d);
-                ok = false;
-                continue;
-            }
-            match self.attr_value(value, h.params[index].1) {
-                Some(v) => values[index] = Some(v),
-                None => {
-                    let (param, ty) = (&h.params[index].0, self.ty_str(h.params[index].1));
-                    let d = self
-                        .err(value.span, format!("`{param}` takes a `{ty}` constant"))
-                        .label(h.module, h.span, format!("`@{}` is declared here", h.name))
-                        .note("an argument of a helper attribute is a literal: a number, `true`, `'c'`, \"text\", \
-                               `none`, `some(..)` or `[..]`")
-                        .hint(format!("write a `{ty}` literal"));
-                    self.emit(d);
-                    ok = false;
-                }
-            }
-        }
-        let missing: Vec<&str> = (0..h.params.len())
-            .filter(|i| values[*i].is_none() && !matches!(self.types.kind(h.params[*i].1), TyKind::Optional(_)))
-            .map(|i| h.params[i].0.as_str())
-            .collect();
-        if ok && !missing.is_empty() {
-            let list: Vec<String> = missing.iter().map(|m| format!("`{m}`")).collect();
-            let d = self
-                .err(a.span, format!("`@{}` needs {}", h.name, list.join(", ")))
-                .label(h.module, h.span, format!("`@{}` is declared here", h.name))
-                .note("only the optional parameters (`?T`) may be left out")
-                .hint(format!("write e.g. `@{}({} = ..)`", h.name, missing[0]));
-            self.emit(d);
-            return None;
-        }
-        ok.then(|| values.into_iter().map(|v| v.unwrap_or(AttrValue::None)).collect())
-    }
-
-    /// The parameter `place` names in a named argument `place = value`.
-    fn named_param(&mut self, h: &HelperAttr, place: &ast::Expr) -> Option<usize> {
-        let name = match &place.kind {
-            ast::ExprKind::Path { path, type_args } if path.segments.len() == 1 && type_args.is_empty() => {
-                path.segments[0].name.as_str()
-            }
-            _ => {
-                self.error_hint(place.span, "expected the name of a parameter", "write `name = value`");
-                return None;
-            }
-        };
-        let found = h.params.iter().position(|(p, _)| p == name);
-        if found.is_none() {
-            let params: Vec<String> = h.params.iter().map(|(p, _)| format!("`{p}`")).collect();
-            let mut d = self
-                .err(place.span, format!("`@{}` has no parameter `{name}`", h.name))
-                .label(h.module, h.span, format!("`@{}` is declared here", h.name))
-                .note(match params.is_empty() {
-                    true => "it has no parameters".to_string(),
-                    false => format!("its parameters are {}", params.join(", ")),
-                });
-            if let Some(near) = closest(name, h.params.iter().map(|(p, _)| p.as_str())) {
-                d = d.hint(format!("did you mean `{near}`?"));
-            }
-            self.emit(d);
-        }
-        found
-    }
-
-    /// The constant `e` as a value of type `ty`, if it is one.
-    fn attr_value(&self, e: &ast::Expr, ty: TyId) -> Option<AttrValue> {
-        use ast::{ExprKind as E, Lit};
-        let kind = self.types.kind(ty).clone();
-        match (&e.kind, kind) {
-            (E::Paren(inner), _) => self.attr_value(inner, ty),
-            (E::None, TyKind::Optional(_)) => Some(AttrValue::None),
-            (E::Some(inner), TyKind::Optional(t)) => Some(AttrValue::Some(Box::new(self.attr_value(inner, t)?))),
-            (_, TyKind::Optional(t)) => Some(AttrValue::Some(Box::new(self.attr_value(e, t)?))),
-            (E::Lit(Lit::Int { value, .. }), TyKind::Int(it)) => int_in(*value as i128, it.range()),
-            (E::Unary { op: ast::UnOp::Neg, operand }, TyKind::Int(it)) => match &operand.kind {
-                E::Lit(Lit::Int { value, .. }) => int_in(-(*value as i128), it.range()),
-                _ => None,
-            },
-            (E::Lit(Lit::Float { value, .. }), TyKind::Float(_)) => Some(AttrValue::Float(*value)),
-            (E::Lit(Lit::Int { value, .. }), TyKind::Float(_)) => Some(AttrValue::Float(*value as f64)),
-            (E::Lit(Lit::Bool(b)), TyKind::Bool) => Some(AttrValue::Bool(*b)),
-            (E::Lit(Lit::Char(c)), TyKind::Char) => Some(AttrValue::Char(*c)),
-            (E::Lit(Lit::Str(bytes)), TyKind::Buffer(c)) if c == self.common.char => {
-                Some(AttrValue::Text(String::from_utf8_lossy(bytes).into_owned()))
-            }
-            (E::List(elems), TyKind::Buffer(t)) => {
-                elems.iter().map(|x| self.attr_value(x, t)).collect::<Option<Vec<_>>>().map(AttrValue::List)
-            }
-            _ => None,
-        }
-    }
-}
-
-/// `value` as an integer value, if it lies in `range`.
-fn int_in(value: i128, (lo, hi): (i128, i128)) -> Option<AttrValue> {
-    (lo..=hi).contains(&value).then_some(AttrValue::Int(value))
 }
 
 /// Whether `target` is a place of the language's attribute table that can hold helper attributes too (checked by

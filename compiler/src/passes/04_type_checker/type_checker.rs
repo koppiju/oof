@@ -54,6 +54,7 @@
 mod affinity;
 mod aliases;
 mod assoc_consts;
+mod attr_args;
 mod body;
 mod default_conditions;
 mod defaults;

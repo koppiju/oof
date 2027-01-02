@@ -143,8 +143,9 @@ member          = { attribute } [ "pub" ] ( function_decl | global_decl ) ;     
 extern_block    = "extern" string_literal "{" { member } "}" ;
 
 // own attributes                                             (Annotations)
-attr_decl       = "attr" "(" [ attr_target { "," attr_target } [ "," ] ] ")" "for" path identifier
-                  "(" [ type identifier { "," type identifier } [ "," ] ] ")" ;
+attr_decl       = "attr" "(" [ attr_target { "," attr_target } [ "," ] ] ")" "for" path { "," path } identifier
+                  "(" [ attr_param { "," attr_param } [ "," ] ] ")" ;
+attr_param      = type identifier [ "=" expression ] ;
 attr_target     = identifier | keyword ;                       // `struct`, `field`, ...
 ```
 

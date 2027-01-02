@@ -98,21 +98,23 @@ pub enum ItemKind {
 
 /// `attr(field, variant) for Parser arg(?char short, [char] help)` (D239,
 /// `docs/language-reference/src/items/annotations.md#helper-attributes`): an attribute `@arg(..)` that the generator
-/// of `Parser` reads, written on the items of a type declared `@impl(Parser)`.
+/// of `Parser` reads, written on the items of a type declared `@impl(Parser)`. After `for`, there may be several traits.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AttrDecl {
     /// the kinds of places it may be written (`struct`, `enum`, `field`, `variant`, `fn`, `param`), as written
     pub targets: Vec<Ident>,
-    pub trait_: Path,
+    /// the traits whose generators read it, at least one
+    pub traits: Vec<Path>,
     pub name: Ident,
     pub params: Vec<AttrParam>,
 }
 
-/// A parameter `T name` of a helper attribute.
+/// A parameter `T name` or `T name = value` of a helper attribute.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AttrParam {
     pub ty: Type,
     pub name: Ident,
+    pub default: Option<Box<Expr>>,
     pub span: Span,
 }
 

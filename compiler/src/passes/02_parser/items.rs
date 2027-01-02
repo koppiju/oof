@@ -206,7 +206,7 @@ impl Parser {
         matches!(self.peek(), TokenKind::Ident(name) if name == "attr") && self.nth_is(1, Punct::LParen)
     }
 
-    /// `attr ( target {, target} ) for Trait name ( [T name {, T name} [,]] )`.
+    /// `attr ( target {, target} ) for Trait {, Trait} name ( [T name [= value] {, T name [= value]} [,]] )`.
     fn attr_decl(&mut self) -> PResult<AttrDecl> {
         self.bump();
         let targets = self.delimited(false, |p| {
@@ -227,7 +227,10 @@ impl Parser {
             Ok(targets)
         })?;
         self.expect_kw(Keyword::For)?;
-        let trait_ = self.path()?;
+        let mut traits = vec![self.path()?];
+        while self.eat(Punct::Comma) {
+            traits.push(self.path()?);
+        }
         let name = self.expect_ident()?;
         let params = self.delimited(false, |p| {
             p.expect(Punct::LParen)?;
@@ -236,7 +239,8 @@ impl Parser {
                 let lo = p.span().lo;
                 let ty = p.ty()?;
                 let name = p.expect_ident()?;
-                params.push(AttrParam { ty, name, span: p.span_from(lo) });
+                let default = if p.eat(Punct::Eq) { Some(Box::new(p.expr()?)) } else { None };
+                params.push(AttrParam { ty, name, default, span: p.span_from(lo) });
                 if !p.eat(Punct::Comma) {
                     break;
                 }
@@ -244,7 +248,7 @@ impl Parser {
             p.expect(Punct::RParen)?;
             Ok(params)
         })?;
-        Ok(AttrDecl { targets, trait_, name, params })
+        Ok(AttrDecl { targets, traits, name, params })
     }
 
     /// Items between `{` and `}` of a trait, impl or extern block.

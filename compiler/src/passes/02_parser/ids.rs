@@ -132,7 +132,12 @@ impl Renumber<'_> {
                 self.items(&mut i.items);
             }
             ItemKind::Extern(e) => self.items(&mut e.items),
-            ItemKind::Attr(a) => a.params.iter_mut().for_each(|p| self.ty(&mut p.ty)),
+            ItemKind::Attr(a) => {
+                for p in &mut a.params {
+                    self.ty(&mut p.ty);
+                    p.default.iter_mut().for_each(|e| self.expr(e));
+                }
+            }
         }
     }
 

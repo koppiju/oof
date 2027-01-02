@@ -11,6 +11,7 @@ use std::fmt::Write as _;
 
 use super::requests::{Helper, Request};
 use crate::datastructures::ir::ast::{self, ExprKind, ItemKind, Lit, TypeKind, UnOp};
+use crate::datastructures::ir::attr_args::{WrittenArg, attribute_args};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::display::with_type_args;
@@ -159,7 +160,7 @@ impl Writer<'_> {
             .iter()
             .filter_map(|a| {
                 let decl = self.decls.iter().find(|d| d.name.name == a.name.name)?;
-                let args: Vec<String> = arguments(decl, a).iter().zip(&decl.params).map(|(arg, p)| value(arg, &p.ty)).collect();
+                let args: Vec<String> = arguments(decl, a).iter().zip(&decl.params).map(|(arg, p)| argument(*arg, p)).collect();
                 Some(format!("Attr({}, {})", literal(&a.name.name), list("Value", &args)))
             })
             .collect();
@@ -167,39 +168,40 @@ impl Writer<'_> {
     }
 }
 
-/// The argument given for each parameter of `decl` in the use `a` (positional, then named), `None` if left out.
-fn arguments<'a>(decl: &ast::AttrDecl, a: &'a ast::Attribute) -> Vec<Option<&'a ast::Expr>> {
+/// The argument given for each parameter of `decl` in the use `a`, `None` if left out.
+fn arguments<'a>(decl: &ast::AttrDecl, a: &'a ast::Attribute) -> Vec<Option<WrittenArg<'a>>> {
     let mut args = vec![None; decl.params.len()];
-    for (i, arg) in a.args.iter().enumerate() {
-        match &arg.kind {
-            ExprKind::Assign { op: None, place, value } => {
-                let ExprKind::Path { path, .. } = &place.kind else { continue };
-                let name = &path.segments[0].name;
-                if let Some(p) = decl.params.iter().position(|p| &p.name.name == name) {
-                    args[p] = Some(value.as_ref());
-                }
-            }
-            _ if i < args.len() => args[i] = Some(arg),
-            _ => {}
+    for (at, arg) in attribute_args(a).into_iter().enumerate() {
+        if let Some(p) = arg.param(at, decl.params.iter().map(|p| p.name.name.as_str())) {
+            args[p] = Some(arg);
         }
     }
     args
 }
 
-/// The `Value` of the argument `arg` (`None`: left out) of a parameter of type `ty`. The type checker has checked the
-/// argument against the type; what does not fit is passed as `Value::Missing`.
-fn value(arg: &Option<&ast::Expr>, ty: &ast::Type) -> String {
-    let Some(e) = arg else { return "Value::Missing".into() };
+/// The `Value` of the argument `arg` of the parameter `param`, its default value if the argument is left out.
+fn argument(arg: Option<WrittenArg>, param: &ast::AttrParam) -> String {
+    match arg {
+        Some(WrittenArg::Positional(e) | WrittenArg::Named { value: e, .. }) => value(e, &param.ty),
+        Some(WrittenArg::Flag(_)) => "Value::Bool(true)".into(),
+        Some(WrittenArg::BadName(_)) => "Value::Missing".into(),
+        None => param.default.as_ref().map_or_else(|| "Value::Missing".into(), |e| value(e, &param.ty)),
+    }
+}
+
+/// The `Value` of the constant `e` of type `ty`. The type checker has checked it against the type; what does not fit is
+/// passed as `Value::Missing`.
+fn value(e: &ast::Expr, ty: &ast::Type) -> String {
     let e = strip_parens(e);
     match (&ty.kind, &e.kind) {
         (TypeKind::Optional(_), ExprKind::None) => "Value::Missing".into(),
-        (TypeKind::Optional(inner), ExprKind::Some(x)) => value(&Some(x), inner),
-        (TypeKind::Optional(inner), _) => value(&Some(e), inner),
+        (TypeKind::Optional(inner), ExprKind::Some(x)) => value(x, inner),
+        (TypeKind::Optional(inner), _) => value(e, inner),
         (TypeKind::Buffer(elem), ExprKind::Lit(Lit::Str(bytes))) if is_named(elem, "char") => {
             format!("Value::Text({})", literal(&String::from_utf8_lossy(bytes)))
         }
         (TypeKind::Buffer(elem), ExprKind::List(items)) => {
-            let items: Vec<String> = items.iter().map(|x| value(&Some(x), elem)).collect();
+            let items: Vec<String> = items.iter().map(|x| value(x, elem)).collect();
             format!("Value::List({})", list("Value", &items))
         }
         (TypeKind::Path { path, .. }, _) => scalar(&path.segments.last().expect("a segment").name, e),

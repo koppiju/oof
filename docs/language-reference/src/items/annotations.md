@@ -140,8 +140,10 @@ pub attr(struct) for Parser about([char] text)
 ```
 
 ```ebnf
-attr_decl = [ "pub" ] "attr" "(" target { "," target } ")" "for" path identifier "(" [ params ] ")" terminator ;
-target    = "struct" | "enum" | "field" | "variant" | "fn" | "param" ;
+attr_decl  = [ "pub" ] "attr" "(" target { "," target } ")" "for" path { "," path } identifier
+             "(" [ attr_param { "," attr_param } ] ")" terminator ;
+target     = "struct" | "enum" | "field" | "variant" | "fn" | "param" ;
+attr_param = type identifier [ "=" expression ] ;
 ```
 
 The target says where the attribute may be written: on a struct, on an enum, on a field (of a struct or of a variant,
@@ -158,14 +160,18 @@ struct Options(
 ```
 
 1. The attribute works only on a type that has `@impl` with this trait, and on the parts of such a type. It needs no
-   import.
+   import. A declaration may name several traits, `attr(field) for Serialize, Deserialize name([char] text)`. Then `@impl`
+   with one of them is enough, and the generators of all of them read the attribute.
 2. It is written at most once per place.
 3. The parameters can have these types: integers, `u1`, `char`, `f32`, `f64`, `[char]`, and optionals `?T` and growable
    arrays `[T]` of them.
-4. Arguments are given in order or by name, the named ones last. Only those of an optional type may be left out. An
-   optional parameter takes the value directly: `short = 'v'`.
-5. Every argument is a literal: a number, `true`, `'c'`, `"text"`, `none`, `some(..)` or `[..]`.
-6. Fields, variants and parameters take helper attributes only.
+4. Arguments are given in order or by name, the named ones last. An optional parameter takes the value directly:
+   `short = 'v'`.
+5. An argument may be left out if the parameter has a default value (`u1 hidden = false`) or an optional type, which stands
+   for `none`.
+6. The name of a `u1` parameter alone is short for `true`: `@arg(hidden)` means `@arg(hidden = true)`.
+7. Every argument and every default value is a literal: a number, `true`, `'c'`, `"text"`, `none`, `some(..)` or `[..]`.
+8. Fields, variants and parameters take helper attributes only.
 
 The generator reads the arguments with `f.attr[arg]`, on the description of a type, a field or a variant. The result is
 an optional: `none` if the attribute is not there, otherwise a struct with the parameters as fields (`a.help`,

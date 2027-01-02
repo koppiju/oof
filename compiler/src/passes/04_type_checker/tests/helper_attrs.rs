@@ -89,6 +89,36 @@ fn declarations_are_checked() {
 }
 
 #[test]
+fn an_attribute_for_several_traits_works_with_each_of_them() {
+    let lib = "trait Writer { u32 size(); }\n@implements(Writer) Code derive_writer(&Struct s) { Code::empty() }\n\
+               attr(field) for Parser, Writer key([char] name)\n";
+    for traits in ["Parser", "Writer", "Parser, Writer"] {
+        assert_eq!(uses(&format!("{lib}@impl({traits}) struct S(@key(\"x\") u1 v)")).len(), 1);
+    }
+    lib_err(&format!("{lib}struct S(@key(\"x\") u1 v)"), "`@key` needs `@impl(Parser)` or `@impl(Writer)`");
+    lib_err(&format!("{lib}attr(field) for Writer key()"), "`@key` is declared twice for `Writer`");
+    lib_err("attr(field) for Parser, Parser key()", "the trait `Parser` is listed twice");
+}
+
+#[test]
+fn arguments_left_out_have_the_default_value() {
+    let lib = "attr(field) for Parser key(u1 skip = false, [char] name = \"-\", ?u1 sure, u32 n = 3)\n";
+    let args = |args: &str| uses(&format!("{lib}@impl(Parser) struct S(@key{args} u1 v)")).remove(0).args;
+    let (yes, no) = (AttrValue::Bool(true), AttrValue::Bool(false));
+    let dash = AttrValue::Text("-".into());
+    assert_eq!(args(""), [no.clone(), dash.clone(), AttrValue::None, AttrValue::Int(3)]);
+    // a name alone is `true`
+    assert_eq!(args("(skip, n = 4)"), [yes.clone(), dash.clone(), AttrValue::None, AttrValue::Int(4)]);
+    assert_eq!(args("(false, sure)"), [no, dash, AttrValue::Some(Box::new(yes)), AttrValue::Int(3)]);
+    let wrong = |args: &str, needle: &str| lib_err(&format!("{lib}@impl(Parser) struct S(@key{args} u1 v)"), needle);
+    wrong("(name)", "`name` takes a `[char]` constant [a name without a value is short for `name = true`");
+    wrong("(skp)", "`@key` has no parameter `skp`");
+    wrong("(skip, skip = true)", "the parameter `skip` is given twice");
+    wrong("(skip, \"x\")", "a positional argument after a named one");
+    lib_err("attr(field) for Parser key(u32 n = \"x\")", "the default value of `n` must be a `u32` constant");
+}
+
+#[test]
 fn uses_need_the_request_of_the_trait() {
     err_labeled(
         &format!("{LIB}struct Opts(@arg(help = \"h\", level = 1) u1 v)\nu8 main() {{ 0 }}"),

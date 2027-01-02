@@ -5,7 +5,7 @@
 //! The type checker records and checks all of them; running a generator needs compile-time evaluation and is not
 //! part of the front end, so a request produces no impl yet.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
@@ -114,18 +114,35 @@ impl HelperTarget {
     }
 }
 
+/// A parameter that takes a constant: one of a helper attribute, or a setting of a generator.
+#[derive(Debug, Clone, PartialEq)]
+pub struct DataParam {
+    pub name: String,
+    pub ty: TyId,
+    /// the value if the argument is left out: the default value, or `none` for an optional type; `None` if it must be
+    /// given
+    pub default: Option<AttrValue>,
+}
+
 /// A helper attribute `attr(targets) for Trait name(params)`: data for the generator of `Trait`, written on the
 /// items of a type declared `@impl(Trait)`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HelperAttr {
-    pub trait_: DefId,
+    /// the traits whose generators read it, at least one
+    pub traits: Vec<DefId>,
     pub name: String,
     pub targets: Vec<HelperTarget>,
-    /// the parameters with their types; an optional one (`?T`) may be left out
-    pub params: Vec<(String, TyId)>,
+    pub params: Vec<DataParam>,
     pub module: ModuleId,
     /// the declaration's name
     pub span: Span,
+}
+
+impl HelperAttr {
+    /// Whether the generator of one of the traits `requested` reads it.
+    pub fn is_for(&self, requested: &BTreeSet<DefId>) -> bool {
+        self.traits.iter().any(|t| requested.contains(t))
+    }
 }
 
 /// A place a helper attribute is written on.
@@ -139,7 +156,7 @@ pub enum HelperSite {
     Param(DefId, usize),
 }
 
-/// A constant argument of a helper attribute.
+/// A constant argument of a helper attribute or a setting of a generator.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AttrValue {
     Int(i128),

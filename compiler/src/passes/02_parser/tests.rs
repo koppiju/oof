@@ -2105,7 +2105,7 @@ fn attribute_declarations() {
     let ItemKind::Attr(a) = item.kind else { panic!("an attribute declaration") };
     let targets: Vec<&str> = a.targets.iter().map(|t| t.name.as_str()).collect();
     assert_eq!(targets, ["field", "struct", "fn"]);
-    assert_eq!(a.trait_.segments.len(), 2);
+    assert_eq!(a.traits[0].segments.len(), 2);
     assert_eq!(a.name.name, "arg");
     let params: Vec<String> = a.params.iter().map(|p| format!("{} {}", ty_str(&p.ty), p.name.name)).collect();
     assert_eq!(params, ["?char short", "[char] help"]);

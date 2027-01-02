@@ -17,7 +17,7 @@ pub(super) struct Generator {
     pub(super) takes_item: bool,
 }
 
-/// A helper attribute `attr(..) for Trait name(params)`.
+/// A helper attribute `attr(..) for Trait name(params)`, for one of the traits it is declared for.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Helper<'p> {
     pub(super) trait_: DefId,
@@ -77,8 +77,10 @@ pub(super) fn helpers(program: &Program) -> Vec<Helper<'_>> {
     for m in &program.modules {
         for item in &m.ast.items {
             let ItemKind::Attr(decl) = &item.kind else { continue };
-            if let Some(Binding::Def(trait_)) = program.resolve_path(m.id, &decl.trait_) {
-                found.push(Helper { trait_, decl });
+            for path in &decl.traits {
+                if let Some(Binding::Def(trait_)) = program.resolve_path(m.id, path) {
+                    found.push(Helper { trait_, decl });
+                }
             }
         }
     }
