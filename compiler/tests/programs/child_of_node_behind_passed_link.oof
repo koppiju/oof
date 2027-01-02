@@ -1,0 +1,36 @@
+//@ panic: runtime check L0004 in f failed
+// `take` gets a link to `b`, which stays in `o`. The child it takes out of `b` keeps its link to `b`, and `o` is destroyed
+// with `b` in it: the check stays, and it fails.
+use std.io
+struct Node(u32 id, ?*mut Node left, ?&mut Node parent)
+struct Outer(u32 id, ?*mut Node box)
+*mut Node leaf(u32 id) { new Node(id, none, none) }
+u0 set_left(&mut Node p, *mut Node k) {
+    k.parent = some(p)
+    p.left = some(k)
+}
+?*mut Node take(&mut Node n, u32 d) {
+    if d > 0 { return take(n, d - 1) }
+    k := n.left else return none
+    n.left = none
+    some(k)
+}
+u32 f(*mut Outer o) {
+    ?&mut Node m = o.box
+    n := m else return 0
+    c := take(n, 2) else return 0
+    { _gone := o }
+    _fresh := leaf(77)
+    mut out := 0u32
+    if some(e) = c.parent { out = e.id }
+    c.parent = none
+    out
+}
+u8 main() {
+    o := new Outer(1, none)
+    b := leaf(2)
+    set_left(&mut *b, leaf(3))
+    o.box = some(b)
+    io::println(f"{f(o)}")
+    0
+}

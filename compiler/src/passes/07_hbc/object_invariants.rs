@@ -2065,6 +2065,8 @@ fn link_target(rel: &TypeRel, t: TyId) -> Option<TyId> {
 /// ownership checks to judge. `OOFC_TRACE_INVARIANTS` prints the candidates that are dropped, with the reason, and
 /// those that are proven.
 pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, ownership: FxHashSet<InstrId>) -> Invariants {
+    #[cfg(test)]
+    LAST_PROVEN.with(|last| last.borrow_mut().clear());
     let ownership = std::rc::Rc::new(ownership);
     // (the inference sees a `replace` on a slot as the moves it is, the bodies are unchanged behind it: [`lower`])
     let lowered = timing::time("lower", || lower::Lowered::of(rel, bodies));
@@ -2103,7 +2105,22 @@ pub(crate) fn infer(rel: &TypeRel, bodies: &mut FxHashMap<DefId, Body>, ownershi
     if trace {
         eprintln!("object invariants: {} rounds, {:?}", solved.rounds, started.elapsed());
     }
+    #[cfg(test)]
+    LAST_PROVEN.with(|last| *last.borrow_mut() = solved.proven.set.iter().map(|c| describe(rel, c)).collect());
     solved.proven
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The invariants the last inference of this thread proved, described: what the tests of single invariants look
+    /// at ([`last_proven`]).
+    static LAST_PROVEN: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The invariants the last inference of this thread proved ([`describe`]).
+#[cfg(test)]
+pub(crate) fn last_proven() -> Vec<String> {
+    LAST_PROVEN.with(|last| last.borrow().clone())
 }
 
 /// The destruction checks the invariants of the solution prove ([`Candidates::destructions`]), and the ownership
