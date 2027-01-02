@@ -30,12 +30,14 @@ liboof_net_udp
 # panic: cannot run in the interpreter: `oofsal_net_socket` (the interpreted program has no network)
 liboof_process
 # panic: cannot run in the interpreter: `oofsal_spawn` (the interpreted program cannot start processes)
+liboof_regex_hostile
+# error: stopped after 50,000,000 steps: the program may not terminate
 liboof_rt_decimal
 # error: stopped after 50,000,000 steps: the program may not terminate
 liboof_rt_fmt
-# panic: `oofrt_check_oom` is not available when interpreting
+# panic: cannot run in the interpreter: `oofrt_check_oom` (the interpreter does not offer this function of the system)
 liboof_rt_text
-# panic: foreign code cannot run in the interpreter: `oofrt_c_text_new`
+# panic: cannot run in the interpreter: `oofrt_c_text_new` (it is foreign code; the interpreter offers only these functions of the C library: abs, labs, llabs, malloc, calloc, realloc, free, memset, memcpy, memmove, memcmp, memchr, strlen, strcmp, strncmp, strtol, strtoul, qsort, write, close)
 liboof_sal
 # panic: cannot run in the interpreter: `oofsal_hard_link` (the interpreter's file system has no links between files)
 liboof_sal_net

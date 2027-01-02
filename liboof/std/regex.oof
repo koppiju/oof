@@ -1,0 +1,1259 @@
+// Regular expressions: patterns that describe text, for testing, searching, replacing and splitting.
+//
+//     DATE := Regex(r"(?<year>\d{4})-(\d\d)-(\d\d)")
+//     if some(c) = DATE.captures("due 2027-01-15") { io::println(c.named("year")?.text else "") }
+//
+// A pattern becomes a small program (`Op`) that a virtual machine runs over the text (Thompson's construction and Pike's
+// machine): it follows all possible ways to match at once, one step per character, instead of trying one after the other.
+// So a search takes time proportional to the length of the text times the size of the pattern, whatever they are. That is
+// why there are no backreferences and no lookaround: they do not fit into this method.
+//
+// Characters are bytes, as everywhere in the library: `.`, `\w` and a class such as `[^,]` match one byte. A character
+// outside ASCII in a pattern is the sequence of its bytes, which a repetition repeats as a whole (`é+`).
+
+use std.fmt::{ Fmt, Formatter }
+
+// -------------------------------------------------------------------------------------------------
+// errors
+// -------------------------------------------------------------------------------------------------
+
+/// Why a text is no pattern, with the position in it (`e.position()`). Formats as an explanation: `the group opened at
+/// position 4 is not closed: a ")" is missing`.
+@copy
+pub enum RegexErr(
+    /// A group `(..` without its `)`.
+    UnclosedGroup(usize at),
+    /// A `)` without its `(`.
+    UnopenedGroup(usize at),
+    /// A `(?` that starts none of the groups `(?:..)`, `(?<name>..)`, `(?P<name>..)`, `(?i)` and `(?i:..)`.
+    UnknownGroup(usize at),
+    /// Two groups of the same name.
+    DuplicateName(usize at),
+    /// A class `[..` without its `]`.
+    UnclosedClass(usize at),
+    /// A range in a class that does not go up from one character to another, such as `z-a` or `a-\d`.
+    InvalidRange(usize at),
+    /// A character outside ASCII in a class, which matches single bytes, or a class name such as `[:alpha:]`.
+    InvalidClass(usize at),
+    /// A `*`, `+`, `?` or `{..}` with nothing in front of it that it could repeat.
+    NothingToRepeat(usize at),
+    /// A `{` that starts none of `{n}`, `{n,}` and `{n,m}`, or `{n,m}` with `n > m`.
+    InvalidRepeat(usize at),
+    /// A `\` in front of a letter without a meaning, or at the end.
+    UnknownEscape(usize at),
+    /// A reference to a group, such as `\1`, which is not supported.
+    BackReference(usize at),
+    /// A lookahead or lookbehind such as `(?=..)`, which is not supported.
+    LookAround(usize at),
+    /// The pattern needs too much memory: repetitions such as `a{1000000}` stand for that many copies.
+    TooLarge(usize at),
+)
+
+impl RegexErr {
+    /// The position in the pattern, counted in bytes from 0.
+    @pure
+    pub usize .position() {
+        match *this {
+            UnclosedGroup(at) => at,
+            UnopenedGroup(at) => at,
+            UnknownGroup(at) => at,
+            DuplicateName(at) => at,
+            UnclosedClass(at) => at,
+            InvalidRange(at) => at,
+            InvalidClass(at) => at,
+            NothingToRepeat(at) => at,
+            InvalidRepeat(at) => at,
+            UnknownEscape(at) => at,
+            BackReference(at) => at,
+            LookAround(at) => at,
+            TooLarge(at) => at,
+        }
+    }
+}
+
+impl Fmt for RegexErr {
+    u0 .fmt(&mut Formatter out) {
+        match *this {
+            UnclosedGroup(at) => out.write(f"the group opened at position {at} is not closed: a \")\" is missing"),
+            UnopenedGroup(at) => out.write(f"the \")\" at position {at} closes no group; write \"\\)\" for the character"),
+            UnknownGroup(at) => out.write(
+                f"the group at position {at} starts with \"(?\", but not like (?:..), (?<name>..), (?i) or (?i:..)",
+            ),
+            DuplicateName(at) => out.write(f"the group at position {at} has the name of an earlier group"),
+            UnclosedClass(at) => out.write(f"the class opened at position {at} is not closed: a \"]\" is missing"),
+            InvalidRange(at) => out.write(
+                f"the range at position {at} does not go up from one character to another; write \"\\-\" for the character",
+            ),
+            InvalidClass(at) => out.write(
+                f"the class cannot contain what is at position {at}; write \"(é|ü)\" for \"[éü]\", \"[a-z]\" for \"[[:lower:]]\"",
+            ),
+            NothingToRepeat(at) => out.write(
+                f"nothing that could be repeated stands in front of position {at}; write \"\\*\" for the character",
+            ),
+            InvalidRepeat(at) => out.write(
+                f"the repetition at position {at} is none of {{n}}, {{n,}} and {{n,m}} with n <= m; write \"\\{{\" for a brace",
+            ),
+            UnknownEscape(at) => out.write(f"the escape at position {at} has no meaning; write \"\\\\\" for a backslash"),
+            BackReference(at) => out.write(
+                f"the reference to a group at position {at} is not supported by the search in linear time",
+            ),
+            LookAround(at) => out.write(
+                f"the lookaround at position {at} is not supported by the search in linear time",
+            ),
+            TooLarge(at) => out.write(f"the pattern is too large from position {at} on: its repetitions stand for many copies"),
+        }
+    }
+}
+
+// -------------------------------------------------------------------------------------------------
+// the program of a pattern
+// -------------------------------------------------------------------------------------------------
+
+/// The instructions a pattern may have. The time per character and the memory of a search are proportional to it.
+usize MAX_OPS = 10_000
+
+/// The groups a pattern may capture: a search with captures copies the positions of all of them.
+usize MAX_GROUPS = 200
+
+/// A set of bytes, one bit each.
+@copy
+struct ByteSet([u64; 4] words)
+
+impl ByteSet {
+    Self init() { Self([0; 4]) }
+
+    @pure
+    u1 .contains(&char c) { (this.words[*c as u8 as usize / 64 % 4] >> (*c as u8 % 64)) & 1 == 1 }
+
+    u0 mut.insert(char c) { this.words[c as u8 as usize / 64 % 4] |= 1u64 << (c as u8 % 64) }
+
+    u0 mut.insert_range(char lo, char hi) { for c in lo as u8..=hi as u8 { this.insert(c as char) } }
+
+    u0 mut.insert_all(ByteSet other) { for i in 0..4 { this.words[i] |= other.words[i] } }
+
+    /// The bytes that are not in the set.
+    @pure
+    Self .inverted() { Self([~this.words[0], ~this.words[1], ~this.words[2], ~this.words[3]]) }
+
+    /// Adds the other case of every letter in the set.
+    u0 mut.ignore_case() {
+        before := *this
+        for c in 'a' as u8..='z' as u8 {
+            upper := (c - 32) as char
+            if c as char in before { this.insert(upper) }
+            if upper in before { this.insert(c as char) }
+        }
+    }
+}
+
+/// A place in the text that an instruction asks for without reading a character.
+@copy
+enum Place(TextStart, TextEnd, LineStart, LineEnd, WordEdge, NoWordEdge)
+
+/// Whether the position `at` of `text` is such a place.
+@pure
+u1 is_place([]char text, usize at, Place place) {
+    before := if at > 0 && at <= text.len { some(text[at - 1]) } else { none }
+    after := if at < text.len { some(text[at]) } else { none }
+    match place {
+        TextStart => before == none,
+        TextEnd => after == none,
+        LineStart => (before else '\n') == '\n',
+        LineEnd => (after else '\n') == '\n',
+        WordEdge => is_word(before else ' ') != is_word(after else ' '),
+        NoWordEdge => is_word(before else ' ') == is_word(after else ' '),
+    }
+}
+
+/// Whether `c` is a letter, a digit or `_`.
+@pure
+u1 is_word(char c) { c in 'a'..='z' || c in 'A'..='Z' || c in '0'..='9' || c == '_' }
+
+/// An instruction. The jumps are relative to their own position (and wrap around to go back), so that a piece of a
+/// program can be moved and copied.
+@copy
+enum Op(
+    /// reads this byte
+    Byte(char c),
+    /// reads this lower-case letter in either case
+    Letter(char c),
+    /// reads a byte of the set with this index
+    OneOf(u32 set),
+    /// reads any byte
+    Any,
+    /// reads any byte but a line feed
+    NoLineFeed,
+    /// goes on if the position is such a place
+    At(Place place),
+    /// stores the position: `2 * k - 1` for the start of the group `k`, `2 * k` for its end
+    Save(u32 slot),
+    Jump(u32 by),
+    /// goes on in both ways; the first one is preferred
+    Fork(u32 first, u32 second),
+    /// the text read so far matches
+    Accept,
+)
+
+/// `\d`, `\s` and `\w`: ASCII only.
+@pure
+ByteSet digit_bytes() {
+    mut s := ByteSet()
+    s.insert_range('0', '9')
+    s
+}
+
+@pure
+ByteSet space_bytes() {
+    mut s := ByteSet()
+    s.insert_range('\t', '\r')
+    s.insert(' ')
+    s
+}
+
+@pure
+ByteSet word_bytes() { ByteSet([0x03ff_0000_0000_0000, 0x07ff_fffe_87ff_fffe, 0, 0]) }
+
+// -------------------------------------------------------------------------------------------------
+// from the pattern to its program
+// -------------------------------------------------------------------------------------------------
+
+/// What `(?ims)` turns on.
+@copy
+struct Flags(
+    /// `i`: letters match in either case
+    u1 ignore_case,
+    /// `m`: `^` and `$` match at the start and the end of every line
+    u1 lines,
+    /// `s`: `.` matches line feeds, too
+    u1 dot_all,
+)
+
+/// An open group, with what is restored when it closes.
+@copy
+struct OpenGroup(
+    /// where its `(` stands in the pattern
+    usize at,
+    /// where its code starts
+    usize start,
+    /// its number, 0 if it does not capture
+    u32 number,
+    /// the start of the current alternative around it, and the jumps out of the alternatives before that one
+    usize alternative,
+    usize jumps,
+    Flags flags,
+)
+
+/// What an escape such as `\d` or `\n` stands for.
+@copy
+enum Escape(OneByte(char c), Bytes(ByteSet set), Position(Place place))
+
+/// Translates a pattern in one pass.
+struct Compiler(
+    []char pattern,
+    /// the position of the next character
+    usize at,
+    [Op] ops,
+    [ByteSet] sets,
+    /// the names of the groups, from the first one on; empty for one without a name
+    [[char]] names,
+    [OpenGroup] open,
+    /// the start of the current alternative of the innermost open group
+    usize alternative,
+    /// the jumps from the end of each finished alternative to the end of its group, which is not known yet
+    [usize] jumps,
+    /// the start of what a repetition would repeat, if there is something
+    ?usize item,
+    Flags flags,
+)
+
+impl Compiler {
+    Self init([]char pattern) {
+        Self(pattern, 0, [], [], [], [], 0, [], none, Flags(false, false, false))
+    }
+
+    /// The next character, `none` at the end.
+    @pure
+    ?char .peek() { if this.at < this.pattern.len { some(this.pattern[this.at]) } else { none } }
+
+    /// Whether the rest of the pattern starts with `text`.
+    @pure
+    u1 .is_next([]char text) { if this.at <= this.pattern.len { this.pattern[this.at..].starts_with(text) } else { false } }
+
+    /// Skips `text` if the rest of the pattern starts with it, and returns whether it does.
+    u1 mut.skip([]char text) {
+        if !this.is_next(text) { return false }
+        this.at +|= text.len
+        true
+    }
+
+    /// Reads the next character, `none` at the end.
+    ?char mut.next() {
+        c := this.peek() else return none
+        this.at +|= 1
+        some(c)
+    }
+
+    /// Translates the whole pattern.
+    u0 mut.run() !RegexErr {
+        // (every round reads at least one character)
+        for _ in 0..this.pattern.len {
+            start := this.at
+            c := this.next() else break
+            this.translate(c, start)!
+            if this.ops.len > MAX_OPS { oof::TooLarge(start) }
+        }
+        if some(group) = this.open.pop() { oof::UnclosedGroup(group.at) }
+        this.end_alternatives(0)
+        this.ops.push(Op::Accept)
+    }
+
+    /// Translates what starts with the character `c` at the position `start`.
+    u0 mut.translate(char c, usize start) !RegexErr {
+        match c {
+            '(' => this.open_group(start)!,
+            ')' => this.close_group(start)!,
+            '|' => this.next_alternative(),
+            '*' => this.repeat(start, 0, none)!,
+            '+' => this.repeat(start, 1, none)!,
+            '?' => this.repeat(start, 0, some(1))!,
+            '{' => {
+                min, max := this.counts(start)!
+                this.repeat(start, min, max)!
+            }
+            '^' => this.place(if this.flags.lines { Place::LineStart } else { Place::TextStart }),
+            '$' => this.place(if this.flags.lines { Place::LineEnd } else { Place::TextEnd }),
+            '.' => this.item(if this.flags.dot_all { Op::Any } else { Op::NoLineFeed }),
+            '[' => this.bracket(start)!,
+            '\\' => match this.escape(start)! {
+                OneByte(b) => this.byte(b),
+                Bytes(set) => this.one_of(set),
+                Position(place) => this.place(place),
+            },
+            _ => this.character(c),
+        }
+    }
+
+    /// A character that stands for itself: all bytes of one outside ASCII, as one item.
+    u0 mut.character(char c) {
+        this.byte(c)
+        if c < '\xc0' { return }
+        for _ in 0..3 {
+            next := this.peek() else return
+            if next < '\x80' || next > '\xbf' { return }
+            this.ops.push(Op::Byte(next))
+            this.at +|= 1
+        }
+    }
+
+    u0 mut.byte(char c) {
+        lower := if c in 'A'..='Z' { (c as u8 | 32) as char } else { c }
+        this.item(if this.flags.ignore_case && lower in 'a'..='z' { Op::Letter(lower) } else { Op::Byte(c) })
+    }
+
+    u0 mut.one_of(ByteSet set) {
+        this.item(Op::OneOf(this.sets.len as u32))
+        this.sets.push(set)
+    }
+
+    /// Adds an instruction that a repetition may repeat.
+    u0 mut.item(Op op) {
+        this.item = this.ops.len
+        this.ops.push(op)
+    }
+
+    u0 mut.place(Place place) {
+        this.item = none
+        this.ops.push(Op::At(place))
+    }
+
+    // groups and alternatives
+
+    u0 mut.open_group(usize start) !RegexErr {
+        mut u1 captures = true
+        mut name := new [char]
+        outer := this.flags
+        if this.skip("?") {
+            if this.is_next("=") || this.is_next("!") || this.is_next("<=") || this.is_next("<!") { oof::LookAround(start) }
+            if this.is_next("P=") { oof::BackReference(start) }
+            if this.skip("P<") || this.skip("<") {
+                name = this.group_name(start)!
+                for &other in this.names[..] { if *other == name { oof::DuplicateName(start) } }
+            } else {
+                captures = false
+                // `(?i)` is no group: the rest of the group around it has the flags
+                if this.group_flags(start)! {
+                    this.item = none
+                    return
+                }
+            }
+        }
+        mut number := 0u32
+        if captures {
+            if this.names.len >= MAX_GROUPS { oof::TooLarge(start) }
+            this.names.push(name)
+            number = this.names.len as u32
+        }
+        this.open.push(OpenGroup(start, this.ops.len, number, this.alternative, this.jumps.len, outer))
+        if captures { this.ops.push(Op::Save(number *% 2 -% 1)) }
+        this.alternative = this.ops.len
+        this.item = none
+    }
+
+    /// Reads the name of the group at `start` and the `>` after it: letters, digits and `_`, no digit first.
+    [char] mut.group_name(usize start) !RegexErr {
+        mut name := new [char]
+        for _ in 0..this.pattern.len {
+            c := this.next() else break
+            if c == '>' && name.len > 0 { return name }
+            if !is_word(c) || (name.len == 0 && c in '0'..='9') { break }
+            name.push(c)
+        }
+        oof::UnknownGroup(start)
+    }
+
+    /// Reads the flags of the group at `start`, such as `i:` or `ms-i)`, and returns whether the `)` followed. At least one
+    /// flag stands before the `)`, and after a `-`; `(?:` needs none.
+    u1 mut.group_flags(usize start) !RegexErr {
+        mut on := true
+        mut any := false
+        for _ in 0..this.pattern.len {
+            c := this.next() else break
+            if !any && (c == ')' || (c == ':' && !on)) { break }
+            any = c != '-'
+            match c {
+                'i' => this.flags.ignore_case = on,
+                'm' => this.flags.lines = on,
+                's' => this.flags.dot_all = on,
+                '-' if on => on = false,
+                ':' => return false,
+                ')' => return true,
+                _ => break,
+            }
+        }
+        oof::UnknownGroup(start)
+    }
+
+    u0 mut.close_group(usize start) !RegexErr {
+        group := this.open.pop() else oof::UnopenedGroup(start)
+        this.end_alternatives(group.jumps)
+        if group.number > 0 { this.ops.push(Op::Save(group.number *% 2)) }
+        this.alternative = group.alternative
+        this.flags = group.flags
+        this.item = group.start
+    }
+
+    /// Ends the current alternative at a `|`: it becomes the preferred way of a fork whose other way are the next ones.
+    u0 mut.next_alternative() {
+        // (over the alternative and the jump after it)
+        length := this.ops.len -| this.alternative
+        insert(&mut this.ops, this.alternative, Op::Fork(1, length as u32 +% 2))
+        this.jumps.push(this.ops.len)
+        this.ops.push(Op::Jump(0))
+        this.alternative = this.ops.len
+        this.item = none
+    }
+
+    /// Lets the jumps from the index `first` on, those of the innermost group, lead to the end of the program so far.
+    u0 mut.end_alternatives(usize first) {
+        end := this.ops.len
+        for _ in first..this.jumps.len {
+            jump := this.jumps.pop() else return
+            if jump < this.ops.len { this.ops[jump] = Op::Jump((end -% jump) as u32) }
+        }
+    }
+
+    // repetitions
+
+    /// Reads the rest of `{n}`, `{n,}` or `{n,m}`, whose `{` stands at `start`.
+    (usize, ?usize) mut.counts(usize start) !RegexErr {
+        min := this.number() else oof::InvalidRepeat(start)
+        mut max := some(min)
+        if this.skip(",") { max = this.number() }
+        if !this.skip("}") { oof::InvalidRepeat(start) }
+        if (max else min) < min { oof::InvalidRepeat(start) }
+        (min, max)
+    }
+
+    /// Reads a number; one above `MAX_OPS` counts as `MAX_OPS + 1`, which is too much for every item.
+    ?usize mut.number() {
+        mut ?usize value = none
+        for _ in 0..this.pattern.len {
+            c := this.peek() else break
+            if c !in '0'..='9' { break }
+            value = ((value else 0).saturating_mul(10) +| (c as u8 -% '0' as u8) as usize).min(MAX_OPS + 1)
+            this.at +|= 1
+        }
+        value
+    }
+
+    /// Repeats the last item at least `min` and at most `max` times. The code of the repetition contains a copy of the
+    /// item for each time that is counted:
+    ///
+    /// - `x{2,4}` is `x x (x (x)?)?`,
+    /// - `x{2,}` is `x x` with a jump back to the start of the last `x`,
+    /// - `x*` is `x` with a fork before it and a jump back to the fork. If `x` can match nothing, `x*` is `(x+)?` instead, so
+    ///   that a round that reads nothing leaves the repetition and does not end at the fork, where the way has been already.
+    u0 mut.repeat(usize start, usize min, ?usize max) !RegexErr {
+        lazy := this.skip("?")
+        first := this.item else oof::NothingToRepeat(start)
+        this.item = none
+        if first > this.ops.len { return }
+        x := this.ops[first..].to_array()
+        // (each copy may have a fork, and an empty item needs no more than one)
+        copies := (max else min).max(1)
+        if copies.saturating_mul(x.len +| 1) > MAX_OPS { oof::TooLarge(start) }
+        for _ in 0..x.len { discard this.ops.pop() }
+        size := x.len as u32 +% 1
+        last := max else {
+            for _ in 1..min { this.ops.append(x) }
+            if min == 0 && !this.may_be_empty(x) {
+                this.fork(size +% 1, lazy)
+                this.ops.append(x)
+                this.ops.push(Op::Jump(0u32 -% size))
+                return
+            }
+            // the fork after the last copy goes back to its start
+            if min == 0 { this.fork(size +% 1, lazy) }
+            this.ops.append(x)
+            this.fork(1 -% size, !lazy)
+            return
+        }
+        for _ in 0..min { this.ops.append(x) }
+        for i in min..last {
+            this.fork((last -% i) as u32 *% size, lazy)
+            this.ops.append(x)
+        }
+    }
+
+    /// Whether the code `x` of an item can match nothing.
+    @pure
+    u1 .may_be_empty([]Op x) {
+        mut item := x.to_array()
+        item.push(Op::Accept)
+        first_bytes(item[..], this.sets[..]) == none
+    }
+
+    /// Adds a fork between going on and going `by` instructions further, which is preferred if `leave`.
+    u0 mut.fork(u32 by, u1 leave) { this.ops.push(if leave { Op::Fork(by, 1) } else { Op::Fork(1, by) }) }
+
+    // characters
+
+    /// Reads what follows the `\` at `start`.
+    Escape mut.escape(usize start) !RegexErr {
+        c := this.next() else oof::UnknownEscape(start)
+        match c {
+            'd' => Escape::Bytes(digit_bytes()),
+            'D' => Escape::Bytes(digit_bytes().inverted()),
+            'w' => Escape::Bytes(word_bytes()),
+            'W' => Escape::Bytes(word_bytes().inverted()),
+            's' => Escape::Bytes(space_bytes()),
+            'S' => Escape::Bytes(space_bytes().inverted()),
+            'b' => Escape::Position(Place::WordEdge),
+            'B' => Escape::Position(Place::NoWordEdge),
+            'A' => Escape::Position(Place::TextStart),
+            'z' => Escape::Position(Place::TextEnd),
+            'n' => Escape::OneByte('\n'),
+            'r' => Escape::OneByte('\r'),
+            't' => Escape::OneByte('\t'),
+            'f' => Escape::OneByte('\x0c'),
+            'v' => Escape::OneByte('\x0b'),
+            '0' => Escape::OneByte('\0'),
+            'x' => Escape::OneByte(this.hex_byte() else oof::UnknownEscape(start)),
+            'k' | '1'..='9' => oof::BackReference(start),
+            _ if is_word(c) || c >= '\x80' => oof::UnknownEscape(start),
+            _ => Escape::OneByte(c),
+        }
+    }
+
+    /// Reads the two digits of `\x41`.
+    ?char mut.hex_byte() {
+        high := (this.next() else return none).digit_value(16) else return none
+        low := (this.next() else return none).digit_value(16) else return none
+        some((high *% 16 +% low) as u8 as char)
+    }
+
+    /// Reads the class whose `[` stands at `start`.
+    u0 mut.bracket(usize start) !RegexErr {
+        mut set := ByteSet()
+        inverted := this.skip("^")
+        for i in 0..this.pattern.len {
+            at := this.at
+            c := this.next() else oof::UnclosedClass(start)
+            // (a `]` that comes first stands for itself)
+            if c == ']' && i > 0 {
+                if this.flags.ignore_case { set.ignore_case() }
+                this.one_of(if inverted { set.inverted() } else { set })
+                return
+            }
+            low := match this.class_part(c, at)! {
+                OneByte(b) => b,
+                Position(_) => oof::UnknownEscape(at),
+                Bytes(other) => {
+                    set.insert_all(other)
+                    if this.is_next("-") && !this.is_next("-]") { oof::InvalidRange(at) }
+                    continue
+                }
+            }
+            if !this.is_next("-") || this.is_next("-]") {
+                set.insert(low)
+                continue
+            }
+            discard this.next()
+            end := this.at
+            top := this.next() else oof::UnclosedClass(start)
+            high := match this.class_part(top, end)! {
+                OneByte(b) if b >= low => b,
+                _ => oof::InvalidRange(at),
+            }
+            set.insert_range(low, high)
+        }
+        oof::UnclosedClass(start)
+    }
+
+    /// What the character `c` at the position `at` of a class adds to it.
+    Escape mut.class_part(char c, usize at) !RegexErr {
+        if c >= '\x80' || (c == '[' && this.is_next(":")) { oof::InvalidClass(at) }
+        if c == '\\' { this.escape(at)! } else { Escape::OneByte(c) }
+    }
+}
+
+/// Puts `op` at the position `at` and moves the instructions behind it.
+u0 insert(&mut [Op] ops, usize at, Op op) {
+    mut moved := op
+    for i in at..ops.len {
+        next := ops[i]
+        ops[i] = moved
+        moved = next
+    }
+    ops.push(moved)
+}
+
+// -------------------------------------------------------------------------------------------------
+// running a program
+// -------------------------------------------------------------------------------------------------
+
+/// The ways to match that the machine follows at one position, the preferred one first: each is the position of an
+/// instruction that reads a character (or `Accept`), and `width` positions in the text (see `Machine`).
+struct Threads([u32] ops, usize count, [usize] slots)
+
+impl Threads {
+    Self init(usize ops, usize width) { Self(repeated(0, ops), 0, repeated(0, ops *% width)) }
+}
+
+/// What is left to do while the machine follows the instructions that read nothing.
+@copy
+enum Todo(
+    /// follow this instruction
+    Follow(u32 op),
+    /// a way is done: give the slot its value back
+    Restore(usize slot, usize value),
+)
+
+/// Where the text that every match contains stands next.
+@copy
+struct Needed(
+    usize at,
+    /// where a match that contains it starts at the earliest
+    usize line,
+)
+
+/// The memory of a search, which several searches of one text use again.
+///
+/// A way to match carries `width` positions: the start of the match, then the start and the end of each group; none if
+/// only the answer counts.
+struct Machine(
+    usize width,
+    Threads now,
+    Threads next,
+    /// for each instruction, the number of the last step that followed it
+    [usize] seen,
+    usize step,
+    [Todo] todo,
+    /// the positions of the way that is followed
+    [usize] slots,
+    /// the positions of the best match so far, and its end
+    [usize] found,
+    usize end,
+    /// the last place found of the text that every match contains
+    ?Needed needed,
+)
+
+/// `n` times the value `x`.
+[T] repeated[T: Copy](T x, usize n) { for _ in 0..n => x }
+
+/// The value of a position that a way to match has not reached.
+usize UNSET = usize::MAX
+
+impl Machine {
+    /// The memory for searches with the program of `re`, whose matches carry `width` positions.
+    Self init(&Regex re, usize width) {
+        n := re.ops.len
+        Self(width, Threads(n, width), Threads(n, width), repeated(0, n), 0, [], repeated(UNSET, width), repeated(UNSET, width), 0, none)
+    }
+
+    /// Searches `text` from the position `from` on for the first match, or, if `whole`, tests whether all of the text from
+    /// there on matches; stores the match in `found` and `end`.
+    u1 mut.search(&Regex re, []char text, usize from, u1 whole) {
+        mut matched := false
+        mut at := from
+        this.next.count = 0
+        // (every round goes on by one character or more)
+        for _ in from..=text.len {
+            // a later start is worth less than every earlier one, and needless after a match
+            if !matched && (!whole || at == from) {
+                if this.next.count == 0 && !whole { at = this.next_start(re, text, at) else return false }
+                if re.may_start(text, at) { this.start_at(re, text, at) }
+            }
+            if this.next.count > 0 {
+                swap(&mut this.now, &mut this.next)
+                this.next.count = 0
+                this.step +%= 1
+                if this.read(re, text, at, whole) { matched = true }
+            } else if matched || whole {
+                break
+            }
+            at +|= 1
+        }
+        matched
+    }
+
+    /// The first position from `at` on where a match may start, `none` if there is none. If matches contain a text that the
+    /// pattern does not start with, such as the `@` of `[a-z]+@[a-z]+`, this looks for that text first: no match ends
+    /// before it, and a match that stays in a line starts in the same line.
+    ?usize mut.next_start(&Regex re, []char text, usize at) {
+        if re.needed.len <= re.prefix.len { return re.next_start(text, at) }
+        mut from := at
+        for _ in at..=text.len {
+            mut needed := this.needed else Needed(0, 0)
+            if this.needed == none || needed.at < from {
+                needed.at = position_from(text, re.needed[..], from) else return none
+                needed.line = if re.in_line { line_start(text, from, needed.at) } else { from }
+                this.needed = needed
+            }
+            start := re.next_start(text, from.max(needed.line)) else return none
+            if start <= needed.at { return some(start) }
+            from = start
+        }
+        none
+    }
+
+    /// The start of the best match, `UNSET` if there is none.
+    @pure
+    usize .start() { if this.found.len > 0 { this.found[0] } else { UNSET } }
+
+    /// The best match in `text`.
+    @pure
+    ?Match .best([]char text) { match_at(text, this.start(), this.end) }
+
+    /// Adds the way that starts at the position `at`, behind all others.
+    u0 mut.start_at(&Regex re, []char text, usize at) {
+        // (no way has got to this position)
+        if this.next.count == 0 { this.step +%= 1 }
+        for i in 0..this.slots.len { this.slots[i] = UNSET }
+        if this.slots.len > 0 { this.slots[0] = at }
+        this.follow(re, text, at, 0)
+    }
+
+    /// Lets every way read the character at the position `at`; returns whether one of them is a match that ends there. The
+    /// ways after it are worth less and end.
+    u1 mut.read(&Regex re, []char text, usize at, u1 whole) {
+        for i in 0..this.now.count {
+            if i >= this.now.ops.len { break }
+            op := this.now.ops[i]
+            code := re.ops.get(op as usize) else continue
+            reads := match *code {
+                Accept => {
+                    if whole && at < text.len { continue }
+                    this.end = at
+                    load(&mut this.found, &this.now.slots, i *% this.width)
+                    return true
+                }
+                Byte(b) => at < text.len && text[at] == b,
+                Letter(b) => at < text.len && (text[at] as u8 | 32) as char == b,
+                OneOf(k) => at < text.len && (k as usize) < re.sets.len && text[at] in re.sets[k as usize],
+                Any => at < text.len,
+                NoLineFeed => at < text.len && text[at] != '\n',
+                _ => false,
+            }
+            if reads {
+                load(&mut this.slots, &this.now.slots, i *% this.width)
+                this.follow(re, text, at +% 1, op +% 1)
+            }
+        }
+        false
+    }
+
+    /// Follows the way at the instruction `first` through all instructions that read nothing, and adds the ones it gets
+    /// to that read a character to `next`, unless a preferred way has got there before.
+    u0 mut.follow(&Regex re, []char text, usize at, u32 first) {
+        ops := re.ops[..]
+        this.todo.push(Todo::Follow(first))
+        // (each instruction is followed once in a step, and leaves at most one thing to do)
+        for _ in 0..=ops.len {
+            todo := this.todo.pop() else return
+            mut op := match todo {
+                Follow(op) => op,
+                Restore(slot, value) => {
+                    if slot < this.slots.len { this.slots[slot] = value }
+                    continue
+                }
+            }
+            for _ in 0..ops.len {
+                k := op as usize
+                if k >= ops.len || k >= this.seen.len { break }
+                if this.seen[k] == this.step { break }
+                this.seen[k] = this.step
+                match ops[k] {
+                    Jump(by) => op = op +% by,
+                    Fork(preferred, other) => {
+                        this.todo.push(Todo::Follow(op +% other))
+                        op = op +% preferred
+                    }
+                    Save(slot) => {
+                        s := slot as usize
+                        if s < this.slots.len {
+                            this.todo.push(Todo::Restore(s, this.slots[s]))
+                            this.slots[s] = at
+                        }
+                        op = op +% 1
+                    }
+                    At(place) => {
+                        if !is_place(text, at, place) { break }
+                        op = op +% 1
+                    }
+                    _ => {
+                        this.add(op)
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    /// Adds the way that is followed to `next`, at the instruction `op`.
+    u0 mut.add(u32 op) {
+        n := this.next.count
+        if n >= this.next.ops.len { return }
+        this.next.ops[n] = op
+        this.next.count = n +% 1
+        for i in 0..this.slots.len {
+            k := n *% this.width +% i
+            if k < this.next.slots.len { this.next.slots[k] = this.slots[i] }
+        }
+    }
+}
+
+/// Fills `into` with the elements of `from` that start at the index `first`.
+u0 load(&mut [usize] into, &[usize] from, usize first) {
+    for i in 0..into.len {
+        k := first +% i
+        if k < from.len { into[i] = from[k] }
+    }
+}
+
+// -------------------------------------------------------------------------------------------------
+// the pattern
+// -------------------------------------------------------------------------------------------------
+
+/// A regular expression, ready for searching: `Regex(r"\d+")`. Making one costs more than a search in a short text, so
+/// make it once, outside of loops.
+@impl(Clone)
+pub struct Regex(
+    [Op] ops,
+    [ByteSet] sets,
+    /// the names of the groups, empty for one without a name
+    [[char]] names,
+    /// what every match starts with; may be empty
+    [char] prefix,
+    /// a text that every match contains; may be empty
+    [char] needed,
+    /// whether no match contains a line feed
+    u1 in_line,
+    /// whether there may be matches of no characters
+    u1 may_be_empty,
+    /// the bytes that a match of at least one character may start with
+    ByteSet first,
+)
+
+impl Regex {
+    /// Whether `pattern` is a regular expression, the precondition of `Regex(pattern)`; `Regex::parse` says why not.
+    @pure
+    pub u1 is_valid([]char pattern) {
+        discard Regex::parse(pattern) catch return false
+        true
+    }
+
+    /// The regular expression `pattern`, usually a raw text: `Regex(r"\d{4}-\d\d")`. Whether a constant pattern is one,
+    /// the compiler checks. For a pattern that the program gets from outside, use `Regex::parse`.
+    pub Self init([]char pattern: Regex::is_valid(pattern)) { Regex::parse(pattern)!! }
+
+    /// The regular expression `pattern`, or why it is none, with the position in it.
+    pub Self parse([]char pattern) !RegexErr {
+        mut c := Compiler(pattern)
+        c.run()!
+        prefix := literal_prefix(c.ops[..])
+        first := first_bytes(c.ops[..], c.sets[..])
+        needed := needed_literal(c.ops[..])
+        in_line := stays_in_line(c.ops[..], c.sets[..])
+        Regex(c.ops, c.sets, c.names, prefix, needed, in_line, first == none, first else ByteSet())
+    }
+
+    /// Whether all of `text` matches: `Regex("a+").matches("aab")` is false. To look for a match somewhere in the text, use
+    /// `find`.
+    @pure
+    pub u1 .matches([]char text) {
+        mut machine := Machine(this, 0)
+        machine.search(this, text, 0, true)
+    }
+
+    /// The first match in `text`, or `none`.
+    @pure
+    pub ?Match .find([]char text) {
+        mut machine := Machine(this, 1)
+        if !machine.search(this, text, 0, false) { return none }
+        machine.best(text)
+    }
+
+    /// All matches in `text` from left to right, without overlaps: `for m in re.find_all(text) { .. }`. A match of no
+    /// characters right after another match does not count.
+    pub Matches .find_all([]char text) { Matches(Search(this, text, 1)) }
+
+    /// The first match in `text` with what its groups match, or `none`.
+    pub ?Captures .captures([]char text) { Search(this, text, this.slots()).next_captures() }
+
+    /// All matches in `text`, as `find_all` finds them, with what their groups match.
+    pub AllCaptures .captures_all([]char text) { AllCaptures(Search(this, text, this.slots())) }
+
+    /// A copy of `text` with every match replaced by `with`. In `with`, `$1` or `${1}` stands for what the first group
+    /// matches, `$name` or `${name}` for the group with this name, `$0` for the whole match and `$$` for a `$`; any other
+    /// `$` stands for itself.
+    pub [char] .replace_all([]char text, []char with) {
+        mut out := new [char]
+        mut usize done = 0
+        for c in this.captures_all(text) {
+            all := c.get(0) else continue
+            out.append(part(text, done, all.start))
+            c.expand(with, &mut out)
+            done = all.end
+        }
+        out.append(part(text, done, text.len))
+        out
+    }
+
+    /// The parts of `text` between the matches, as new texts: `Regex(r",\s*").split("a, b,c")` gives `"a"`, `"b"`, `"c"`.
+    /// Without a match, all of the text is the only part.
+    pub [[char]] .split([]char text) ensure split.len > 0 {
+        mut parts := new [[char]]
+        mut usize done = 0
+        for m in this.find_all(text) {
+            parts.push(part(text, done, m.start).copy())
+            done = m.end
+        }
+        n := parts.len
+        parts.push(part(text, done, text.len).copy())
+        ensure parts.len > n
+        parts
+    }
+
+    /// The number of positions a match with captures carries.
+    @pure
+    usize .slots() { this.names.len *% 2 +% 1 }
+
+    /// Whether a match may start at the position `at` of `text`: false only if none does.
+    @pure
+    u1 .may_start([]char text, usize at) {
+        this.may_be_empty || (at < text.len && text[at] in this.first && this.has_prefix(text, at))
+    }
+
+    @pure
+    u1 .has_prefix([]char text, usize at) {
+        this.prefix.len <= 1 || (at <= text.len && text[at..].starts_with(this.prefix[..]))
+    }
+
+    /// The first position from `at` on where a match may start (`may_start`), `none` if there is none.
+    @pure
+    ?usize .next_start([]char text, usize at) {
+        if this.may_be_empty { return if at <= text.len { some(at) } else { none } }
+        letter := if this.prefix.len > 0 { some(this.prefix[0]) } else { none }
+        for i in at..text.len {
+            // (comparing with one letter is much faster than looking into the set)
+            if (letter else text[i]) == text[i] && text[i] in this.first && this.has_prefix(text, i) { return some(i) }
+        }
+        none
+    }
+}
+
+/// The bytes that every match of the program starts with.
+@pure
+[char] literal_prefix([]Op ops) {
+    mut prefix := new [char]
+    for op in ops {
+        match op {
+            Byte(c) => prefix.push(c),
+            Save(_) => {}
+            _ => break,
+        }
+    }
+    prefix
+}
+
+/// The longest text that every match of the program contains, as far as single letters without a way around them show it.
+@pure
+[char] needed_literal([]Op ops) {
+    mut longest := new [char]
+    mut run := new [char]
+    // what stands before this instruction can be skipped
+    mut usize after = 0
+    for k in 0..ops.len {
+        by := match ops[k] {
+            Byte(c) => {
+                if k >= after {
+                    run.push(c)
+                    if run.len > longest.len { longest = run.copy() }
+                }
+                continue
+            }
+            Save(_) | At(_) => continue,
+            Jump(by) => by,
+            Fork(a, b) => a.max(b),
+            _ => 1,
+        }
+        run = []
+        // (a jump back, whose distance has wrapped around, skips nothing)
+        if by as usize <= ops.len { after = after.max(k +| by as usize) }
+    }
+    longest
+}
+
+/// Whether the program reads no line feed.
+@pure
+u1 stays_in_line([]Op ops, []ByteSet sets) {
+    for op in ops {
+        reads := match op {
+            Any => true,
+            Byte(c) => c == '\n',
+            OneOf(set) => (set as usize) >= sets.len || '\n' in sets[set as usize],
+            _ => false,
+        }
+        if reads { return false }
+    }
+    true
+}
+
+/// The first position from `from` on where `literal`, which is not empty, stands in `text`.
+@pure
+?usize position_from([]char text, []char literal, usize from) {
+    first := literal.get(0) else return none
+    for i in from..text.len {
+        if text[i] == *first && text[i..].starts_with(literal) { return some(i) }
+    }
+    none
+}
+
+/// The start of the line of the position `at` in `text`, or `from` if the line starts before.
+@pure
+usize line_start([]char text, usize from, usize at) {
+    mut start := at
+    for _ in from..at {
+        if 0 < start && start <= text.len && text[start - 1] == '\n' { break }
+        start -|= 1
+    }
+    start
+}
+
+/// The bytes that a match of the program may start with, `none` if it may read no character.
+@pure
+?ByteSet first_bytes([]Op ops, []ByteSet sets) {
+    mut first := ByteSet()
+    mut seen := repeated(false, ops.len)
+    mut [u32] todo = [0]
+    // (each instruction is followed once and leaves at most two things to do)
+    for _ in 0..=ops.len.saturating_mul(2) {
+        op := todo.pop() else break
+        k := op as usize
+        if k >= ops.len || k >= seen.len { continue }
+        if seen[k] { continue }
+        seen[k] = true
+        match ops[k] {
+            Byte(c) => first.insert(c),
+            Letter(c) => {
+                first.insert(c)
+                first.insert((c as u8 -% 32) as char)
+            }
+            OneOf(set) => if (set as usize) < sets.len { first.insert_all(sets[set as usize]) },
+            Any | NoLineFeed => first.insert_range('\0', '\xff'),
+            At(_) | Save(_) => todo.push(op +% 1),
+            Jump(by) => todo.push(op +% by),
+            Fork(a, b) => {
+                todo.push(op +% a)
+                todo.push(op +% b)
+            }
+            Accept => return none,
+        }
+    }
+    some(first)
+}
+
+// -------------------------------------------------------------------------------------------------
+// matches
+// -------------------------------------------------------------------------------------------------
+
+/// A part of a text that matches: `text[start..end]`. `text` is a slice of the text that was searched, which must live as
+/// long as the match.
+@copy
+pub struct Match(
+    /// The characters that match.
+    pub []char text,
+    /// The position of the first one in the text that was searched.
+    pub usize start,
+    /// The position after the last one.
+    pub usize end,
+)
+
+/// The match from `start` to `end` of `text`.
+@pure
+?Match match_at([]char text, usize start, usize end) {
+    if start <= end && end <= text.len { some(Match(text[start..end], start, end)) } else { none }
+}
+
+/// The characters of `text` from `lo` to `hi`.
+@pure
+[]char part([]char text, usize lo, usize hi) { if lo <= hi && hi <= text.len { text[lo..hi] } else { text[..0] } }
+
+/// A search for one match after the other.
+struct Search(
+    &Regex re,
+    []char text,
+    Machine machine,
+    /// where the next search starts; behind the end of the text if there is none
+    usize at,
+    /// the end of the last match
+    ?usize last,
+)
+
+impl Search {
+    Self init(&Regex re, []char text, usize width) { Self(re, text, Machine(re, width), 0, none) }
+
+    /// Finds the next match; returns whether there is one.
+    u1 mut.advance() {
+        if !this.search_on() { return false }
+        // a match of no characters right after the last match
+        end := this.machine.end
+        if this.last == end && this.machine.start() == end {
+            this.at = end +| 1
+            if !this.search_on() { return false }
+        }
+        this.at = this.machine.end
+        this.last = this.at
+        true
+    }
+
+    u1 mut.search_on() {
+        if this.at > this.text.len { return false }
+        if this.machine.search(this.re, this.text, this.at, false) { return true }
+        this.at = usize::MAX
+        false
+    }
+
+    /// The next match with its groups.
+    ?Captures mut.next_captures() {
+        if !this.advance() { return none }
+        some(Captures(this.re, this.text, this.machine.found.to_array(), this.machine.end))
+    }
+}
+
+/// An iterator over the matches in a text (`re.find_all(text)`).
+pub struct Matches(Search search)
+
+impl Iterator[Match] for Matches {
+    ?Match mut.next() {
+        if !this.search.advance() { return none }
+        this.search.machine.best(this.search.text)
+    }
+}
+
+/// An iterator over the matches in a text with their groups (`re.captures_all(text)`).
+pub struct AllCaptures(Search search)
+
+impl Iterator[Captures] for AllCaptures {
+    ?Captures mut.next() { this.search.next_captures() }
+}
+
+/// A match with what the groups of the pattern match. The groups are counted by their `(` from 1 on, 0 is the whole match.
+pub struct Captures(
+    &Regex re,
+    []char text,
+    /// the start of the match, then the start and the end of each group; `UNSET` for a group that takes no part
+    [usize] slots,
+    /// the end of the match
+    usize end,
+)
+
+impl Captures {
+    /// What the group `i` matches, `c.get(0)` the whole match; `none` if the pattern has no such group or the group takes no
+    /// part in the match, such as the second one of `(a)|(b)` in `"a"`. A group in a repetition has its last match.
+    @pure
+    pub ?Match .get(usize i) {
+        if i > this.re.names.len { return none }
+        end := if i == 0 { this.end } else { this.slot(i *% 2) }
+        match_at(this.text, this.slot(i *% 2 -| 1), end)
+    }
+
+    /// The position with the index `k`, `UNSET` if there is none.
+    @pure
+    usize .slot(usize k) { if k < this.slots.len { this.slots[k] } else { UNSET } }
+
+    /// What the group with the name `name` matches: `c.named("year")` for `(?<year>\d+)`.
+    @pure
+    pub ?Match .named([]char name) {
+        this.get(this.number_of(name) else return none)
+    }
+
+    /// The number of the group with the name `name`.
+    @pure
+    ?usize .number_of([]char name) {
+        if name.len == 0 { return none }
+        for i in 0..this.re.names.len { if this.re.names[i] == name { return some(i +% 1) } }
+        none
+    }
+
+    /// The number of groups of the pattern, with the whole match: `c.get(i)` has a group for every `i` below.
+    @pure
+    pub usize .len() { this.re.names.len +% 1 }
+
+    /// Appends `with` to `out`, with the groups in place of the references to them (see `Regex.replace_all`).
+    u0 .expand([]char with, &mut [char] out) {
+        mut usize at = 0
+        for _ in 0..with.len {
+            if at >= with.len { break }
+            rest := with[at..]
+            if some((group, length)) = this.reference(rest) {
+                if some(m) = group { out.append(m.text) }
+                at +|= length
+            } else {
+                out.push(with[at])
+                at +|= if rest.starts_with("$$") { 2 } else { 1 }
+            }
+        }
+    }
+
+    /// The group that the start of `text` refers to (`none` if it takes no part in the match) and the length of the
+    /// reference; `none` if there is no reference to a group of the pattern.
+    @pure
+    ?(?Match, usize) .reference([]char text) {
+        if text.len < 2 || text[0] != '$' { return none }
+        braced := text[1] == '{'
+        usize start = if braced { 2 } else { 1 }
+        numbered := (text.get(start) else return none).is_digit()
+        mut end := start
+        for i in start..text.len {
+            if !is_word(text[i]) || (numbered && !text[i].is_digit()) { break }
+            end = i +% 1
+        }
+        name := part(text, start, end)
+        if braced && !part(text, end, text.len).starts_with("}") { return none }
+        length := if braced { end +% 1 } else { end }
+        group := if numbered { usize::parse(name) catch return none } else { this.number_of(name) else return none }
+        if group < this.len() { some((this.get(group), length)) } else { none }
+    }
+}

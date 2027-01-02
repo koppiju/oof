@@ -2560,7 +2560,7 @@ fn completion_offers_modules_and_their_items_in_use_items() {
     let text = "use std.\nu8 main() { 0 }\n";
     let std = [
         "array", "atomic", "bits", "cmp", "collections", "fmt", "fs", "hash", "io", "math", "mem", "meta", "net", "num",
-        "prelude", "process", "random", "range", "str", "test", "thread", "time",
+        "prelude", "process", "random", "range", "regex", "str", "test", "thread", "time",
     ];
     assert_eq!(labels(&mut client, text, "use std."), std);
     let text = "use \nu8 main() { 0 }\n";

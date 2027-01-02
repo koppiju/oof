@@ -1,0 +1,35 @@
+//@ run
+// `std.regex` with patterns that make a search slow which tries one way after the other: here, the time is proportional to
+// the length of the text.
+use std.io
+use std.regex::Regex
+
+/// Each of these takes time that grows with a power of 2 or more in an engine that tries one way after the other.
+u0 repeated_choices() {
+    text := "a".repeat(20_000)
+    for p in ["(a*)*b"[..], "(a|a)*b", "(a+)+$b", "(.*)(.*)(.*)(.*)(.*)b", "((a?){20}){20}b"] {
+        re := Regex::parse(p) catch e {
+            io::println(e)
+            continue
+        }
+        io::println(f"{re.matches(text)} {re.captures(text) == none}")
+    }
+}
+
+/// Groups in groups, and copies of copies.
+u0 nested_groups() {
+    mut nested := "(?:".repeat(3_000)
+    nested.append("a")
+    nested.append(")*".repeat(3_000))
+    deep := Regex::parse(nested) catch e {
+        io::println(e)
+        return
+    }
+    io::println(deep.matches("aaaa"))
+}
+
+u8 main() {
+    repeated_choices()
+    nested_groups()
+    0
+}

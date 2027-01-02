@@ -1,10 +1,16 @@
 //@ compile-fail: the precondition `IpAddr::is_valid("127.0.0")` of `init` is false
+//@ compile-fail: the precondition `Regex::is_valid("(a|b")` of `init` is false
+//@ compile-fail: the precondition `Regex::is_valid(PATTERN)` of `init` is false
 // Constructors of the library whose condition says that a text is well-formed: a wrong constant is a compile error.
 use std.io
 use std.net::IpAddr
+use std.regex::Regex
 
+[]char PATTERN = r"\d{3,2}"
 
 u8 main() {
     io::println(IpAddr("127.0.0"))
+    io::println(Regex("(a|b").matches("a"))
+    io::println(Regex(PATTERN).matches("1"))
     0
 }

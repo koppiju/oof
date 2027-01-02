@@ -26,6 +26,7 @@
 - [std.process](process.md)
 - [std.random](random.md)
 - [std.range](range.md)
+- [std.regex](regex.md)
 - [std.str](str.md)
 - [std.test](test.md)
 - [std.thread](thread.md)

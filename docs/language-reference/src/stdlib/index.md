@@ -47,6 +47,7 @@ part of liboof.
 | `std.io`, `std.fs` | the console and the terminal, files and paths |
 | `std.process`, `std.time`, `std.random` | arguments, environment and other programs; clocks; random numbers |
 | `std.str` | the methods of texts: `s.trim()`, `parts.join(", ")` |
+| `std.regex` | regular expressions: `Regex(r"\d+").find(text)` |
 | `std.collections`, `std.hash` | `Map`, `Set`, `Deque`, `Heap`, and hashing |
 | `std.num`, `std.bits`, `std.math` | [numeric bounds](numeric-bounds.md), arithmetic with overflow handling, parsing, bit operations, functions for floats |
 | `std.array`, `std.range`, `std.mem` | searching, sorting, copying and growing arrays; ranges as values; sizes of types |

@@ -1,0 +1,77 @@
+//@ run
+// `std.regex`: searching, groups, replacing and splitting, the errors with their positions and the limits.
+// `liboof_regex_table.oof` compares the matches with Python, `liboof_regex_hostile.oof` has the slow patterns.
+use std.io
+use std.regex::{ Regex, RegexErr }
+
+[]char DATE = r"(?<year>\d{4})-(?<month>\d\d)-(\d\d)"
+
+u0 find_and_matches() {
+    re := Regex(r"\d+")
+    io::println(f"{re.matches("42")} {re.matches("42 ")} {re.matches("")}")
+    if some(m) = re.find("at 42, 7") { io::println(f"{m.text} from {m.start} to {m.end}") }
+    io::println(re.find("none") == none)
+    for m in re.find_all("1, 22, 333") { io::println(m.text) }
+    // matches of no characters: not right after another match
+    letters := Regex("a*")
+    for m in letters.find_all("baac") { io::println(f"{m.start}..{m.end}") }
+}
+
+u0 groups() {
+    re := Regex(DATE)
+    c := re.captures("due 2027-01-15.") else return
+    if some(all) = c.get(0) { io::println(f"{all.text} {all.start} {c.len()}") }
+    if some(year) = c.named("year") { io::println(year.text) }
+    if some(day) = c.get(3) { io::println(day.text) }
+    io::println(f"{c.get(4) == none} {c.named("day") == none} {c.named("") == none}")
+    for d in re.captures_all("2027-01-15 2028-02-16") {
+        if some(month) = d.named("month") { io::println(month.text) }
+    }
+    // a group that takes no part, and one in a repetition
+    either := Regex("(?:(a)|(b))+")
+    b := either.captures("ab") else return
+    if some(second) = b.get(2) { io::println(f"{b.get(1) == none} {second.start}") }
+}
+
+u0 replace_and_split() {
+    re := Regex(DATE)
+    io::println(re.replace_all("from 2027-01-15 to 2027-02-01!", "$3.${month}.$year"))
+    io::println(re.replace_all("on 2027-01-15", "$$1 $0 $4 $ ${year $day $"))
+    io::println(Regex("x*").replace_all("abc", "-"))
+    io::println(Regex("a").replace_all("bcd", "-"))
+    io::println(Regex(r"\s*,\s*").split("a, b ,c,,d"))
+    io::println(Regex(",").split(""))
+    io::println(Regex("").split("ab"))
+}
+
+/// Characters outside ASCII are several bytes, which a repetition repeats together; `.` matches one byte.
+u0 bytes() {
+    io::println(f"{Regex("é+").matches("ééé")} {Regex("^.$").matches("é")} {Regex("^..$").matches("é")}")
+    copy := Regex("(?i)oof").clone()
+    io::println(copy.matches("OoF"))
+}
+
+u0 errors() {
+    for p in ["a(b"[..], "a)b", "(?x)", "(?)", "(?-)", "(?i-)", "(?-:a)", "(?<1a>b)", "(?i", "(?<n>a)(?<n>b)",
+              "[a", "[z-a]", r"[\d-z]", "[é]", "[[:alpha:]]", "*a",
+              "a|*", "a**", "^*", "a{", "a{x}", "a{,3}", "a{3,2}", r"\q", "\\", r"\x4", r"(a)\1", r"\k<n>", "(?=a)", "(?<!a)",
+              "a{1000000}", "(?:(?:a{100}){100}){100}", "a{99999999999999999999999}"] {
+        discard Regex::parse(p) catch e {
+            io::println(f"{p}: {e.position()}: {e}")
+            continue
+        }
+        io::println(f"{p} is a pattern")
+    }
+    io::println(f"{Regex::is_valid("a+")} {Regex::is_valid("+")}")
+    e := RegexErr::TooLarge(3)
+    io::println(e.position())
+}
+
+u8 main() {
+    find_and_matches()
+    groups()
+    replace_and_split()
+    bytes()
+    errors()
+    0
+}
