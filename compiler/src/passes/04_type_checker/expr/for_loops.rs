@@ -29,6 +29,7 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::body::LoopCx;
 use crate::utils::diag::Fix;
+use crate::utils::why_moved;
 
 /// The parts of a `for` expression (`ast::ExprKind::For`).
 #[derive(Clone, Copy)]
@@ -425,6 +426,7 @@ impl<'p> Checker<'p> {
             }
             _ => d.hint(title),
         };
+        let d = why_moved::explain_move(self, d, elem);
         self.emit(d);
     }
 

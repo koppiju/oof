@@ -1,0 +1,12 @@
+//@ compile-fail: `Player` is only moved because of field `name`: `[char]` is not a copy type
+struct Player(u32 score, [char] name)
+struct Team(Player first, Player second)
+
+impl Team {
+    Player .leader() { this.first }
+}
+
+u8 main() {
+    t := Team(Player(1, "ann"), Player(2, "bob"))
+    t.leader().score as u8
+}

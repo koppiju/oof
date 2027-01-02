@@ -26,6 +26,7 @@ use crate::datastructures::capabilities::Capability;
 use crate::datastructures::attributes::{ATTRIBUTES, AttrTarget, attribute, attributes_for};
 use crate::utils::diag::{Diag, Fix};
 use crate::utils::suggest::closest;
+use crate::utils::why_moved;
 
 /// A struct or enum with an `@impl(..)` request: its definition, name, `copy` modifier and keyword.
 struct DeclaredType<'a> {
@@ -439,6 +440,7 @@ impl<'p> Checker<'p> {
                     .label(self.module, copy, declared.clone())
                     .note("the values of a copy type are duplicated bit by bit, so it can only hold copy types")
                     .note(hint.clone());
+                let d = why_moved::explain_move(self, d, m.ty);
                 self.diags.push(d);
             }
         }

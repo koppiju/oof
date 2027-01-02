@@ -137,4 +137,25 @@ fn unmet_copy_bounds_say_why() {
     err(&bound("f(Ticket(1))"), "`Ticket` is declared `@affine`, so its values are never copied");
     err(&bound("f(Fd(1))"), "`Fd` has a destructor, so its values cannot be copied");
     err(&bound("mut u32 n = 1\nf(W(&mut n))"), "none of which may give write access or be a raw pointer unless the type is declared `@copy`");
+    // the field that is the reason
+    err_labeled(
+        "struct Cfg(u32 n, [char] s)\nu0 f[T: Copy](T t) {}\nu8 main() { f(Cfg(1, \"a\"))\n0 }",
+        "the trait bound `Cfg: Copy` is not satisfied",
+        &["`Cfg` is only moved because of field `s`: `[char]` is not a copy type"],
+    );
+}
+
+/// Every error about a value that is moved names what makes its type move, also through the types of fields.
+#[test]
+fn errors_about_moved_parts_name_the_field() {
+    let types = "struct Name([char] s)\nstruct Tok(u32 at, Name name)\nstruct Lexer(?Tok last, [Tok] all)\n";
+    let labels = [
+        "`Tok` is only moved because of field `name`: `Name` is not a copy type",
+        "`Name` is moved because field `s` is: `[char]` is not a copy type",
+    ];
+    let pattern = "impl Lexer { ?Tok .last() { if some(t) = this.last { return some(t) }\nnone } }\nu8 main() { 0 }";
+    err_labeled(&format!("{types}{pattern}"), "cannot move the value of the move type `Tok` out of this place", &labels);
+    let elements = "u0 f([]Tok all) { for t in all { _t := t } }\nu8 main() { 0 }";
+    err_labeled(&format!("{types}{elements}"), "cannot move the elements of type `Tok`", &labels);
+    err_labeled(&format!("{types}@copy struct K(Tok t)\nu8 main() {{ 0 }}"), "which is not a copy type", &labels);
 }

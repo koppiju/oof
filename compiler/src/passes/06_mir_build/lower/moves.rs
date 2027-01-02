@@ -128,7 +128,7 @@ impl Builder<'_, '_> {
         }
         match self.move_kind(&p, ty, unpacking) {
             Err(f) => {
-                self.report_forbidden(&p, f);
+                self.report_forbidden(&p, ty, f);
                 Operand::Move(p)
             }
             Ok(MoveOut::Plain) => {
@@ -241,7 +241,7 @@ impl Builder<'_, '_> {
     }
 
     /// Reports the forbidden transfer out of `p`, with the declarations involved.
-    fn report_forbidden(&mut self, p: &Place, Forbidden { msg, why, hint, field }: Forbidden) {
+    fn report_forbidden(&mut self, p: &Place, ty: TyId, Forbidden { msg, why, hint, field }: Forbidden) {
         let d = self.error_here(msg).note(why).hint(hint);
         let d = match self.receiver_unpacking(p) {
             Some(unpack) => d.hint(format!("or take the receiver apart entirely: {unpack}")),
@@ -252,6 +252,7 @@ impl Builder<'_, '_> {
             Some(field) => self.with_field_declaration(d, field),
             None => d,
         };
+        let d = self.tcx.explain_move(d, ty);
         self.emit(d);
     }
 

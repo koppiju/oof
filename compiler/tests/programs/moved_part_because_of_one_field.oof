@@ -1,0 +1,11 @@
+//@ compile-fail: `Player` is only moved because of field `name`: `[char]` is not a copy type
+struct Player(u32 score, [char] name)
+struct Team(Player first, Player second)
+
+u32 total(Team t) { t.first.score + t.second.score }
+
+u8 main() {
+    t := Team(Player(1, "ann"), Player(2, "bob"))
+    first := t.first
+    total(t) as u8 + first.score as u8
+}

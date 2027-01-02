@@ -391,7 +391,8 @@ impl<'p> Checker<'p> {
                 "hint: declare `{by}` `@linear`, or write an `@implicit pub u0 drop(Self self)` for it, to allow type \
                  arguments that are not affine"
             ),
-            _ if is_copy => self.why_not_copied(ob.ty),
+            // (explained below)
+            _ if is_copy => String::new(),
             _ if self.lang.num.class_of(ob.trait_).is_some() => self.marker_note(ob.trait_).unwrap_or_default(),
             _ if Some(ob.trait_) == self.lang.affine => "`Affine` cannot be implemented: the affine types are the copy \
                 types, structs and enums that are not `@linear`, and types with an `@implicit pub` destructor"
@@ -406,7 +407,10 @@ impl<'p> Checker<'p> {
             let hint = format!("convert the tuple with `as {}`, or implement the trait for `{ts}`, too", self.ty_str(renamed));
             return Some(d.note(self.renamed_tuple_note(renamed, tr, &ts)).hint(hint));
         }
-        Some(self.explain_unmet(d, ob.ty, ob.trait_).unwrap_or_else(|d| d.note(note)))
+        Some(self.explain_unmet(d, ob.ty, ob.trait_).unwrap_or_else(|d| match note.is_empty() && is_copy {
+            true => self.explain_not_copied(d, ob.ty),
+            false => d.note(note),
+        }))
     }
 
     /// Whether `ty` implements the trait `tr`: through a bound (type parameters), intrinsically

@@ -411,7 +411,7 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the copy type `ty` has [`Handles`], which its struct is not copied with silently.
-    fn has_handles(&mut self, ty: TyId) -> bool {
+    pub(super) fn has_handles(&mut self, ty: TyId) -> bool {
         let ty = self.resolve(ty);
         if let Some(repr) = self.ext_repr(ty) {
             return self.has_handles(repr);

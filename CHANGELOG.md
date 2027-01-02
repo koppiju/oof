@@ -61,7 +61,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - `@copy`, `@affine` and other attributes without arguments reject arguments: `@affine(4)` was accepted.
 - `@affine` is back: the values of such a type are moved, even if all its fields could be copied, and destroyed implicitly. In
   the standard library, atomic integers and the iterators over links to maps, sets, queues and heaps are `@affine`.
-- "Use of moved value" names the only field that prevents a type from being copied, or its `@affine`.
+- Errors about values that are moved, and about unmet `Copy` bounds, name the only field that prevents the type from being
+  copied, or its `@affine`.
 - `if some(mut e) = this.slot { e.count += 1 }` warns that the change is lost if `e` is a copy, too, not only if it was moved.
   Without `mut`, the error says how to change the value in place.
 - The editor shows `inferred: @copy` above structs and enums that are copied without being declared `@copy`. A click writes the

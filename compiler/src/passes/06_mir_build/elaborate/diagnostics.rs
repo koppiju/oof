@@ -241,7 +241,9 @@ impl<'c, 't, 'a> UseChecker<'c, 't, 'a> {
         }
         d = d.local_label(decl.span, format!("`{var}` declared here"));
         if moved {
-            d = cx.tcx.explain_move(d, paths[i].ty);
+            // of a partially moved value, the type of the part decides
+            let part = paths[i].subtree.iter().find(|q| s.maybe_moved_own(**q)).filter(|_| partial);
+            d = cx.tcx.explain_move(d, paths[*part.unwrap_or(&i)].ty);
         }
         self.diags.push(if moved && twice {
             d.note(format!(

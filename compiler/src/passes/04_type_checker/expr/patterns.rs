@@ -13,6 +13,7 @@ use crate::passes::type_checker::place::PlaceMut;
 use crate::passes::type_checker::types::int_suffix_ty;
 use crate::passes::type_checker::{Checker, path_str, plural};
 use crate::utils::diag::{Diag, Fix, Label};
+use crate::utils::why_moved;
 
 /// How the scrutinee of a pattern is reached; determines the binding modes
 /// (`docs/language-reference/src/expr/match.md#bindings`).
@@ -647,6 +648,7 @@ impl<'p> Checker<'p> {
                 .err(name.span, format!("cannot move the value of the move type `{}` out of this place: {}", ts, why))
                 .note("binding the payload moves it out of the matched place")
                 .hint("match a link to the optional instead (`if some(x) = &place`); it binds owners as links");
+            let d = why_moved::explain_move(self, d, ty);
             self.emit(d);
         }
         // parts moved out of a frozen value stay frozen

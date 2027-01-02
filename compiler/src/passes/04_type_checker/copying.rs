@@ -17,8 +17,11 @@ use super::Checker;
 use super::structs::TypeDecl;
 use crate::datastructures::types::copying::{Copying, Handles, WhyMoved};
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::{EnumSig, StructSig};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::resolver::DROP;
+use crate::passes::resolver::{DROP, Program};
+use crate::utils::diag::Diag;
+use crate::utils::why_moved::{self, MoveWorld};
 
 /// The answers found so far; `None` for a type that is being decided. Such a type contains itself inline, which is reported
 /// as an error elsewhere.
@@ -187,17 +190,15 @@ impl Checker<'_> {
         parts.into_iter().all(|t| self.copied_silently(t, conditions, decided))
     }
 
-    /// Why the type `ty` is no copy type, as a note for a `Copy` bound that it does not meet.
-    pub(super) fn why_not_copied(&mut self, ty: TyId) -> String {
-        let rule = "the copy types are the primitive types, links, raw pointers, and arrays, optionals, tuples, structs and \
-                    enums of copy types";
+    /// `d`, the error that the type `ty` does not meet a `Copy` bound, with the reason and what helps.
+    pub(super) fn explain_not_copied(&mut self, d: Diag, ty: TyId) -> Diag {
         let ts = self.ty_str(ty);
         let copying = match self.kind_of(ty) {
             TyKind::Struct { def, .. } => self.structs.get(&def).map(|s| s.copying.clone()),
             TyKind::Enum { def, .. } => self.enums.get(&def).map(|e| e.copying.clone()),
             _ => None,
         };
-        match copying {
+        let why = match copying {
             Some(Copying::Never(WhyMoved::Affine)) => format!("`{ts}` is declared `@affine`, so its values are never copied"),
             Some(Copying::Never(WhyMoved::Linear)) => format!("`{ts}` is declared `@linear`, so its values are never copied"),
             Some(Copying::Never(WhyMoved::Destructor)) => format!("`{ts}` has a destructor, so its values cannot be copied"),
@@ -209,7 +210,50 @@ impl Checker<'_> {
                 format!("`{ts}` is a copy type only if its type arguments are, none of which may give write access or be a raw \
                          pointer unless the type is declared `@copy`")
             }
-            _ => rule.to_string(),
+            _ => "the copy types are the primitive types, links, raw pointers, and arrays, optionals, tuples, structs and \
+                  enums of copy types"
+                .to_string(),
+        };
+        let d = why_moved::explain_move(self, d, ty).note(why);
+        match self.kind_of(ty) {
+            TyKind::Struct { .. } | TyKind::Enum { .. } => {
+                d.hint(format!("a link is a copy type: use `&{ts}` where the values are only looked at"))
+            }
+            _ => d,
         }
+    }
+}
+
+impl MoveWorld for Checker<'_> {
+    fn program(&self) -> &Program {
+        self.program
+    }
+
+    fn struct_sig(&self, def: DefId) -> Option<&StructSig> {
+        self.structs.get(&def)
+    }
+
+    fn enum_sig(&self, def: DefId) -> Option<&EnumSig> {
+        self.enums.get(&def)
+    }
+
+    fn kind_of(&mut self, ty: TyId) -> TyKind {
+        Checker::kind_of(self, ty)
+    }
+
+    fn member_ty(&mut self, ty: TyId, args: &[TyId]) -> TyId {
+        self.types.subst(ty, args)
+    }
+
+    fn is_copy(&mut self, ty: TyId) -> bool {
+        Checker::is_copy(self, ty)
+    }
+
+    fn copied_silently(&mut self, ty: TyId) -> bool {
+        Checker::is_copy(self, ty) && !self.has_handles(ty)
+    }
+
+    fn ty_text(&mut self, ty: TyId) -> String {
+        self.ty_str(ty)
     }
 }
