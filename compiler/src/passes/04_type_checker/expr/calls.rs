@@ -1008,7 +1008,7 @@ impl<'p> Checker<'p> {
         let before = self.diags.list.len();
         let call = self.resolve_ctor_call(def, &cands, args, span, origin);
         if known.is_empty()
-            && self.diags.list.len() == before + 1
+            && self.diags.list.len() > before
             && self.explain_ctor_of_some_instances(def, args, before, span)
         {
             return self.error_expr(span, origin);
@@ -1130,7 +1130,7 @@ impl<'p> Checker<'p> {
         accessible
     }
 
-    /// Replaces the only error since `before`, about the constructor call `T(..)` of `def` without type arguments, by the
+    /// Replaces the errors since `before`, about the constructor call `T(..)` of `def` without type arguments, by the
     /// reason if it is that of [`Self::report_ctor_of_some_instances`]: the arguments fit the fields, and the type
     /// arguments that they show depend on the instance of the generic code. Returns whether it is.
     fn explain_ctor_of_some_instances(&mut self, def: DefId, args: &[ast::Arg], before: usize, span: Span) -> bool {
@@ -1147,9 +1147,12 @@ impl<'p> Checker<'p> {
                 continue;
             };
             let arg = self.silently(|this| {
+                let reported = this.diags.list.len();
                 let e = this.check_expr(&arg.value, Expect::None);
-                this.ety(e)
+                (this.diags.list.len() == reported).then(|| this.ety(e))
             });
+            // (an error in an argument is the one to report)
+            let Some(arg) = arg else { return false };
             self.match_ty(param.ty, arg, &mut shown);
         }
         let Some(known) = shown.into_iter().collect::<Option<Vec<TyId>>>() else { return false };
