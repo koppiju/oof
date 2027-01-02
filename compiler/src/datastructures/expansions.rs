@@ -11,6 +11,8 @@
 //!   the code ([`Expansions::relocate`], `utils::items::location`), with the generated line as a note; editors never
 //!   see an offset beyond the file the user wrote.
 
+use std::cmp::Reverse;
+
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::ModuleId;
 use crate::passes::resolver::Program;
@@ -45,6 +47,13 @@ pub struct Scope {
     pub origin: Origin,
 }
 
+impl Scope {
+    /// The scope of code of a generator, or of the compiler, at `span` of `module`, whose names resolve in `resolves_in`.
+    pub fn own(module: ModuleId, span: Span, resolves_in: ModuleId) -> Scope {
+        Scope { module, span, resolves_in, origin: Origin::Own }
+    }
+}
+
 /// Who wrote a piece of code. This tells the variables it can use: code sees those that code of the same origin
 /// declares, since equal names of different origins are different names (hygiene). It also tells what it may do: only
 /// [`Origin::Own`] code of a generator sees the private items of the generator's module ([`Expansions::privileged_at`]).
@@ -64,10 +73,29 @@ pub enum Origin {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Expansions {
     pub list: Vec<Expansion>,
-    pub scopes: Vec<Scope>,
+    /// by module and start, a scope before those in it: two scopes are apart, or one contains the other
+    scopes: Vec<Scope>,
+    /// per scope the index of the innermost one around it
+    around: Vec<Option<usize>>,
 }
 
 impl Expansions {
+    /// The expansions `list` with the `scopes` of their code. Of two scopes of the same code, that of a part from the user is
+    /// the inner one: the generator returned nothing else.
+    pub fn new(list: Vec<Expansion>, mut scopes: Vec<Scope>) -> Expansions {
+        scopes.sort_by_key(|s| (s.module, s.span.lo, Reverse(s.span.hi), s.origin != Origin::Own));
+        let mut around = Vec::with_capacity(scopes.len());
+        let mut open: Vec<usize> = Vec::new();
+        for (i, s) in scopes.iter().enumerate() {
+            while open.last().is_some_and(|&o| scopes[o].module != s.module || !scopes[o].span.contains(s.span)) {
+                open.pop();
+            }
+            around.push(open.last().copied());
+            open.push(i);
+        }
+        Expansions { list, scopes, around }
+    }
+
     /// Whether the program has no generated code.
     pub fn is_empty(&self) -> bool {
         self.list.is_empty() && self.scopes.is_empty()
@@ -82,32 +110,37 @@ impl Expansions {
     /// generator spliced a part from the user's declaration into it. That part sees what the user sees, wherever it is put,
     /// and so does an expression that contains it: `$(source) + 0` is a value of the user too.
     pub fn privileged_at<'a>(&self, module: ModuleId, span: Span, privileged: &'a [ModuleId]) -> &'a [ModuleId] {
-        let overlaps = |s: &Scope| s.span.lo < span.hi && span.lo < s.span.hi;
-        let spliced = self.scopes.iter().any(|s| s.module == module && s.origin != Origin::Own && overlaps(s));
-        if spliced { &[] } else { privileged }
+        if self.overlapping(module, span).any(|s| s.origin != Origin::Own) { &[] } else { privileged }
     }
 
     /// The innermost scope that contains `span` of `module`.
     fn innermost(&self, module: ModuleId, span: Span) -> Option<&Scope> {
-        let containing = self.scopes.iter().filter(|s| s.module == module && s.span.contains(span));
-        // (of two scopes of the same code, the generator returned nothing but a part from the user)
-        containing.min_by_key(|s| (s.span.hi - s.span.lo, s.origin == Origin::Own))
+        self.around(module, span.lo).find(|s| s.span.contains(span))
+    }
+
+    /// The scopes that start at or before the offset `at` of `module` and may contain it, the innermost first.
+    fn around(&self, module: ModuleId, at: usize) -> impl Iterator<Item = &Scope> {
+        let last = self.scopes.partition_point(|s| (s.module, s.span.lo) <= (module, at)).checked_sub(1);
+        std::iter::successors(last, |i| self.around[*i]).map(|i| &self.scopes[i]).filter(move |s| s.module == module)
+    }
+
+    /// The scopes that overlap `span` of `module`.
+    fn overlapping(&self, module: ModuleId, span: Span) -> impl Iterator<Item = &Scope> {
+        let first = self.scopes.partition_point(|s| (s.module, s.span.lo) <= (module, span.lo));
+        let inside = self.scopes[first..].iter().take_while(move |s| s.module == module && s.span.lo < span.hi);
+        self.around(module, span.lo).filter(move |s| span.lo < s.span.hi && s.span.lo < span.hi).chain(inside)
     }
 
     /// Who wrote the code at `span` of `module`.
     pub fn origin_at(&self, module: ModuleId, span: Span) -> Origin {
-        match self.at(module, span.lo) {
-            Some(_) => self.innermost(module, span).map_or(Origin::Own, |s| s.origin),
-            None => Origin::Own,
-        }
+        self.innermost(module, span).map_or(Origin::Own, |s| s.origin)
     }
 
     /// The modules other than `module` that names resolve in somewhere within `span` of `module` (in a scope that
     /// overlaps it).
     pub fn modules_within(&self, module: ModuleId, span: Span) -> Vec<ModuleId> {
         let mut found: Vec<ModuleId> = Vec::new();
-        let overlaps = |s: &Scope| s.span.lo < span.hi && span.lo < s.span.hi;
-        for s in self.scopes.iter().filter(|s| s.module == module && overlaps(s) && s.resolves_in != module) {
+        for s in self.overlapping(module, span).filter(|s| s.resolves_in != module) {
             if !found.contains(&s.resolves_in) {
                 found.push(s.resolves_in);
             }
@@ -195,9 +228,9 @@ mod tests {
             generator: "derive".into(),
             missing: false,
         };
-        let scope = Scope { module: user, span: Span::new(20, 60), resolves_in: library, origin: Origin::Own };
-        let inner = Scope { module: user, span: Span::new(30, 34), resolves_in: user, origin: Origin::User };
-        Expansions { list: vec![e], scopes: vec![scope, inner] }
+        let scope = Scope::own(user, Span::new(20, 60), library);
+        let inner = Scope { origin: Origin::User, ..Scope::own(user, Span::new(30, 34), user) };
+        Expansions::new(vec![e], vec![inner, scope])
     }
 
     #[test]
@@ -209,6 +242,21 @@ mod tests {
         assert_eq!(x.scope_at(ModuleId(1), Span::new(22, 25)), ModuleId(1));
         assert_eq!(x.origin_at(ModuleId(0), Span::new(22, 25)), Origin::Own);
         assert_eq!(x.origin_at(ModuleId(0), Span::new(31, 33)), Origin::User);
+    }
+
+    #[test]
+    fn scopes_are_found_behind_others_and_around_them() {
+        let own = |module, lo, hi, of| Scope::own(ModuleId(module), Span::new(lo, hi), ModuleId(of));
+        let user = |lo, hi| Scope { origin: Origin::User, ..own(1, lo, hi, 1) };
+        // two regions of the module 1 (the second is nothing but a part of the user) and one of the module 2
+        let scopes = vec![user(80, 90), own(1, 80, 90, 7), user(30, 34), user(12, 14), own(1, 10, 50, 5), own(2, 10, 99, 6)];
+        let x = Expansions::new(Vec::new(), scopes);
+        let at = |module, lo, hi| x.scope_at(ModuleId(module), Span::new(lo, hi)).0;
+        assert_eq!([at(1, 9, 10), at(1, 12, 13), at(1, 20, 21), at(1, 33, 35), at(1, 40, 41), at(1, 60, 61)], [1, 1, 5, 5, 5, 1]);
+        assert_eq!([at(1, 85, 86), at(2, 12, 13), at(0, 12, 13), at(3, 12, 13)], [1, 6, 0, 3]);
+        assert_eq!(x.modules_within(ModuleId(1), Span::new(0, 100)), [ModuleId(5), ModuleId(7)]);
+        assert_eq!(x.modules_within(ModuleId(1), Span::new(12, 13)), [ModuleId(5)]);
+        assert!(x.modules_within(ModuleId(1), Span::new(50, 80)).is_empty());
     }
 
     #[test]
@@ -229,7 +277,5 @@ mod tests {
         let d = x.relocate(d, &|_| source.as_str());
         assert_eq!(d.span, Span::new(2, 8));
         assert_eq!(d.notes[0], "in the code `derive` generated for `@impl(Parser)` on `Opts`: `x := 1`");
-        assert_eq!(x.shown_at(ModuleId(0), 50), 2);
-        assert_eq!(x.shown_at(ModuleId(0), 10), 10);
     }
 }

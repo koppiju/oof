@@ -37,14 +37,31 @@ impl Fmt for Code {
 }
 
 /// The code of a template `code { .. }`: `parts[0]`, the code of `holes[0]`, `parts[1]`, ... (the compiler writes
-/// the call).
+/// the call). If the template starts with a hole, its code grows in place and the blanks before it are left out: a loop with
+/// `parts = code { $parts .. }` takes time for what it adds, not for all of the code in every step.
 pub Code splice([[char]] parts, [Code] holes) {
     mut [char] out = new [char]
-    for i in 0..parts.len {
-        out.append(&parts[i])
-        if some(h) = holes.get(i) { out.append(&h.text) }
+    mut i := 0usize
+    for h in holes {
+        starts := i == 0 && parts.len > 0 && is_blank(&parts[0])
+        if starts {
+            out = h.text
+        } else {
+            if some(part) = parts.get(i) { out.append(part) }
+            out.append(&h.text)
+        }
+        i += 1
     }
+    if some(part) = parts.get(i) { out.append(part) }
     Code(out)
+}
+
+/// Whether `s` has only blanks and line breaks.
+u1 is_blank([]char s) {
+    for c in s {
+        if c != ' ' && c != '\n' && c != '\t' && c != '\r' { return false }
+    }
+    true
 }
 
 /// A location in the user's code: of the described type, a field or a variant. Generators pass it on to `error`.

@@ -623,3 +623,13 @@ fn default_values_and_conditions_have_the_rights_of_the_user() {
         assert!(first(&f).starts_with("cannot find") && first(&f).contains("`c`"), "{field}: {:#?}", f.diags);
     }
 }
+
+/// Collecting code in a loop takes time for the code, not for all of it in every step.
+#[test]
+fn types_may_have_many_fields() {
+    let fields: Vec<String> = (0..300).map(|i| format!("@label(\"the field {i}\") i64 field{i}")).collect();
+    let main = POINT.replace("@label(\"x axis\") i64 x, @label(text = \"y axis\") i64 y", &fields.join(", "));
+    let main = main.replace("p := Point(3, 4)\n    s := Point::describe(&p)\n", "");
+    let f = front(&main, LIBRARY);
+    assert!(errors(&f).is_empty(), "{:#?}", errors(&f)[0]);
+}

@@ -9,26 +9,34 @@
 
 use std::fmt::Write as _;
 
-use super::requests::{Helper, Request};
+use super::requests::{Generator, Helper, Request};
 use crate::datastructures::ir::ast::{self, ExprKind, ItemKind, Lit, TypeKind, UnOp};
 use crate::datastructures::ir::attr_args::{WrittenArg, attribute_args};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::display::with_type_args;
 use crate::utils::doc_comments::doc_comment;
 
-/// The description of a requesting type: the expression, and the locations its `Span(n)` values stand for.
+/// The description of a requesting type: the expression, the functions it calls, and the locations its `Span(n)` values
+/// stand for.
 #[derive(Debug, Clone)]
 pub(super) struct Description {
+    pub(super) functions: String,
     pub(super) text: String,
     pub(super) spans: Vec<Span>,
 }
 
-/// The description of the type of `request` for a generator of `trait_` (taking a `&Item` if `takes_item`); `source`
-/// is the text of the request's module, `helpers` the helper attributes of the program.
-pub(super) fn describe(source: &str, request: &Request, helpers: &[Helper], trait_: DefId, takes_item: bool) -> Description {
-    let decls: Vec<&ast::AttrDecl> = helpers.iter().filter(|h| h.trait_ == trait_).map(|h| h.decl).collect();
-    let mut w = Writer { source, decls, spans: Vec::new() };
+/// The description of the type of `request` for `generator`; `source` is the text of the request's module, `helpers` the
+/// helper attributes of the program. The names of the functions that the description calls start with `prefix`.
+pub(super) fn describe(
+    source: &str,
+    request: &Request,
+    helpers: &[Helper],
+    generator: &Generator,
+    prefix: &str,
+) -> Description {
+    let takes_item = generator.takes_item;
+    let decls: Vec<&ast::AttrDecl> = helpers.iter().filter(|h| h.trait_ == generator.trait_).map(|h| h.decl).collect();
+    let mut w = Writer { source, decls, spans: Vec::new(), prefix, functions: Vec::new() };
     let text = match &request.item.kind {
         ItemKind::Struct(s) => {
             let fields = w.fields(&s.fields);
@@ -38,14 +46,14 @@ pub(super) fn describe(source: &str, request: &Request, helpers: &[Helper], trai
         }
         ItemKind::Enum(e) => {
             let variants: Vec<String> = e.variants.iter().map(|v| w.variant(v)).collect();
-            let variants = list("Variant", &variants);
+            let variants = w.long_list("Variant", &variants);
             let described = w.type_parts(&e.name, &e.generics, request.item);
             let text = format!("Enum({}, {variants}, {})", described.head, described.tail);
             if takes_item { format!("Item::EnumItem({text})") } else { text }
         }
         _ => unreachable!("requests come from structs and enums"),
     };
-    Description { text, spans: w.spans }
+    Description { functions: w.functions.concat(), text, spans: w.spans }
 }
 
 /// The parts of the description of a struct or enum around its fields or variants.
@@ -62,9 +70,26 @@ struct Writer<'a> {
     /// the declarations of the helper attributes of the generator's trait
     decls: Vec<&'a ast::AttrDecl>,
     spans: Vec<Span>,
+    prefix: &'a str,
+    /// the functions that build the long lists
+    functions: Vec<String>,
 }
 
 impl Writer<'_> {
+    /// The list of `items`, of element type `elem`: the call of a function that adds the last item to the list that another
+    /// function builds of those before it. All items in one expression would make one large function, and the analyses
+    /// take much more time for one of those than for many small ones.
+    fn long_list(&mut self, elem: &str, items: &[String]) -> String {
+        let Some((first, others)) = items.split_first() else { return list(elem, items) };
+        let mut all = list(elem, std::slice::from_ref(first));
+        for item in others {
+            let name = format!("{}_{}", self.prefix, self.functions.len());
+            self.functions.push(format!("\n[{elem}] {name}() {{ mut [{elem}] all = {all}; all.push({item}); all }}"));
+            all = format!("{name}()");
+        }
+        all
+    }
+
     /// The number of the location `span`, as a `Span(n)` value.
     fn span(&mut self, span: Span) -> String {
         self.spans.push(span);
@@ -129,7 +154,7 @@ impl Writer<'_> {
                 format!("Field({name}, {i}, {ty}, {}, {attrs}, {span}, {doc}, {default}, {cond})", f.is_pub)
             })
             .collect();
-        list("Field", &fields)
+        self.long_list("Field", &fields)
     }
 
     /// `Variant(..)` for the variant `v`; the fields of a tuple payload are named `_0`, `_1`, ...
@@ -148,7 +173,7 @@ impl Writer<'_> {
                         format!("Field(ident({name}), {i}, {ty}, true, {attrs}, {span}, {doc})")
                     })
                     .collect();
-                list("Field", &fields)
+                self.long_list("Field", &fields)
             }
         };
         let (doc, attrs, span) = (self.doc(&v.attrs, v.span), self.attrs(&v.attrs), self.span(v.name.span));

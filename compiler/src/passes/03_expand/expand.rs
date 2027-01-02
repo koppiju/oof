@@ -80,15 +80,15 @@ struct Region {
 impl Expanded {
     /// The expansions of `program`, loaded with the appended text: the regions and their scopes.
     pub fn expansions(&self, program: &Program) -> Expansions {
-        let mut expansions = Expansions::default();
+        let (mut list, mut scopes) = (Vec::new(), Vec::new());
         for r in &self.regions {
             let (Some(module), Some(names_of)) = (program.module_named(&r.module), program.module_named(&r.names_of))
             else {
                 continue;
             };
-            expansions.scopes.push(Scope { module, span: r.span, resolves_in: names_of, origin: Origin::Own });
-            expansions.scopes.extend(r.user.iter().map(|&(span, origin)| Scope { module, span, resolves_in: module, origin }));
-            expansions.list.push(Expansion {
+            scopes.push(Scope::own(module, r.span, names_of));
+            scopes.extend(r.user.iter().map(|&(span, origin)| Scope { module, span, resolves_in: module, origin }));
+            list.push(Expansion {
                 module,
                 region: r.span,
                 request: r.request,
@@ -98,7 +98,7 @@ impl Expanded {
                 missing: r.missing,
             });
         }
-        expansions
+        Expansions::new(list, scopes)
     }
 }
 
@@ -266,9 +266,10 @@ impl<'p> Stage<'p> {
         for (i, r) in requests.iter().enumerate() {
             let generator = &generators[r.generator];
             let m = program.module(r.module);
-            let description = describe::describe(&m.source, r, helpers, generator.trait_, generator.takes_item);
+            let description = describe::describe(&m.source, r, helpers, generator, &function_name(i));
             let text = stage.appended.entry(m.file.clone()).or_default();
             let start = m.source.len() + text.len();
+            text.push_str(&description.functions);
             text.push_str(&format!("\n[char] {}() {{ ", function_name(i)));
             let name_lo = m.source.len() + text.len();
             text.push_str(&generator.name);
@@ -283,7 +284,8 @@ impl<'p> Stage<'p> {
         stage
     }
 
-    /// The scopes of the added text in the loaded stage `staged`: `std.meta`, except the generators' names.
+    /// The scopes of the added text in the loaded stage `staged`: `std.meta`, except the names of the generators and of the
+    /// added functions.
     fn scopes(&self, staged: &Program) -> Expansions {
         let mut scopes = Vec::new();
         let Some(meta) = staged.module_named(META) else { return Expansions::default() };
@@ -292,14 +294,20 @@ impl<'p> Stage<'p> {
             let Some(text) = self.appended.get(&m.file) else { continue };
             let Some(module) = staged_id(m.id) else { continue };
             let lo = m.source.len();
-            scopes.push(Scope { module, span: Span::new(lo, lo + text.len()), resolves_in: meta, origin: Origin::Own });
+            scopes.push(Scope::own(module, Span::new(lo, lo + text.len()), meta));
+            // (one in a text of the user is no name)
+            scopes.extend(text.match_indices(EXPAND_FN_PREFIX).map(|(at, _)| {
+                let is_name = |c: char| c.is_ascii_alphanumeric() || c == '_';
+                let len = text[at..].find(|c| !is_name(c)).unwrap_or(text.len() - at);
+                Scope::own(module, Span::new(lo + at, lo + at + len), module)
+            }));
         }
         for (&(module, _, name), &generator) in self.added.iter().zip(&self.generator_modules) {
             if let (Some(module), Some(generator)) = (staged_id(module), staged_id(generator)) {
-                scopes.push(Scope { module, span: name, resolves_in: generator, origin: Origin::Own });
+                scopes.push(Scope::own(module, name, generator));
             }
         }
-        Expansions { list: Vec::new(), scopes }
+        Expansions::new(Vec::new(), scopes)
     }
 
     /// The error `d` of the stage (whose modules are named `modules`) located in the original program: a location in
