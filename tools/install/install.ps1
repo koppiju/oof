@@ -169,7 +169,7 @@ u8 main() {
                 # the variants ending in .cmd: PowerShell may not be allowed to run the scripts of npm
                 Invoke-Program 'npm.cmd' @('install', '--no-audit', '--no-fund')
                 # vsce asks whether to go on without a file LICENSE in this folder
-                'y' | & npx.cmd --yes '@vscode/vsce' package --out $package
+                'y' | & npx.cmd --yes '@vscode/vsce@3' package --out $package
                 if ($LASTEXITCODE -ne 0) { Fail 'packaging the extension failed (see above)' }
             } finally {
                 Pop-Location

@@ -123,7 +123,7 @@ if [ "$WITH_VSCODE" = 1 ]; then
     else
         EXT="$ROOT/tools/vsc-extension"
         # vsce asks before packaging without a LICENSE file (its --skip-license flag is gone in current releases)
-        (cd "$EXT" && npm install --no-audit --no-fund >/dev/null && { yes || true; } | npx --yes @vscode/vsce package --out "$TMP/oof.vsix" >/dev/null)
+        (cd "$EXT" && npm install --no-audit --no-fund >/dev/null && { yes || true; } | npx --yes @vscode/vsce@3 package --out "$TMP/oof.vsix" >/dev/null)
         # remove older builds of the extension (earlier ids: moof, undefined_publisher.oof)
         "$CODE" --list-extensions 2>/dev/null | grep -iE '(^|\.)(m?oof)$' | while read -r id; do
             "$CODE" --uninstall-extension "$id" >/dev/null 2>&1 || true

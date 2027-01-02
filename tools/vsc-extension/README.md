@@ -143,7 +143,10 @@ after a change.
 
 ## Packaging
 
+The list `files` in `package.json` names what the package contains. There must be no `.vscodeignore` beside it: `vsce` rejects
+a folder that has both.
+
 ```sh
 npm install
-vsce package
+npx @vscode/vsce@3 package
 ```
