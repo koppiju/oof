@@ -629,7 +629,7 @@ impl Checker<'_> {
         if let Some((_, index, ty)) = scope.fields.iter().find(|(n, ..)| n == name) {
             return Ok((TermBase::Var, vec![TermStep::Field { index: *index, name: name.to_string() }], *ty));
         }
-        let global = match self.program.lookup(self.module, name) {
+        let global = match self.program.lookup_at(self.module, name, e.span) {
             Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Static => Some(d),
             _ => None,
         };
@@ -702,7 +702,7 @@ impl Checker<'_> {
         e: &ast::Expr,
         reads: &RefCell<Vec<ClaimRead>>,
     ) -> Option<Lowered<(TermBase, Vec<TermStep>, TyId)>> {
-        let l = if name == "this" { self.b.this_local } else { self.b.lookup(name) }?;
+        let l = if name == "this" { self.b.this_local } else { self.local_at(name, e.span) }?;
         if self.b.is_capture(l) {
             self.condition_capture_error(name, e.span, e.id);
             return Some(Err(Reported));

@@ -101,6 +101,10 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   function types".
 - Generators (`std.meta`) can read doc comments and default values. `doc` of a `Struct`, `Enum`, `Field` and `Variant` is the
   text of its `///` lines, and `default` of a `Field` is the code after `=`, or `none`.
+- Variables and parameters in the code of a generator no longer clash with the names of the user. Until now, a parameter `out`
+  in a template was an error if the user's module had a function `out`.
+- An `impl` of a trait that the module names by its path (`impl shapes::Area for Square`) can call the trait's functions with
+  `Self::f()`. Until now, this needed an import of the trait.
 - `count[[?u8]](x)`: type arguments may contain a type such as `?T` or `[]T` at any depth.
 - A method that reads a global set at program start, such as `u64 SEED = random::next()`, is `@pure` in a program with
   `@impl` of a library trait too, not only without one.

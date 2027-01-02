@@ -9,6 +9,14 @@ use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::utils::diag::Edit;
 
 impl Program {
+    /// What the name `name`, written at `span` of `module`, denotes among the items: in generated code, names resolve
+    /// where the code that produced them was written ([`Expansions::scope_at`]).
+    ///
+    /// [`Expansions::scope_at`]: crate::datastructures::expansions::Expansions::scope_at
+    pub fn lookup_at(&self, module: ModuleId, name: &str, span: Span) -> Option<Binding> {
+        self.lookup(self.expansions.scope_at(module, span), name)
+    }
+
     /// Whether the trait `tr` is in scope in `module`: declared there, imported by `use` (explicitly, under any name,
     /// or by a wildcard), or part of the prelude (`docs/language-reference/src/items/traits.md#visibility-of-methods`).
     pub fn trait_in_scope(&self, module: ModuleId, tr: DefId) -> bool {

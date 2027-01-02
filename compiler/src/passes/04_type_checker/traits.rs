@@ -8,7 +8,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::{Checker, FnInfo};
+use super::{Checker, CodeScope, FnInfo};
 use crate::datastructures::instrumentation::StaticDecl;
 use crate::datastructures::ir::ast;
 use crate::datastructures::span::Span;
@@ -645,9 +645,17 @@ impl<'p> Checker<'p> {
     /// The traits in scope, in the order of their declaration, and their supertraits: a trait in scope brings them into
     /// scope (D-2026-12-22o).
     pub(super) fn traits_in_scope(&self) -> Vec<DefId> {
-        let mut traits: Vec<DefId> = self.traits.keys().copied().filter(|t| self.program.trait_in_scope(self.module, *t)).collect();
+        let mut traits: Vec<DefId> = self.traits.keys().copied().filter(|t| self.sees_trait(*t)).collect();
         traits.sort();
         self.with_supertraits(traits)
+    }
+
+    /// Whether the trait `tr` itself is in scope in the code being checked: in its module, as the trait that the
+    /// enclosing impl implements, or in generated code where the code was written.
+    pub(super) fn sees_trait(&self, tr: DefId) -> bool {
+        let CodeScope { trait_impl, modules } = &self.code_scope;
+        *trait_impl == Some(tr)
+            || std::iter::once(&self.module).chain(modules).any(|m| self.program.trait_in_scope(*m, tr))
     }
 
     /// The member `name` of the trait `tr`.

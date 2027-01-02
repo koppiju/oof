@@ -153,7 +153,10 @@ impl<'p> Checker<'p> {
                     self.note_text_find(ty, name, args, before);
                     return call;
                 }
-                MethodLookup::Trait(member) => return self.call_trait_method(member, recv, &m, args, ex, span, origin),
+                MethodLookup::Trait(member) => {
+                    self.check_visible_fns(&name.name, &[member], name.span, None);
+                    return self.call_trait_method(member, recv, &m, args, ex, span, origin);
+                }
                 MethodLookup::Ambiguous(members) => {
                     self.report_ambiguous_trait_fn(&name.name, &members, name.span);
                     return self.reject_call(args, span, origin);

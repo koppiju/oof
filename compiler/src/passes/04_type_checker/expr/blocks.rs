@@ -191,7 +191,7 @@ impl<'p> Checker<'p> {
     /// assigned (D152: `:=` always declares a new variable, which may not reuse the name).
     fn assign_instead(&mut self, name: &ast::Ident, shorthand: bool, init: Option<&ast::Expr>, ty: TyId) -> Option<Fix> {
         let (true, Some(e)) = (shorthand, init) else { return None };
-        let old = self.visible_local(&name.name)?;
+        let old = self.visible_local(&name.name, name.span)?;
         let assignable = self.b.local(old).mutable || self.b.info(old).declared_uninit;
         let fits = self.resolve(self.b.local(old).ty) == self.resolve(ty);
         let title = format!("assign the existing `{}` instead", name.name);

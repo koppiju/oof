@@ -8,6 +8,7 @@
 //! span shows it. Nested expressions with other expected types have other spans, so they never show it.
 
 use super::Checker;
+use super::body::SPLICED;
 use super::expr::overloads::{Cand, CandParam};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::ExprId;
@@ -174,7 +175,7 @@ impl<'p> Checker<'p> {
         if name == "bool" {
             return renamed_bool(d);
         }
-        let locals = self.b.scopes.iter().flat_map(|s| s.keys().map(String::as_str));
+        let locals = self.b.scopes.iter().flat_map(|s| s.keys().map(|n| n.trim_start_matches(SPLICED)));
         let names: Vec<&str> = locals.chain(self.program.visible_names(self.module)).collect();
         self.suggestion_hint(d, name, names, otherwise)
     }

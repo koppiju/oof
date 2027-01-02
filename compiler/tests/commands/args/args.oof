@@ -73,7 +73,7 @@ Code derive_parser(&Struct s) {
             }
             options = code {
                 $options
-                if arg == $long || arg == $short {
+                if word == $long || word == $short {
                     $(local.copy()) = true
                     continue
                 }
@@ -86,8 +86,8 @@ Code derive_parser(&Struct s) {
         }
         options = code {
             $options
-            if arg == $long || arg == $short {
-                if index >= args.len { oof f"`{arg}` needs a value" }
+            if word == $long || word == $short {
+                if index >= args.len { oof f"`{word}` needs a value" }
                 $(meta::ident(f"text_{name}")) = some(args[index].copy())
                 index += 1
                 continue
@@ -115,11 +115,11 @@ Code derive_parser(&Struct s) {
                 $locals
                 mut usize index = 0
                 while index < args.len {
-                    arg := args[index].copy()
+                    word := args[index].copy()
                     index += 1
-                    if arg == "--help" || arg == "-h" { oof Self::help() }
+                    if word == "--help" || word == "-h" { oof Self::help() }
                     $options
-                    oof f"unknown option `{arg}` (try `--help`)"
+                    oof f"unknown option `{word}` (try `--help`)"
                 }
                 $finish
                 Self($(meta::ident(&names)))

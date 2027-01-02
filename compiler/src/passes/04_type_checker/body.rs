@@ -1,5 +1,7 @@
 //! State of the body being checked (locals, scopes, loops) and its finalization into a `hir::Body`.
 
+use std::borrow::Cow;
+
 use super::Checker;
 use super::infer::InferTable;
 use super::open_literals::OpenChecks;
@@ -63,6 +65,11 @@ pub(super) struct LambdaCx {
     pub infers_errors: bool,
 }
 
+/// The mark in front of the names that parts of the user's declaration spliced into generated code declare, in
+/// [`BodyCx::scopes`]. Names of a template and of the user are different names even if they are spelled alike
+/// (hygiene, `docs/language-reference/src/items/annotations.md#templates`).
+pub(super) const SPLICED: char = '\x01';
+
 /// The state of the body (function or global initializer) being checked.
 #[derive(Debug, Default)]
 pub(super) struct BodyCx {
@@ -79,6 +86,7 @@ pub(super) struct BodyCx {
     /// see [`hir::Body::folded_constants`]
     pub folded_constants: Vec<(ExprId, DefId)>,
     pub params: Vec<LocalId>,
+    /// the locals in scope by name, those declared by a spliced part of generated code after a mark ([`SPLICED`])
     pub scopes: Vec<FxHashMap<String, LocalId>>,
     pub loops: Vec<LoopCx>,
     pub unsafe_depth: u32,
@@ -327,10 +335,10 @@ impl<'p> Checker<'p> {
         if name == "_" {
             return;
         }
-        if let Some(first) = self.visible_local(name) {
+        if let Some(first) = self.visible_local(name, span) {
             let decl = self.b.local(first);
             let (first_span, is_param) = (decl.span, decl.kind == hir::LocalKind::Param);
-            let same_scope = self.b.scopes.last().is_some_and(|s| s.contains_key(name));
+            let same_scope = self.b.scopes.last().is_some_and(|s| s.contains_key(&*self.scope_name(name, span)));
             let msg = match (same_scope, is_param) {
                 (true, _) => format!("`{name}` is already declared in this scope"),
                 (false, true) => format!("`{name}` is a parameter of this function"),
@@ -350,18 +358,37 @@ impl<'p> Checker<'p> {
         } else {
             self.check_not_an_item(name, span);
         }
-        self.b.declare(name, local);
+        self.declare_name(name, local, span);
     }
 
-    /// The local or parameter named `name` that is visible here and belongs to the innermost lambda or function (a
+    /// Binds the name `name`, written at `span`, in the innermost scope (no checks).
+    pub(super) fn declare_name(&mut self, name: &str, local: LocalId, span: Span) {
+        let name = self.scope_name(name, span).into_owned();
+        self.b.declare(&name, local);
+    }
+
+    /// The innermost local in scope that `name`, written at `span`, denotes.
+    pub(super) fn local_at(&self, name: &str, span: Span) -> Option<LocalId> {
+        self.b.lookup(&self.scope_name(name, span))
+    }
+
+    /// `name`, written at `span`, as [`BodyCx::scopes`] stores it.
+    fn scope_name<'n>(&self, name: &'n str, span: Span) -> Cow<'n, str> {
+        match self.program.expansions.is_spliced(self.module, span) {
+            true => Cow::Owned(format!("{SPLICED}{name}")),
+            false => Cow::Borrowed(name),
+        }
+    }
+
+    /// The local or parameter named `name` (at `span`) that is visible here and belongs to the innermost lambda or function (a
     /// local of the code around a lambda may be shadowed in the lambda).
-    pub(super) fn visible_local(&self, name: &str) -> Option<LocalId> {
-        self.b.lookup(name).filter(|l| !self.b.is_capture(*l) && self.b.local(*l).kind != hir::LocalKind::This)
+    pub(super) fn visible_local(&self, name: &str, span: Span) -> Option<LocalId> {
+        self.local_at(name, span).filter(|l| !self.b.is_capture(*l) && self.b.local(*l).kind != hir::LocalKind::This)
     }
 
     /// Reports a local or parameter `name` declared at `span` that has the name of an item visible in the module.
     pub(super) fn check_not_an_item(&mut self, name: &str, span: Span) {
-        let Some(binding) = self.program.lookup(self.module, name) else { return };
+        let Some(binding) = self.program.lookup_at(self.module, name, span) else { return };
         let (what, at) = match binding {
             Binding::Def(d) => {
                 let def = self.program.def(d);

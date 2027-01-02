@@ -472,7 +472,7 @@ Ada is Ada (#1)
 ### Visibility of methods
 
 To call a method of a trait as `e.m()`, the trait must be known in the module: declared there, imported with `use`, or
-part of the [prelude](modules.md#name-resolution). If it is not, the error message names the trait and the `use`
+part of the [prelude](modules.md#name-resolution). Inside of an `impl Trait for T`, the trait is known as well. If it is not, the error message names the trait and the `use`
 declaration that is missing.
 
 ### Method resolution

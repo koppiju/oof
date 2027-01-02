@@ -122,6 +122,10 @@ Code derive_field_count(&Struct s) {
    An expression such as `a + b` keeps its value next to operators of the template, as if it were in parentheses.
 8. Code from the user is never joined with the text next to it: `opt_$(f.name)` is an error. Make the new name with
    `meta::ident(f"opt_{f.name}")`.
+9. Variables and parameters follow the same split. A variable `out` of the template and a name `out` in the user's part are
+   different names: the template can use any name, whatever the user's module declares, and a default value `= out()` still
+   calls the function of the user. A variable that the template declares with a name of the user, `$(f.name.copy()) := 0`,
+   is a name of the user.
 
 `code` is not a keyword. It starts a template only directly before `{`.
 

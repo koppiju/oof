@@ -385,7 +385,7 @@ impl<'p> Checker<'p> {
         }
         let explicit = self.leading_args(path, type_args);
         if let [segment] = path.segments.as_slice() {
-            if let Some(l) = self.b.lookup(&segment.name) {
+            if let Some(l) = self.local_at(&segment.name, segment.span) {
                 return self.local_expr(l, span, origin);
             }
             if let Some(value) = self.const_param_value(&segment.name, span, origin) {

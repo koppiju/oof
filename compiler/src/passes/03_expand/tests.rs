@@ -415,3 +415,45 @@ fn pure_functions_read_globals_set_at_program_start() {
         assert!(errors(&f).iter().any(|d| d.msg.contains("`@pure`")), "{:#?}", f.diags);
     }
 }
+
+/// A library module `sums` whose template has the locals `out` and `total`, and calls the trait's own functions.
+const SUMS: &str = r#"use std.meta::{ Code, Struct }
+pub trait Twice { u32 .twice() }
+impl Twice for u32 { u32 .twice() { *this * 2 } }
+pub trait Sum { u32 start(); u32 .sum(u32 out) }
+@implements(Sum)
+Code derive_sum(&Struct s) {
+    mut parts := Code::empty()
+    for f in &s.fields {
+        value := if some(d) = &f.default { d.copy() } else { f.name.copy() }
+        parts = code {
+            $parts
+            total += $value
+        }
+    }
+    code {
+        impl Sum for $(s.ty.copy()) {
+            u32 start() { 5 }
+            u32 .sum(u32 out) {
+                mut total := out + Self::start().twice()
+                $parts
+                total
+            }
+        }
+    }
+}
+"#;
+
+#[test]
+fn names_of_templates_and_users_are_different_names() {
+    // the parameter `out` and the variable `total` of the template neither clash with the items of the user nor
+    // capture the names in the default values
+    let main = "use .describe\nu32 total = 7\nu32 out() { 10 }\n@impl(describe::Sum)\n\
+                struct P(u32 y = out(), u32 z = total)\nu8 main() { 0 }\nstruct Q(u32 x)\n\
+                impl describe::Sum for Q {\n    u32 start() { 1 }\n    u32 .sum(u32 by) { Self::start() + by }\n}\n";
+    let f = front(main, SUMS);
+    assert!(errors(&f).is_empty(), "{:#?}", f.diags);
+    // a name of the user does not find a variable of the template
+    let f = front("use .describe\n@impl(describe::Sum)\nstruct P(u32 total)\nu8 main() { 0 }\n", SUMS);
+    assert_eq!(errors(&f)[0].msg, "cannot find value `total` in this scope", "{:#?}", f.diags);
+}

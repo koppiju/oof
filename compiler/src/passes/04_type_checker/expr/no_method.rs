@@ -106,7 +106,7 @@ impl Checker<'_> {
     pub(super) fn unimported_trait_with_method(&mut self, ty: TyId, name: &str) -> Option<DefId> {
         let ty = self.trait_hint_receiver(ty)?;
         let mut traits: Vec<DefId> =
-            self.traits.keys().copied().filter(|t| !self.program.trait_in_scope(self.module, *t)).collect();
+            self.traits.keys().copied().filter(|t| !self.sees_trait(*t)).collect();
         traits.sort();
         traits.into_iter().find(|tr| {
             let member = self.trait_member(*tr, name);

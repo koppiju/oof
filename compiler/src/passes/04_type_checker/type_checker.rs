@@ -216,7 +216,15 @@ pub(super) struct SavedContext {
     self_def: Option<DefId>,
     generics: Generics,
     privileged: Vec<ModuleId>,
+    code_scope: CodeScope,
     in_test: bool,
+}
+
+/// Where the traits in scope come from besides the module of the code being checked (see [`Checker::code_scope`]).
+#[derive(Debug, Clone, Default)]
+struct CodeScope {
+    trait_impl: Option<DefId>,
+    modules: Vec<ModuleId>,
 }
 
 /// A collected function item with the context it is declared in.
@@ -299,6 +307,9 @@ pub(super) struct Checker<'p> {
     /// the modules whose private items the code being checked sees besides those of [`Checker::module`]: the
     /// modules of the systems under test of the test being checked (empty elsewhere)
     privileged: Vec<ModuleId>,
+    /// the traits in scope besides those of [`Checker::module`]: the one that the impl being checked implements, and
+    /// in generated code the modules whose traits its template sees
+    code_scope: CodeScope,
     /// the code being checked is a test (`@test`), for the hints of private items (`@test(sut = ..)`)
     in_test: bool,
 
@@ -437,6 +448,7 @@ impl<'p> Checker<'p> {
             test_plans: HashMap::new(),
             test_suts: HashMap::new(),
             privileged: Vec::new(),
+            code_scope: CodeScope::default(),
             in_test: false,
             struct_items: BTreeMap::new(),
             enum_items: BTreeMap::new(),
@@ -651,6 +663,7 @@ impl<'p> Checker<'p> {
         self.self_def = None;
         self.generics = Generics::default();
         self.privileged.clear();
+        self.code_scope = CodeScope::default();
         self.in_test = false;
     }
 
@@ -663,10 +676,17 @@ impl<'p> Checker<'p> {
         self.self_def = self_def;
         self.generics = self.generics_of(def);
         self.privileged = self.test_suts.get(&def).map_or_else(Vec::new, |suts| self.sut_modules(suts));
-        // generated code sees the private items of the modules its names resolve in (D239)
-        let span = self.fn_items[&def].item.span;
-        self.privileged.extend(self.program.expansions.modules_within(module, span));
+        self.code_scope.trait_impl = self.fn_items[&def].trait_impl;
+        self.enter_generated(module, self.fn_items[&def].item.span);
         self.in_test = Self::has_attr(&self.fn_items[&def].item.attrs, "test");
+    }
+
+    /// Continues with the code at `span` of `module`. Generated code sees the private items and the traits of the modules
+    /// its names resolve in (D239).
+    fn enter_generated(&mut self, module: ModuleId, span: Span) {
+        let modules = self.program.expansions.modules_within(module, span);
+        self.privileged.extend(&modules);
+        self.code_scope.modules = modules;
     }
 
     /// Whether the code being checked sees the private items of `module` at `span`: those of its own module, in a test
@@ -680,10 +700,14 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether the code being checked may use the function `f` at `span`: it is public, or private to a module whose
-    /// private items are visible there.
+    /// private items are visible there. The same holds for the trait of a trait function: in generated code, the traits of
+    /// the generator's module are in scope, but its private ones are not for a part from the user.
     pub(super) fn sees_fn(&self, f: DefId, span: Span) -> bool {
-        let d = self.program.def(f);
-        d.is_pub || self.sees_privates_of(d.module, span)
+        let sees = |def: DefId| {
+            let d = self.program.def(def);
+            d.is_pub || self.sees_privates_of(d.module, span)
+        };
+        sees(f) && self.member_trait(f).is_none_or(sees)
     }
 
     /// In a test, the hint that naming `item` (a private item of another module, or the type of a private field) as
@@ -706,14 +730,16 @@ impl<'p> Checker<'p> {
             self_def: self.self_def,
             generics: self.generics.clone(),
             privileged: self.privileged.clone(),
+            code_scope: self.code_scope.clone(),
             in_test: self.in_test,
         }
     }
 
     /// Returns to a context saved by [`Self::save_context`].
     pub(super) fn restore_context(&mut self, saved: SavedContext) {
-        (self.module, self.self_ty, self.self_def, self.generics, self.privileged, self.in_test) =
-            (saved.module, saved.self_ty, saved.self_def, saved.generics, saved.privileged, saved.in_test);
+        let SavedContext { module, self_ty, self_def, generics, privileged, code_scope, in_test } = saved;
+        (self.module, self.self_ty, self.self_def, self.generics) = (module, self_ty, self_def, generics);
+        (self.privileged, self.code_scope, self.in_test) = (privileged, code_scope, in_test);
     }
 
     /// Starts checking the declaration of the struct, enum or impl `def` of `module` (its type parameters).

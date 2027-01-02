@@ -92,7 +92,7 @@ impl Checker<'_> {
         // (declared nowhere in the source: an empty span, so that editors find the function at its name)
         let at = Span::new(cond.span.lo, cond.span.lo);
         let result = self.b.add_local(&sig.name.name, ret, false, hir::LocalKind::Binding, at);
-        self.b.declare(&sig.name.name, result);
+        self.declare_name(&sig.name.name, result, sig.name.span);
         let check = self.assumed_condition(cond);
         self.b.pop_scope();
         Some((result, check))

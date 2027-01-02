@@ -72,6 +72,12 @@ impl Expansions {
         if spliced { &[] } else { privileged }
     }
 
+    /// Whether the text at `span` of `module` is a part of generated code that came from the user's declaration.
+    pub fn is_spliced(&self, module: ModuleId, span: Span) -> bool {
+        let Some(e) = self.at(module, span.lo) else { return false };
+        self.scopes.iter().any(|s| s.module == module && s.span != e.region && s.span.contains(span))
+    }
+
     /// The modules other than `module` that names resolve in somewhere within `span` of `module` (in a scope that
     /// overlaps it).
     pub fn modules_within(&self, module: ModuleId, span: Span) -> Vec<ModuleId> {

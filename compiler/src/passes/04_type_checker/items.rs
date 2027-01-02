@@ -515,7 +515,7 @@ impl<'p> Checker<'p> {
             self.b.info_mut(l).declared_ty = Some(ast_p.ty.span);
             self.b.params.push(l);
             self.check_not_an_item(&p.name, ast_p.name.span);
-            self.b.declare(&p.name, l);
+            self.declare_name(&p.name, l, ast_p.name.span);
         }
         let value = self.check_fn_block(block, sig.ret, &f.sig);
         let post_check = self.post_check(def, &f.sig, sig.ret);

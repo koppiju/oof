@@ -35,7 +35,7 @@ impl<'p> Checker<'p> {
             }
             if let Some(p) = imp.generics.iter().find(|p| p.name.name == name.name) {
                 params.push(p.clone());
-            } else if !self.names_something(&name.name) {
+            } else if !self.names_something(name) {
                 let bounds = imp.header_bounds.iter().find(|b| b.name.name == name.name);
                 let bounds = bounds.map(|b| b.bounds.clone()).unwrap_or_default();
                 // a name given for a const parameter of the type is a const parameter of the impl (D164)
@@ -47,7 +47,7 @@ impl<'p> Checker<'p> {
             }
         }
         for b in &imp.header_bounds {
-            if self.names_something(&b.name.name) && !imp.generics.iter().any(|p| p.name.name == b.name.name) {
+            if self.names_something(&b.name) && !imp.generics.iter().any(|p| p.name.name == b.name.name) {
                 self.report_bounded_type(b);
             }
         }
@@ -68,8 +68,9 @@ impl<'p> Checker<'p> {
     }
 
     /// Whether `name` resolves in the current module (to a type or anything else): then it is not a parameter.
-    fn names_something(&self, name: &str) -> bool {
-        name == "Self" || is_primitive_type(name) || self.program.lookup(self.module, name).is_some()
+    fn names_something(&self, name: &ast::Ident) -> bool {
+        let visible = || self.program.lookup_at(self.module, &name.name, name.span).is_some();
+        name.name == "Self" || is_primitive_type(&name.name) || visible()
     }
 
     /// Bounds written at a name that is not a parameter (`impl Box[Point: Eq]` with a type `Point`).

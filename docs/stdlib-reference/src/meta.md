@@ -235,14 +235,17 @@ trait Defaults { Self defaults() }
 @implements(Defaults)
 Code derive_defaults(&Struct s) {
     mut variables := Code::empty()
-    mut names := new [[char]]
+    mut values := Code::empty()
     for f in &s.fields {
         if some(value) = &f.default {
             variables = code {
                 $variables
                 $(f.name.copy()) := $(value.copy())
             }
-            names.push(f.name.plain())
+            values = code {
+                $values
+                $(f.name.copy()),
+            }
         } else {
             return meta::error(f.span, f"`{f.name}` needs a default value")
         }
@@ -251,7 +254,9 @@ Code derive_defaults(&Struct s) {
         impl Defaults for $(s.ty.copy()) {
             Self defaults() {
                 $variables
-                Self($(meta::ident(&names.join(", "))))
+                Self(
+                    $values
+                )
             }
         }
     }

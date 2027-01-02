@@ -82,7 +82,7 @@ impl<'p> Checker<'p> {
 
     /// True if `path` is the name of a local variable.
     pub(super) fn is_local_path(&self, path: &ast::Path) -> bool {
-        path.segments.len() == 1 && self.b.lookup(&path.segments[0].name).is_some()
+        path.segments.len() == 1 && self.local_at(&path.segments[0].name, path.segments[0].span).is_some()
     }
 
     /// `base[index]` where `base` names a function, a type or a variant rather than a value: the brackets are its
@@ -387,7 +387,10 @@ impl<'p> Checker<'p> {
         members.extend(self.trait_members_named(ty, &f.name, true));
         match members.as_slice() {
             [] => Ok(None),
-            [m] => Ok(Some((*m, ty))),
+            [m] => {
+                self.check_visible_fns(&f.name, &members, f.span, None);
+                Ok(Some((*m, ty)))
+            }
             _ => {
                 self.report_ambiguous_trait_fn(&f.name, &members, path.span);
                 Err(())
@@ -572,6 +575,18 @@ impl<'p> Checker<'p> {
         true
     }
 
+    /// The function `name`, written at `span`, belongs to the trait `tr`, which is private to its module. Only a part from
+    /// the user in generated code gets here: elsewhere, a private trait of another module is not in scope.
+    fn report_private_trait_fn(&mut self, name: &str, tr: DefId, span: Span) {
+        let tr_name = self.program.def(tr).name.clone();
+        let d = self
+            .err(span, format!("function `{name}` is private: it belongs to the private trait `{tr_name}`"))
+            .with_label(self.def_label(tr, format!("the trait `{tr_name}` is declared here without `pub`")))
+            .note("your code in the code of a generator can use what it can use elsewhere, not the private items of the library")
+            .hint("call a public function of the library instead");
+        self.emit(d);
+    }
+
     /// `u32(x)` is `x` converted to `u32`.
     pub(super) fn call_primitive_ctor(&mut self, ty: TyId, args: &[ast::Arg], span: Span, origin: ast::NodeId) -> ExprId {
         if args.len() != 1 || args[0].name.is_some() {
@@ -594,6 +609,10 @@ impl<'p> Checker<'p> {
         if visible.is_empty() && !fs.is_empty() {
             if let Some((owner, dtor)) = fs.iter().find_map(|f| self.destructor_owner(*f)) {
                 self.report_private_destructor(owner, dtor, span, value);
+                return fs.to_vec();
+            }
+            if let Some(tr) = self.member_trait(fs[0]) {
+                self.report_private_trait_fn(name, tr, span);
                 return fs.to_vec();
             }
             let label = self.def_label(fs[0], format!("`{name}` is declared here without `pub`"));

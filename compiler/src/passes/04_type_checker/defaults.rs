@@ -257,7 +257,7 @@ impl<'p> Checker<'p> {
             _ => owner,
         };
         self.enter_generic_item(module, item);
-        self.privileged.extend(self.program.expansions.modules_within(module, value));
+        self.enter_generated(module, value);
     }
 
     /// The type of the parameter or field `index` of `owner`.
