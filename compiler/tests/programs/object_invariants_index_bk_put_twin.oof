@@ -15,8 +15,8 @@ impl StBCache {
         StBCache(buckets, none, none, 0, capacity)
     }
     usize .bucket_of(i64 key) { (key as usize) % this.buckets.len }
-    ?&mut StBE .lookup(i64 key) {
-        for e in this.buckets[this.bucket_of(key)][..] {
+    ?&mut StBE mut.lookup(i64 key) {
+        for e in this.buckets[this.bucket_of(key)] {
             if e.key == key { return e }
         }
         none

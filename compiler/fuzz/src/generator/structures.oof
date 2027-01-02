@@ -1262,7 +1262,8 @@ impl StG {
             v := queue[next]
             next += 1
             total += v.mark * 7 + 1
-            for w in v.out[..] {
+            []mut &mut StV edges = v.out[..]
+            for w in edges {
                 if w.mark < 0 {
                     w.mark = v.mark + 1
                     queue.push(w)
@@ -1716,8 +1717,8 @@ struct StE(i64 key, i64 value, ?*mut StE next, ?&mut StE prev)
 struct StCache([&mut StE] index, ?*mut StE head, ?&mut StE tail, i32 len)
 impl StCache {
     Self empty() { StCache(new [&mut StE], none, none, 0) }
-    ?&mut StE .lookup(i64 key) {
-        for e in this.index[..] {
+    ?&mut StE mut.lookup(i64 key) {
+        for e in this.index {
             if e.key == key { return e }
         }
         none
@@ -1865,8 +1866,8 @@ impl StBCache {
         StBCache(buckets, none, none, 0, capacity)
     }
     usize .bucket_of(i64 key) { (key as usize) % this.buckets.len }
-    ?&mut StBE .lookup(i64 key) {
-        for e in this.buckets[this.bucket_of(key)][..] {
+    ?&mut StBE mut.lookup(i64 key) {
+        for e in this.buckets[this.bucket_of(key)] {
             if e.key == key { return e }
         }
         none
@@ -2181,7 +2182,8 @@ impl StU {
         while next < work.len {
             v := work[next]
             next += 1
-            for w in v.out[..] {
+            []mut &mut StUV edges = v.out[..]
+            for w in edges {
                 if w.tag < 3 {
                     w.tag += 3
                     work.push(w)
@@ -2218,7 +2220,8 @@ impl StU {
         v := &mut *this.verts[i]
         mut work := new [&mut StUV]
         mut i64 n = 0
-        for w in v.out[..] {
+        []mut &mut StUV edges = v.out[..]
+        for w in edges {
             n += w.id
             work.push(w)
             for _ in 0..9 { discard this.link(id, to) }

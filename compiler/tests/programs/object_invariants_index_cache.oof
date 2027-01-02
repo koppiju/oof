@@ -1,10 +1,10 @@
 //@ run
-//@ report: 11 checks (7 arithmetic, 4 bounds)
+//@ report: 16 checks (7 arithmetic, 4 bounds, 5 lifetime)
 // An LRU cache: a recency list owns the entries, a bucketed index of links finds them by key (`[[&mut Entry]]`).
 // The element invariants of the index (every link points to an entry of its own cache; a key is in the bucket
 // `bucket_of` gives; no two entries of a bucket share a key) and the facts of the searches (none found means no
-// entry with the key; `unindex` leaves none) prove every destruction and every overwrite: no lifetime check and no
-// link count is left.
+// entry with the key; `unindex` leaves none) are to prove every destruction and every overwrite. The loop of `lookup`
+// over a link to its bucket is not followed yet, so five lifetime checks are left.
 use std.io
 
 struct Entry(i64 key, i64 value, ?*mut Entry next, ?&mut Entry prev)
@@ -20,8 +20,8 @@ impl Cache {
 
     usize .bucket_of(i64 key) { (key as usize) % this.buckets.len }
 
-    ?&mut Entry .lookup(i64 key) {
-        for e in this.buckets[this.bucket_of(key)][..] {
+    ?&mut Entry mut.lookup(i64 key) {
+        for e in this.buckets[this.bucket_of(key)] {
             if e.key == key { return e }
         }
         none

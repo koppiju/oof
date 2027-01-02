@@ -18,8 +18,8 @@ impl Cache {
 
     usize .bucket_of(i64 key) { (key as usize) % this.buckets.len }
 
-    ?&mut Entry .lookup(i64 key) {
-        for e in this.buckets[this.bucket_of(key)][..] {
+    ?&mut Entry mut.lookup(i64 key) {
+        for e in this.buckets[this.bucket_of(key)] {
             if e.key == key { return e }
         }
         none

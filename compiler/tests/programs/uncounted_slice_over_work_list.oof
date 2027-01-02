@@ -23,7 +23,8 @@ impl Graph {
             v := queue[next]
             next += 1
             n += 1
-            for w in v.out[..] {
+            []mut &mut Vertex edges = v.out[..]
+            for w in edges {
                 if w.mark == 0 {
                     w.mark = 1
                     queue.push(w)

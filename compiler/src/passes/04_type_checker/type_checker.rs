@@ -87,6 +87,7 @@ mod named_types;
 mod place;
 mod queries;
 mod reached_bodies;
+mod shared_globals;
 mod signatures;
 mod structs;
 mod symbols;

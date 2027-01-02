@@ -64,7 +64,8 @@ everything stored in a frozen place is read-only too:
 - a mutable link or slice stored in a frozen place only reads (*since 0.0.6*, like `& &mut T` in Rust): a `&mut U`
   field read from a frozen place has the type `&U` (`[]mut U` the type `[]U`), and its target is frozen too, so
   nothing reached from a frozen value can be changed;
-- the same holds for places reached through an immutable link `&T` or slice `[]T`.
+- the same holds for places reached through an immutable link `&T` or slice `[]T`, and through a
+  [global variable](../items/globals.md#rules) that is neither `mut` nor `sync` (`@tls` ones excepted).
 
 Only two things end a freeze: shared storage behind `*mut sync T` or `&mut sync T`, which is written in `lock` blocks
 whoever reaches it, and mutable raw pointers (`#mut T`), whose use is `unsafe`.
@@ -98,7 +99,9 @@ of a frozen place follows these rules:
 - Values without owners and mutable links carry no frozenness: a struct of numbers moved out of a frozen place is an
   ordinary value.
 - A value that stores mutable links (a copy struct with a `&mut U` field) cannot be copied out of a frozen place as a
-  whole either; read its fields (a `&mut U` field reads as `&U`) or unpack it.
+  whole either, wherever the copy is made: in an assignment, as an argument, as an element of another value or by a `for`
+  loop (`for c in cs` over a `[]Cursor`; use `for &c in cs`). Read its fields (a `&mut U` field reads as `&U`) or unpack
+  it. A `&mut` link on its own is read as `&`: in `for l in ls` over a `[]&mut i32`, `l` is a `&i32`.
 - A frozen place reached through a link cannot be moved out of (not even an optional, which would be left `none`),
   also if the last link is a `&mut` link stored in the frozen value: that would change the frozen value.
 

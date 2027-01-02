@@ -276,6 +276,8 @@ pub(crate) struct Builder<'a, 'b> {
     /// sites whose description names a place in a temporary, completed by [`Self::describe_temporaries`]: link
     /// counts (`None`) and other sites, with their description with `{}` for the place
     temp_sites: Vec<(InstrId, Place, Option<String>)>,
+    /// the links that loops hold to the sequences they iterate in place, each with the place it leads to
+    held_sequences: HashMap<Local, Place>,
     /// the bindings of `lock` blocks and arms binding in place (accesses through them that stay in the viewed root
     /// need no access check)
     lock_bindings: HashSet<Local>,
@@ -342,6 +344,7 @@ pub(crate) fn lower_body(
         origin,
         sites,
         held,
+        held_sequences: HashMap::new(),
         lock_bindings: HashSet::new(),
         frames: HashMap::new(),
         temp_sites: Vec::new(),
@@ -390,6 +393,7 @@ pub(crate) fn lower_body(
     if !b.held.all.is_empty() {
         b.access_checks();
     }
+    b.errors.extend(super::write_access::taken_from_frozen(tcx, &b.body, &b.held_sequences));
     super::last_use::end_links_at_last_use(tcx, &mut b.body, &b.lock_bindings, is_destructor);
     b.describe_temporaries();
     (b.body, b.errors)

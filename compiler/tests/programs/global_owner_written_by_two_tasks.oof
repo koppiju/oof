@@ -1,0 +1,19 @@
+//@ compile-fail: it is reached through the global variable `stats`, which is neither `@tls` nor `sync`
+// Both tasks change the object without a lock (before the rule: additions were lost).
+use std.io
+use std.thread
+
+struct Stats(i64 hits)
+
+*mut Stats stats = new Stats(0)
+
+u0 work() { for i in 0..1_000_000 { stats.hits += 1 } }
+
+u8 main() {
+    a := thread::spawn work()
+    b := thread::spawn work()
+    a->join()
+    b->join()
+    io::println(f"{stats.hits}")
+    0
+}

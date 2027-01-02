@@ -542,7 +542,7 @@ impl<'p> Checker<'p> {
 
     /// The field types of the struct, or the payload types of every variant of the enum, `def` with type arguments
     /// `args`.
-    fn member_tys(&mut self, def: DefId, args: &[TyId]) -> Vec<TyId> {
+    pub(super) fn member_tys(&mut self, def: DefId, args: &[TyId]) -> Vec<TyId> {
         match self.enums.get(&def) {
             Some(e) => {
                 let tys: Vec<TyId> = e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect();

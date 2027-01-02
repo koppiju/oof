@@ -178,6 +178,37 @@ fn statics() {
     err("u32 X = 1\nu8 main() { X = 2; 0 }", "is not mutable");
 }
 
+/// All threads use a global that is neither `@tls` nor `sync` without a lock, so nothing is written through it.
+#[test]
+fn nothing_is_written_through_a_shared_global() {
+    let decls = "struct K(i64 v)\nstruct H(?&K n, *mut K o)\nstruct B(?*mut K b)\n*mut K g = new K(0)\n\
+                 *mut B b = new B(none)\n[*mut K] many = [new K(0)]\nH h = H(none, new K(1))\n\
+                 &mut K link = &mut *new K(1)\n?*mut K maybe = some(new K(2))\n";
+    let main = |body: &str| format!("{decls}u0 set(&mut K k) {{ k.v = 1 }}\nu8 main() {{ {body}\n 0 }}");
+    let writes = [
+        ("g.v = 1", "g"),
+        ("g.v += 1", "g"),
+        ("*g = K(2)", "g"),
+        ("k := &mut *g", "g"),
+        ("set(&mut *g)", "g"),
+        ("x := replace(&mut b.b, none)", "b"),
+        ("many[0].v = 1", "many"),
+        ("h.o.v = 1", "h"),
+        ("link.v = 1", "link"),
+        ("maybe?!.v = 1", "maybe"),
+    ];
+    for (body, name) in writes {
+        let why = format!("through the global variable `{name}`, which is neither `@tls` nor `sync`");
+        error_with(&main(body), &why);
+    }
+    for reads in ["x := g.v + many[0].v + h.o.v + link.v", "l := &*g\n x := l.v", "if some(k) = &maybe { x := k.v }"] {
+        ok(&main(reads));
+    }
+    // a `@tls` variable belongs to one thread, and a `sync` object is written under its lock
+    ok("struct K(i64 v)\n@tls *mut K g = new K(0)\n*mut sync K s = new K(0)\n\
+        u8 main() { g.v = 1\n lock *s as mut k { k.v = 1 }\n 0 }");
+}
+
 /// D103: every global may have a run-time initializer; one that reads such a global runs at run time too. The
 /// globals shared by all threads come first in the initialization order, the `@tls` globals after them, each group
 /// with the constant initializers first.

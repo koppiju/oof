@@ -36,6 +36,15 @@ fn is_pointer(k: &TyKind) -> bool {
     matches!(k, TyKind::Link { .. } | TyKind::Owner { .. } | TyKind::Raw { .. })
 }
 
+/// What makes everything reached through a place read-only ([`TyCx::freezer`]).
+#[derive(Debug, Clone, Copy)]
+pub enum Freezer {
+    /// a read-only owner, immutable link, slice or raw pointer of this type on the path
+    Handle(TyId),
+    /// the global the path starts at, which all threads use without a lock
+    Global(DefId),
+}
+
 impl<'a> TyCx<'a> {
     pub fn new(program: &'a Program, typed: &'a Typed) -> TyCx<'a> {
         TyCx { program, typed, destructor_owners: OnceLock::new(), copy_params: false }
@@ -252,15 +261,24 @@ impl<'a> TyCx<'a> {
         }
     }
 
-    /// The read-only owner or immutable link (or slice, or raw pointer) type that freezes `place` (book:
-    /// `types/indirection.md`, "Frozen values"): the last one dereferenced on its path. Freezing is deep, also
-    /// through mutable links; only links to shared-mutable storage and mutable raw pointers (`unsafe`) end it.
-    pub fn freezing_ty(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<TyId> {
+    /// What freezes `place` (book: `types/indirection.md`, "Frozen values"): the last read-only owner, immutable link,
+    /// slice or raw pointer dereferenced on its path, or the global it starts at if that is read-only. Freezing is
+    /// deep, also through mutable links; only links to shared-mutable storage and mutable raw pointers (`unsafe`)
+    /// end it.
+    pub fn freezer(&self, locals: &[mir::LocalDecl], place: &Place) -> Option<Freezer> {
+        self.freezer_behind(locals, place, 0)
+    }
+
+    /// As [`Self::freezer`], but what the first `ignored` projections of `place` (with every dereference explicit) go
+    /// through does not freeze it.
+    pub fn freezer_behind(&self, locals: &[mir::LocalDecl], place: &Place, ignored: usize) -> Option<Freezer> {
         let p = self.explicit_derefs(locals, place);
         let mut t = PTy::Ty(self.base_ty(locals, &p));
-        let mut frozen = None;
-        for proj in &p.projection {
-            if let (Projection::Deref, PTy::Ty(ty)) = (proj, t) {
+        let mut frozen = p.global.filter(|g| ignored == 0 && self.typed.is_read_only_global(*g)).map(Freezer::Global);
+        for (i, proj) in p.projection.iter().enumerate() {
+            if let (Projection::Deref, PTy::Ty(ty)) = (proj, t)
+                && i >= ignored
+            {
                 match self.kind(ty) {
                     TyKind::Owner { target, .. } | TyKind::Link { target, .. }
                         if matches!(self.kind(*target), TyKind::Sync { .. }) =>
@@ -270,7 +288,7 @@ impl<'a> TyCx<'a> {
                     TyKind::Owner { mutable: false, .. }
                     | TyKind::Link { mutable: false, .. }
                     | TyKind::Slice { mutable: false, .. }
-                    | TyKind::Raw { mutable: false, .. } => frozen = Some(ty),
+                    | TyKind::Raw { mutable: false, .. } => frozen = Some(Freezer::Handle(ty)),
                     TyKind::Raw { mutable: true, .. } => frozen = None,
                     _ => {}
                 }
@@ -278,6 +296,21 @@ impl<'a> TyCx<'a> {
             t = self.project_ty(t, proj);
         }
         frozen
+    }
+
+    /// `the read-only owner `*T``, `the immutable link `&T``, ...: what freezes a place (see [`Self::freezer`]).
+    pub fn describe_freezer(&self, freezer: Freezer) -> String {
+        let ty = match freezer {
+            Freezer::Handle(ty) => ty,
+            Freezer::Global(g) => return format!("the read-only global variable `{}`", self.program.def(g).name),
+        };
+        let what = match self.kind(ty) {
+            TyKind::Owner { .. } => "the read-only owner",
+            TyKind::Slice { .. } => "the immutable slice",
+            TyKind::Raw { .. } => "the immutable raw pointer",
+            _ => "the immutable link",
+        };
+        format!("{what} `{}`", self.ty_str(ty))
     }
 
     /// Whether destroying a value of the type does nothing but release links: it stores links (inline), but no

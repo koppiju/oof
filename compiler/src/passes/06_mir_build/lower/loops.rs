@@ -298,6 +298,7 @@ impl Builder<'_, '_> {
         let ty = self.tcx.place_ty_id(&self.body.locals, &base).expect("the type of an iterated sequence");
         let link_ty = self.tcx.typed.types.find(&TyKind::Link { mutable, target: ty });
         let held = self.temp(link_ty.expect("the link to a sequence is interned by `mir_build::lift`"));
+        self.held_sequences.insert(held, base.clone());
         self.assign(Place::local(held), Rvalue::Link { mutable, place: base });
         Place::local(held).project(Projection::Deref)
     }

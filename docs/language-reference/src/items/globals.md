@@ -41,6 +41,29 @@ mut u64 request_count = 0
 6. Immutable global variables never change after their initialization: those with constant initializers are placed
    in read-only storage, those with run-time initializers are written once before `main`. Linking to them with `&`
    is always allowed and yields a link that is valid for the whole execution.
+7. Everything reached through an immutable global variable that is not `@tls` is read-only as well, whatever its type
+   says (*since 0.0.9*): all threads use the variable without a lock. Only a `sync` object can be changed, in a `lock`
+   block:
+
+   ```oof,error
+   struct Stats(u32 hits)
+   *mut Stats stats = new Stats(0)
+
+   u8 main() {
+       stats.hits += 1                           // error: reached through the global variable `stats`
+       0
+   }
+   ```
+
+   ```oof
+   struct Stats(u32 hits)
+   *mut sync Stats stats = new Stats(0)
+
+   u8 main() {
+       lock *stats as mut s { s.hits += 1 }      // ok
+       0
+   }
+   ```
 
 ## `@tls`
 
