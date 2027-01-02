@@ -1,0 +1,30 @@
+//@ run
+// A copy out of an optional leaves the value there; `replace` empties the place for every type.
+use std.io
+
+struct Job(u32 id)
+struct Queue(?Job pending, u32 done)
+
+struct Slot[T](?T value)
+impl Slot[T] {
+    ?T mut.get() { this.value }
+    ?T mut.take() { replace(&mut this.value, none) }
+}
+
+u8 main() {
+    mut q := Queue(some(Job(3)), 0)
+    mut n := 0
+    while some(j) = replace(&mut q.pending, none) {
+        q.done += j.id
+        n += 1
+    }
+    io::println(f"{q.done} {n} {q.pending == none}")
+    mut text := Slot(some("x".copy()))
+    mut number := Slot(some(1u32))
+    discard text.get()
+    discard number.get()
+    io::println(f"{text.value == none} {number.value == none}")
+    discard number.take()
+    io::println(f"{text.value == none} {number.value == none}")
+    0
+}

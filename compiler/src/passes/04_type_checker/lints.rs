@@ -12,6 +12,7 @@
 //! - `unreachable`: statements after an expression that never completes (`return`, `break`, a call of a function
 //!   returning `never`, ...),
 //! - `duplicate_keys`: map literals that give a constant key twice,
+//! - `loops`: loop conditions that take a copied value out of a place that the loop never changes,
 //! - `constants`: arithmetic on constants that always overflows, divisions by a constant zero and shifts by a
 //!   constant amount not below the width (errors: the operation would panic whenever it runs).
 //!
@@ -23,6 +24,7 @@ mod duplicate_keys;
 mod imports;
 mod items;
 mod locals;
+mod loops;
 mod places;
 mod templates;
 mod unreachable;
@@ -55,10 +57,12 @@ pub enum Lint {
     /// a `pub` function of a library that infers its error set (D249, reported by the type checker:
     /// `inferred_errors.rs`)
     InferredErrorSet,
+    /// a loop condition that takes a value out of a place that keeps it, because the value is copied (`loops`)
+    UnchangedCondition,
 }
 
 impl Lint {
-    pub const ALL: [Lint; 8] = [
+    pub const ALL: [Lint; 9] = [
         Lint::UnusedVariable,
         Lint::UnusedMut,
         Lint::UnusedImport,
@@ -67,6 +71,7 @@ impl Lint {
         Lint::DuplicateKey,
         Lint::CancelWithoutCheck,
         Lint::InferredErrorSet,
+        Lint::UnchangedCondition,
     ];
 
     /// The name of the lint in `@allow(..)`.
@@ -80,6 +85,7 @@ impl Lint {
             Lint::DuplicateKey => "duplicate_key",
             Lint::CancelWithoutCheck => "cancel_without_check",
             Lint::InferredErrorSet => "inferred_error_set",
+            Lint::UnchangedCondition => "unchanged_condition",
         }
     }
 
@@ -251,6 +257,9 @@ impl<'a> Lints<'a> {
         }
         if !self.allowed(def, Lint::DuplicateKey) {
             self.duplicate_keys(def, body);
+        }
+        if !self.allowed(def, Lint::UnchangedCondition) {
+            self.unchanged_conditions(def, body);
         }
         self.constant_failures(def, body);
     }

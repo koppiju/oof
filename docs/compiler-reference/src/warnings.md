@@ -96,6 +96,17 @@ The statements after a `return`, `break`, `continue`, a panic or an endless loop
 A map is created with the same key twice, as in `Map[u32, u32] m = [(0, 1), (0, 2)]`. The later entry replaces the earlier
 one.
 
+### `unchanged_condition`
+
+A loop such as `while some(job) = this.pending { .. }` takes a job out of `this.pending`, but gets a copy of it, because the type
+of the job is a [copy type](../../language-reference/book/ownership/copy-move.html#copy). `this.pending` keeps the job, and
+nothing in the loop changes it, so the loop never ends by itself. There is no warning if the loop contains a `break` or `return`
+that ends it. Three ways to solve it:
+
+- `while some(job) = replace(&mut this.pending, none) { .. }` empties the place, whatever type the job has.
+- Change `this.pending` in the loop.
+- Declare the type of the job `@affine`. Its values are then moved, and a move out of an optional leaves `none`.
+
 ### `cancel_without_check`
 
 `f->cancel()` is called for a thread that never looks whether it was cancelled. `cancel` cannot interrupt a thread: it asks it

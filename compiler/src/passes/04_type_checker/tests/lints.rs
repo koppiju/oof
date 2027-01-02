@@ -182,6 +182,65 @@ fn elements_of_a_copied_slice_are_not_lost() {
     clean("pub struct S(?[]mut u8 s)\npub u0 f(S v) { if some(mut e) = v.s { e = e[1..]\ne[0] = 1 } }\nu8 main() { 0 }");
 }
 
+/// `while some(j) = q.pending` with a payload that is copied: the place keeps it, so the condition never changes.
+#[test]
+fn loops_over_a_copied_payload() {
+    let decls = "pub struct Job(u32 id)\npub struct Queue(?Job pending, ?Job next, [?Job] all, u32 done)\n\
+                 pub u0 other(&mut Queue q) { q.pending = none }\npub u0 look(&Queue q) { _q := q }\n\
+                 pub u0 number(&mut u32 n) { *n = 1 }\n";
+    let main = |body: &str| format!("{decls}pub u0 f(mut Queue q) {{ {body} }}\nu8 main() {{ 0 }}");
+    let method = |body: &str| {
+        format!(
+            "{decls}impl Queue {{\n    pub u0 mut.next() {{ this.pending = none }}\n    pub u32 .count() {{ this.done }}\n\
+             \x20   pub u0 mut.f() {{ {body} }}\n}}\nu8 main() {{ 0 }}"
+        )
+    };
+    let endless = |src: &str, place: &str| {
+        let d = only(src);
+        assert_eq!(d.msg, format!("this loop gets the same value from `{place}` in every iteration"), "{src}");
+        assert!(d.hints().contains(&format!("take the value explicitly: `= replace(&mut {place}, none)`").as_str()), "{src}");
+        assert!(d.hints().contains(&"declare `Job` `@affine` if its values must not be copied"), "{src}");
+    };
+    endless(&main("while some(j) = q.pending { q.done += j.id }"), "q.pending");
+    endless(&main("while some(j) = q.pending { q.next = some(j) }"), "q.pending");
+    endless(&main("while some(j) = q.pending { look(&q)\nq.done = j.id }"), "q.pending");
+    endless(&main("mut n := 0u32\nwhile some(j) = q.pending { number(&mut n)\nq.done = n + j.id }"), "q.pending");
+    endless(&main("i := 1usize\nwhile some(j) = q.all[i] { q.done += j.id }"), "q.all[i]");
+    endless(&method("while some(j) = this.pending { this.done += j.id + this.count() }"), "this.pending");
+    for changed in [
+        "while some(j) = q.pending { q.pending = q.next\nq.done += j.id }",
+        "while some(j) = q.pending { q = Queue(none, some(j), [], 0) }",
+        "while some(j) = q.pending { q.done += j.id\nother(&mut q) }",
+        "while some(j) = replace(&mut q.pending, none) { q.done += j.id }",
+        "mut i := 0usize\nwhile some(j) = q.all[i] { q.done += j.id\ni += 1 }",
+        "l := &mut q\nwhile some(j) = l.pending { l.done += j.id\nq.pending = none }",
+        "l := &mut q\nwhile some(j) = q.pending { l.pending = none\nl.done += j.id }",
+        "l := &mut q\nwhile some(j) = q.pending { other(l)\n_j := j }",
+        "g := () => { q.pending = none }\nwhile some(j) = q.pending { g()\n_j := j }",
+        "while some(j) = q.all.pop() { _j := j\nq.done += 1 }",
+    ] {
+        let found = messages(&main(changed));
+        assert!(!found.iter().any(|m| m.contains("same value")), "{changed}: {found:?}");
+    }
+    clean(&method("while some(j) = this.pending { this.done += j.id; this.next() }"));
+    // the loop ends by itself
+    clean(&main("while some(j) = q.pending { q.done += j.id\nif q.done > 9 { break } }"));
+    clean(&method("while some(j) = this.pending { this.done += j.id\nif j.id > 9 { return } }"));
+    endless(&method("while some(j) = this.pending { for _ in 0..j.id { break } }"), "this.pending");
+    // a place that cannot be emptied as it is
+    let hint = |params: &str, place: &str| {
+        let d = only(&format!("{decls}pub u32 f({params}) {{\nmut n := 0u32\nwhile some(j) = {place} {{ n += j.id }}\nn }}\nu8 main() {{ 0 }}"));
+        d.hints()[1].to_string()
+    };
+    let link = hint("&Queue q", "q.pending");
+    assert_eq!(link, "use `if` to run the body once: `q.pending` is read-only here, so the loop cannot empty it");
+    assert_eq!(hint("Queue r", "r.pending"), "declare `r` `mut` and take the value explicitly: `= replace(&mut r.pending, none)`");
+    // the value of a move type is taken
+    clean(&main("while some(j) = q.pending { q.done += j.id }").replace("pub struct Job", "@affine pub struct Job"));
+    let allowed = main("while some(j) = q.pending { q.done += j.id }").replace("pub u0 f(", "@allow(unchanged_condition)\npub u0 f(");
+    clean(&allowed);
+}
+
 /// Arguments out of order are held by variables of the compiler, which must not hide the names in them.
 #[test]
 fn named_arguments_use_the_names_in_them() {

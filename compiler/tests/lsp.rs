@@ -609,6 +609,7 @@ u32 first(u32 from) {
     }
 }
 
+@allow(unchanged_condition)
 u32 repeat(&mut [?u32; 1] v) {
     mut n := 0u32
     while some(x) = v[0] {

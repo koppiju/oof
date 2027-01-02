@@ -304,6 +304,7 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
             "duplicate_key",
             "cancel_without_check",
             "inferred_error_set",
+            "unchanged_condition",
         ],
         optional_args: false,
         doc: "silences the named warnings in the item",

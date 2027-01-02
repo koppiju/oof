@@ -1,0 +1,14 @@
+//@ panic: error of type `[]char`: still there
+//@ warning: this loop gets the same value from `q.pending` in every iteration
+// `Job` is copied, so the condition leaves the job in `q.pending`.
+struct Job(u32 id)
+struct Queue(?Job pending, u32 done)
+
+u8 main() {
+    mut q := Queue(some(Job(1)), 0)
+    while some(j) = q.pending {
+        q.done += j.id
+        if q.done == 5 { oof "still there"!! }
+    }
+    0
+}
