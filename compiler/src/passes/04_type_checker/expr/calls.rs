@@ -604,7 +604,13 @@ impl<'p> Checker<'p> {
     /// The functions of `fs` visible at `span`, where they are named. If none is, that is reported and all are
     /// returned (to continue checking the call); `value`: the argument the call would consume (the value before
     /// `->`, or the first argument), for the error about a private destructor.
-    pub(super) fn check_visible_fns(&mut self, name: &str, fs: &[DefId], span: Span, value: Option<Span>) -> Vec<DefId> {
+    pub(in crate::passes::type_checker) fn check_visible_fns(
+        &mut self,
+        name: &str,
+        fs: &[DefId],
+        span: Span,
+        value: Option<Span>,
+    ) -> Vec<DefId> {
         let visible: Vec<DefId> = fs.iter().copied().filter(|f| self.sees_fn(*f, span)).collect();
         if visible.is_empty() && !fs.is_empty() {
             if let Some((owner, dtor)) = fs.iter().find_map(|f| self.destructor_owner(*f)) {

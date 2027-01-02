@@ -20,6 +20,7 @@ use crate::passes::resolver::Binding;
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::assoc_consts::ConstValue;
 use crate::passes::type_checker::consts::ConstScope;
+use crate::passes::type_checker::name_span;
 use crate::passes::type_checker::expr::methods::MethodLookup;
 
 /// An argument of a call in a condition: a lowered term, or a literal that takes the type of its parameter.
@@ -87,6 +88,7 @@ impl Checker<'_> {
         let name = path.segments.iter().map(|s| s.name.as_str()).collect::<Vec<_>>().join("::");
         match self.lookup_path(path) {
             Some(Binding::Fns(fs)) => {
+                let fs = self.check_visible_fns(&name, &fs, name_span(path), None);
                 let known = self.args_of_path(path, &fs, &explicit);
                 let cands = self.fns_of_instance(&name, &fs, &known, callee.span);
                 if cands.is_empty() {
@@ -130,6 +132,9 @@ impl Checker<'_> {
                 MethodLookup::Ambiguous(_) | MethodLookup::AssocOnly | MethodLookup::None => Vec::new(),
             };
             if !cands.is_empty() {
+                let fns: Vec<DefId> = cands.iter().map(|(f, _)| *f).collect();
+                let visible = self.check_visible_fns(&name.name, &fns, name.span, None);
+                let cands = cands.into_iter().filter(|(f, _)| visible.contains(f)).collect();
                 let link = self.types.intern(TyKind::Link { mutable: false, target: ty });
                 let recv = Term::Ref { base, path, ty: link };
                 return Ok((CondCallee { cands, name: name.name.clone(), method: true }, recv));

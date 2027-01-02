@@ -135,3 +135,15 @@ fn private_constants_are_not_read_in_other_modules() {
     assert!(diags.errors().next().is_some_and(|d| d.msg.contains("T::HID")), "{diags:#?}");
     ok(&format!("{lib}\nusize g() {{ T::HID }}\nu8 main() {{ 0 }}"));
 }
+
+/// Conditions call only the functions that code at the same place could call.
+#[test]
+fn private_functions_are_not_called_in_conditions_of_other_modules() {
+    let lib = "pub struct T(usize at)\nimpl T {\n    @pure pub u1 .shown() { this.at > 0 }\n    @pure u1 .hidden() { this.at > 1 }\n    \
+               @pure pub u1 fine(usize n) { n > 0 }\n    @pure u1 secret(usize n) { n > 1 }\n}";
+    accepted(lib, "T", "u0 f(&T t: t.shown()) { }\nu0 g(usize n: T::fine(n)) { }");
+    for code in ["u0 f(&T t: t.hidden()) { }", "u0 g(usize n: T::secret(n)) { }"] {
+        let diags = check_with_lib(lib, "T", code);
+        assert!(diags.errors().next().is_some_and(|d| d.msg.ends_with("is private")), "{code}: {diags:#?}");
+    }
+}
