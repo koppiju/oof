@@ -144,7 +144,9 @@ pub enum PartSyntax {
     Empty,
     /// a name, a type or an expression that ends where it is written (`x`, `f(a)`, `[a, b]`)
     Closed,
-    /// an expression that could go on in the code around it, or be taken apart by its operators (`a + b`, `(x) => x`)
+    /// one that could go on in the code around it, or be taken apart by its operators: `a + b`, `(x) => x`, `&x` (in
+    /// `$t.n`), or a block, which is a statement of its own at the start of one (in `$t + 1`). The type `&T` is one, too:
+    /// in parentheses, it is the same type
     Open,
 }
 
@@ -161,16 +163,18 @@ pub fn part_syntax(text: &str) -> Result<PartSyntax, ParseError> {
         [Token { kind: TokenKind::Ident(_), .. }, Token { kind: TokenKind::Eof, .. }] => return Ok(PartSyntax::Closed),
         _ => {}
     }
-    if let (Some(_), errors) = parse_type(text)
-        && errors.is_empty()
-    {
-        return Ok(PartSyntax::Closed);
-    }
+    let (ty, not_a_type) = parse_type(text);
+    let is_type = ty.is_some() && not_a_type.is_empty();
     let (kind, rest, errors) = with_parser_stack(|| {
         let mut p = Parser::new(text);
         let kind = p.expr().ok().map(|e| e.kind);
         (kind, (!p.at_eof()).then(|| p.span()), p.finish())
     });
+    if is_type {
+        // (`&T` and `A | B` may be expressions as well)
+        let operator = matches!(kind, Some(K::Unary { .. } | K::Link { .. } | K::Binary { .. }));
+        return Ok(if operator && errors.is_empty() && rest.is_none() { PartSyntax::Open } else { PartSyntax::Closed });
+    }
     if let Some(error) = errors.into_iter().next() {
         return Err(error);
     }
@@ -180,7 +184,7 @@ pub fn part_syntax(text: &str) -> Result<PartSyntax, ParseError> {
     let Some(kind) = kind else { return Err(ParseError::new("expected an expression", Span::new(0, text.len()))) };
     Ok(match kind {
         K::Lit(_) | K::Path { .. } | K::This | K::None | K::Some(_) | K::FStr(_) | K::Template { .. } | K::List(_) => PartSyntax::Closed,
-        K::Repeat { .. } | K::Paren(_) | K::Tuple { .. } | K::Block(_) => PartSyntax::Closed,
+        K::Repeat { .. } | K::Paren(_) | K::Tuple { .. } => PartSyntax::Closed,
         K::Call { .. } | K::MethodCall { .. } | K::Field { .. } | K::Index { .. } => PartSyntax::Closed,
         _ => PartSyntax::Open,
     })

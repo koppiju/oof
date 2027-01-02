@@ -8,6 +8,7 @@ use crate::interpreter::Stop;
 use crate::passes::const_stages::NotEvaluable;
 use crate::passes::parser::ParseError;
 use crate::utils::diag::Diag;
+use crate::utils::excerpt;
 
 /// Why a generator produced no code.
 #[derive(Debug, Clone)]
@@ -27,6 +28,8 @@ pub(super) enum Failure {
 pub(super) enum BadPart {
     /// `text` is not one name, type or expression: `error`, located in it
     Incomplete { text: String, error: Box<ParseError> },
+    /// `text` is empty, or only blanks and comments
+    Empty { text: String },
     /// the generator put `text` directly next to code with which it becomes one token
     Joined { text: String },
 }
@@ -85,19 +88,27 @@ pub(super) fn reported(request: &Request, generator: &Generator, trait_name: &st
 
 /// The code that `generator` returned for `request`, written in `source`, contains the part `bad` of the user.
 pub(super) fn bad_part(request: &Request, generator: &Generator, trait_name: &str, source: &str, bad: &BadPart) -> Diag {
+    let uses = |d: Diag| d.local_label(request.span, format!("`{}` uses this code for `@impl({trait_name})`", generator.name));
     let (text, error) = match bad {
         BadPart::Incomplete { text, error } => (text, error),
+        BadPart::Empty { text } => {
+            let place = parts::place_of(request, source, text, 0);
+            let d = Diag::error(request.module, place.unwrap_or(request.span), "this text contains no code");
+            return if place.is_some() { uses(d) } else { d }
+                .note(format!("the generator `{}` puts it into its own code in the place of a name, a type or an expression", generator.name))
+                .hint("write one expression or type");
+        }
         BadPart::Joined { text } => {
+            let text = excerpt::start(text);
             return Diag::error(request.module, request.span, headline(generator, trait_name, request))
                 .note(format!("in the code it returned, `{text}` from your code runs into the code next to it"))
                 .hint("separate the hole from the code next to it, or make a new name with `meta::ident(f\"opt_{name}\")`");
         }
     };
-    let msg = format!("`{text}` is not one complete expression or type: {}", error.msg);
+    let msg = format!("`{}` is not one complete expression or type: {}", excerpt::start(text), error.msg);
     let place = parts::place_of(request, source, text, error.span.lo);
     let d = match place {
-        Some(at) => Diag::error(request.module, at, msg)
-            .local_label(request.span, format!("`{}` uses this code for `@impl({trait_name})`", generator.name)),
+        Some(at) => uses(Diag::error(request.module, at, msg)),
         None => Diag::error(request.module, request.span, msg),
     };
     let d = d.note(format!(

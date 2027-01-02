@@ -153,6 +153,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `struct Own[usize LIM](..)`, `LIM` in a template is still the constant of the library.
 - A private trait of a library and a trait of the user with a method of the same name no longer make calls in generated code
   ambiguous. The template uses the traits of the library, the code of the user those of the user's module.
+- Code of the user such as `&a` or a block keeps its value next to operators of a template: `$t.n` with the text `&a` is
+  `(&a).n`.
 - A private associated function of another module can no longer be used as a value (`f := Cents::raw`).
 - `test::any` is an error as a function value and in the initializer of a global, as in all other places that are not the
   value of a test's global input.

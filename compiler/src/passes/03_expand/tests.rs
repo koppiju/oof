@@ -676,6 +676,30 @@ fn methods_of_traits_are_those_in_scope_where_the_code_was_written() {
     assert!(!format!("{:?}", errors(&f)[0]).contains("Hidden"), "{:#?}", f.diags);
 }
 
+#[test]
+fn a_part_of_the_user_is_one_operand() {
+    let items = "@copy pub struct P(pub i64 n)\npub P GP = P(4)";
+    let own = |hole: &str, text: &str| helped(&library("Help", items, hole), &format!("@via(\"{text}\")\nstruct Own(i64 own = {{ k := 3; k }})"));
+    no_errors(&own("i64 v = $t.n\nv", "&describe::GP"));
+    no_errors(&own("$t + 1", "{ mut n := 2; n += 1; n }"));
+    no_errors(&own("$t - 1", "if true { 2 } else { 3 }"));
+    no_errors(&own("$d + $t", "1"));
+    // a type in parentheses is the same type
+    no_errors(&own("n := 3i64\n$t p = &n\n*p", "&i64"));
+    no_errors(&own("n := 3i64\n[$t; 1] p = [&n]\n*p[0]", "&i64"));
+}
+
+#[test]
+fn empty_and_long_code_of_the_user() {
+    for text in ["", "  ", "/* later */"] {
+        let f = spliced(SOURCE, text);
+        assert_eq!(errors(&f).iter().map(|d| &d.msg[..]).collect::<Vec<_>>(), ["this text contains no code"], "{text}");
+    }
+    let f = spliced(SOURCE, &format!("{}a b", "a + ".repeat(100)));
+    let msg = &errors(&f)[0].msg;
+    assert!(msg.starts_with("`a + a") && msg.contains(" ..` is not one complete expression") && msg.len() < 180, "{msg}");
+}
+
 /// Collecting code in a loop takes time for the code, not for all of it in every step.
 #[test]
 fn types_may_have_many_fields() {

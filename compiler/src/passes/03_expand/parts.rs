@@ -45,7 +45,7 @@ fn on_its_own(text: &str) -> Result<String, BadPart> {
     // (without tokens, the text may still be an error: an open comment)
     let line = if tokens.is_empty() { text.to_string() } else { on_one_line(text, &tokens) };
     match parser::part_syntax(&line).map_err(incomplete)? {
-        PartSyntax::Empty => Ok(String::new()),
+        PartSyntax::Empty => Err(BadPart::Empty { text: text.to_string() }),
         PartSyntax::Closed => Ok(line.trim().to_string()),
         PartSyntax::Open => Ok(format!("({})", line.trim())),
     }
@@ -94,7 +94,7 @@ fn separate(text: &str, parts: &[UserPart]) -> Result<(), BadPart> {
 /// helper attribute with this content (the whole argument if the character cannot be found in it). `None` if the generator put the text together.
 pub(super) fn place_of(request: &Request, source: &str, text: &str, at: usize) -> Option<Span> {
     let mut found = None;
-    for argument in attributes(request.item).flat_map(|a| &a.args) {
+    for argument in attributes(request.item).flat_map(|a| &a.args).chain(request.settings.iter().map(|a| &a.value)) {
         for_each_text(argument, &mut |content, span| {
             if found.is_none() && content == text.as_bytes() {
                 let lo = offset_in_literal(source, span, text, at);
@@ -172,13 +172,16 @@ mod tests {
     #[test]
     fn names_types_and_expressions_are_parts() {
         for text in [
-            "x", "a::b", "Vec[u8]", "[]mut T", "&T", "?[char]", "[u8; 4]", "f(1, \")\")", "\"a \\\" b\"", "r#\"a\"b\"#", "'\"'",
-            "f\"{g(\"}\")}\"", "{ a := 1; a }", "{\n    a // b\n    c\n}", "x.y[0]", "(a, b)",
+            "x", "a::b", "Vec[u8]", "[]mut T", "[&T]", "?[char]", "[u8; 4]", "f(1, \")\")", "\"a \\\" b\"", "r#\"a\"b\"#", "'\"'",
+            "f\"{g(\"}\")}\"", "x.y[0]", "(a, b)",
         ] {
             assert_eq!(put(text).as_deref(), Ok(text));
         }
         // the operators around it do not take an expression apart
-        for text in ["a + b", "-1", "a as u8", "(x) => x", "a else b", "if a { b } else { c }", "return 1"] {
+        for text in [
+            "a + b", "-1", "a as u8", "(x) => x", "a else b", "if a { b } else { c }", "return 1", "&T", "*x", "A | B", "{ a := 1; a }",
+            "{\n    a // b\n    c\n}",
+        ] {
             assert_eq!(put(text), Ok(format!("({text})")));
         }
         // line breaks and comments around it have no effect on the code around it
@@ -191,11 +194,13 @@ mod tests {
     fn incomplete_code_is_no_part() {
         for text in [
             "a, \"", "r#\"a\"", "f\"{a", "'a", "a /* b", "/* b", "/* /* */", "f(a", "a)", "a) + (b", "[a", "{ a", "a }", "a; b",
-            "1; Cents u = -4", "a\nb", "a, b", "x := 1", "a +", "u32 a", "// $", "a /",
+            "1; Cents u = -4", "a\nb", "a, b", "x := 1", "a +", "u32 a", "a /",
         ] {
             let bad = put(text);
-            let ok = text == "// $" && bad.as_deref() == Ok("");
-            assert!(ok || matches!(bad, Err(BadPart::Incomplete { .. })), "{text}: {bad:?}");
+            assert!(matches!(bad, Err(BadPart::Incomplete { .. })), "{text}: {bad:?}");
+        }
+        for text in ["", "  ", "// $", "/* a */"] {
+            assert!(matches!(put(text), Err(BadPart::Empty { .. })), "{text}");
         }
     }
 
@@ -204,9 +209,10 @@ mod tests {
         let joined = |text: &str, lo, hi| matches!(isolate(text, &[part(lo, hi)]), Err(BadPart::Joined { .. }));
         assert!(joined("opt_a", 4, 5));
         assert!(joined("a_opt", 0, 1));
-        // `r"..."` is a raw string, `/*` starts a comment
+        // `r"..."` is a raw string
         assert!(joined("r\"a\"", 0, 1));
-        assert!(joined("1 /*a", 3, 5));
+        // `/*` starts a comment, but `*a` is put in parentheses
+        assert!(!joined("1 /*a", 3, 5));
         assert!(!joined("Set[a]", 4, 5));
     }
 }

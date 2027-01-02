@@ -124,7 +124,8 @@ Code derive_field_count(&Struct s) {
      or imports, and in the user's code, those of the user's module.
 7. Each piece of code from the user must be one complete name, type or expression. An open quote or bracket, or
    `1; x = 2`, is an error at the user's text. For several statements, the user writes a block: `{ a(); b() }`.
-   An expression such as `a + b` keeps its value next to operators of the template, as if it were in parentheses.
+   An expression such as `a + b`, `&a` or a block keeps its value next to operators of the template, as if it were in
+   parentheses: `$t.n` with the text `&a` is `(&a).n`. A text without any code is an error.
 8. Code from the user is never joined with the text next to it: `opt_$(f.name)` is an error. Make the new name with
    `meta::ident(f"opt_{f.name}")`.
 9. Variables and parameters follow the same split. A variable `out` of the template and a name `out` in the user's part are

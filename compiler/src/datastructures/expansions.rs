@@ -17,6 +17,7 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::ModuleId;
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diag;
+use crate::utils::excerpt;
 
 /// The code one generator produced for one `@impl(Trait)`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -209,13 +210,16 @@ impl Expansions {
     }
 }
 
-/// The line of the generated code `e` (in the module source `source`) that contains the offset `at`, trimmed.
-fn generated_line<'s>(source: &'s str, e: &Expansion, at: usize) -> &'s str {
+/// The line of the generated code `e` (in the module source `source`) that contains the offset `at`, or the part of a long
+/// line around it.
+fn generated_line(source: &str, e: &Expansion, at: usize) -> String {
     let region = &source[e.region.lo.min(source.len())..e.region.hi.min(source.len())];
     let at = at.saturating_sub(e.region.lo).min(region.len());
     let start = region[..at].rfind('\n').map_or(0, |i| i + 1);
     let end = region[at..].find('\n').map_or(region.len(), |i| at + i);
-    region[start..end].trim()
+    let line = &region[start..end];
+    let indent = line.len() - line.trim_start().len();
+    excerpt::around(line.trim(), (at - start).saturating_sub(indent))
 }
 
 #[cfg(test)]
