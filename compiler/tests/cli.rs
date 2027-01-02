@@ -829,6 +829,15 @@ fn a_match_on_constants_is_a_switch() {
     assert_eq!(constants, switch("switch_literals", "2 => 5, 3000 => n / 3, 700 => 14, 110_000 => 3, _ => 1"));
 }
 
+/// A constant of an integer type is written into the code that uses it, not read from memory.
+#[test]
+fn integer_constants_are_no_data_of_the_code() {
+    let ir = ir_of("folded_constants", "u32 LIMIT = 40\nu32 f(u32 n) { n *% LIMIT }", "oof_program.ll");
+    let code = &ir[ir.find("\n; f\n").expect("the function `f`")..];
+    let code = &code[..code.find("\n}").unwrap()];
+    assert!(code.contains("40") && !code.contains("@oof_g_"), "{code}");
+}
+
 /// A stack check sets the limit of its thread when it first runs: a program with stack checks starts like one without
 /// (nothing runs before `main`).
 #[test]

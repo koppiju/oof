@@ -51,6 +51,9 @@ impl Ll<'_, '_> {
     pub(crate) fn operand_typed(&mut self, f: &mut FnLl, op: &Operand, expected: Option<TyId>) -> Gen<(Op, Option<TyId>)> {
         match op {
             Operand::Copy(p) | Operand::Move(p) => {
+                if let Some(c) = self.folded_global(p) {
+                    return Ok((self.constant(f, &c, expected)?, self.const_ty(&c)));
+                }
                 let p = self.place(f, p)?;
                 match &p.ty {
                     PlaceTy::Ty(t) => Ok((self.read(f, *t, &p.addr), Some(*t))),
@@ -61,6 +64,14 @@ impl Ll<'_, '_> {
             }
             Operand::Const(c) => Ok((self.constant(f, c, expected)?, self.const_ty(c))),
         }
+    }
+
+    /// The value of the constant global that `place` is, if the type checker folded it (`Typed::static_consts`): it is
+    /// not loaded, so a global that is only read is no data that the functions need.
+    fn folded_global(&self, place: &Place) -> Option<Const> {
+        let global = place.global.filter(|_| place.projection.is_empty())?;
+        let value = *self.cx.typed.static_consts.get(&global)?;
+        Some(Const::Int { value: value as u128, ty: self.cx.global(global) })
     }
 
     /// The value of an operand.

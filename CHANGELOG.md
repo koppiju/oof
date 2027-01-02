@@ -177,6 +177,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   payload are supported, and the compiler must know the value. Two constants may have the same value: the first arm runs, and
   the second one is not reported as unreachable. An unknown name in a pattern is still a new variable; if a constant has a
   similar name, the warnings about the variable and about the arms below it say so.
+- Constants of integer types and `char` are written into the code that uses them; until now, functions read them from memory.
 - Raw strings: in `r"\d+\.\d*"`, a backslash is an ordinary character. `r#".."#` may contain `"`.
 - Texts over several lines stand between `"""` and `"""`. The text starts on the line after the opening quotes, and the
   indentation of the closing quotes is removed from every line. `r""" .. """` and `f""" .. """` work as well.
