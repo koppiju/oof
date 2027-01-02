@@ -11,6 +11,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - A precondition whose values are all constants is computed while the program is compiled, also if it calls functions with
   loops. If it is true, nothing is checked at run time; if it is false, the program does not compile: with
   `u0 set_port([]char text: is_number(text))`, `set_port("80a")` is an error.
+- `IpAddr("127.0.0.1")` in `std.net`: a constructor for a text that is an address. For a constant text, the compiler checks it.
 - **Memory safety:** a task that starts in the guard of a `match` and links to the matched part no longer races with the
   other links to the matched value. Their number could get wrong, so that a correct program stopped with a lifetime check
   or a destroyed value was used.

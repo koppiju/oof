@@ -311,6 +311,17 @@ pub enum IpAddr(
 )
 
 impl IpAddr {
+    /// Whether `text` is an IPv4 or IPv6 address, as `parse` reads it: the precondition of `IpAddr(text)`.
+    @pure
+    pub u1 is_valid([]char text) {
+        discard IpAddr::parse(text) catch return false
+        true
+    }
+
+    /// The address written in `text`, which must be one: `IpAddr("127.0.0.1")`. The compiler checks a constant text. For
+    /// a text that may be wrong, use `IpAddr::parse`; for the name of a host, `resolve`.
+    pub Self init([]char text: IpAddr::is_valid(text)) { IpAddr::parse(text)!! }
+
     /// The IPv4 or IPv6 address written in `text` (see `Ipv4Addr::parse` and `Ipv6Addr::parse`); `Invalid` for
     /// anything else.
     pub IpAddr parse([]char text) !NetErr {

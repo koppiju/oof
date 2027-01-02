@@ -707,6 +707,24 @@ pub enum IpAddr(
 
 An IPv4 or an IPv6 address.
 
+### `IpAddr(text)` {#ipaddr-init}
+
+```oof,item
+pub Self init([]char text: IpAddr::is_valid(text))
+```
+
+The address written in `text`, which must be one: `IpAddr("127.0.0.1")`. The compiler checks a
+[constant](../../language-reference/book/conditions.html#constant-arguments) text, so `IpAddr("127.0.0")` is a compile error.
+For a text that may be wrong, use `IpAddr::parse`, and for the name of a host [`resolve`](#resolve).
+
+### `IpAddr::is_valid` {#ipaddr-is_valid}
+
+```oof,item
+@pure pub u1 is_valid([]char text)
+```
+
+Whether `text` is an IPv4 or IPv6 address, as `IpAddr::parse` reads it.
+
 ### `IpAddr::parse` {#ipaddr-parse}
 
 ```oof,item

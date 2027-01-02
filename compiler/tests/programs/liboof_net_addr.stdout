@@ -59,6 +59,7 @@ ff02::fb: loopback false, link-local false, multicast true, unique local false
 fd00::1: loopback false, link-local false, multicast false, unique local true
 mapped ::ffff:192.0.2.1, back 192.0.2.1, segment 5 ffff
 not mapped: true
+127.0.0.1 true false
 IpAddr ::1: v6 true, loopback true; 10.0.0.1
 equal true, false; hashes equal true; 127.0.0.1:81
 [::1%4]:9 v6 true; scope ignored for v4: 127.0.0.1:80
