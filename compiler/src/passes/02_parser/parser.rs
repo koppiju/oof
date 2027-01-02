@@ -90,6 +90,16 @@ pub fn parse_module(src: &str) -> (ast::Module, Vec<ParseError>) {
     })
 }
 
+/// Where the module `src` contains unsafe code, at any depth: its `unsafe` expressions and blocks, also those in the holes of
+/// f-strings, and its functions declared `unsafe`.
+pub fn unsafe_code(src: &str) -> Vec<Span> {
+    with_parser_stack(|| {
+        let mut p = Parser::new(src);
+        p.module();
+        p.unsafe_code
+    })
+}
+
 /// Stack size of the thread the parser runs on.
 const PARSER_STACK: usize = 64 << 20;
 
@@ -216,6 +226,7 @@ pub(super) struct Snapshot {
     pos: usize,
     errors: usize,
     depth: u32,
+    unsafe_code: usize,
 }
 
 impl Snapshot {
@@ -270,6 +281,8 @@ pub(super) struct Parser {
     enclosing_structs: Vec<nested_types::Enclosing>,
     /// the types declared inside the item being parsed, outer types first
     nested_items: Vec<ast::Item>,
+    /// the `unsafe` of the expressions, blocks and functions parsed so far (see [`unsafe_code`])
+    pub(super) unsafe_code: Vec<Span>,
 }
 
 impl Parser {
@@ -291,6 +304,7 @@ impl Parser {
             type_nesting: 0,
             enclosing_structs: Vec::new(),
             nested_items: Vec::new(),
+            unsafe_code: Vec::new(),
             depth: 0,
             newlines: true,
             arrow_ends: false,
@@ -558,12 +572,13 @@ impl Parser {
     }
 
     pub(super) fn snapshot(&self) -> Snapshot {
-        Snapshot { pos: self.input.pos, errors: self.errors.len(), depth: self.depth }
+        Snapshot { pos: self.input.pos, errors: self.errors.len(), depth: self.depth, unsafe_code: self.unsafe_code.len() }
     }
 
     pub(super) fn restore(&mut self, s: Snapshot) {
         self.input.pos = s.pos;
         self.errors.truncate(s.errors);
+        self.unsafe_code.truncate(s.unsafe_code);
         self.depth = s.depth;
     }
 

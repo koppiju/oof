@@ -684,9 +684,22 @@ fn a_generator_declares_that_its_code_is_unsafe() {
     assert_eq!(located(&f, d), "@implements(Help)");
     let hidden = library("Help", "pub unsafe i64 peek(i64 at) { at }", "$(meta::source(\"unsafe { describe::peek(1) }\"))");
     assert!(errors(&helped(&hidden, two))[0].msg.contains("produces `unsafe` code"));
-    // `unsafe` of the user is no matter of the generator
-    let f = helped(&library("Help", "pub unsafe i64 peek(i64 at) { at }", "$t"), "@via(\"unsafe { describe::peek(1) }\")\nstruct Own(i64 own)");
-    no_errors(&f);
+    // nor does it help that the user wrote the same text as data
+    let f = helped(&hidden, "@via(\"unsafe { describe::peek(1) }\")\nstruct Own(i64 own)");
+    let d = errors(&f)[0];
+    assert!(d.msg.contains("produces `unsafe` code") && d.labels.iter().any(|l| l.msg == "the generator makes this text code"), "{d:#?}");
+    // in f-strings, nested ones, and lambdas in them
+    for hole in [
+        "discard f\"{unsafe peek(1)}\"; 1", "discard f\"{f\"{unsafe { peek(1) }}\"}\"; 1", "discard f\"{((i64 v) => unsafe peek(v))(1)}\"; 1",
+        "discard $t; discard f\"{$d}\"; discard f\"{unsafe peek(1):>8}\"; 1",
+    ] {
+        let f = helped(&library("Help", items, &hole.replace("f\"{$d}\"", "$d")), "struct Own(i64 own = 1)");
+        assert!(errors(&f)[0].msg.contains("produces `unsafe` code"), "{hole}: {:#?}", f.diags);
+    }
+    // `unsafe` in code of the user is no matter of the generator
+    let public = library("Help", "pub unsafe i64 peek(i64 at) { at }", "discard $t; $d");
+    no_errors(&helped(&public, "struct Own(i64 own = unsafe { describe::peek(1) })"));
+    no_errors(&helped(&public, "struct Own(i64 own = f\"{unsafe describe::peek(1)}\".to_str().len as i64)"));
 }
 
 #[test]

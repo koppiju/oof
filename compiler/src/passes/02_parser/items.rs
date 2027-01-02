@@ -843,7 +843,11 @@ impl Parser {
     fn fn_or_global_item(&mut self) -> PResult<ItemKind> {
         let lo = self.span().lo;
         let is_override = self.eat_kw(Keyword::Override);
+        let word = self.span();
         let is_unsafe = self.eat_kw(Keyword::Unsafe);
+        if is_unsafe {
+            self.unsafe_code.push(word);
+        }
         let ret = self.ty()?;
         let global_follows = self.nth_is(1, Punct::Eq) || self.nth_is(1, Punct::ColonEq) || self.nth_is(1, Punct::Colon);
         if !is_override && !is_unsafe && matches!(self.peek(), TokenKind::Ident(_)) && global_follows {

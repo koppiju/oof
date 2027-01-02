@@ -11,7 +11,7 @@ use super::requests::Request;
 use super::splice::UserPart;
 use crate::datastructures::ir::ast::{self, ExprKind, ItemKind, Lit, VariantKind};
 use crate::datastructures::span::Span;
-use crate::passes::lexer::{Keyword, Token, TokenKind, lex};
+use crate::passes::lexer::{Token, TokenKind, lex};
 use crate::passes::parser::{self, PartSyntax, with_parser_stack};
 use crate::utils::fx_hash::FxHashMap;
 
@@ -91,16 +91,12 @@ fn separate(text: &str, parts: &[UserPart]) -> Result<(), BadPart> {
     Ok(())
 }
 
-/// Whether the generated code `text` contains an `unsafe` that is not found in the user's declaration: outside of the
-/// user's `parts`, or in one that the generator put together itself.
-pub(super) fn has_own_unsafe(text: &str, parts: &[UserPart]) -> bool {
-    let is_user = |span: Span| {
-        let next = parts.partition_point(|p| p.span.hi < span.hi);
-        parts.get(next).is_some_and(|p| p.written.is_some() && p.span.contains(span))
-    };
-    // (most code does not contain the word at all)
-    text.contains("unsafe")
-        && lex(text).0.iter().any(|t| t.kind == TokenKind::Keyword(Keyword::Unsafe) && !is_user(Span::new(t.loc.lo, t.loc.hi)))
+/// The first `unsafe` in the generated code `text` that the user did not write as code: it is outside of the user's `parts`,
+/// or in one that is not found among the code of the declaration (the content of a text is data until the generator makes
+/// it code).
+pub(super) fn own_unsafe(text: &str, parts: &[UserPart]) -> Option<Span> {
+    let is_user = |span: Span| parts.iter().any(|p| p.is_code && p.span.contains(span));
+    parser::unsafe_code(text).into_iter().find(|&span| !is_user(span))
 }
 
 /// Where the user wrote the character at the offset `at` of the part `text`, in the request's module: in the argument of a
@@ -121,21 +117,23 @@ pub(super) fn place_of(request: &Request, source: &str, text: &str, at: usize) -
 /// Notes for each of the parts `user` of the code `text` where the user wrote it in `source`, the source of the request's
 /// module: a type, default value or condition of the declaration, or the text of a helper attribute.
 pub(super) fn locate(request: &Request, source: &str, text: &str, user: &mut [UserPart]) {
-    // the first place of each text
-    let mut written: FxHashMap<Vec<u8>, Span> = FxHashMap::default();
+    // the first place of each text, and whether it is code there
+    let mut written: FxHashMap<Vec<u8>, (Span, bool)> = FxHashMap::default();
     let fields = fields_of(request.item);
     let conditions = fields.iter().filter_map(|f| f.cond.as_ref());
     let values = fields.iter().filter_map(|f| f.default.as_ref()).chain(conditions).map(|e| e.span);
     for span in fields.iter().map(|f| f.ty.span).chain(values) {
-        written.entry(source.as_bytes()[span.lo..span.hi].to_vec()).or_insert(span);
+        written.entry(source.as_bytes()[span.lo..span.hi].to_vec()).or_insert((span, true));
     }
     for argument in attributes(request.item).flat_map(|a| &a.args).chain(request.settings.iter().map(|a| &a.value)) {
         for_each_text(argument, &mut |content, span| {
-            written.entry(content.to_vec()).or_insert(span);
+            written.entry(content.to_vec()).or_insert((span, false));
         });
     }
     for part in user {
-        part.written = written.get(&text.as_bytes()[part.span.lo..part.span.hi]).copied();
+        if let Some(&(span, is_code)) = written.get(&text.as_bytes()[part.span.lo..part.span.hi]) {
+            (part.written, part.is_code) = (Some(span), is_code);
+        }
     }
 }
 
@@ -204,7 +202,7 @@ mod tests {
     use super::*;
 
     fn part(lo: usize, hi: usize) -> UserPart {
-        UserPart { span: Span::new(lo, hi), is_expr: true, written: None }
+        UserPart { span: Span::new(lo, hi), is_expr: true, written: None, is_code: false }
     }
 
     /// The part `text` in `x := $(..).y`.
@@ -251,13 +249,24 @@ mod tests {
     }
 
     #[test]
-    fn unsafe_code_of_the_template_is_found() {
-        assert!(has_own_unsafe("unsafe { f() }", &[]));
-        assert!(has_own_unsafe("g(a); unsafe { a }", &[part(2, 3), part(15, 16)]));
-        assert!(has_own_unsafe("g(unsafe { f() }); b", &[part(2, 16), part(19, 20)]));
-        let written = |lo, hi| UserPart { written: Some(Span::new(0, 1)), ..part(lo, hi) };
-        assert!(!has_own_unsafe("g(unsafe { f() }); b", &[written(2, 16), part(19, 20)]));
-        assert!(!has_own_unsafe("unsafely(\"unsafe\") // unsafe", &[]));
+    fn unsafe_code_of_the_generator_is_found() {
+        let body = |code: &str| format!("u0 f() {{ {code} }}");
+        let own = |code: &str, parts: &[UserPart]| own_unsafe(&body(code), parts);
+        for code in [
+            "unsafe { g() }", "unsafe g()", "a := f\"{unsafe g()}\"", "a := f\"{f\"{unsafe { g() }}\"}\"", "h(f\"{b}{unsafe g():>8}\")",
+            "a := (x) => f\"{((y) => unsafe g())(x)}\"", "a := f\"\"\"\n    {unsafe g()}\n    \"\"\"", "[u8; unsafe g()] a = b", "u8 a: a < unsafe g() = 1",
+        ] {
+            assert!(own(code, &[]).is_some(), "{code}");
+        }
+        assert!(own_unsafe("struct A(u8 a: a < unsafe g() = 1)", &[]).is_some());
+        assert!(own_unsafe("unsafe u0 g() { }", &[]).is_some());
+        assert_eq!(own("unsafely(\"unsafe\", f\"unsafe\") // unsafe", &[]), None);
+        // `unsafe g()` in the hole is code of the user, or the content of one of the user's texts
+        let code = "a := f\"{unsafe g()}\"";
+        let lo = body(code).find("unsafe").unwrap();
+        let user = |is_code| UserPart { is_code, ..part(lo, lo + "unsafe g()".len()) };
+        assert_eq!(own(code, &[user(true)]), None);
+        assert_eq!(own(code, &[user(false)]), Some(Span::new(lo, lo + "unsafe".len())));
     }
 
     #[test]

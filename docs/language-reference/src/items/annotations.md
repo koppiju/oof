@@ -72,8 +72,9 @@ A function with the attribute `@implements(Trait)` is the generator of `Trait`.
    compiler implements them itself.
 4. A generator that takes `&Struct` cannot be used for an enum, and the other way round.
 5. The generated code must be safe, unless the generator is marked `@implements(unsafe Trait)`. Without this mark, `unsafe`
-   in the code of the generator is an error at its declaration. `unsafe` that the user wrote does not count. The
-   [report](../hbc/report.md) then names the `@impl` that each piece of unsafe code comes from.
+   in the code of the generator is an error at its declaration. `unsafe` that the user wrote as
+   code does not count: in a default value, a condition or a type of the declaration. The text of an attribute is data. If the
+   generator makes it code with `meta::source`, `unsafe` in it needs the mark as well. The [report](../hbc/report.md) then names the `@impl` that each piece of unsafe code comes from.
 
 ## Templates
 
@@ -325,7 +326,7 @@ The compiler runs a generator once for every `@impl` that asks for it:
 2. The generated code becomes part of the module that contains the type. It is checked like code written by hand. Its
    errors and its [runtime checks](../hbc/runtime-checks.md) are shown at the `@impl`, together with the generated line.
 3. Generators do not see what other generators produce. Generated code can use `@impl` only for the traits that the
-   compiler implements itself.
+   compiler implements itself. Any other trait there is an error.
 
 In an editor, the generated code is shown when the pointer rests on the trait in `@impl(..)`.
 

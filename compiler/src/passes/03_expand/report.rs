@@ -86,11 +86,18 @@ pub(super) fn reported(request: &Request, generator: &Generator, trait_name: &st
         .hint(format!("change the declaration as the message says, or remove `{trait_name}` from `@impl(..)`"))
 }
 
-/// The code that `generator` returned for `request` contains `unsafe`, which its declaration does not allow.
-pub(super) fn undeclared_unsafe(request: &Request, generator: &Generator, trait_name: &str) -> Diag {
+/// The code that `generator` returned for `request` contains `unsafe`, which its declaration does not allow. `text` is
+/// where the user wrote it if it comes from a text of the user.
+pub(super) fn undeclared_unsafe(request: &Request, generator: &Generator, trait_name: &str, text: Option<Span>) -> Diag {
     let name = &generator.name;
-    Diag::error(generator.module, generator.declared, format!("the generator `{name}` produces `unsafe` code, but is not declared so"))
-        .label(request.module, request.span, format!("the code for this `@impl({trait_name})` contains `unsafe`"))
+    let d = Diag::error(generator.module, generator.declared, format!("the generator `{name}` produces `unsafe` code, but is not declared so"));
+    let d = match text {
+        Some(at) => d
+            .label(request.module, at, "the generator makes this text code")
+            .note("a text is data: only the generator decides that it becomes code"),
+        None => d,
+    };
+    d.label(request.module, request.span, format!("the code for this `@impl({trait_name})` contains `unsafe`"))
         .note("whoever writes `@impl(..)` does not see the generated code, so the generator must say that its author vouches for it")
         .hint(format!("write `@implements(unsafe {trait_name})`, or produce code without `unsafe`"))
 }

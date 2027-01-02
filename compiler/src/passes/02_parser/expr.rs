@@ -376,7 +376,8 @@ impl Parser {
             TokenKind::Keyword(Keyword::Unsafe) if !self.nth_is(1, Punct::LBrace) => {
                 // the prefix form covers the whole following expression, assignments included (D126):
                 // `unsafe *p = v` is `unsafe { *p = v }`
-                self.bump();
+                let word = self.bump();
+                self.unsafe_code.push(word);
                 let operand = self.expr()?;
                 Ok(mk(ExprKind::Unsafe(Box::new(operand)), self.span_from(lo)))
             }
@@ -1142,7 +1143,8 @@ impl Parser {
         let kind = match self.peek() {
             TokenKind::Punct(Punct::LBrace) => ExprKind::Block(self.block()?),
             TokenKind::Keyword(Keyword::Unsafe) => {
-                self.bump();
+                let word = self.bump();
+                self.unsafe_code.push(word);
                 let block_lo = self.span().lo;
                 let block = self.block()?;
                 ExprKind::Unsafe(Box::new(mk(ExprKind::Block(block), self.span_from(block_lo))))

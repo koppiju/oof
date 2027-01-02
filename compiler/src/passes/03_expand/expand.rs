@@ -184,8 +184,11 @@ fn checked_code(
     let source = &program.module(request.module).source;
     parts::locate(request, source, &text, &mut user);
     let code = parts::isolate(&text, &user).map_err(|bad| report::bad_part(request, generator, trait_name, source, &bad))?;
-    if !generator.allows_unsafe && parts::has_own_unsafe(&code.0, &code.1) {
-        return Err(report::undeclared_unsafe(request, generator, trait_name));
+    if !generator.allows_unsafe
+        && let Some(at) = parts::own_unsafe(&code.0, &code.1)
+    {
+        let text = code.1.iter().find(|p| p.span.contains(at)).and_then(|p| p.written);
+        return Err(report::undeclared_unsafe(request, generator, trait_name, text));
     }
     Ok(code)
 }
@@ -200,7 +203,7 @@ impl Expanded {
     /// Appends the impl that stands in for the one that `generator` did not produce for `request`.
     fn add_placeholder(&mut self, program: &Program, request: &Request, generator: &Generator) {
         let (text, ty) = placeholder::placeholder(program, request, generator);
-        self.append(program, request, generator, (program.def(generator.trait_).module, text, vec![UserPart { span: ty, is_expr: false, written: None }]), true);
+        self.append(program, request, generator, (program.def(generator.trait_).module, text, vec![UserPart { span: ty, is_expr: false, written: None, is_code: false }]), true);
     }
 
     /// Appends `text`, whose names are those of the module `names_of` except in the ranges `user`, to the module of
