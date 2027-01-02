@@ -110,6 +110,11 @@ impl<'a> TyCx<'a> {
         self.typed.is_copy_assuming(ty, self.copy_params)
     }
 
+    /// Whether a struct with a field of this type can be an inferred copy type.
+    pub fn copied_silently(&self, ty: TyId) -> bool {
+        self.typed.copied_silently_assuming(ty, self.copy_params)
+    }
+
     /// Types of the fields of a struct type (empty for other types).
     pub fn struct_fields(&self, ty: TyId) -> Vec<TyId> {
         match self.kind(ty) {

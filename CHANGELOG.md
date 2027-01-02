@@ -38,9 +38,15 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - **Breaking:** a struct or enum without an attribute is a copy type if it can be one: all its fields (payloads) are copy types
   and it has no destructor. A generic type is one for the type arguments that allow it. Its values were moved before, so
   code that relied on "use of moved value" for tickets, tokens or handles made of numbers must declare them `@affine`. `@copy`
-  still makes sure that a type is a copy type. A type with a field that gives write access (`&mut T`, `[]mut T`, `#mut T`)
-  is only copied if it is declared `@copy`. An `impl Clone` for a type that is now copied is an error: remove it, or declare the
-  type `@affine`.
+  still makes sure that a type is a copy type. A type with a field that gives write access (`&mut T`, `[]mut T`) or is a raw
+  pointer (`#T`, `#mut T`), also as a type argument (`Pair[#mut u8]`), is only copied if it is declared `@copy`. An `impl Clone` for a type that is
+  now copied is an error: remove it, or declare the type `@affine`. What else changes for a type that is now copied:
+  - A move out of an optional leaves `none`, a copy does not: after `struct Job(u32 id)`, `job := this.pending` and
+    `while some(job) = this.pending { .. }` no longer empty `this.pending`. Write `replace(&mut this.pending, none)`, or declare
+    `Job` `@affine`.
+  - The code of a task cannot change a captured variable of such a type: the task gets a copy.
+  - A pattern gets a copy of a payload that it matches through a `&mut` link: write `Run(mut i)` instead of `Run(i)` to change
+    the payload in place.
 - `@affine` is back: the values of such a type are moved, even if all its fields could be copied, and destroyed implicitly. In
   the standard library, atomic integers and the iterators over links to maps, sets, queues and heaps are `@affine`.
 - "Use of moved value" names the only field that prevents a type from being copied, or its `@affine`.

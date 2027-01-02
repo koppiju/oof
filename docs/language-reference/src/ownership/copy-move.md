@@ -178,12 +178,14 @@ u8 main() {
 }
 ```
 
-A field that gives write access, `&mut T`, `[]mut T` or `#mut T`, can be copied on its own, but its struct is then only copied
-if it is declared `@copy`: two values that write to the same place should not come about by accident.
+A field that gives write access (`&mut T`, `[]mut T`) or is a raw pointer (`#T`, `#mut T`) can be copied on its own, but its
+struct is then only copied if it is declared `@copy`: two values that write to the same place, or free the same memory, should
+not come about by accident. This also holds if a type argument brings the pointer in: after `struct Buf(Pair[#mut u8] ends)`, a
+`Buf` is moved, although `Pair` itself is declared `@copy`.
 
-For a generic type, the answer depends on the type arguments: after `struct Box[T](T value)`, a `Box[u32]` is copied and a
-`Box[[char]]` is moved. `@copy struct Box[T](T value)` allows only copy types for `T`
-([Generic structs](../types/generics.md#generic-structs)).
+For a generic type, the answer depends on the type arguments: after `struct Box[T](T value)`, a `Box[u32]` is copied. A
+`Box[[char]]` is moved, and so is a `Box[&mut u32]` or a `Box[#u8]`. `@copy struct Box[T](T value)` allows only copy types for
+`T` ([Generic structs](../types/generics.md#generic-structs)).
 
 The size makes no difference: a struct with a field `[u8; 4096]` is copied, too, and each copy costs time. Pass a link to it.
 

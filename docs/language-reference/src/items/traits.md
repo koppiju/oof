@@ -521,7 +521,8 @@ times.
 1. Numbers, `u1`, `char`, links, raw pointers, function types, and sets of enums without payloads are copy types. So are
    arrays, optionals and tuples of copy types.
 2. A struct or enum is a copy type if all its fields are, it has no destructor, and it is not declared `@affine` or
-   `@linear`. If a field gives write access (`&mut T`, `[]mut T`, `#mut T`), it must be declared `@copy`.
+   `@linear`. If a field gives write access (`&mut T`, `[]mut T`) or is a raw pointer (`#T`, `#mut T`), it must be
+   declared `@copy`.
 3. Owners, growable arrays, futures, and everything that contains one are not.
 4. `impl Copy for T` is an error.
 

@@ -63,7 +63,7 @@ impl<'a> Signatures<'a> {
             _ => "",
         };
         let note = match (copying, dtor) {
-            (Copying::Where(params), _) if attrs.copy.is_none() => match self.names(params) {
+            (Copying::Where(params), _) => match self.names(params) {
                 names if names.is_empty() => " // inferred: @copy".to_string(),
                 names => format!(" // copied if {names} can be copied"),
             },

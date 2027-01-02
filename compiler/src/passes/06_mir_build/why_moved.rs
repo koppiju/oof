@@ -22,6 +22,14 @@ impl TyCx<'_> {
     /// are not explained: their fields are private.
     pub(super) fn explain_move(&self, d: Diag, ty: TyId) -> Diag {
         let (def, copying) = match self.kind(ty) {
+            // a tuple has no declaration to point at; its type shows its elements, of which one may need the explanation
+            TyKind::Struct { def, .. } if self.typed.structs.get(def).is_some_and(|s| s.is_tuple) => {
+                let moved: Vec<TyId> = self.struct_def_fields(*def).into_iter().filter(|t| !self.is_copy(*t)).collect();
+                return match moved[..] {
+                    [only] => self.explain_move(d, only),
+                    _ => d,
+                };
+            }
             TyKind::Struct { def, .. } => (*def, self.typed.structs.get(def).map(|s| &s.copying)),
             TyKind::Enum { def, .. } => (*def, self.typed.enums.get(def).map(|e| &e.copying)),
             TyKind::Optional(t) | TyKind::Array { elem: t, .. } => return self.explain_move(d, *t),
@@ -39,7 +47,7 @@ impl TyCx<'_> {
             }
             Some(Copying::Never(WhyMoved::Members(moved))) => moved.clone(),
             // an instance for a type argument that is no copy type
-            Some(Copying::Where(_)) => (0..members.len()).filter(|i| !self.is_copy(members[*i].ty)).collect(),
+            Some(Copying::Where(_)) => (0..members.len()).filter(|i| !self.copied_silently(members[*i].ty)).collect(),
             _ => return d,
         };
         let [only] = moved[..] else { return d };
@@ -48,13 +56,22 @@ impl TyCx<'_> {
         let at = self.program.def(*member);
         if self.is_copy(*ty) {
             return d
-                .label(at.module, at.span, format!("{desc} has the type `{ty_str}`, which gives write access"))
-                .note(format!("a type that stores write access is only copied if it is declared `@copy`, so `{name}` is moved"));
+                .label(at.module, at.span, format!("{desc} has the type `{ty_str}`, which {}", self.handle_text(*ty)))
+                .note(format!("a type with such a field is only copied if it is declared `@copy`, so `{name}` is moved"));
         }
         if members.len() == 1 {
             return d;
         }
         d.label(at.module, at.span, format!("`{name}` is only moved because of {desc}: `{ty_str}` is not a copy type"))
+    }
+
+    /// What keeps the copy type `ty`, or a part of it, from being copied silently, as the end of "a type which ...".
+    fn handle_text(&self, ty: TyId) -> &'static str {
+        match self.kind(ty) {
+            TyKind::Raw { .. } => "is a raw pointer",
+            TyKind::Link { .. } | TyKind::Slice { .. } => "gives write access",
+            _ => "gives write access or stores a raw pointer",
+        }
     }
 
     /// The fields of the struct, or the payloads of all variants of the enum, `def`.

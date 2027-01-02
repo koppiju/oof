@@ -65,7 +65,7 @@ impl Mono<'_> {
             variants.push(VariantSig { def, name: name.clone(), fields: vec![self.value_ty(*member)], field_names: vec![], discriminant });
         }
         self.program.children.insert(wrapper, variants.iter().map(|v| v.def).collect());
-        let copying = Copying::Where(variants.iter().flat_map(|v| v.fields.iter().copied()).collect());
+        let copying = Copying::Parts(variants.iter().flat_map(|v| v.fields.iter().copied()).collect());
         let repr = self.typed.common.u8;
         self.typed.enums.insert(wrapper, EnumSig { variants, repr, copying, destructor: None });
         self.set_wrappers.insert(set.clone(), wrapper);

@@ -6,16 +6,16 @@
 //!   generic type may depend on its type parameters: the parameters that must be copy types for an instance to be one are
 //!   its *conditions* ([`Copying::Where`]). `@linear(R)` only says which instances are linear, so it counts as no attribute.
 //!
-//! A member that gives write access (`&mut T`, `[]mut T`, `#mut T`) is a copy type on its own, but its struct is not
-//! copied silently: two values that write to the same place are easily made by accident, and code that wraps a
-//! `#mut T` often relies on being its only user. `@copy` allows it. A member whose type is declared `@copy` was
-//! allowed there.
+//! A member that gives write access (`&mut T`, `[]mut T`) or is a raw pointer (`#T`, `#mut T`) is a copy type on its own, but
+//! its struct is not copied silently ([`Handles`]), and neither is the instance of a generic type for such an argument.
+//! `@copy` allows it, for the members of the type itself: a member of the type `Pair[#mut u8]`, with
+//! `@copy struct Pair[T: Copy](T a, T b)`, is a raw pointer that nobody allowed ([`Copying::Declared`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::Checker;
 use super::structs::TypeDecl;
-use crate::datastructures::types::copying::{Copying, WhyMoved};
+use crate::datastructures::types::copying::{Copying, Handles, WhyMoved};
 use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::DROP;
@@ -33,9 +33,7 @@ impl Checker<'_> {
         let mut defs: Vec<DefId> = self.structs.keys().chain(self.enums.keys()).copied().collect();
         // in the order of the definitions: the types are interned in a fixed order
         defs.sort();
-        for def in &defs {
-            self.copying_of(*def, &mut decided);
-        }
+        self.decide_members_first(&defs, &mut decided);
         for def in defs {
             let Some(copying) = decided.remove(&def).flatten() else { continue };
             if let Some(s) = self.structs.get_mut(&def) {
@@ -46,12 +44,46 @@ impl Checker<'_> {
         }
     }
 
-    /// What the declaration of `def` says without a look at its members; for an inferred type, that it is copied.
+    /// Decides `defs`, each after the types of its members, so that a long chain of types needs no stack.
+    fn decide_members_first(&mut self, defs: &[DefId], decided: &mut Decided) {
+        let mut seen: HashSet<DefId> = HashSet::new();
+        let mut open: Vec<DefId> = defs.iter().rev().copied().collect();
+        while let Some(def) = open.last().copied() {
+            if seen.insert(def) {
+                let members = self.members_of(def).into_iter().flat_map(|ty| self.stored_types(ty));
+                open.extend(members.filter(|m| !seen.contains(m)).collect::<Vec<_>>());
+            } else {
+                self.copying_of(def, decided);
+                open.pop();
+            }
+        }
+    }
+
+    /// The structs and enums in the type `ty` that a value of it may store in place.
+    fn stored_types(&self, ty: TyId) -> Vec<DefId> {
+        let (mut found, mut open) = (Vec::new(), vec![ty]);
+        while let Some(ty) = open.pop() {
+            match self.types.kind(ty) {
+                TyKind::Link { .. } | TyKind::Slice { .. } | TyKind::Raw { .. } | TyKind::Owner { .. } | TyKind::Buffer(_) => {}
+                kind => {
+                    if let TyKind::Struct { def, .. } | TyKind::Enum { def, .. } = kind {
+                        found.push(*def);
+                    }
+                    open.extend(kind.components());
+                }
+            }
+        }
+        found
+    }
+
+    /// What the declaration of `def` says without a look at its members; for an inferred type, that it is copied. A type
+    /// that is declared `@copy` gets the type parameters that it stores later ([`Self::copying_of`]).
     pub(super) fn declared_copying(&self, def: DefId) -> Copying {
         match self.type_decl(def) {
             Some(TypeDecl::Affine(_)) => Copying::Never(WhyMoved::Affine),
             Some(TypeDecl::Linear(_)) => Copying::Never(WhyMoved::Linear),
-            Some(TypeDecl::Copy(_) | TypeDecl::Inferred) | None => Copying::ALWAYS,
+            Some(TypeDecl::Copy(_)) => Copying::Declared(Vec::new()),
+            Some(TypeDecl::Inferred) | None => Copying::ALWAYS,
         }
     }
 
@@ -62,6 +94,13 @@ impl Checker<'_> {
         decided.insert(def, None);
         let copying = match self.type_decl(def) {
             Some(TypeDecl::Inferred) => self.inferred_copying(def, decided),
+            Some(TypeDecl::Copy(_)) => {
+                let mut stored = Vec::new();
+                for ty in self.members_of(def) {
+                    self.stored_params(ty, &mut stored, decided);
+                }
+                Copying::Declared(stored)
+            }
             _ => self.declared_copying(def),
         };
         decided.insert(def, Some(copying.clone()));
@@ -73,19 +112,46 @@ impl Checker<'_> {
         if self.program.assoc_fns(def, DROP).iter().any(written) {
             return Copying::Never(WhyMoved::Destructor);
         }
-        let members: Vec<TyId> = match (self.structs.get(&def), self.enums.get(&def)) {
-            (Some(s), _) => s.fields.iter().map(|f| f.ty).collect(),
-            (None, Some(e)) => e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect(),
-            (None, None) => Vec::new(),
-        };
         let mut conditions = Vec::new();
-        let moved: Vec<usize> = (members.into_iter().enumerate())
+        let moved: Vec<usize> = (self.members_of(def).into_iter().enumerate())
             .filter_map(|(i, ty)| (!self.copied_silently(ty, &mut conditions, decided)).then_some(i))
             .collect();
         match moved.is_empty() {
             true => Copying::Where(conditions),
             false => Copying::Never(WhyMoved::Members(moved)),
         }
+    }
+
+    /// The types of the fields of the struct, or of the payloads of all variants of the enum, `def`.
+    fn members_of(&self, def: DefId) -> Vec<TyId> {
+        match (self.structs.get(&def), self.enums.get(&def)) {
+            (Some(s), _) => s.fields.iter().map(|f| f.ty).collect(),
+            (None, Some(e)) => e.variants.iter().flat_map(|v| v.fields.iter().copied()).collect(),
+            (None, None) => Vec::new(),
+        }
+    }
+
+    /// Collects the type parameters whose values a member of the type `ty` stores, not only leads to.
+    fn stored_params(&mut self, ty: TyId, stored: &mut Vec<TyId>, decided: &mut Decided) {
+        let ty = self.resolve(ty);
+        let parts = match self.types.kind(ty).clone() {
+            TyKind::Param { .. } => {
+                if !stored.contains(&ty) {
+                    stored.push(ty);
+                }
+                return;
+            }
+            TyKind::Struct { def, args } | TyKind::Enum { def, args } => {
+                let copying = self.copying_of(def, decided);
+                copying.stored().iter().map(|p| self.types.param_arg(*p, &args)).collect()
+            }
+            TyKind::Ext { .. } => self.ext_repr(ty).into_iter().collect(),
+            _ => match Handles::of(&self.types, ty) {
+                Handles::Itself => return,
+                Handles::Parts(parts) => parts,
+            },
+        };
+        parts.into_iter().for_each(|t| self.stored_params(t, stored, decided));
     }
 
     /// Whether a member of the type `ty` lets an inferred type be a copy type, if the type parameters that are added to
@@ -101,26 +167,22 @@ impl Checker<'_> {
             }
             // the value of `!u0 E`
             TyKind::Unit => return true,
-            // writes to `sync` storage happen in `lock` blocks only
-            TyKind::Link { mutable, target } => return !mutable || matches!(self.types.kind(target), TyKind::Sync { .. }),
-            TyKind::Slice { mutable, .. } => return !mutable,
-            TyKind::Raw { mutable, own, .. } => return !mutable && !own,
             TyKind::Struct { def, args } | TyKind::Enum { def, args } => match self.copying_of(def, decided) {
                 Copying::Never(_) => return false,
-                Copying::Where(params) => params.into_iter().map(|p| self.types.param_arg(p, &args)).collect(),
+                copying => copying.stored().iter().map(|p| self.types.param_arg(*p, &args)).collect(),
             },
             TyKind::EnumSet(set) => {
-                let atoms = set.atoms.iter().all(|a| matches!(self.copying_of(*a, decided), Copying::Where(_)));
-                if !atoms {
+                if set.atoms.iter().any(|a| matches!(self.copying_of(*a, decided), Copying::Never(_))) {
                     return false;
                 }
                 set.values
             }
-            TyKind::Array { elem: t, .. } | TyKind::Optional(t) => vec![t],
-            TyKind::Result { ok, err } => vec![ok, err],
-            TyKind::Tuple(elems) => elems.to_vec(),
             TyKind::Ext { .. } => self.ext_repr(ty).into_iter().collect(),
-            _ => return self.is_copy(ty),
+            _ => match Handles::of(&self.types, ty) {
+                Handles::Itself => return false,
+                Handles::Parts(parts) if parts.is_empty() => return self.is_copy(ty),
+                Handles::Parts(parts) => parts,
+            },
         };
         parts.into_iter().all(|t| self.copied_silently(t, conditions, decided))
     }
@@ -140,10 +202,14 @@ impl Checker<'_> {
             Some(Copying::Never(WhyMoved::Linear)) => format!("`{ts}` is declared `@linear`, so its values are never copied"),
             Some(Copying::Never(WhyMoved::Destructor)) => format!("`{ts}` has a destructor, so its values cannot be copied"),
             Some(Copying::Never(WhyMoved::Members(_))) => {
-                format!("`{ts}` is a copy type only if all its fields can be copied, none of which may give write access unless \
-                         the type is declared `@copy`")
+                format!("`{ts}` is a copy type only if all its fields can be copied, none of which may give write access or \
+                         be a raw pointer unless the type is declared `@copy`")
             }
-            Some(Copying::Where(_)) | None => rule.to_string(),
+            Some(Copying::Where(params)) if !params.is_empty() => {
+                format!("`{ts}` is a copy type only if its type arguments are, none of which may give write access or be a raw \
+                         pointer unless the type is declared `@copy`")
+            }
+            _ => rule.to_string(),
         }
     }
 }

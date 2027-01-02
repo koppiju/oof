@@ -11,7 +11,7 @@ const ITEM: &str = "@affine struct Res(i32 id)\nenum Item(Single(Res), Boxed(*Re
 /// Whether the enum named `name` is a copy type.
 fn enum_is_copy(t: &Typed, name: &str) -> bool {
     let e = t.enums.values().find(|e| e.variants.iter().any(|v| v.name == name)).expect("enum");
-    e.copying == Copying::ALWAYS
+    !matches!(e.copying, Copying::Never(_))
 }
 
 #[test]

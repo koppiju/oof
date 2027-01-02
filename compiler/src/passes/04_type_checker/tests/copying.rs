@@ -7,7 +7,8 @@ use crate::datastructures::types::copying::{Copying, WhyMoved};
 /// Declarations that the members of the cases use.
 const TYPES: &str = "struct Num(u32 v)\nstruct Text([char] t)\n@affine struct Ticket(u32 id)\n@linear struct Lease(u32 id)\n\
                      struct Fd(i32 fd)\nimpl Fd { @implicit pub u0 drop(Self self) { } }\nstruct Box[T](T v)\n\
-                     @copy struct Cursor(&mut u32 at)\next Num as Id\next Text as Name\nenum Color(Red, Green)\n";
+                     @copy struct Cursor(&mut u32 at)\n@copy struct Pair[T: Copy](T a, T b)\n\
+                     @copy struct View[T](#T at)\next Num as Id\next Text as Name\nenum Color(Red, Green)\next #u8 as Address\n";
 
 /// Whether the type `X`, declared by `decl` next to [`TYPES`], is copied.
 fn copying(decl: &str) -> Copying {
@@ -24,8 +25,9 @@ fn moved_by(members: &[usize]) -> Copying {
 #[test]
 fn types_of_copied_members_are_copied() {
     for ty in [
-        "u32", "?char", "[u8; 4]", "(u1, f32)", "Num", "Color", "Box[Num]", "?Box[[u8; 2]]", "&Text", "?&X", "[]char", "#u8",
+        "u32", "?char", "[u8; 4]", "(u1, f32)", "Num", "Color", "Box[Num]", "?Box[[u8; 2]]", "&Text", "?&X", "[]char",
         "fn u0 (u8)", "Id", "Result[u32, Color]", "Result[u0, Color]", "Cursor", "Box[&Text]",
+        "Pair[u32]", "Pair[&Text]", "View[u32]", "(u32 id, Num num)",
     ] {
         assert_eq!(copying(&format!("struct X({ty} x)")), Copying::ALWAYS, "{ty}");
         assert_eq!(copying(&format!("enum X(X1({ty}), X2)")), Copying::ALWAYS, "{ty}");
@@ -37,20 +39,28 @@ fn types_of_copied_members_are_copied() {
 fn a_member_that_is_moved_makes_its_type_move() {
     for ty in [
         "*u32", "[u8]", "?*X", "Text", "Ticket", "Fd", "(u8, Ticket)", "[Ticket; 2]", "Box[Text]", "Box[Ticket]", "Name",
-        "Result[u32, Text]",
+        "Result[u32, Text]", "(u32 id, Text text)", "(Ticket first, u8 second)",
     ] {
         assert_eq!(copying(&format!("struct X(u8 a, {ty} x)")), moved_by(&[1]), "{ty}");
         assert_eq!(copying(&format!("enum X(X0(u8), X1({ty}, u8))")), moved_by(&[1]), "{ty}");
     }
 }
 
-/// `&mut T`, `[]mut T` and `#mut T` are copy types, but a struct around them is only copied if it says so.
+/// `&mut T`, `[]mut T` and raw pointers are copy types, but a struct around them is only copied if it says so.
 #[test]
-fn write_access_is_not_copied_silently() {
-    for ty in ["&mut u32", "?&mut X", "[]mut u8", "#mut u8", "(u8, &mut u32)", "[?#mut u8; 2]", "Box[&mut u32]"] {
+fn handles_are_not_copied_silently() {
+    for ty in [
+        "&mut u32", "?&mut X", "[]mut u8", "#u8", "#mut u8", "(u8, &mut u32)", "[?#mut u8; 2]", "Box[&mut u32]", "Box[#u8]",
+        "Box[(u8, #mut u8)]", "Address", "Pair[#mut u8]", "?Pair[&mut u32]", "(u8, Pair[[]mut u8])", "Pair[Pair[#u8]]",
+        "Box[Pair[#u8]]", "Pair[Address]",
+    ] {
         assert_eq!(copying(&format!("struct X({ty} x)")), moved_by(&[0]), "{ty}");
-        assert_eq!(copying(&format!("@copy struct X({ty} x)")), Copying::ALWAYS, "{ty}");
+        // a type argument is no way around the rule, also for a struct that is declared `@copy`
+        if !ty.starts_with("Box") {
+            assert_eq!(copying(&format!("@copy struct X({ty} x)")), Copying::Declared(vec![]), "{ty}");
+        }
     }
+    err(&format!("{TYPES}@copy struct X(Box[#u8] x)\nu8 main() {{ 0 }}"), "`Box[#u8]`, which is not a copy type");
 }
 
 #[test]
@@ -60,6 +70,24 @@ fn attributes_and_destructors_decide_first() {
     assert_eq!(copying("@linear struct X(u32 x)"), Copying::Never(WhyMoved::Linear));
     let with_destructor = "struct X(u32 x)\nimpl X { @implicit pub u0 drop(Self self) { } }";
     assert_eq!(copying(with_destructor), Copying::Never(WhyMoved::Destructor));
+}
+
+/// A type declared as the type of a field follows the same rule, and decides over the struct around it.
+#[test]
+fn types_declared_inside_a_struct_are_copied_if_they_can_be() {
+    let of_kind = |src: &str| {
+        let t = ok(&format!("{TYPES}{src}\nu8 main() {{ 0 }}"));
+        let kind = t.enums.values().find(|e| e.variants.iter().any(|v| v.name == "K1")).expect("the nested enum").copying.clone();
+        let outer = t.structs.values().find(|s| s.fields.iter().any(|f| f.name == "kind")).expect("the struct").copying.clone();
+        (kind, outer)
+    };
+    assert_eq!(of_kind("struct X(enum Kind(K1(u8), K2) kind, usize at)"), (Copying::ALWAYS, Copying::ALWAYS));
+    assert_eq!(of_kind("struct X(enum Kind(K1(Text), K2) kind, usize at)"), (moved_by(&[0]), moved_by(&[0])));
+    let affine = Copying::Never(WhyMoved::Affine);
+    assert_eq!(of_kind("struct X(\n@affine\nenum Kind(K1(u8), K2) kind, usize at)"), (affine.clone(), moved_by(&[0])));
+    assert_eq!(of_kind("@affine\nstruct X(enum Kind(K1(u8), K2) kind, usize at)"), (Copying::ALWAYS, affine));
+    let declared = Copying::Declared(vec![]);
+    assert_eq!(of_kind("struct X(\n@copy\nenum Kind(K1(u8), K2) kind, usize at)"), (declared, Copying::ALWAYS));
 }
 
 /// A generic type is copied for the type arguments that make its members copy types.
@@ -82,6 +110,13 @@ fn generic_types_are_copied_per_instance() {
     }
     let link = "struct X[T](&T x)\nX[T] to[T](&T t) { X(t) }";
     assert!(copied(link, "to(&Ticket(1))"), "a link is copied, whatever it leads to");
+    // the type arguments follow the same rule as the members
+    let handles = "struct X[T](T x)\nX[T] of[T](T t) { X(t) }\nu8 LOW = 1";
+    for v in ["&LOW as #u8", "(1u8, &LOW as #u8)", "some(&LOW as #u8)", "&LOW as #u8 as Address"] {
+        assert!(!copied(handles, &format!("of({v})")), "X of {v}");
+    }
+    assert!(copied(handles, "of(&LOW)"));
+    assert!(!copied("struct X[T](T x)\n@tls mut u8 HIGH = 1", "X(&mut HIGH)"));
 }
 
 #[test]
@@ -101,5 +136,5 @@ fn unmet_copy_bounds_say_why() {
     let bound = |use_: &str| format!("{TYPES}u0 f[T: Copy](T t) {{}}\nstruct W(&mut u32 x)\nu8 main() {{ {use_}\n0 }}");
     err(&bound("f(Ticket(1))"), "`Ticket` is declared `@affine`, so its values are never copied");
     err(&bound("f(Fd(1))"), "`Fd` has a destructor, so its values cannot be copied");
-    err(&bound("mut u32 n = 1\nf(W(&mut n))"), "none of which may give write access unless the type is declared `@copy`");
+    err(&bound("mut u32 n = 1\nf(W(&mut n))"), "none of which may give write access or be a raw pointer unless the type is declared `@copy`");
 }

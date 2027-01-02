@@ -86,7 +86,7 @@ How values are copied and moved is explained in [Copy, move and clone](../owners
 
 5. A copy struct cannot have a destructor: there may be many copies of a value, so none of them is its end.
 6. A struct without an attribute is copied if rules 4 and 5 allow it and no field gives write access
-   (`&mut T`, `[]mut T`, `#mut T`). `@affine` and `@linear` structs are never copied ([Copy](../ownership/copy-move.md#copy)).
+   (`&mut T`, `[]mut T`) or is a raw pointer (`#T`, `#mut T`). `@affine` and `@linear` structs are never copied ([Copy](../ownership/copy-move.md#copy)).
    A struct has at most one of the three attributes.
 7. A struct may have no fields: `struct Marker()`. Its only value is `Marker()`.
 

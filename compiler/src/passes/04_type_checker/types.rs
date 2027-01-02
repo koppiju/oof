@@ -5,8 +5,8 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::consts::ArrayLen;
+use crate::datastructures::types::copying::{Copying, Handles};
 use crate::datastructures::types::ty::{FloatTy, FnTy, IntTy, TupleTy, TyId, TyKind, Types};
-use crate::datastructures::types::copying::Copying;
 use super::infer::InferTable;
 use crate::passes::lexer::IntSuffix;
 use crate::datastructures::types::display::{ItemName, render_ty, render_ty_aliased};
@@ -365,7 +365,7 @@ impl<'p> Checker<'p> {
             TyKind::Bool | TyKind::Char | TyKind::Int(_) | TyKind::Float(_) => true,
             // a set holding values is copied if all its members are copy types
             TyKind::EnumSet(set) => {
-                set.atoms.iter().all(|a| self.enums.get(a).is_none_or(|e| matches!(e.copying, Copying::Where(_))))
+                set.atoms.iter().all(|a| self.enums.get(a).is_none_or(|e| matches!(e.copying, Copying::Declared(_) | Copying::Where(_))))
                     && set.values.into_iter().all(|v| self.is_copy(v))
             }
             TyKind::Enum { def, args } => {
@@ -399,11 +399,35 @@ impl<'p> Checker<'p> {
 
     /// Whether `copying` holds for the type arguments `args`. (`u0`, the type of the value of a `!u0 E`, does not prevent it.)
     fn copies(&mut self, copying: Copying, args: &[TyId]) -> bool {
-        let Copying::Where(params) = copying else { return false };
+        let params = match copying {
+            Copying::Declared(_) => return true,
+            Copying::Where(params) => params,
+            Copying::Parts(_) | Copying::Never(_) => return false,
+        };
         params.into_iter().all(|p| {
             let arg = self.types.param_arg(p, args);
-            arg == self.common.unit || self.is_copy(arg)
+            arg == self.common.unit || self.is_copy(arg) && !self.has_handles(arg)
         })
+    }
+
+    /// Whether the copy type `ty` has [`Handles`], which its struct is not copied with silently.
+    fn has_handles(&mut self, ty: TyId) -> bool {
+        let ty = self.resolve(ty);
+        if let Some(repr) = self.ext_repr(ty) {
+            return self.has_handles(repr);
+        }
+        if let TyKind::Struct { def, args } | TyKind::Enum { def, args } = self.types.kind(ty).clone() {
+            let of_struct = self.structs.get(&def).map(|s| &s.copying);
+            let stored = of_struct.or_else(|| self.enums.get(&def).map(|e| &e.copying)).map(|c| c.stored().to_vec());
+            return stored.unwrap_or_default().into_iter().any(|p| {
+                let arg = self.types.param_arg(p, &args);
+                self.has_handles(arg)
+            });
+        }
+        match Handles::of(&self.types, ty) {
+            Handles::Itself => true,
+            Handles::Parts(parts) => parts.into_iter().any(|p| self.has_handles(p)),
+        }
     }
 
     /// Whether the type is a copy type that stores no links or slices (plain data): destroying a value of it does

@@ -112,7 +112,7 @@ impl Mono<'_> {
             fields.push(FieldSig { def, name, ty, is_pub: true, cond: None });
         }
         self.program.children.insert(inst, fields.iter().map(|f| f.def).collect());
-        self.typed.structs.insert(inst, StructSig { fields, copying: Copying::Where(types), destructor: None, is_tuple: true });
+        self.typed.structs.insert(inst, StructSig { fields, copying: Copying::Parts(types), destructor: None, is_tuple: true });
         inst
     }
 
@@ -288,7 +288,8 @@ impl Mono<'_> {
     fn copying_instance(&mut self, copying: &Copying, args: &[TyId]) -> Copying {
         match copying {
             Copying::Where(params) => Copying::Where(params.iter().map(|p| self.concrete(*p, args)).collect()),
-            never => never.clone(),
+            Copying::Declared(params) => Copying::Declared(params.iter().map(|p| self.concrete(*p, args)).collect()),
+            other => other.clone(),
         }
     }
 
@@ -296,7 +297,11 @@ impl Mono<'_> {
     /// none, although `@linear(T)` provides one for the instances that are linear.
     fn adt_destructor(&mut self, generic: Option<Destructor>, copying: &Copying, args: &[TyId]) -> Option<Destructor> {
         let destructor = generic?;
-        let copied = matches!(copying, Copying::Where(conditions) if conditions.iter().all(|c| self.is_copy_value(*c)));
+        let copied = match copying {
+            Copying::Declared(_) => true,
+            Copying::Where(conditions) => conditions.iter().all(|c| self.is_copy_value(*c)),
+            Copying::Parts(_) | Copying::Never(_) => false,
+        };
         (!copied).then(|| self.destructor_instance(destructor, args))
     }
 

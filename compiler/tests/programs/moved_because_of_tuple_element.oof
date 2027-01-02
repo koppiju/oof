@@ -1,0 +1,13 @@
+//@ compile-fail: `Ticket` is declared `@affine`: its values are never copied
+// A tuple has no declaration that could be shown, so the message explains the element.
+@affine
+struct Ticket(u32 id)
+
+u0 enter((Ticket, u8) _t) {}
+
+u8 main() {
+    t := (Ticket(1), 2u8)
+    enter(t)
+    enter(t)
+    0
+}

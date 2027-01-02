@@ -75,7 +75,7 @@ impl FileView<'_> {
     /// What hover says about the public type `def` if it is an inferred copy type, for some type arguments at least.
     pub(super) fn inferred_copy_text(&self, def: DefId) -> Option<&'static str> {
         let is_pub = self.analysis.program.def(def).is_pub;
-        let inferred = is_pub && matches!(self.copying(def)?, Copying::Where(_)) && !self.declares_copy(def);
+        let inferred = is_pub && matches!(self.copying(def)?, Copying::Where(_));
         inferred.then_some(
             "Other modules can rely on its values being copied. `@copy` makes sure that this stays so when a field is added; \
              `@affine` makes its values move.",
@@ -86,15 +86,6 @@ impl FileView<'_> {
         let typed = self.analysis.typed.as_ref()?;
         let of_struct = typed.structs.get(&def).map(|s| &s.copying);
         of_struct.or_else(|| typed.enums.get(&def).map(|e| &e.copying))
-    }
-
-    /// Whether the struct or enum `def` is declared `@copy`.
-    fn declares_copy(&self, def: DefId) -> bool {
-        let program = &self.analysis.program;
-        let module = program.def(def).module;
-        let mut items = program.module(module).ast.items.iter();
-        let item = items.find(|i| program.node_defs.get(&(module, i.id)) == Some(&def));
-        item.and_then(type_attrs).is_some_and(|(_, attrs)| attrs.copy.is_some())
     }
 
     fn inferred_copy_types(&self) -> Vec<InferredCopy<'_>> {

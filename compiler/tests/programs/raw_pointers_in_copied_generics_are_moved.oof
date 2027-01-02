@@ -1,0 +1,27 @@
+//@ compile-fail: a type with such a field is only copied if it is declared `@copy`, so `Buf` is moved
+// `Pair` is declared `@copy`, which says nothing about the pointers that a type argument puts into it: `Buf` holds two of them
+// and frees their memory once.
+use sal.heap
+
+@copy
+struct Pair[T: Copy](T first, T end)
+struct Buf(Pair[#mut u32] ends)
+
+impl Buf {
+    Self make() {
+        #own u32 data = unsafe heap::alloc[u32](4)!!
+        first := data as #mut u32
+        ignore(data)
+        Buf(Pair(first, first + 4))
+    }
+
+    u0 free(Self self) { unsafe heap::dealloc(self.ends.first as #own u32) }
+}
+
+u8 main() {
+    b := Buf::make()
+    c := b
+    b->free()
+    c->free()
+    0
+}

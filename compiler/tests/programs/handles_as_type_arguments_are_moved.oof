@@ -1,0 +1,15 @@
+//@ compile-fail: so `Holder[#u8]` is moved
+// A raw pointer often stands for memory that is freed once, so a struct around one is not copied without being asked, also if
+// it gets the pointer as a type argument.
+struct Holder[T](T value)
+
+u0 use_(Holder[#u8] _h) {}
+
+u8 LOW = 1
+
+u8 main() {
+    h := Holder(&LOW as #u8)
+    use_(h)
+    use_(h)
+    0
+}

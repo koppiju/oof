@@ -1,0 +1,14 @@
+//@ compile-fail: field `text` has the type `#u8`, which is a raw pointer
+// Freeing the text twice is no accident that a copy may cause: `Text` has to be declared `@copy` to be copied.
+struct Text(#u8 text)
+
+u0 release(Text _t) {}
+
+u8 LOW = 1
+
+u8 main() {
+    t := Text(&LOW as #u8)
+    release(t)
+    release(t)
+    0
+}

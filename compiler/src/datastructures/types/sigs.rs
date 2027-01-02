@@ -9,7 +9,7 @@ use std::collections::{HashMap, HashSet};
 use super::annotations::Annotations;
 use super::aliases::TypeAliases;
 use super::conditions::{Condition, Measure, ParamNames};
-use super::copying::{Copying, WhyMoved};
+use super::copying::{Copying, Handles, WhyMoved};
 use super::def::{DefId, ModuleId};
 use super::defaults::DefaultValues;
 use super::generics::GenericItems;
@@ -455,15 +455,56 @@ impl Typed {
             TyKind::Never | TyKind::IntVar(_) | TyKind::FloatVar(_) | TyKind::Error => true,
             // const arguments are not the types of values
             TyKind::ConstValue(_) | TyKind::ConstExpr { .. } => true,
-            TyKind::Ext { .. } => unreachable!("`ext` types are erased before their values are used"),
+            // (only the lints see them, as in `has_handles`) the representation names the type parameters
+            TyKind::Ext { def, args } => {
+                let copied_args = args.iter().all(|a| is_copy(*a));
+                self.exts.get(def).is_some_and(|e| self.is_copy_assuming(e.repr, copied_args))
+            }
             TyKind::Tuple(elems) => elems.iter().all(|e| is_copy(*e)),
         }
     }
 
     /// Whether `copying` holds for the type arguments `args` (an instance has none: its conditions name the arguments).
     fn copies(&self, copying: &Copying, args: &[TyId], copy_params: bool) -> bool {
-        let Copying::Where(conditions) = copying else { return false };
-        conditions.iter().all(|c| self.is_copy_assuming(self.types.param_arg(*c, args), copy_params))
+        match copying {
+            Copying::Declared(_) => true,
+            Copying::Where(conditions) => {
+                conditions.iter().all(|c| self.copied_silently_assuming(self.types.param_arg(*c, args), copy_params))
+            }
+            Copying::Parts(parts) => parts.iter().all(|p| self.is_copy_assuming(*p, copy_params)),
+            Copying::Never(_) => false,
+        }
+    }
+
+    /// Whether a struct with a member of the type `ty` can be an inferred copy type: `ty` is a copy type without
+    /// [`Handles`]. `copy_params` as in [`Self::is_copy_assuming`].
+    pub fn copied_silently_assuming(&self, ty: TyId, copy_params: bool) -> bool {
+        self.is_copy_assuming(ty, copy_params) && !self.has_handles(ty)
+    }
+
+    /// Whether the values of the struct or enum `ty` are copied; `None` for another type.
+    pub fn copying(&self, ty: TyId) -> Option<&Copying> {
+        match self.types.kind(ty) {
+            TyKind::Struct { def, .. } => self.structs.get(def).map(|s| &s.copying),
+            TyKind::Enum { def, .. } => self.enums.get(def).map(|e| &e.copying),
+            _ => None,
+        }
+    }
+
+    fn has_handles(&self, ty: TyId) -> bool {
+        // (only the lints see `ext` types: monomorphization erases them)
+        if let TyKind::Ext { def, args } = self.types.kind(ty) {
+            let repr = self.exts.get(def).map(|e| e.repr);
+            return args.iter().copied().chain(repr).any(|t| self.has_handles(t));
+        }
+        if let TyKind::Struct { args, .. } | TyKind::Enum { args, .. } = self.types.kind(ty) {
+            let stored = self.copying(ty).map(Copying::stored).unwrap_or_default();
+            return stored.iter().any(|t| self.has_handles(self.types.param_arg(*t, args)));
+        }
+        match Handles::of(&self.types, ty) {
+            Handles::Itself => true,
+            Handles::Parts(parts) => parts.into_iter().any(|p| self.has_handles(p)),
+        }
     }
 
     /// Whether the variants of the enum `def` have variant ids (it is a plain enum: not generic, no payloads).
