@@ -1,0 +1,30 @@
+//@ panic: runtime check L0001 in List::drop failed
+// The destructor sets `next` of the node at `cur` to `none`. `push` has filled it without looking at `cur`, and the node
+// that is destroyed with it is the target of `e.at`.
+use std.io
+struct Node(u32 id, ?*mut Node next)
+struct List(u32 k, ?*mut Node head, ?&mut Node tail, ?&mut Node cur)
+impl List { @implicit pub u0 drop(Self self) { if some(c) = self.cur { c.next = none } } }
+struct Lists([*mut List] all)
+struct Eye(u32 z, ?&mut Node at)
+u0 push(&mut List l, u32 id) {
+    n := new Node(id, none)
+    ?&mut Node t = some(&mut *n)
+    if some(old) = l.tail { old.next = some(n) } else { l.head = some(n) }
+    l.tail = t
+}
+u0 fill(&mut List l, &mut Eye e) {
+    for i in 0u32..3 { push(l, i)
+        if i == 1 { l.cur = l.tail } }
+    e.at = l.tail
+}
+u8 main() {
+    mut ls := Lists([])
+    ls.all.push(new List(0, none, none, none))
+    mut e := Eye(0, none)
+    { l := new List(1, none, none, none)
+      fill(&mut *l, &mut e) }
+    _f := new Node(77, none)
+    if some(t) = e.at { io::println(f"eye {t.id}") }
+    0
+}
