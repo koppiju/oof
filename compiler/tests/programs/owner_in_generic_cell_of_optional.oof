@@ -1,0 +1,25 @@
+//@ panic: runtime check L0002 in main failed
+// Like `owner_in_nested_optional`, where the optional of an optional comes from a generic struct that is instantiated
+// with an optional owner.
+use std.io
+struct Cell[T](?T value)
+struct Node(u32 id, ?*mut Node next, ?&mut Node last, Cell[?*mut Node] kept)
+*mut Node leaf(u32 id) { new Node(id, none, none, Cell[?*mut Node](none)) }
+u0 keep(&mut Node g, *mut Node a, u32 depth) {
+    if depth > 0 {
+        keep(g, a, depth - 1)
+        return
+    }
+    g.kept.value = some(some(a))
+}
+u8 main() {
+    z := leaf(9)
+    a := leaf(1)
+    g := leaf(2)
+    z.last = some(&mut *a)
+    keep(&mut *g, a, 2)
+    { _h := g }
+    _f := leaf(77)
+    io::println(f"{(z.last?!).id}")
+    0
+}
