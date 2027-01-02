@@ -42,7 +42,7 @@ mod views;
 
 pub use self::eval::Broken;
 pub use self::host::{Captured, Console, Host, Sandbox, Stream};
-pub use self::limits::{INTERPRETER_ERROR, Limits, OnlyAtRunTime, PANIC_STATUS, Stop, WRONG_PROOF_STATUS};
+pub use self::limits::{INTERPRETER_ERROR, Limits, OnlyAtRunTime, PANIC_STATUS, Stop, WRONG_PROOF_STATUS, steps_exhausted};
 
 use crate::datastructures::followed_run::Follower;
 use crate::datastructures::ir::mir::RETURN_PLACE;
@@ -166,7 +166,7 @@ impl Caller<'_, '_> {
 
     /// [`Caller::call`] with arguments that need not be scalars.
     pub fn call_with(&mut self, input: &[Argument]) -> CallOutcome {
-        let result = self.machine.call_function(self.f, input);
+        let result = self.machine.call_function(self.f, input).map(|_| ());
         let frames = if result.is_err() { self.machine.stop_frames() } else { Vec::new() };
         CallOutcome { result, frames, steps: self.machine.steps() }
     }
@@ -254,6 +254,35 @@ pub fn evaluate(checked: &Checked, def: DefId, limits: Limits, host: &mut dyn Ho
             values::Val::Scalar(bits) => bits.to_le_bytes()[..machine.layouts.size(ty) as usize].to_vec(),
             values::Val::Bytes(bytes) => bytes,
         })
+    })
+}
+
+/// Calls the function `def` of the checked program, which takes the number of a case and returns a `u1`, for each of
+/// the first `cases` cases, as [`evaluate`] does for a function without arguments: each call within `limits`, and no
+/// further one once they have executed `total_steps` steps together.
+pub fn evaluate_cases<'a>(
+    checked: impl Into<Parts<'a>>,
+    def: DefId,
+    cases: usize,
+    limits: Limits,
+    total_steps: u64,
+    host: &mut dyn Host,
+) -> Vec<Result<bool, Stop>> {
+    let config = Config { limits, lazy_globals: true, ..Config::default() };
+    with_machine(checked, &config, host, None, |machine| {
+        let mut left = total_steps;
+        let mut call = |case: usize| {
+            if left == 0 {
+                return Err(steps_exhausted(total_steps));
+            }
+            let result = machine.call_function(def, &[Argument::Scalar(case as i128)]);
+            left = left.saturating_sub(machine.steps());
+            match result? {
+                values::Val::Scalar(answer) => Ok(answer != 0),
+                _ => Err(Stop::Unsupported("a result that is no `u1`".into())),
+            }
+        };
+        (0..cases).map(&mut call).collect()
     })
 }
 

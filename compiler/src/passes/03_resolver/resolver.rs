@@ -184,6 +184,9 @@ pub struct Program {
     pub consts: ConstValues,
     /// the code generators added (D239, `passes::expand`) and where its names resolve
     pub expansions: Expansions,
+    /// the definition that hybrid borrow checking puts code of its own under, to run it: the preconditions of calls
+    /// with constant arguments (`hbc::precondition_checks::constants`); added by `mir_build::lift`, without a body
+    pub evaluation: Option<DefId>,
     /// the functions of the inherent impls by the type they name ([`Program::inherent_fns`]), indexed once the
     /// imports are resolved (until then the impls' self types may not resolve yet)
     inherent: std::sync::OnceLock<FxHashMap<DefId, Vec<DefId>>>,

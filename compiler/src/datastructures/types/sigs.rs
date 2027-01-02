@@ -368,6 +368,8 @@ pub struct Typed {
     pub generic_of: HashMap<DefId, DefId>,
     /// the same instances → their type arguments, with the names of the type parameters
     pub type_arguments: HashMap<DefId, Vec<(String, TyId)>>,
+    /// the copies of functions made for the closures they are called with (`mir_build::closures`) → those functions
+    pub closure_copy_of: HashMap<DefId, DefId>,
     /// the signatures of the generic functions (in terms of their type parameters), kept by monomorphization for
     /// messages that suggest calling one (`unsafe heap::dealloc(p)`); no later pass compiles them
     pub generic_fns: HashMap<DefId, FnSig>,

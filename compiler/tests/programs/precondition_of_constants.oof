@@ -1,0 +1,56 @@
+//@ run
+//@ report: 0 checks, 0 bookkeeping operations, 0 unsafe contexts, in 0 functions
+// A precondition that reads only constants is evaluated while the program is compiled, whatever it computes: with
+// loops, calls and remainders, on literals, slices, arrays, variables assigned once and constant globals.
+use std.io
+
+@pure
+u1 is_number([]char text) {
+    for c in text { if c < '0' || c > '9' { return false } }
+    text.len > 0
+}
+
+@pure
+u1 is_sorted[T: Ord]([]T xs) {
+    for i in 1..xs.len { if xs[i - 1] > xs[i] { return false } }
+    true
+}
+
+/// The digit sum in a type where it wraps around: the evaluation computes with the widths of the program.
+@pure
+u8 wrapping_sum([]char text) {
+    mut sum := 0u8
+    for c in text { sum = sum +% c as u8 }
+    sum
+}
+
+struct Port([]char text)
+
+impl Port {
+    Self init([]char text: is_number(text)) { Self(text) }
+}
+
+u0 number([]char text: is_number(text)) { io::println(text) }
+u0 both([]char text, usize n: n <= text.len && is_number(text)) { io::println(f"{text} {n}") }
+u0 rest(i32 n: n % 7 == -3) { io::println(n) }
+u0 sorted[T: Ord + Fmt]([]T xs: is_sorted(xs)) { io::println(f"{xs}") }
+u0 sums_to([]char text, u8 sum: wrapping_sum(text) == sum) { io::println(sum) }
+
+[]char STANDARD = "8080"
+[u32; 4] SIZES = [1, 2, 4, 8]
+
+u8 main() {
+    number("123")
+    number(STANDARD)
+    text := "456"
+    number(text)
+    number("12a"[..2])
+    both("42", 1)
+    rest(-10)
+    sorted([3u8, 5, 5])
+    sorted(SIZES)
+    sums_to("zzz", 110)
+    io::println(Port("443").text)
+    for _ in 0..2 { number("7") }
+    0
+}

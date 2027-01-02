@@ -1,0 +1,62 @@
+//@ run
+//@ report: the condition is false if the call is reached, and what comes before it may keep the program from it
+//@ report: the condition is false if the call is reached, and its lambda may never be called
+//@ report: the condition is false if the call is reached, and its task may never be started
+//@ report: the condition is false if the call is reached, and this instance of the generic function may never be called
+// Preconditions that are false for constants, in calls that the program keeps itself from: no errors. A condition that uses
+// `exp` is not computed by the compiler at all: its last digits depend on the C math library.
+use std.io
+use std.math
+use std.process
+use std.thread
+
+@pure
+u1 big(u32 n) {
+    mut s := 0u32
+    for _ in 0..n { s = s +% 1 }
+    s > 4
+}
+
+@pure
+u1 fits(u32 n) { n > 4 && big(n) }
+
+u0 need(u32 n: big(n)) { io::println(n) }
+
+@pure
+usize index(f64 x) { if x.exp() > 1.0 { 1 } else { 0 } }
+
+u32 at([]u32 xs, f64 x: index(x) < xs.len) { xs[index(x)] }
+
+u1 FEATURE = false
+u32 LIMIT = 3
+
+u0 guarded[u32 K]() { if fits(K) { need(K) } }
+
+u0 in_lambda[u32 K]() {
+    f := () => { if fits(K) { need(K) } }
+    f()
+}
+
+u0 in_task[u32 K]() {
+    t := thread::spawn { if fits(K) { need(K) } }
+    Future::join(t)
+}
+
+u0 finish() {
+    io::println("done")
+    process::exit(0)
+}
+
+u8 main() {
+    if FEATURE { need(1) }
+    if fits(LIMIT) { need(LIMIT) }
+    guarded[3]()
+    guarded[5]()
+    in_lambda[3]()
+    in_task[3]()
+    if at([7, 7], 0.1) == 7 { io::println("seven") }
+    if fits(2) { return 0 }
+    finish()
+    need(2)
+    0
+}

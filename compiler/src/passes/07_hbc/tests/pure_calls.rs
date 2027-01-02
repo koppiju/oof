@@ -177,8 +177,8 @@ fn whole_sequences_passed_as_slices_are_the_same_argument() {
         "u0 f() { mut t := [79u8, 1, 2, 3]\n if valid(&t) { t = [1u8, 2, 3, 4]\n admit(&t) } }",
         "u0 f() { mut v := new [u8]\n v.push(79)\n if valid(&v) { v.push(1)\n admit(&v) } }",
         "u0 f() { mut v := new [u8]\n v.push(79)\n if valid(&v) { v[0] = 3\n admit(&v) } }",
-        "u0 f() { a := [79u8, 1, 2, 3]\n b := [80u8, 1, 2, 3]\n if valid(&a) { admit(&b) } }",
-        "u0 f() { t := [79u8, 1, 2, 3, 4]\n if valid(&t) { admit(t[1..]) } }",
+        "u0 f([u8; 4] b) { a := [79u8, 1, 2, 3]\n if valid(&a) { admit(&b) } }",
+        "u0 f([u8; 5] t) { if valid(&t) { admit(t[1..]) } }",
     ];
     for f in changed {
         rejected(&program(TICKET, f), UNPROVEN);

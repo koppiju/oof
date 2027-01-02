@@ -357,6 +357,29 @@ impl CixOp {
         }
     }
 
+    /// Whether the language fixes every bit of the result (but for the sign of a NaN), on every machine: `false` for the
+    /// functions of the C math library, whose last digits differ between machines.
+    ///
+    /// What the compiler computes in place of the program must be fixed, so the match lists every operation of floating
+    /// point numbers: a new one must be classified here.
+    pub fn has_fixed_result(self) -> bool {
+        match self {
+            Pow | Sin | Cos | Tan | Exp | Exp2 | Log | Log2 | Log10 => false,
+            Abs | Min | Max | Minimum | Maximum | Powi | Sqrt | Compare | Floor | Ceil | Trunc | Round | RoundEven => true,
+            Fma | CopySign | IsNan | IsInfinite | IsFinite => true,
+            // integers, memory and hints
+            Bits | MinValue | MaxValue | IsSigned | LittleEndian => true,
+            Popcount | LeadingZeros | TrailingZeros | ByteSwap | BitReverse | FunnelShl | FunnelShr => true,
+            AddOverflow | SubOverflow | MulOverflow | AddSat | SubSat | ShlSat => true,
+            AddWrap | SubWrap | MulWrap | ShlWrap | ShrWrap | DivUnchecked | RemUnchecked => true,
+            MemCopy | MemMove | MemSet => true,
+            AtomicLoad | AtomicStore | AtomicSwap | AtomicCmpXchg | AtomicFetchAdd | AtomicFetchSub => true,
+            AtomicFetchAnd | AtomicFetchOr | AtomicFetchXor | AtomicFetchMin | AtomicFetchMax | AtomicFence => true,
+            VolatileRead | VolatileWrite | Prefetch | Expect | BlackBox => true,
+            SpinLoop | Trap | DebugTrap | Unreachable => true,
+        }
+    }
+
     /// Whether monomorphization replaces the call by a constant (the type queries of `cix.num`).
     pub fn is_type_query(self) -> bool {
         matches!(self, Bits | MinValue | MaxValue | IsSigned)

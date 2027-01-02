@@ -192,7 +192,20 @@ pub(super) fn unproven_precondition(
     // (an `assume` of a call would not speak about the value that the argument then has)
     let condition = (!text.contains('(')).then(|| text.clone());
     let reason = Reason::new(ReasonKind::UnprovenPrecondition, detail).remedy(Some(Remedy { hint, insertion })).condition(condition);
-    UnprovenPrecondition { reason, error: error.note(CHECKED_OTHERWISE) }
+    let refuted = false_precondition(program, owner, failed);
+    UnprovenPrecondition { reason, error: error.note(CHECKED_OTHERWISE), refuted }
+}
+
+/// The error of the precondition `failed` of a call in the body of `owner` that is false for its constant arguments.
+fn false_precondition(program: &Program, owner: DefId, failed: &Failed) -> Diag {
+    let (subject, declared, declared_label) = subject(failed.o);
+    let d = Diag::error(def_module(program, owner), failed.span, format!("{subject} is false"));
+    let d = match declared {
+        Some((m, at)) => d.label(m, at, declared_label),
+        None => d.note("the condition is part of the type of the function pointer"),
+    };
+    d.note("the arguments that the condition reads are constants, so the compiler evaluated it")
+        .hint(refuted_hint(&failed.o.reason, owner_name(program, owner), false))
 }
 
 /// The error of the obligation `failed` of the body of `owner`; `destructors`: the body runs user destructors;

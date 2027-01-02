@@ -565,6 +565,7 @@ impl<'p> Checker<'p> {
             runtime_inits: self.runtime_inits,
             generic_of: HashMap::new(),
             type_arguments: HashMap::new(),
+            closure_copy_of: HashMap::new(),
             generic_fns: HashMap::new(),
             cix: self.cix,
             builtin_methods: self.builtin_methods,

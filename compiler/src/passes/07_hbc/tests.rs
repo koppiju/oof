@@ -10,6 +10,7 @@ mod claims;
 mod concurrency;
 mod condition_checks;
 mod conditions;
+mod constant_preconditions;
 mod descent;
 mod distinct_locks;
 mod element_moves;

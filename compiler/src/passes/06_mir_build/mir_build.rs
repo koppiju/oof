@@ -125,7 +125,7 @@ pub struct MirOutput {
 /// lambda into a function of its own, specializes the functions closures are passed to, then lifts every `context`
 /// block. Returns the errors of lambda lifting (captures a lambda cannot make), of closure specialization (closures
 /// that escape, see [`closures`]), of context lifting (see [`contexts::lift`]) and of the initialization order of the
-/// globals ([`init_order`], which needs the lifted bodies).
+/// globals ([`init_order`], which needs the lifted bodies). Adds the definition [`Program::evaluation`].
 pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
     pattern_modes::infer(program, typed);
     let mut diags = lambdas::lift(program, typed);
@@ -139,6 +139,14 @@ pub fn lift(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
         typed.types.link(true, ty);
     }
     view_links::add_types(typed);
+    program.evaluation = Some(program.defs.add(Def {
+        kind: DefKind::Static,
+        name: "<evaluation>".into(),
+        module: program.root,
+        parent: None,
+        is_pub: false,
+        span: Span::new(0, 0),
+    }));
     diags
 }
 

@@ -99,6 +99,82 @@ proven. There are three ways to get rid of it:
 
 A [`@nopanic`](items/capabilities.md) function cannot contain such a check, since the check may panic.
 
+### Constant arguments {#constant-arguments}
+
+If all values that a condition reads are constants, the compiler does not need facts: it computes the condition while it
+compiles, also one that calls a function with loops. So a wrong constant is found before the program runs, and a right one
+costs nothing when it runs:
+
+```oof,static
+@pure
+u1 is_number([]char text) {
+    for c in text { if c < '0' || c > '9' { return false } }
+    text.len > 0
+}
+
+u0 set_port([]char text: is_number(text)) {}
+
+[]char STANDARD = "8080"
+
+u0 example() {
+    set_port("443")            // computed: true, so nothing is checked
+    set_port(STANDARD)
+    text := "80"
+    set_port(text)
+}
+```
+
+```oof,error
+# @pure
+# u1 is_number([]char text) {
+#     for c in text { if c < '0' || c > '9' { return false } }
+#     text.len > 0
+# }
+# u0 set_port([]char text: is_number(text)) {}
+u0 example() { set_port("80a") }        // error
+```
+
+```text
+error: the precondition `is_number("80a")` of `set_port` is false
+```
+
+Constants are literals, arrays and slices of constants, variables that are assigned only once and hold a constant, and
+global variables that cannot change and whose value is written as constants. The computation follows the
+rules of the program that runs: integers have the same sizes, and an overflow panics.
+
+If the computation panics, takes more than 10,000,000 steps, or needs what does not exist while compiling (an
+`extern` function or `unsafe` code of the program), nothing is decided: the program checks the condition when it runs, and
+the report names the reason. All conditions of a program together may take 200,000,000 steps.
+
+The same holds for a condition whose result may differ between machines: one that uses a function of the C math library such
+as `sin`, `pow` or `ln`, or writes a floating point number as text. The other operations on floating point numbers (`+`, `/`,
+`sqrt`, `fma`, `floor`, comparisons) give the same result everywhere, so the compiler computes with them.
+
+A false condition is a compile error only if its call is reached whenever the function around it runs. Behind a branch, an
+early `return` or a `!`, and in a loop, it stays a check, because the program may keep itself from the call. It also stays one
+after something that may not return: a call of `process::exit`, a panic that the program writes (`oof "too large"!!`), a loop
+that is not proven to end, a call through a function pointer or of an `extern` function of the program, and a call of a
+function that does one of these:
+
+```oof
+# @pure
+# u1 is_number([]char text) {
+#     for c in text { if c < '0' || c > '9' { return false } }
+#     text.len > 0
+# }
+# u0 set_port([]char text: is_number(text)) {}
+[]char PORT = ""
+
+u0 example() {
+    if is_number(PORT) { set_port(PORT) }   // no error: the call never runs
+}
+```
+
+It also stays a check in a lambda, in a task and in an instance of a generic function (`f[3]()` with `u0 f[u32 N]()`), which
+may never run.
+
+This holds for preconditions. The conditions of results, loops, variables and fields are only proven from facts.
+
 ### What the compiler knows
 
 The compiler collects *facts* on the way to a call and looks whether the condition follows from them. Facts come from
@@ -242,8 +318,9 @@ u32 smallest_or_zero([]u32 xs) {
 }
 ```
 
-The compiler does not run the function to prove a condition. It only knows what a test, an `assume` or a precondition
-said about a call with the *same arguments*. So `x = 4` does not prove `even(x)`, but `if even(x) { .. }` does.
+The compiler runs the function only if all arguments are [constants](#constant-arguments). Otherwise it only knows what a
+test, an `assume` or a precondition said about a call with the *same arguments*. So `x % 4 == 0` does not prove `even(x)`,
+but `if even(x) { .. }` does.
 
 Such a fact ends when something changes that the function reads: an argument, or memory that the arguments lead to.
 

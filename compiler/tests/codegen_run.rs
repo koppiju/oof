@@ -80,6 +80,7 @@ impl World {
             runtime_inits: Default::default(),
             generic_of: Default::default(),
             type_arguments: Default::default(),
+            closure_copy_of: Default::default(),
             generic_fns: HashMap::new(),
             cix: Default::default(),
             builtin_methods: Vec::new(),

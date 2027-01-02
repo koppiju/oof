@@ -347,6 +347,10 @@ pub fn run(program: &Program, typed: &Typed, mir: &mut MirOutput, settings: Sett
         true => conditions::Checked::default(),
         false => timing::time("conditions", || conditions::check(&rel, program, &mir.bodies, settings.solver)),
     };
+    let evaluated = timing::time("constant conditions", || {
+        precondition_checks::constants::evaluate(&rel, mir, settings, &conditions.unproven_preconditions)
+    });
+    conditions.settle_constants(evaluated);
     // (after an operation that always fails the analyses go on with bodies that do not say so)
     let open_conditions = conditions.take_open(diags.len(), !always_failing);
     diags.extend(conditions.diags);

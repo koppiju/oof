@@ -1,0 +1,46 @@
+//@ panic: the precondition `inverse_is_one(n)` of `needs_inverse` does not hold
+//@ report: evaluation of the condition stopped after 10,000,000 steps
+//@ report: panics
+// A precondition of constants whose evaluation does not end, panics or reads what changes at run time is checked at
+// run time as before.
+use std.io
+
+@pure
+u1 ends(u32 n) {
+    mut x := n
+    while x != 1 { x = if x % 2 == 0 { x / 2 } else { x } }
+    true
+}
+
+@pure
+u1 inverse_is_one(u32 n) { 10 / (n - 3) == 1 }
+
+@pure
+u1 is_number([]char text) {
+    for c in text { if c < '0' || c > '9' { return false } }
+    text.len > 0
+}
+
+u0 needs_end(u32 n: ends(n)) { io::println(n) }
+u0 needs_inverse(u32 n: inverse_is_one(n)) { io::println(n) }
+u0 number([]char text: is_number(text)) { io::println(text) }
+
+@tls mut []char current = "1"
+
+/// The variable `text` holds another text at the call than at first.
+u0 reassigned(u1 other) {
+    mut text := "1"
+    if other { text = "2" }
+    number(text)
+}
+
+u8 main() {
+    if current.len > 1 {
+        needs_end(3)
+        needs_inverse(3)
+    }
+    number(current)
+    reassigned(true)
+    for n in 13u32..15 { needs_inverse(n) }
+    0
+}

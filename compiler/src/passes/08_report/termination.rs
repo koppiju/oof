@@ -61,6 +61,13 @@ pub use self::diagnostics::{advice, violations};
 pub use self::editor::{EditorView, LockWait, editor};
 pub use self::text::text;
 
+/// Whether every loop of `body` is proven to end: by a counter, by emptying an array or by a measure that it declares. The
+/// calls in it are not asked.
+pub(crate) fn every_loop_ends(rel: &TypeRel, body: &Body) -> bool {
+    let descent = Descent { rel, body, installers: &FxHashSet::default() };
+    loops::loops(&descent, false).iter().all(|l| l.proof.is_ok())
+}
+
 /// The report as JSON (`--report=termination-json`; [`json`]).
 pub fn json(
     program: &Program,

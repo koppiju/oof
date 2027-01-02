@@ -49,6 +49,7 @@ impl Specializer {
         let name = format!("{}[{}]", source.name, names.join(", "));
         let def = program.defs.add(Def { name, is_pub: false, ..source });
         typed.fns.insert(def, sig);
+        typed.closure_copy_of.insert(def, g);
         self.instances.insert(key.clone(), def);
         self.queue.push_back(Job::Instance { def, source: g, bindings: key.1, origins });
         Some(def)

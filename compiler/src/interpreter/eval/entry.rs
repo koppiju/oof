@@ -18,9 +18,9 @@ impl Machine<'_> {
 
     /// Calls `f` with the arguments `args` from an empty call stack, with a step
     /// limit of its own, in the `main` task (reset: a call that stopped may have left locks or waits behind). Its
-    /// result is dropped without running destructors (the heap it holds stays allocated). Once a call started tasks,
+    /// result is returned without running destructors (the heap it holds stays allocated). Once a call started tasks,
     /// the machine runs no further calls: their tasks and stacks would outlive it.
-    pub(crate) fn call_function(&mut self, f: DefId, args: &[Argument]) -> Run<()> {
+    pub(crate) fn call_function(&mut self, f: DefId, args: &[Argument]) -> Run<Val> {
         if self.tasks.len() > 1 || self.current != 0 {
             return Err(Stop::Unsupported("a further call after a call that started tasks".into()));
         }
@@ -31,7 +31,7 @@ impl Machine<'_> {
         self.returned = None;
         self.steps = 0;
         let args = args.iter().enumerate().map(|(i, a)| self.argument(f, i, a)).collect::<Run<Vec<Val>>>()?;
-        self.call_nested(f, args, None).map(|_| ())
+        self.call_nested(f, args, None).map(|(value, _)| value)
     }
 
     /// The value of the argument `a` for the parameter `i` of `f`; the elements of a slice are read-only.

@@ -1,0 +1,24 @@
+//@ compile-fail: the precondition `is_number("80a")` of `number` is false
+//@ compile-fail: the precondition `is_number(text)` of `number` is false
+//@ compile-fail: the precondition `is_number(NAME)` of `number` is false
+//@ compile-fail: the precondition `is_number("ab"[..0])` of `number` is false
+//@ compile-fail: the arguments that the condition reads are constants, so the compiler evaluated it
+// A precondition that is false for constants is an error if its call is reached whenever the function runs.
+@pure
+u1 is_number([]char text) {
+    for c in text { if c < '0' || c > '9' { return false } }
+    text.len > 0
+}
+
+u0 number([]char text: is_number(text)) {}
+
+[]char NAME = "x1"
+
+u8 main() {
+    number("80a")
+    text := "45x"
+    number(text)
+    number(NAME)
+    number("ab"[..0])
+    0
+}

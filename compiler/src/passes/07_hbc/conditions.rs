@@ -83,11 +83,13 @@ pub(crate) use self::solver::{combinations, special_values};
 pub(crate) use self::checks::{CheckSearch, ProvenChecks, elide_checks, proves_division, search_checks};
 
 use std::cell::{OnceCell, RefCell};
+use std::collections::hash_map::Entry;
 use std::collections::{HashMap, HashSet};
 
 use self::entail::{Known, Truth};
 use self::facts::{Facts, State, Val, Widen, negated, relation};
 use super::dataflow::{Edges, forward_at, loop_heads, on_all_edges};
+use super::precondition_checks::constants::{Evaluated, NamedInput};
 use super::ranges;
 use super::summaries::runs_destructors;
 use super::types::TypeRel;
@@ -123,6 +125,23 @@ pub(crate) struct Checked {
 }
 
 impl Checked {
+    /// Settles the precondition checks whose arguments are constants by what evaluating their conditions gave
+    /// ([`super::precondition_checks::constants`]): a true condition is proven, a false one is an error.
+    pub(crate) fn settle_constants(&mut self, evaluated: FxHashMap<InstrId, Evaluated>) {
+        let mut evaluated: Vec<_> = evaluated.into_iter().collect();
+        evaluated.sort_by_key(|(id, _)| *id);
+        for (id, outcome) in evaluated {
+            match (outcome, self.unproven_preconditions.entry(id)) {
+                (Evaluated::Holds, Entry::Occupied(check)) => _ = check.remove(),
+                (Evaluated::Fails(inputs), Entry::Occupied(check)) => {
+                    self.diags.push(check.remove().false_for_constants(&inputs));
+                }
+                (Evaluated::Stopped(why), Entry::Occupied(mut check)) => check.get_mut().not_evaluated(&why),
+                (_, Entry::Vacant(_)) => {}
+            }
+        }
+    }
+
     /// The conditions whose errors may get a counterexample, with their errors placed at `start` of a list.
     /// `reliable`: the bodies are the program's, so what the solver found without a run may be shown.
     pub(crate) fn take_open(&mut self, start: usize, reliable: bool) -> Vec<OpenCondition> {
@@ -160,6 +179,21 @@ pub(crate) struct UnprovenPrecondition {
     pub reason: Reason,
     /// the error where the calling function requires static or strict mode for contracts (`@static(contract)`), in place of the check
     pub error: Diag,
+    /// the error where evaluating the condition with the constant arguments of the call shows that it is false
+    pub refuted: Diag,
+}
+
+impl UnprovenPrecondition {
+    /// The error of the condition, which is false for the arguments of the call; `inputs`: the variables and globals
+    /// it was evaluated with.
+    fn false_for_constants(self, inputs: &[NamedInput]) -> Diag {
+        inputs.iter().fold(self.refuted, |d, i| d.label(i.at.0, i.at.1, format!("the value of `{}`", i.name)))
+    }
+
+    /// Adds that the compiler tried to evaluate the condition, which stopped (`why`), to the reasons of the check.
+    fn not_evaluated(&mut self, why: &str) {
+        self.reason.detail = format!("the arguments are constants, but {why}");
+    }
 }
 
 /// The diagnostics of the unproven and refuted condition obligations of all bodies.
