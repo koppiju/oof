@@ -247,3 +247,145 @@ fn generators_that_fail_are_reported_with_why() {
     let printing = failure("    io::println(\"hello\")\n    Code::empty()").notes.join("\n");
     assert!(printing.contains("generators have no input and output"), "{printing}");
 }
+
+/// A library module whose generator splices the text of the attribute `@via(..)` into `HOLE`, next to private items.
+const SPLICING: &str = r#"use std.meta::{ Code, Struct }
+use std.meta
+@copy pub struct Cents(i64 value, pub i64 shown)
+impl Cents {
+    pub Self zero() { Self(0, 0) }
+    Self raw(i64 value) { Self(value, 0) }
+    pub i64 .get() { this.value }
+    i64 .hidden() { this.value }
+    @implicit Self init(u32 n) { Self(n as i64, 9) }
+    pub Self .same() { *this }
+    i64 SECRET = 77
+}
+pub i64 taken(Cents c) { c.value }
+@copy struct Secret(pub i64 value)
+pub i64 open() { 1 }
+i64 closed() { 2 }
+pub trait Help { i64 help() }
+pub attr(struct) for Help via([char] text)
+@implements(Help)
+Code derive_help(&Struct s) {
+    a := s.attr[via] else { return meta::error(s.span, "write `@via(..)`") }
+    code { impl Help for $(s.ty.copy()) { i64 help() {
+        mut c := Cents::raw(4)
+        c.value += c.hidden() + Secret(closed()).value
+        HOLE
+    } } }
+}
+"#;
+
+/// The front end of a program with a type that is described with `@via("text")`, for a generator with `hole`.
+fn spliced(hole: &str, text: &str) -> FrontEnd {
+    let main = format!(
+        "use .describe::{{ Help, Cents }}\nuse .describe\n@impl(Help)\n@via(\"{text}\")\nstruct Own(i64 own)\n\
+         impl Own {{ Self make() {{ Self(1) }} }}\ni64 local() {{ 3 }}\nu8 main() {{ 0 }}\n"
+    );
+    front(&main, &SPLICING.replace("HOLE", hole))
+}
+
+const SOURCE: &str = "$(meta::source(&a.text))";
+
+#[test]
+fn spliced_code_sees_what_the_user_sees() {
+    for text in ["Cents::zero().get()", "Cents::zero().shown", "describe::open() + local()", "Own(1).own", "Own::make().own"] {
+        let f = spliced(SOURCE, text);
+        assert!(errors(&f).is_empty(), "{text}: {:#?}", f.diags);
+    }
+    for (text, message) in [
+        ("Cents(-1, 0).get()", "the field-wise constructor of `Cents` is private to its module"),
+        ("Cents::raw(-1).get()", "function `Cents::raw` is private"),
+        ("Cents::zero().value", "field `value` of `Cents` is private"),
+        ("Cents::zero().hidden()", "function `hidden` is private"),
+        ("{ mut d := Cents::zero(); d.value = -1; d.get() }", "field `value` of `Cents` is private"),
+        ("{ value, .. := Cents::zero(); value }", "`Cents` cannot be unpacked here: its field `value` is private"),
+        ("describe::closed()", "cannot find"),
+        ("closed()", "cannot find"),
+        ("describe::Secret(1).value", "cannot find"),
+        // the end of the marked part cannot be written in the text
+        ("0 \\x02 + closed()", "cannot find"),
+    ] {
+        let f = spliced(SOURCE, text);
+        assert!(errors(&f).first().is_some_and(|d| d.msg.contains(message)), "{text}: {:#?}", f.diags);
+    }
+}
+
+#[test]
+fn names_see_what_their_author_sees_in_code_from_both() {
+    // the user names a type or function, the template adds the rest
+    let accepted = spliced("$(meta::source(&a.text))::raw(1).get()", "Cents");
+    assert!(errors(&accepted).is_empty(), "{:#?}", accepted.diags);
+    for (hole, text, message) in [
+        ("$(meta::source(&a.text))(1, 2).get()", "Cents", "the field-wise constructor of `Cents` is private"),
+        ("$(meta::source(&a.text))(1).value", "Secret", "cannot find"),
+        ("Cents::$(meta::source(&a.text))(1).get()", "raw", "function `Cents::raw` is private"),
+        ("c.$(meta::source(&a.text))", "value", "field `value` of `Cents` is private"),
+        ("c.$(meta::source(&a.text))()", "hidden", "function `hidden` is private"),
+    ] {
+        let f = spliced(hole, text);
+        assert!(errors(&f).first().is_some_and(|d| d.msg.contains(message)), "{hole}: {:#?}", f.diags);
+    }
+}
+
+#[test]
+fn generated_names_are_only_names() {
+    // a name that the generator makes is looked up like its template
+    let f = spliced("$(meta::ident(\"closed\"))()", "x");
+    assert!(errors(&f).is_empty(), "{:#?}", f.diags);
+    let f = spliced("Cents($(meta::ident(\"c, c.value\"))).get()", "x");
+    assert_eq!(errors(&f).len(), 1, "{:#?}", f.diags);
+    for text in ["Cents(-1, 0)", "a b", "1a", "Cents::raw"] {
+        let f = spliced("$(meta::ident(&a.text))", text);
+        let e = errors(&f)[0];
+        assert!(e.notes.iter().any(|n| n.contains(&format!("`{text}` is not a name"))), "{text}: {e:#?}");
+    }
+}
+
+#[test]
+fn expressions_with_a_part_of_the_user_have_no_privileges() {
+    // a private implicit constructor, private fields to unpack
+    for (hole, text) in [("taken(7u32)", "x"), ("Cents d = 7u32\nd.get()", "x"), ("value, _ := c.same()\nvalue", "x")] {
+        let f = spliced(hole, text);
+        assert!(errors(&f).is_empty(), "{hole}: {:#?}", f.diags);
+    }
+    let private = "its field `value` is private";
+    for (hole, text, message) in [
+        ("taken($(meta::source(&a.text)))", "7u32", "mismatched types"),
+        ("taken($(meta::source(&a.text)) + 0)", "7u32", "mismatched types"),
+        ("Cents d = { $(meta::source(&a.text)) }\nd.get()", "7u32", "mismatched types"),
+        ("$(meta::source(&a.text)) + 0", "describe::taken(4u32)", "mismatched types"),
+        ("value, _ := $(meta::source(&a.text)).same()\nvalue", "Cents::zero()", private),
+        ("mut i64 n = 0\nfor (value, _) in [$(meta::source(&a.text))] { n += value }\nn", "Cents::zero()", private),
+    ] {
+        let f = spliced(hole, text);
+        assert!(errors(&f).first().is_some_and(|d| d.msg.contains(message)), "{hole}: {:#?}", f.diags);
+    }
+}
+
+#[test]
+fn incomplete_code_of_the_user_is_an_error_at_its_text() {
+    for (text, at, why) in [
+        ("f(1, \\\"", "\\", "unterminated string literal"),
+        ("1 /* a", "/", "unterminated block comment"),
+        ("1; Cents u = -4", ";", "the expression ends before `;`"),
+        ("1), closed(", ")", "the expression ends before `)`"),
+    ] {
+        let f = spliced(SOURCE, text);
+        let e = errors(&f);
+        assert_eq!(e.len(), 1, "{text}: {e:#?}");
+        assert!(e[0].msg.ends_with(why) && e[0].msg.contains("is not one complete expression or type"), "{:#?}", e[0]);
+        assert_eq!(located(&f, e[0]), at);
+        assert!(e[0].notes.iter().any(|n| n.contains("`{ a; b }`")), "{:#?}", e[0]);
+    }
+    // the generator joins the text with a name of its own
+    let f = spliced("opt_$(meta::source(&a.text))", "x");
+    assert!(errors(&f)[0].notes.iter().any(|n| n.contains("`x` from your code runs into the code next to it")), "{:#?}", f.diags);
+    // several statements in braces, and a comment without a line end
+    for text in ["{ mut n := 1; n += 1; n }", "1 // one"] {
+        let f = spliced(SOURCE, text);
+        assert!(errors(&f).is_empty(), "{text}: {:#?}", f.diags);
+    }
+}

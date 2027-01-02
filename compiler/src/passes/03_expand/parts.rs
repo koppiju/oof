@@ -1,0 +1,206 @@
+//! The parts of generated code that came from the user (`std.meta::source`, the descriptions of types and fields) stay
+//! in the places where the template put them: each is one name, type or expression of its own.
+//!
+//! A part is checked on its own before it is used. So an open quote, comment or bracket in it cannot take over the code of
+//! the template behind it, and `1; Cents u = -4` cannot add a statement. [`isolate`] also puts an expression such as
+//! `a + b` into parentheses, so that the operators of the template around it do not take it apart, and rejects parts that
+//! would become one token with the code next to them (`opt_$(f.name)`).
+
+use super::report::BadPart;
+use super::requests::Request;
+use crate::datastructures::ir::ast::{self, ExprKind, ItemKind, Lit, VariantKind};
+use crate::datastructures::span::Span;
+use crate::passes::lexer::{Token, TokenKind, lex};
+use crate::passes::parser::{self, PartSyntax, with_parser_stack};
+
+/// The generated code `text` with each of its parts `user` standing for itself, and the ranges of the parts in it.
+pub(super) fn isolate(text: &str, user: &[Span]) -> Result<(String, Vec<Span>), BadPart> {
+    if user.is_empty() {
+        return Ok((text.to_string(), Vec::new()));
+    }
+    with_parser_stack(|| {
+        let mut out = String::with_capacity(text.len());
+        let mut parts = Vec::with_capacity(user.len());
+        let mut copied = 0;
+        for part in user {
+            out.push_str(&text[copied..part.lo]);
+            let lo = out.len();
+            out.push_str(&on_its_own(&text[part.lo..part.hi])?);
+            parts.push(Span::new(lo, out.len()));
+            copied = part.hi;
+        }
+        out.push_str(&text[copied..]);
+        separate(&out, &parts)?;
+        Ok((out, parts))
+    })
+}
+
+/// The part `text` as it is put into the code: without comments and line breaks around it, in parentheses if it is an
+/// expression that the code around it could take apart.
+fn on_its_own(text: &str) -> Result<String, BadPart> {
+    let incomplete = |error| BadPart::Incomplete { text: text.to_string(), error: Box::new(error) };
+    let (tokens, _) = lex(text);
+    let tokens: Vec<&Token> = tokens.iter().filter(|t| t.kind != TokenKind::Eof).collect();
+    // (without tokens, the text may still be an error: an open comment)
+    let line = if tokens.is_empty() { text.to_string() } else { on_one_line(text, &tokens) };
+    match parser::part_syntax(&line).map_err(incomplete)? {
+        PartSyntax::Empty => Ok(String::new()),
+        PartSyntax::Closed => Ok(line.trim().to_string()),
+        PartSyntax::Open => Ok(format!("({})", line.trim())),
+    }
+}
+
+/// `text` with blanks for what lies between its `tokens` outside of brackets, where a line break would end a statement,
+/// and for the comments around them.
+fn on_one_line(text: &str, tokens: &[&Token]) -> String {
+    use crate::passes::lexer::Punct as P;
+    let mut out = String::with_capacity(text.len());
+    let mut depth = 0u32;
+    let mut end = 0;
+    for t in tokens {
+        match depth {
+            0 => out.extend(std::iter::repeat_n(' ', t.loc.lo - end)),
+            _ => out.push_str(&text[end..t.loc.lo]),
+        }
+        out.push_str(&text[t.loc.lo..t.loc.hi]);
+        end = t.loc.hi;
+        match t.kind {
+            TokenKind::Punct(P::LParen | P::LBracket | P::LBrace) => depth += 1,
+            TokenKind::Punct(P::RParen | P::RBracket | P::RBrace) => depth = depth.saturating_sub(1),
+            _ => {}
+        }
+    }
+    // what cannot be read as a token at the end (an open comment) stays, to be reported
+    if lex(&text[end..]).1.is_empty() { out } else { out + &text[end..] }
+}
+
+/// Checks that no token of the generated code `text` reaches over an end of one of `parts`.
+fn separate(text: &str, parts: &[Span]) -> Result<(), BadPart> {
+    let (tokens, _) = lex(text);
+    for part in parts.iter().filter(|p| p.lo < p.hi) {
+        let first = tokens.partition_point(|t| t.loc.lo < part.lo);
+        let behind = tokens.partition_point(|t| t.loc.hi <= part.hi);
+        let starts = tokens.get(first).is_some_and(|t| t.loc.lo == part.lo);
+        let ends = behind > 0 && tokens[behind - 1].loc.hi == part.hi;
+        if !starts || !ends {
+            return Err(BadPart::Joined { text: text[part.lo..part.hi].to_string() });
+        }
+    }
+    Ok(())
+}
+
+/// Where the user wrote the character at the offset `at` of the part `text`, in the request's module: in the argument of a
+/// helper attribute with this content (the whole argument if the character cannot be found in it). `None` if the generator put the text together.
+pub(super) fn place_of(request: &Request, source: &str, text: &str, at: usize) -> Option<Span> {
+    let mut found = None;
+    for argument in attributes(request.item).flat_map(|a| &a.args) {
+        for_each_text(argument, &mut |content, span| {
+            if found.is_none() && content == text.as_bytes() {
+                let lo = offset_in_literal(source, span, text, at);
+                found = Some(lo.map_or(span, |lo| Span::new(lo, lo + 1)));
+            }
+        });
+    }
+    found
+}
+
+/// The attributes of the struct or enum `item` and of its fields and variants.
+fn attributes(item: &ast::Item) -> impl Iterator<Item = &ast::Attribute> {
+    let (fields, variants): (&[ast::FieldDef], &[ast::Variant]) = match &item.kind {
+        ItemKind::Struct(s) => (&s.fields, &[]),
+        ItemKind::Enum(e) => (&[], &e.variants),
+        _ => (&[], &[]),
+    };
+    item.attrs.iter().chain(fields.iter().flat_map(|f| &f.attrs)).chain(variants.iter().flat_map(attributes_of_variant))
+}
+
+/// The attributes of the variant `v` and of its values.
+fn attributes_of_variant(v: &ast::Variant) -> Vec<&ast::Attribute> {
+    let values: Vec<_> = match &v.kind {
+        VariantKind::Unit { .. } => Vec::new(),
+        VariantKind::Tuple(values) => values.iter().flat_map(|p| &p.attrs).collect(),
+        VariantKind::Record(fields) => fields.iter().flat_map(|f| &f.attrs).collect(),
+    };
+    v.attrs.iter().chain(values).collect()
+}
+
+/// Calls `f` with the content and the location of every text in the attribute argument `e`.
+fn for_each_text(e: &ast::Expr, f: &mut impl FnMut(&[u8], Span)) {
+    match &e.kind {
+        ExprKind::Lit(Lit::Str(content)) => f(content, e.span),
+        ExprKind::Paren(inner) | ExprKind::Some(inner) | ExprKind::Assign { value: inner, .. } => for_each_text(inner, f),
+        ExprKind::List(items) => items.iter().for_each(|x| for_each_text(x, f)),
+        _ => {}
+    }
+}
+
+/// The place in `source` of the offset `at` of the content `text` of the string literal at `literal`; `None` for a raw
+/// string or a text over several lines.
+fn offset_in_literal(source: &str, literal: Span, text: &str, at: usize) -> Option<usize> {
+    let written = source.get(literal.lo..literal.hi)?.strip_prefix('"')?.as_bytes();
+    if written.starts_with(b"\"\"") && !text.is_empty() {
+        return None;
+    }
+    let mut offset = 0;
+    for _ in 0..at {
+        offset += match written.get(offset..)? {
+            [b'\\', b'x', ..] => 4,
+            [b'\\', ..] => 2,
+            _ => 1,
+        };
+    }
+    (offset < written.len()).then_some(literal.lo + 1 + offset)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The part `text` in `x := $(..).y`.
+    fn put(text: &str) -> Result<String, BadPart> {
+        let (code, parts) = isolate(&format!("x := {text}.y"), &[Span::new(5, 5 + text.len())])?;
+        assert_eq!(&code[parts[0].hi..], ".y");
+        Ok(code[parts[0].lo..parts[0].hi].to_string())
+    }
+
+    #[test]
+    fn names_types_and_expressions_are_parts() {
+        for text in [
+            "x", "a::b", "Vec[u8]", "[]mut T", "&T", "?[char]", "[u8; 4]", "f(1, \")\")", "\"a \\\" b\"", "r#\"a\"b\"#", "'\"'",
+            "f\"{g(\"}\")}\"", "{ a := 1; a }", "{\n    a // b\n    c\n}", "x.y[0]", "(a, b)",
+        ] {
+            assert_eq!(put(text).as_deref(), Ok(text));
+        }
+        // the operators around it do not take an expression apart
+        for text in ["a + b", "-1", "a as u8", "(x) => x", "a else b", "if a { b } else { c }", "return 1"] {
+            assert_eq!(put(text), Ok(format!("({text})")));
+        }
+        // line breaks and comments around it have no effect on the code around it
+        assert_eq!(put(" a // b").as_deref(), Ok("a"));
+        assert_eq!(put("/* a */ b\n").as_deref(), Ok("b"));
+        assert_eq!(put("a // b\n + c"), Ok(format!("(a{}+ c)", " ".repeat(7))));
+    }
+
+    #[test]
+    fn incomplete_code_is_no_part() {
+        for text in [
+            "a, \"", "r#\"a\"", "f\"{a", "'a", "a /* b", "/* b", "/* /* */", "f(a", "a)", "a) + (b", "[a", "{ a", "a }", "a; b",
+            "1; Cents u = -4", "a\nb", "a, b", "x := 1", "a +", "u32 a", "// $", "a /",
+        ] {
+            let bad = put(text);
+            let ok = text == "// $" && bad.as_deref() == Ok("");
+            assert!(ok || matches!(bad, Err(BadPart::Incomplete { .. })), "{text}: {bad:?}");
+        }
+    }
+
+    #[test]
+    fn parts_are_tokens_of_their_own() {
+        let joined = |text: &str, lo, hi| matches!(isolate(text, &[Span::new(lo, hi)]), Err(BadPart::Joined { .. }));
+        assert!(joined("opt_a", 4, 5));
+        assert!(joined("a_opt", 0, 1));
+        // `r"..."` is a raw string, `/*` starts a comment
+        assert!(joined("r\"a\"", 0, 1));
+        assert!(joined("1 /*a", 3, 5));
+        assert!(!joined("Set[a]", 4, 5));
+    }
+}

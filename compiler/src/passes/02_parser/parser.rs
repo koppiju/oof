@@ -45,7 +45,7 @@ mod types;
 mod tests;
 
 pub use self::ids::{ConstPosition, const_exprs, renumber_module};
-pub use self::templates::{TemplateSyntax, template_syntax};
+pub use self::templates::{PartSyntax, TemplateSyntax, part_syntax, template_syntax};
 pub use self::types::looks_like_type;
 
 use crate::datastructures::ir::ast;
@@ -181,7 +181,7 @@ fn parse_expr_here(src: &str) -> (Option<ast::Expr>, Vec<ParseError>) {
     (result, p.finish())
 }
 
-/// Parses a single type that must span the whole input (used by tests and tools).
+/// Parses a single type that must span the whole input.
 pub fn parse_type(src: &str) -> (Option<ast::Type>, Vec<ParseError>) {
     with_parser_stack(|| parse_type_here(src))
 }

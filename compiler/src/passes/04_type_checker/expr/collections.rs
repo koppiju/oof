@@ -30,12 +30,12 @@ use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::implicit_inits::ImplicitInit;
 
 impl<'p> Checker<'p> {
-    /// The only visible `@implicit` constructor of the generic struct or enum `def` that takes a growable array `[E]`, with
+    /// The only `@implicit` constructor visible at `span` of the generic struct or enum `def` that takes a growable array `[E]`, with
     /// `E` and the type `Self`, both in terms of the constructor's type parameters.
-    fn literal_init_fn(&mut self, def: DefId) -> Option<(DefId, TyId, TyId)> {
+    fn literal_init_fn(&mut self, def: DefId, span: Span) -> Option<(DefId, TyId, TyId)> {
         let fns = self.implicit_inits.get(&def).cloned().unwrap_or_default();
         let mut found = fns.into_iter().filter_map(|f| {
-            if !self.implicit_init_visible(f) {
+            if !self.sees_fn(f, span) {
                 return None;
             }
             let sig = self.fns.get(&f)?.clone();
@@ -46,10 +46,10 @@ impl<'p> Checker<'p> {
         first.filter(|_| found.next().is_none())
     }
 
-    /// The only visible implicit constructor of `ty` whose parameter type is of a kind that `takes` accepts; `None`
+    /// The only implicit constructor of `ty` visible at `span` whose parameter type is of a kind that `takes` accepts; `None`
     /// if there is not exactly one (several are reported as ambiguous when the value is converted).
-    fn sole_implicit_init(&mut self, ty: TyId, takes: impl Fn(&TyKind) -> bool) -> Option<ImplicitInit> {
-        let inits = self.implicit_inits_of(ty);
+    fn sole_implicit_init(&mut self, ty: TyId, span: Span, takes: impl Fn(&TyKind) -> bool) -> Option<ImplicitInit> {
+        let inits = self.implicit_inits_of(ty, span);
         let mut fitting = inits.into_iter().filter(|i| takes(&self.kind_of(i.param)));
         let (init, None) = (fitting.next()?, fitting.next()) else { return None };
         Some(init)
@@ -66,7 +66,7 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> Option<ExprId> {
         let sequence = |k: &TyKind| matches!(k, TyKind::Buffer(_) | TyKind::Array { .. } | TyKind::Slice { .. });
-        let init = self.sole_implicit_init(ty, sequence)?;
+        let init = self.sole_implicit_init(ty, span, sequence)?;
         let arg = match self.kind_of(init.param) {
             TyKind::Buffer(elem) => self.growable_literal(xs, elem, span, origin),
             _ => self.check_list(xs, Expect::Coerce(init.param), span, origin),
@@ -85,7 +85,7 @@ impl<'p> Checker<'p> {
         span: Span,
         origin: ast::NodeId,
     ) -> Option<ExprId> {
-        let init = self.sole_implicit_init(ty, |k| matches!(k, TyKind::Buffer(_)))?;
+        let init = self.sole_implicit_init(ty, span, |k| matches!(k, TyKind::Buffer(_)))?;
         let arg = self.check_for(parts, CollectInto::Expected(Expect::Coerce(init.param)), span, origin);
         let arg = self.coerce(arg, init.param);
         Some(self.implicit_init_call(&init, arg, ty))
@@ -112,7 +112,7 @@ impl<'p> Checker<'p> {
     /// The initializer `init` of a variable declared with the generic type `def` without type arguments (written
     /// `t`): the type arguments are taken from it. Returns the checked initializer and the variable's type.
     pub(super) fn check_init_inferring_args(&mut self, def: DefId, t: &ast::Type, init: &ast::Expr) -> (ExprId, TyId) {
-        let literal_init = self.literal_init_fn(def);
+        let literal_init = self.literal_init_fn(def, init.span);
         match (&unparen(init).kind, literal_init) {
             (ast::ExprKind::List(xs), Some(literal_init)) => {
                 return self.infer_list_literal_args(def, literal_init, xs, t, init);

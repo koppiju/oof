@@ -72,19 +72,13 @@ impl<'p> Checker<'p> {
     // conversions
     // --------------------------------------------------------------------------------------------
 
-    /// The `@implicit` constructors of the struct or enum type `to` that are visible here (public, or declared in this
+    /// The `@implicit` constructors of the struct or enum type `to` that are visible at `span` (public, or declared in this
     /// module, like `@implicit` destructors), instantiated for its type arguments.
-    pub(super) fn implicit_inits_of(&mut self, to: TyId) -> Vec<ImplicitInit> {
+    pub(super) fn implicit_inits_of(&mut self, to: TyId, span: Span) -> Vec<ImplicitInit> {
         let (TyKind::Struct { def, .. } | TyKind::Enum { def, .. }) = self.kind_of(to) else { return Vec::new() };
         let fns = self.implicit_inits.get(&def).cloned().unwrap_or_default();
-        let visible: Vec<DefId> = fns.into_iter().filter(|f| self.implicit_init_visible(*f)).collect();
+        let visible: Vec<DefId> = fns.into_iter().filter(|f| self.sees_fn(*f, span)).collect();
         visible.into_iter().filter_map(|f| self.instantiate_implicit_init(f, to)).collect()
-    }
-
-    /// Whether the implicit constructor `f` converts in the module being checked: it is public or declared there.
-    pub(super) fn implicit_init_visible(&self, f: DefId) -> bool {
-        let decl = self.program.def(f);
-        decl.is_pub || self.sees_privates_of(decl.module)
     }
 
     /// The `@implicit` constructor `func` instantiated for the type arguments of its struct or enum type `to`; `None` if its
@@ -109,7 +103,7 @@ impl<'p> Checker<'p> {
         if matches!(self.kind_of(from), TyKind::Error | TyKind::Never) || self.eq_infer(from, to, false).is_some() {
             return Vec::new();
         }
-        let inits = self.implicit_inits_of(to);
+        let inits = self.implicit_inits_of(to, self.ex(e).span);
         inits.into_iter().filter(|i| self.takes_as_argument(e, i.param)).collect()
     }
 
@@ -256,7 +250,7 @@ impl<'p> Checker<'p> {
     /// implicit constructors none of which takes `e` (`Ok`): which types convert implicitly and, if a constructor
     /// accepts `e` as an argument of an explicit call, that call as the fix. `Err(d)` unchanged otherwise.
     pub(super) fn implicit_init_mismatch(&mut self, d: Diag, e: ExprId, to: TyId) -> Result<Diag, Diag> {
-        let inits = self.implicit_inits_of(to);
+        let inits = self.implicit_inits_of(to, self.ex(e).span);
         if inits.is_empty() {
             return Err(d);
         }
@@ -289,7 +283,7 @@ impl<'p> Checker<'p> {
     pub(super) fn implicit_init_operand_note(&mut self, l: ExprId, r: ExprId) -> Option<String> {
         for (value, target) in [(l, r), (r, l)] {
             let to = self.resolve(self.ety(target));
-            let fits = self.implicit_inits_of(to).into_iter().any(|i| self.takes_as_argument(value, i.param));
+            let fits = self.implicit_inits_of(to, self.ex(value).span).into_iter().any(|i| self.takes_as_argument(value, i.param));
             if fits {
                 let (ts, span) = (self.ty_str(to), self.ex(value).span);
                 let text = &self.program.module(self.module).source[span.lo..span.hi];

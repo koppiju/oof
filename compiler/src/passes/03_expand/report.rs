@@ -1,10 +1,12 @@
 //! The diagnostics of running generators (D239). Each names the generator and the `@impl(..)` that ran it, says why
 //! nothing was generated, and gives a hint.
 
+use super::parts;
 use super::requests::{Generator, Request};
 use crate::datastructures::span::Span;
 use crate::interpreter::Stop;
 use crate::passes::const_stages::NotEvaluable;
+use crate::passes::parser::ParseError;
 use crate::utils::diag::Diag;
 
 /// Why a generator produced no code.
@@ -18,6 +20,15 @@ pub(super) enum Failure {
     Stopped(Stop),
     /// it tried input or output (what it tried first)
     Io(&'static str),
+}
+
+/// Why a part of the generated code that came from the user cannot be used.
+#[derive(Debug, Clone, PartialEq)]
+pub(super) enum BadPart {
+    /// `text` is not one name, type or expression: `error`, located in it
+    Incomplete { text: String, error: Box<ParseError> },
+    /// the generator put `text` directly next to code with which it becomes one token
+    Joined { text: String },
 }
 
 /// The start of every message: "the generator `derive` of `Parser` failed for `Opts`".
@@ -70,6 +81,31 @@ pub(super) fn reported(request: &Request, generator: &Generator, trait_name: &st
         .local_label(request.span, format!("`{}` reports this for `@impl({trait_name})`", generator.name))
         .note(format!("the generator `{}` checks the types it implements `{trait_name}` for", generator.name))
         .hint(format!("change the declaration as the message says, or remove `{trait_name}` from `@impl(..)`"))
+}
+
+/// The code that `generator` returned for `request`, written in `source`, contains the part `bad` of the user.
+pub(super) fn bad_part(request: &Request, generator: &Generator, trait_name: &str, source: &str, bad: &BadPart) -> Diag {
+    let (text, error) = match bad {
+        BadPart::Incomplete { text, error } => (text, error),
+        BadPart::Joined { text } => {
+            return Diag::error(request.module, request.span, headline(generator, trait_name, request))
+                .note(format!("in the code it returned, `{text}` from your code runs into the code next to it"))
+                .hint("separate the hole from the code next to it, or make a new name with `meta::ident(f\"opt_{name}\")`");
+        }
+    };
+    let msg = format!("`{text}` is not one complete expression or type: {}", error.msg);
+    let place = parts::place_of(request, source, text, error.span.lo);
+    let d = match place {
+        Some(at) => Diag::error(request.module, at, msg)
+            .local_label(request.span, format!("`{}` uses this code for `@impl({trait_name})`", generator.name)),
+        None => Diag::error(request.module, request.span, msg),
+    };
+    let d = d.note(format!(
+        "the generator `{}` puts this code into a place in its own code, which it must not reach out of",
+        generator.name
+    ));
+    let d = error.notes.iter().fold(d, |d, n| d.note(n.clone()));
+    d.hint("write one expression or type; several statements are one expression in braces: `{ a; b }`")
 }
 
 /// The message of a panic as the runtime writes it (`panic: msg\n  at file:line:col`), without the location.

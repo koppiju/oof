@@ -109,7 +109,7 @@ impl Program {
     pub fn nested_type_in_scope(&self, module: ModuleId, path: &ast::Path) -> Option<DefId> {
         let scope = self.nested_types.scopes.get(&module)?.innermost(path.span)?;
         // code from a generator's template names the items of the generator's module only
-        if self.expansions.scope_at(module, path.span) != module {
+        if self.expansions.scope_at(module, path.segments[0].span) != module {
             return None;
         }
         let name = path.segments[0].name.as_str();

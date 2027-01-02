@@ -13,7 +13,7 @@
 //!    MIR interpreter, sandboxed (no input or output) and within [`STEP_LIMIT`] steps.
 //! 3. **Splice** (`splice`): the text becomes a region appended to the requesting module's source; the parts
 //!    that came from the user's declaration resolve in the user's module, the rest in the generator's module
-//!    (hygiene). The driver loads the program again with the regions ([`Expanded`]), and the generated code goes
+//!    (hygiene). Each of these parts must stand for itself (`parts`). The driver loads the program again with the regions ([`Expanded`]), and the generated code goes
 //!    through every later pass like the user's own: types, hybrid borrow checking, the report.
 //!
 //! A request whose generator fails or reports an error gets a [`placeholder`] instead, so that the uses of the type as
@@ -23,6 +23,7 @@
 //! generators run once, all in the same stage.
 
 mod describe;
+mod parts;
 mod placeholder;
 mod report;
 mod requests;
@@ -129,7 +130,13 @@ pub fn run(program: &Program, sources: Sources, diags: &mut Diags) -> Option<Exp
         let trait_name = program.def(generator.trait_).name.clone();
         let declared = generator_span(program, generator);
         match run_one(&checked, program, request, i) {
-            Ok(Output::Code { text, user }) => expanded.add(program, request, generator, text, user),
+            Ok(Output::Code { text, user }) => match parts::isolate(&text, &user) {
+                Ok((text, user)) => expanded.add(program, request, generator, text, user),
+                Err(bad) => {
+                    diags.push(report::bad_part(request, generator, &trait_name, &program.module(request.module).source, &bad));
+                    expanded.add_placeholder(program, request, generator);
+                }
+            },
             Ok(Output::Error { at, message }) => {
                 let at = stage.descriptions[i].spans.get(at).copied().unwrap_or(request.span);
                 diags.push(report::reported(request, generator, &trait_name, at, &message));

@@ -103,7 +103,7 @@ impl<'p> Checker<'p> {
                 }
                 let l = self.b.add_local("<element>", elem, false, LocalKind::Binding, *tspan);
                 let v = self.local_expr(l, *tspan, origin);
-                (l, self.unpack_value(targets, v, *tspan))
+                (l, self.unpack_value(targets, v, f.iter.span, *tspan))
             }
         };
         self.bind_next_pattern(&it, l);

@@ -25,7 +25,18 @@ use crate::passes::resolver::{Binding, Layer, Library, print_stream};
 use crate::utils::diag::{Diag, Fix};
 use crate::passes::type_checker::ctors::CTOR_NAME;
 use crate::passes::type_checker::types::primitive;
-use crate::passes::type_checker::{Checker, path_str, plural};
+use crate::passes::type_checker::{Checker, name_span, path_str, plural};
+
+/// Where a call of a named function or constructor is written.
+#[derive(Clone, Copy)]
+pub(super) struct CallSite {
+    /// the whole call
+    pub(super) span: Span,
+    /// the name of the function or type: what it may name is decided here, also if a generator put the parts of the call
+    /// together
+    pub(super) name: Span,
+    pub(super) origin: ast::NodeId,
+}
 
 /// The leading type arguments of a function that are known from the path naming it.
 #[derive(Debug, Clone, Default)]
@@ -124,6 +135,7 @@ impl<'p> Checker<'p> {
         origin: ast::NodeId,
     ) -> Option<ExprId> {
         let PathArgs { args: leading, written } = known;
+        let site = CallSite { span, name: name_span(path), origin };
         if let [segment] = path.segments.as_slice()
             && let Some(kind) = primitive(&segment.name)
         {
@@ -143,14 +155,14 @@ impl<'p> Checker<'p> {
                 return Some(self.reject_call(args, span, origin));
             }
             let known = fs.first().and_then(|f| self.impl_args_for(*f, ty)).unwrap_or_default();
-            return Some(self.call_fns(&path_str(path), &fs, &PathArgs::of_type(known), args, ex, span, origin));
+            return Some(self.call_fns(&path_str(path), &fs, &PathArgs::of_type(known), args, ex, site));
         }
         if let [m, f] = path.segments.as_slice()
             && (m.name == "context" || m.name == "thread" && f.name == "cancelled" && self.names_std_thread())
         {
             return Some(self.call_cancelled(m, f, args, span, origin));
         }
-        if let Some(call) = self.check_self_ctor_call(path, written.then_some(leading.as_slice()), args, ex, span, origin) {
+        if let Some(call) = self.check_self_ctor_call(path, written.then_some(leading.as_slice()), args, ex, site) {
             return Some(call);
         }
         let name = path_str(path);
@@ -173,18 +185,18 @@ impl<'p> Checker<'p> {
             Some(Binding::Fns(fs)) => {
                 let known = PathArgs { args: self.args_of_path(path, &fs, &leading), written };
                 let before = self.diags.list.len();
-                let call = self.call_fns(&name, &fs, &known, args, ex, span, origin);
+                let call = self.call_fns(&name, &fs, &known, args, ex, site);
                 self.note_changed_signature(&fs, before);
                 call
             }
             Some(Binding::Def(d)) => match self.program.def(d).kind {
-                DefKind::Struct => self.call_ctor(d, leading, args, ex, span, origin),
-                DefKind::Enum => self.call_enum_ctor(d, leading, args, ex, span, origin),
+                DefKind::Struct => self.call_ctor(d, leading, args, ex, site),
+                DefKind::Enum => self.call_enum_ctor(d, leading, args, ex, site),
                 DefKind::Extension => {
-                    self.call_ext(d, leading, args, ex, (callee.span, span), origin)
+                    self.call_ext(d, leading, args, ex, site)
                 }
                 DefKind::TypeAlias => {
-                    self.call_alias(d, leading, args, ex, (callee.span, span), origin)
+                    self.call_alias(d, leading, args, ex, site)
                 }
                 DefKind::Variant => {
                     let known = self.args_of_variant_path(path, d, &leading);
@@ -334,7 +346,8 @@ impl<'p> Checker<'p> {
         {
             return value;
         }
-        self.call_fns(&path_str(path), fs, &PathArgs::of_type(known), &[], ex, span, origin)
+        let site = CallSite { span, name: name_span(path), origin };
+        self.call_fns(&path_str(path), fs, &PathArgs::of_type(known), &[], ex, site)
     }
 
     /// `T::f` for a type `T` (a type parameter, `Self`, a primitive type, or a non-generic struct or enum) and a function `f` of a
@@ -569,11 +582,11 @@ impl<'p> Checker<'p> {
         self.check_coerce(&args[0].value, ty)
     }
 
-    /// The functions of `fs` visible from the current module. If none is, that is reported and all are
+    /// The functions of `fs` visible at `span`, where they are named. If none is, that is reported and all are
     /// returned (to continue checking the call); `value`: the argument the call would consume (the value before
     /// `->`, or the first argument), for the error about a private destructor.
     pub(super) fn check_visible_fns(&mut self, name: &str, fs: &[DefId], span: Span, value: Option<Span>) -> Vec<DefId> {
-        let visible: Vec<DefId> = fs.iter().copied().filter(|f| self.is_visible_fn(*f)).collect();
+        let visible: Vec<DefId> = fs.iter().copied().filter(|f| self.sees_fn(*f, span)).collect();
         if visible.is_empty() && !fs.is_empty() {
             if let Some((owner, dtor)) = fs.iter().find_map(|f| self.destructor_owner(*f)) {
                 self.report_private_destructor(owner, dtor, span, value);
@@ -595,8 +608,6 @@ impl<'p> Checker<'p> {
         visible
     }
 
-    // the parameters describe the call
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn call_fns(
         &mut self,
         name: &str,
@@ -604,8 +615,7 @@ impl<'p> Checker<'p> {
         known: &PathArgs,
         args: &[ast::Arg],
         ex: Expect,
-        span: Span,
-        origin: ast::NodeId,
+        CallSite { span, name: name_span, origin }: CallSite,
     ) -> ExprId {
         if let Some(kind) = fs.first().and_then(|f| self.program.intrinsics.get(f)).copied() {
             return match kind {
@@ -621,7 +631,7 @@ impl<'p> Checker<'p> {
             };
         }
         let first = args.first().filter(|a| a.name.is_none()).map(|a| a.value.span);
-        let fs = self.check_visible_fns(name, fs, span, first);
+        let fs = self.check_visible_fns(name, fs, name_span, first);
         let fs: Vec<DefId> = fs.into_iter().filter(|f| self.fns.contains_key(f)).collect();
         let mut cands: Vec<Cand> = Vec::new();
         for (f, leading) in self.fns_of_instance(name, &fs, &known.args, span) {
@@ -876,8 +886,7 @@ impl<'p> Checker<'p> {
         explicit: Option<&[TyId]>,
         args: &[ast::Arg],
         ex: Expect,
-        span: Span,
-        origin: ast::NodeId,
+        site: CallSite,
     ) -> Option<ExprId> {
         let ([segment], Some(def), Some(self_ty)) = (path.segments.as_slice(), self.self_def, self.self_ty) else {
             return None;
@@ -887,25 +896,25 @@ impl<'p> Checker<'p> {
         }
         let known = explicit.map_or_else(|| self.type_args_of(self_ty), <[TyId]>::to_vec);
         if self.enums.contains_key(&def) {
-            return Some(self.call_enum_ctor(def, known, args, ex, span, origin));
+            return Some(self.call_enum_ctor(def, known, args, ex, site));
         }
         if self.exts.contains_key(&def) {
-            return Some(self.call_ext(def, known, args, ex, (path.span, span), origin));
+            return Some(self.call_ext(def, known, args, ex, site));
         }
         if !self.structs.contains_key(&def) {
             return None;
         }
-        self.check_explicit_count(def, known.len(), span);
+        self.check_explicit_count(def, known.len(), site.span);
         let cands = [self.field_wise_cand(def, &known, ex)];
         // in the module of the struct, `Self(..)` even goes around an `init` that replaces the constructor (D140)
-        if !self.sees_privates_of(self.program.def(def).module) {
+        if !self.sees_privates_of(self.program.def(def).module, site.name) {
             let replacing = self.replacing_ctor(def, &known);
             if replacing.is_some() || !self.ctor_is_public(def) {
-                self.report_private_self_ctor(def, &known, replacing, span);
-                return Some(self.reject_call(args, span, origin));
+                self.report_private_self_ctor(def, &known, replacing, site);
+                return Some(self.reject_call(args, site.span, site.origin));
             }
         }
-        Some(self.resolve_ctor_call(def, &cands, args, span, origin))
+        Some(self.resolve_ctor_call(def, &cands, args, site.span, site.origin))
     }
 
     /// `T(..)` (at `span`) inside the constructor of `def` it calls: an endless recursion, for a struct most likely
@@ -959,11 +968,11 @@ impl<'p> Checker<'p> {
         known: Vec<TyId>,
         args: &[ast::Arg],
         ex: Expect,
-        span: Span,
-        origin: ast::NodeId,
+        site: CallSite,
     ) -> ExprId {
+        let CallSite { span, origin, .. } = site;
         self.check_explicit_count(def, known.len(), span);
-        let cands = self.ctor_cands(def, &known, ex, args, span);
+        let cands = self.ctor_cands(def, &known, ex, args, site);
         if cands.is_empty() {
             return self.reject_call(args, span, origin);
         }
@@ -1024,12 +1033,12 @@ impl<'p> Checker<'p> {
         known: Vec<TyId>,
         args: &[ast::Arg],
         ex: Expect,
-        span: Span,
-        origin: ast::NodeId,
+        site: CallSite,
     ) -> ExprId {
         if !self.ctors_of(def).is_empty() {
-            return self.call_ctor(def, known, args, ex, span, origin);
+            return self.call_ctor(def, known, args, ex, site);
         }
+        let CallSite { span, origin, .. } = site;
         let name = self.program.def(def).name.clone();
         let variant = self.enums.get(&def).and_then(|e| e.variants.first()).map_or("V".to_string(), |v| v.name.clone());
         let label = self.def_label(def, format!("`{name}` is declared here without a constructor `init`"));
@@ -1049,13 +1058,14 @@ impl<'p> Checker<'p> {
     /// (by number and names) but an inaccessible one does, or no constructor is accessible at all, that is reported
     /// and the inaccessible ones are candidates too (to continue checking the call). Empty after reporting that no
     /// constructor is declared for the instance, or that it depends on the instance which one the call means.
-    pub(super) fn ctor_cands(&mut self, def: DefId, known: &[TyId], ex: Expect, args: &[ast::Arg], span: Span) -> Vec<Cand> {
+    pub(super) fn ctor_cands(&mut self, def: DefId, known: &[TyId], ex: Expect, args: &[ast::Arg], site: CallSite) -> Vec<Cand> {
+        let CallSite { span, name, .. } = site;
         let mut accessible = Vec::new();
         let mut hidden = Vec::new();
         let ctors = self.ctors_of(def);
         for f in &ctors {
             let Some(known) = self.path_type_args(*f, known) else { continue };
-            let cands = if self.is_visible_fn(*f) { &mut accessible } else { &mut hidden };
+            let cands = if self.sees_fn(*f, name) { &mut accessible } else { &mut hidden };
             cands.push(self.cand_of(*f, false, &known, ex));
         }
         // an `init` with the field types replaces the field-wise constructor (D140); an enum has none
@@ -1067,7 +1077,7 @@ impl<'p> Checker<'p> {
                     self.report_ctor_of_some_instances(init, known, span);
                     return Vec::new();
                 }
-            } else if self.sees_privates_of(self.program.def(def).module) || self.ctor_is_public(def) {
+            } else if self.sees_privates_of(self.program.def(def).module, name) || self.ctor_is_public(def) {
                 accessible.push(field_wise);
             } else {
                 hidden.push(field_wise);
@@ -1188,10 +1198,10 @@ impl<'p> Checker<'p> {
 
     /// Reports a call `Self(..)` in an impl for `def[known]` outside of the module of the struct `def`, where its
     /// field-wise constructor is not accessible: it has private fields, or the constructor `replacing` replaces it.
-    fn report_private_self_ctor(&mut self, def: DefId, known: &[TyId], replacing: Option<DefId>, span: Span) {
+    fn report_private_self_ctor(&mut self, def: DefId, known: &[TyId], replacing: Option<DefId>, site: CallSite) {
         let name = self.program.def(def).name.clone();
         let label = self.def_label(def, format!("`{name}` is declared here"));
-        let d = self.err(span, private_field_wise_msg(&name)).with_label(label);
+        let d = self.err(site.span, private_field_wise_msg(&name)).with_label(label);
         let d = match replacing.filter(|_| self.ctor_is_public(def)) {
             Some(init) => d
                 .with_label(self.def_label(init, "this constructor with the field types replaces the field-wise one"))
@@ -1199,21 +1209,21 @@ impl<'p> Checker<'p> {
                     "`Self(..)` is always the field-wise constructor, and only the module declaring `{name}` may go around \
                      a constructor `init` that replaces it"
                 ))
-                .hint(self.replacing_ctor_hint(&name, init, known)),
+                .hint(self.replacing_ctor_hint(&name, init, known, site)),
             None => d
                 .note(format!(
                     "`Self(..)` is always the field-wise constructor, which sets the private fields; outside of the \
                      module declaring `{name}` it is only accessible if the type and all its fields are `pub`"
                 ))
-                .hint(self.public_ctor_hint(def, &name, known)),
+                .hint(self.public_ctor_hint(def, &name, known, site)),
         };
         self.emit(d);
     }
 
     /// How to build a value of `name[known]`, whose field-wise constructor `init` replaces, in another module: by a
     /// call of `init` if the code may call it.
-    fn replacing_ctor_hint(&mut self, name: &str, init: DefId, known: &[TyId]) -> String {
-        if !self.is_visible_fn(init) {
+    fn replacing_ctor_hint(&mut self, name: &str, init: DefId, known: &[TyId], site: CallSite) -> String {
+        if !self.sees_fn(init, site.name) {
             return format!(
                 "call a public function that returns a `{name}`, or declare the constructor `init` `pub` and call it as \
                  `{name}(..)`"
@@ -1229,21 +1239,15 @@ impl<'p> Checker<'p> {
     }
 
     /// How to build a value of `def[known]` (`name`), which has private fields, in another module.
-    fn public_ctor_hint(&mut self, def: DefId, name: &str, known: &[TyId]) -> String {
+    fn public_ctor_hint(&mut self, def: DefId, name: &str, known: &[TyId], site: CallSite) -> String {
         let ctors = self.ctors_of(def);
-        match ctors.into_iter().any(|f| self.is_visible_fn(f) && self.path_type_args(f, known).is_some()) {
+        match ctors.into_iter().any(|f| self.sees_fn(f, site.name) && self.path_type_args(f, known).is_some()) {
             true => format!("call a public constructor of `{name}`: `{name}(..)`"),
             false => format!(
                 "call a public function that returns a `{name}`, or declare a constructor `pub Self init(..)` in the \
                  module of `{name}`"
             ),
         }
-    }
-
-    /// Whether the function `f` may be called in the code being checked.
-    fn is_visible_fn(&self, f: DefId) -> bool {
-        let d = self.program.def(f);
-        d.is_pub || self.sees_privates_of(d.module)
     }
 
     /// A bound (`T: Ord`) of the impl of `f` that the type arguments `known` of its type do not satisfy, if there is one.

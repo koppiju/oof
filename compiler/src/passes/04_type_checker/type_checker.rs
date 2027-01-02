@@ -665,10 +665,21 @@ impl<'p> Checker<'p> {
         self.in_test = Self::has_attr(&self.fn_items[&def].item.attrs, "test");
     }
 
-    /// Whether the code being checked sees the private items of `module`: those of its own module, in a test those of
-    /// the modules of its systems under test (`@test(sut = ..)`), and in generated code those of the generator's.
-    pub(super) fn sees_privates_of(&self, module: ModuleId) -> bool {
-        module == self.module || self.privileged.contains(&module)
+    /// Whether the code being checked sees the private items of `module` at `span`: those of its own module, in a test
+    /// those of the modules of its systems under test (`@test(sut = ..)`), and in generated code those of the generator's,
+    /// except where a part from the user is ([`Expansions::privileged_at`]).
+    ///
+    /// [`Expansions::privileged_at`]: crate::datastructures::expansions::Expansions::privileged_at
+    pub(super) fn sees_privates_of(&self, module: ModuleId, span: Span) -> bool {
+        let privileged = self.program.expansions.privileged_at(self.module, span, &self.privileged);
+        module == self.module || privileged.contains(&module)
+    }
+
+    /// Whether the code being checked may use the function `f` at `span`: it is public, or private to a module whose
+    /// private items are visible there.
+    pub(super) fn sees_fn(&self, f: DefId, span: Span) -> bool {
+        let d = self.program.def(f);
+        d.is_pub || self.sees_privates_of(d.module, span)
     }
 
     /// In a test, the hint that naming `item` (a private item of another module, or the type of a private field) as
@@ -795,6 +806,11 @@ impl<'p> Checker<'p> {
         }
         self.program.resolve_path_seeing(self.module, &self.privileged, path)
     }
+}
+
+/// Where the function, type or variant that `path` names is written: its last segment.
+fn name_span(path: &ast::Path) -> Span {
+    path.segments.last().map_or(path.span, |name| name.span)
 }
 
 /// `a::b::c`

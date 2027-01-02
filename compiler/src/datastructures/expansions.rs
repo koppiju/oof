@@ -59,7 +59,17 @@ impl Expansions {
     /// The module where the names at `span` of `module` resolve: `module` itself unless a scope says otherwise.
     pub fn scope_at(&self, module: ModuleId, span: Span) -> ModuleId {
         let containing = self.scopes.iter().filter(|s| s.module == module && s.span.contains(span));
-        containing.min_by_key(|s| s.span.hi - s.span.lo).map_or(module, |s| s.resolves_in)
+        // (of two scopes of the same code, the generator returned nothing but a part from the user)
+        containing.min_by_key(|s| (s.span.hi - s.span.lo, s.resolves_in != module)).map_or(module, |s| s.resolves_in)
+    }
+
+    /// The modules among `privileged` whose private items the code at `span` of `module` sees too: all of them, or none if a
+    /// generator spliced a part from the user's declaration into it. That part sees what the user sees, wherever it is put,
+    /// and so does an expression that contains it: `$(source) + 0` is a value of the user too.
+    pub fn privileged_at<'a>(&self, module: ModuleId, span: Span, privileged: &'a [ModuleId]) -> &'a [ModuleId] {
+        let overlaps = |s: &Scope| s.span.lo < span.hi && span.lo < s.span.hi;
+        let spliced = self.scopes.iter().any(|s| s.module == module && s.resolves_in == module && overlaps(s));
+        if spliced { &[] } else { privileged }
     }
 
     /// The modules other than `module` that names resolve in somewhere within `span` of `module` (in a scope that
@@ -167,6 +177,16 @@ mod tests {
         assert_eq!(x.scope_at(ModuleId(0), Span::new(31, 33)), ModuleId(0));
         assert_eq!(x.scope_at(ModuleId(0), Span::new(2, 5)), ModuleId(0));
         assert_eq!(x.scope_at(ModuleId(1), Span::new(22, 25)), ModuleId(1));
+    }
+
+    #[test]
+    fn code_with_a_part_of_the_user_has_no_privileges() {
+        let (x, library) = (expansions(), [ModuleId(3)]);
+        let at = |lo, hi| x.privileged_at(ModuleId(0), Span::new(lo, hi), &library);
+        assert_eq!((at(22, 25), at(22, 30), at(34, 36)), (&library[..], &library[..], &library[..]));
+        for (lo, hi) in [(31, 33), (30, 34), (25, 31), (33, 40), (22, 40)] {
+            assert!(at(lo, hi).is_empty(), "{lo}..{hi}");
+        }
     }
 
     #[test]

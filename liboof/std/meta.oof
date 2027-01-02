@@ -287,6 +287,10 @@ pub Code text([]char content) {
     mut [char] out = new [char]
     out.push('"')
     for c in content {
+        if is_mark(c) {
+            out.append(f"\\x0{c as u8}")
+            continue
+        }
         if c == '"' || c == '\\' { out.push('\\') }
         if c == '\n' { out.append("\\n") } else { out.push(c) }
     }
@@ -294,18 +298,50 @@ pub Code text([]char content) {
     Code(out)
 }
 
-/// The name `name`, e.g. of a function the generated code declares.
-pub Code ident([]char name) { Code(name.copy()) }
+/// The name `name`, e.g. of a function the generated code declares, or several names separated by commas. It is looked up
+/// like the names in a template, in the module of the generator. Anything else is no name and aborts the generator: code
+/// in a text, e.g. from a helper attribute, is added by `source`.
+pub Code ident([]char name) {
+    if !are_names(name) { oof f"`{name}` is not a name: `meta::source` adds code that the user wrote".to_str()!! }
+    Code(name.copy())
+}
+
+/// Whether `list` consists of names, separated by commas.
+u1 are_names([]char list) {
+    mut u1 begun = false                // in or after a name
+    mut u1 ended = false                // in the spaces after it
+    for c in list {
+        if c == ',' {
+            begun = false
+            ended = false
+        } else if c == ' ' {
+            ended = begun
+        } else {
+            letter := c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '_'
+            digit := c >= '0' && c <= '9'
+            if ended || !(letter || digit && begun) { return false }
+            begun = true
+        }
+    }
+    true
+}
+
+/// Whether `c` marks a part of a `Code`.
+u1 is_mark(char c) { c == '\x01' || c == '\x02' || c == '\x03' }
 
 /// The integer literal `value`.
 pub Code int(i64 value) { Code(f"{value}") }
 
 /// Code whose names resolve in the module of the described type, as the codes of the description do (`s.ty`,
-/// `f.name`): e.g. a type of the user's module named by a helper attribute.
+/// `f.name`): e.g. a type of the user's module named by a helper attribute. It sees only what the user sees, not
+/// the private items of the generator's module. The text must be one complete name, type or expression; several
+/// statements are written as a block `{ a(); b() }`.
 pub Code source([]char code) {
     mut [char] out = new [char]
     out.push('\x01')
-    out.append(code)
+    for c in code {
+        if !is_mark(c) { out.push(c) }
+    }
     out.push('\x02')
     Code(out)
 }

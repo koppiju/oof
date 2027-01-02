@@ -6,10 +6,10 @@
 //! replaced, it must parse as items, as members of an impl or as the statements of a block.
 
 use super::expr::mk;
-use super::{PResult, ParseError, Parser, with_parser_stack};
+use super::{PResult, ParseError, Parser, parse_type, with_parser_stack};
 use crate::datastructures::ir::ast::{Expr, ExprKind, Ident, Path, TemplateHole};
 use crate::datastructures::span::Span;
-use crate::passes::lexer::{Punct, TokenKind};
+use crate::passes::lexer::{Punct, Token, TokenKind, lex};
 
 /// What the content of a template parses as.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -122,6 +122,55 @@ pub fn template_syntax(source: &str, content: Span, holes: &[Span]) -> Result<Te
     }
     let furthest = attempts.into_iter().max_by_key(|(_, errors)| errors.first().map_or(0, |e| e.span.lo));
     Err(furthest.map(|(_, errors)| errors).unwrap_or_default())
+}
+
+/// What a text is that stands in the place of a hole.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PartSyntax {
+    /// nothing
+    Empty,
+    /// a name, a type or an expression that ends where it is written (`x`, `f(a)`, `[a, b]`)
+    Closed,
+    /// an expression that could go on in the code around it, or be taken apart by its operators (`a + b`, `(x) => x`)
+    Open,
+}
+
+/// Checks that `text` as a whole is one name, type or expression. Returns the first error otherwise.
+pub fn part_syntax(text: &str) -> Result<PartSyntax, ParseError> {
+    use ExprKind as K;
+    let (tokens, errors) = lex(text);
+    // an open quote, comment or hole explains more than what the parser finds in front of it
+    if let Some(e) = errors.into_iter().next() {
+        return Err(ParseError { labels: e.labels, ..ParseError::with_hint(e.msg, e.loc, &e.hint) });
+    }
+    match tokens.as_slice() {
+        [] | [Token { kind: TokenKind::Eof, .. }] => return Ok(PartSyntax::Empty),
+        [Token { kind: TokenKind::Ident(_), .. }, Token { kind: TokenKind::Eof, .. }] => return Ok(PartSyntax::Closed),
+        _ => {}
+    }
+    if let (Some(_), errors) = parse_type(text)
+        && errors.is_empty()
+    {
+        return Ok(PartSyntax::Closed);
+    }
+    let (kind, rest, errors) = with_parser_stack(|| {
+        let mut p = Parser::new(text);
+        let kind = p.expr().ok().map(|e| e.kind);
+        (kind, (!p.at_eof()).then(|| p.span()), p.finish())
+    });
+    if let Some(error) = errors.into_iter().next() {
+        return Err(error);
+    }
+    if let Some(rest) = rest {
+        return Err(ParseError::new(format!("the expression ends before `{}`", &text[rest.lo..rest.hi]), rest));
+    }
+    let Some(kind) = kind else { return Err(ParseError::new("expected an expression", Span::new(0, text.len()))) };
+    Ok(match kind {
+        K::Lit(_) | K::Path { .. } | K::This | K::None | K::Some(_) | K::FStr(_) | K::Template { .. } | K::List(_) => PartSyntax::Closed,
+        K::Repeat { .. } | K::Paren(_) | K::Tuple { .. } | K::Block(_) => PartSyntax::Closed,
+        K::Call { .. } | K::MethodCall { .. } | K::Field { .. } | K::Index { .. } => PartSyntax::Closed,
+        _ => PartSyntax::Open,
+    })
 }
 
 /// The content of a template with every hole replaced, at the same byte offsets: a hole on a line of its own by

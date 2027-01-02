@@ -7,6 +7,7 @@
 //! constructors, and the call converts one value.
 
 use super::Expect;
+use super::calls::CallSite;
 use super::overloads::{Cand, CandGenerics, CandParam};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{Coercion, ExprId, ExprKind};
@@ -17,30 +18,28 @@ use crate::passes::resolver::Binding;
 use crate::passes::type_checker::{Checker, path_str};
 
 impl Checker<'_> {
-    /// The call `Name(args)` of the extension type `ext` with the type arguments `explicit` (none: inferred), written
-    /// at `at` (the callee and the whole call).
+    /// The call `Name(args)` of the extension type `ext` with the type arguments `explicit` (none: inferred).
     pub(super) fn call_ext(
         &mut self,
         ext: DefId,
         explicit: Vec<TyId>,
         args: &[ast::Arg],
         ex: Expect,
-        at: (Span, Span),
-        origin: ast::NodeId,
+        site: CallSite,
     ) -> ExprId {
         let original = self.exts.get(&ext).map_or(self.common.error, |s| s.repr);
         match self.kind_of(original) {
-            TyKind::Error => self.reject_call(args, at.1, origin),
+            TyKind::Error => self.reject_call(args, site.span, site.origin),
             TyKind::Struct { .. } | TyKind::Enum { .. } => {
-                let v = self.call_ctor_named(ext, original, explicit, args, Expect::None, at.1, origin);
+                let v = self.call_ctor_named(ext, original, explicit, args, Expect::None, site);
                 self.as_ext_value(ext, v)
             }
             _ if self.has_constructors(original) => {
                 // an extension type of an extension type of a struct
-                let inner = self.call_type(ext, original, explicit, args, Expect::None, at, origin);
+                let inner = self.call_type(ext, original, explicit, args, Expect::None, site);
                 self.as_ext_value(ext, inner)
             }
-            _ => self.call_conversion(ext, original, explicit, args, ex, at, origin),
+            _ => self.call_conversion(ext, original, explicit, args, ex, site),
         }
     }
 
@@ -51,17 +50,14 @@ impl Checker<'_> {
         explicit: Vec<TyId>,
         args: &[ast::Arg],
         ex: Expect,
-        at: (Span, Span),
-        origin: ast::NodeId,
+        site: CallSite,
     ) -> ExprId {
         let ty = self.alias_ty(alias);
-        self.call_type(alias, ty, explicit, args, ex, at, origin)
+        self.call_type(alias, ty, explicit, args, ex, site)
     }
 
     /// The call `name(args)` where `name` (an alias or an extension type) stands for the type `ty`, given in terms of
     /// the type parameters of `name`.
-    // the parameters describe the call
-    #[allow(clippy::too_many_arguments)]
     fn call_type(
         &mut self,
         name: DefId,
@@ -69,33 +65,32 @@ impl Checker<'_> {
         explicit: Vec<TyId>,
         args: &[ast::Arg],
         ex: Expect,
-        at: (Span, Span),
-        origin: ast::NodeId,
+        site: CallSite,
     ) -> ExprId {
         match self.kind_of(ty) {
-            TyKind::Error => self.reject_call(args, at.1, origin),
+            TyKind::Error => self.reject_call(args, site.span, site.origin),
             TyKind::Struct { .. } | TyKind::Enum { .. } => {
-                self.call_ctor_named(name, ty, explicit, args, ex, at.1, origin)
+                self.call_ctor_named(name, ty, explicit, args, ex, site)
             }
             TyKind::Ext { def, args: of_ext } => {
-                let Some(known) = self.known_args(name, &of_ext, &explicit, at.1) else {
-                    return self.reject_call(args, at.1, origin);
+                let Some(known) = self.known_args(name, &of_ext, &explicit, site.span) else {
+                    return self.reject_call(args, site.span, site.origin);
                 };
-                self.call_ext(def, known, args, ex, at, origin)
+                self.call_ext(def, known, args, ex, site)
             }
             TyKind::Int(_) | TyKind::Float(_) | TyKind::Bool | TyKind::Char => {
-                self.call_primitive_ctor(ty, args, at.1, origin)
+                self.call_primitive_ctor(ty, args, site.span, site.origin)
             }
             _ => {
                 let (n, ts) = (self.program.def(name).name.clone(), self.ty_str_expanded(ty));
                 let label = self.def_label(name, format!("`{n}` is declared here as a name of `{ts}`"));
                 let d = self
-                    .err(at.0, format!("`{n}` has no constructor to call"))
+                    .err(site.name, format!("`{n}` has no constructor to call"))
                     .with_label(label)
                     .note(format!("`{n}` is another name of the type `{ts}`, and only structs, enums, numbers and extension types can be called"))
                     .hint(format!("write a value of the type, and declare the variable with it: `{n} x = ..`"));
                 self.emit(d);
-                self.reject_call(args, at.1, origin)
+                self.reject_call(args, site.span, site.origin)
             }
         }
     }
@@ -110,8 +105,6 @@ impl Checker<'_> {
 
     /// The constructor call of the struct or enum type `ty` through `name`, in terms of whose type parameters `ty` is
     /// given (`use Pair[T, u8] as Half[T]`: `Half(1, 2)` builds a `Pair[_, u8]`).
-    // the parameters describe the call
-    #[allow(clippy::too_many_arguments)]
     fn call_ctor_named(
         &mut self,
         name: DefId,
@@ -119,9 +112,9 @@ impl Checker<'_> {
         explicit: Vec<TyId>,
         args: &[ast::Arg],
         ex: Expect,
-        span: Span,
-        origin: ast::NodeId,
+        site: CallSite,
     ) -> ExprId {
+        let CallSite { span, origin, .. } = site;
         let (def, is_enum) = match self.kind_of(ty) {
             TyKind::Struct { def, .. } => (def, false),
             TyKind::Enum { def, .. } => (def, true),
@@ -136,16 +129,16 @@ impl Checker<'_> {
                 false => of_type.iter().map(|t| self.types.subst(*t, &explicit)).collect(),
             };
             return match is_enum {
-                true => self.call_enum_ctor(def, known, args, ex, span, origin),
-                false => self.call_ctor(def, known, args, ex, span, origin),
+                true => self.call_enum_ctor(def, known, args, ex, site),
+                false => self.call_ctor(def, known, args, ex, site),
             };
         }
         if is_enum && self.ctors_of(def).is_empty() {
-            return self.call_enum_ctor(def, vec![], args, ex, span, origin);
+            return self.call_enum_ctor(def, vec![], args, ex, site);
         }
         // the candidates in terms of the type parameters of `name`; a constructor with type parameters of its own
         // has no such form
-        let candidates = self.ctor_cands(def, &[], Expect::None, args, span);
+        let candidates = self.ctor_cands(def, &[], Expect::None, args, site);
         let mut named = Vec::new();
         for c in candidates.into_iter().filter(|c| c.generic.as_ref().is_none_or(|g| g.known.len() == of_type.len())) {
             let params = c.params.into_iter().map(|p| CandParam { ty: self.types.subst(p.ty, &of_type), ..p }).collect();
@@ -162,8 +155,6 @@ impl Checker<'_> {
 
     /// The call `Name(x)` of the extension type `ext` made from `original`: the conversion of `x`, which `as` would
     /// do, too. The argument is checked like that of a function with a parameter of the original type.
-    // the parameters describe the call
-    #[allow(clippy::too_many_arguments)]
     fn call_conversion(
         &mut self,
         ext: DefId,
@@ -171,8 +162,7 @@ impl Checker<'_> {
         explicit: Vec<TyId>,
         args: &[ast::Arg],
         ex: Expect,
-        (callee, span): (Span, Span),
-        origin: ast::NodeId,
+        CallSite { span, name: callee, origin }: CallSite,
     ) -> ExprId {
         let name = self.program.def(ext).name.clone();
         let generics = self.generics_of(ext);

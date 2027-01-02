@@ -74,7 +74,9 @@ A copy.
 pub Code ident([]char name)
 ```
 
-A name, for example that of a function to declare.
+A name, for example that of a function to declare, or several names separated by commas. It is looked up in the module of
+the generator, like the names in a template. Any other text is an error: use [`source`](#source) for code that the user
+wrote.
 
 ### `text` {#text}
 
@@ -98,7 +100,9 @@ An integer literal.
 pub Code source([]char code)
 ```
 
-Code given as text. The names in it are looked up in the module of the described type, not in that of the generator.
+Code given as text, for example by the user in a helper attribute. The names in it are looked up in the module of the
+described type, not in that of the generator, and it cannot use private items of the generator's module. The text must be
+one complete name, type or expression; several statements are written as a block `{ a(); b() }`.
 
 ### `error` {#error}
 

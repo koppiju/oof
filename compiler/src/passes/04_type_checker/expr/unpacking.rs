@@ -23,12 +23,12 @@ impl<'p> Checker<'p> {
     /// `targets := value`.
     pub(super) fn check_unpack(&mut self, targets: &[ast::UnpackTarget], value: &ast::Expr, span: Span) -> Vec<hir::Stmt> {
         let v = self.check_expr(value, Expect::None);
-        self.unpack_value(targets, v, span)
+        self.unpack_value(targets, v, value.span, span)
     }
 
-    /// The statements that unpack the checked value `v` into `targets` (the unpacking is written at `span`); the
-    /// bound locals are declared in the current scope.
-    pub(super) fn unpack_value(&mut self, targets: &[ast::UnpackTarget], v: ExprId, span: Span) -> Vec<hir::Stmt> {
+    /// The statements that unpack the checked value `v`, which the expression at `source` yields, into `targets` (the
+    /// unpacking is written at `span`); the bound locals are declared in the current scope.
+    pub(super) fn unpack_value(&mut self, targets: &[ast::UnpackTarget], v: ExprId, source: Span, span: Span) -> Vec<hir::Stmt> {
         let t = self.ety_default(v);
         let link = match self.kind_of(t) {
             TyKind::Link { mutable, target } => Some((mutable, target)),
@@ -36,7 +36,7 @@ impl<'p> Checker<'p> {
         };
         let unpacked = link.map_or(t, |(_, target)| target);
         let noun = if matches!(self.kind_of(unpacked), TyKind::Tuple(_)) { "element" } else { "field" };
-        let parts = self.unpacked_parts(unpacked, self.ex(v).span);
+        let parts = self.unpacked_parts(unpacked, self.ex(v).span, &[source, span]);
         let bound = self.unpack_targets(targets, parts.as_ref().map(Vec::len), noun, span);
         let n_parts = parts.as_ref().map_or(bound.len(), Vec::len);
         // the types of the locals: the parts of a frozen value are frozen; links to them through a link
@@ -150,10 +150,10 @@ impl<'p> Checker<'p> {
         stmts
     }
 
-    /// The parts of the unpacked value of type `t`: the fields of a struct, which must all be visible, or the
+    /// The parts of the value at `span` of type `t`: the fields of a struct, which must all be visible at `places`, or the
     /// elements of a tuple; `None` after an error. Unpacking takes the value apart as a whole: its destructor (if
     /// any) does not run, and the code that unpacks it becomes responsible for every part.
-    fn unpacked_parts(&mut self, t: TyId, span: Span) -> Option<Vec<Part>> {
+    fn unpacked_parts(&mut self, t: TyId, span: Span, places: &[Span]) -> Option<Vec<Part>> {
         match self.kind_of(t) {
             TyKind::Struct { def, args } => {
                 let mut sig = self.structs[&def].clone();
@@ -162,8 +162,9 @@ impl<'p> Checker<'p> {
                 }
                 // the module declaring the struct (an `ext` of it in another module does not count)
                 let private = sig.fields.iter().find(|f| !f.is_pub);
+                let module = self.program.def(def).module;
                 if let Some(f) = private
-                    && !self.sees_privates_of(self.program.def(def).module)
+                    && !places.iter().all(|at| self.sees_privates_of(module, *at))
                 {
                     let (n, decl) = (&self.program.def(def).name, self.program.def(f.def));
                     let msg = format!("`{n}` cannot be unpacked here: its field `{}` is private", f.name);

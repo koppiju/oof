@@ -378,9 +378,8 @@ impl Program {
     /// Resolves a path like [`Program::resolve_path`], seeing the private items of the modules `privileged` too
     /// (the modules of the systems under test of a test, `@test(sut = ..)`).
     pub fn resolve_path_seeing(&self, module: ModuleId, privileged: &[ModuleId], path: &ast::Path) -> Option<Binding> {
-        let (module, first) = self.first_segment(module, path)?;
-        let sees = Sees { module, privileged };
-        let mut bindings = self.members_seen(sees, first, &path.segments[1..]);
+        let first = self.first_segment(module, path)?;
+        let mut bindings = self.members_seen(module, privileged, first, &path.segments[1..]);
         if bindings.len() == path.segments.len() { bindings.pop() } else { None }
     }
 
@@ -388,36 +387,45 @@ impl Program {
     /// that does not resolve.
     pub fn resolve_path_prefixes(&self, module: ModuleId, path: &ast::Path) -> Vec<Binding> {
         match self.first_segment(module, path) {
-            Some((module, first)) => self.resolve_members(module, first, &path.segments[1..]),
+            Some(first) => self.resolve_members(module, first, &path.segments[1..]),
             None => Vec::new(),
         }
     }
 
-    /// What the first segment of `path`, written in `module`, names, and the module its names resolve in.
-    fn first_segment(&self, module: ModuleId, path: &ast::Path) -> Option<(ModuleId, Binding)> {
+    /// What the first segment of `path` names in `module`, or where the code that contains it was written.
+    fn first_segment(&self, module: ModuleId, path: &ast::Path) -> Option<Binding> {
         if let Some(nested) = self.nested_type_in_scope(module, path) {
-            return Some((module, Binding::Def(nested)));
+            return Some(Binding::Def(nested));
         }
-        let module = self.expansions.scope_at(module, path.span);
-        Some((module, self.lookup(module, &path.segments[0].name)?))
+        let first = &path.segments[0];
+        self.lookup(self.expansions.scope_at(module, first.span), &first.name)
     }
 
     /// `first` followed by what each of the `members` (`::a::b`) resolves to in turn, seen from `module`, up to the
     /// first member that does not resolve.
     pub fn resolve_members(&self, module: ModuleId, first: Binding, members: &[ast::Ident]) -> Vec<Binding> {
-        self.members_seen(Sees { module, privileged: &[] }, first, members)
+        self.members_seen(module, &[], first, members)
     }
 
-    /// [`Program::resolve_members`], seen as `sees` says.
-    fn members_seen(&self, sees: Sees, first: Binding, members: &[ast::Ident]) -> Vec<Binding> {
+    /// [`Program::resolve_members`], seeing the private items of the modules `privileged` too. In generated code, each
+    /// name sees what the code sees that it was written in.
+    fn members_seen(&self, module: ModuleId, privileged: &[ModuleId], first: Binding, members: &[ast::Ident]) -> Vec<Binding> {
         let mut bindings = Vec::new();
         let mut current = first;
         for seg in members {
-            let Some(next) = self.member(sees, &current, &seg.name) else { break };
+            let Some(next) = self.member(self.sees_at(module, privileged, seg), &current, &seg.name) else { break };
             bindings.push(std::mem::replace(&mut current, next));
         }
         bindings.push(current);
         bindings
+    }
+
+    /// Whose private items the name `segment`, written in `module`, sees: those that the code sees that it comes from.
+    fn sees_at<'a>(&self, module: ModuleId, privileged: &'a [ModuleId], segment: &ast::Ident) -> Sees<'a> {
+        Sees {
+            module: self.expansions.scope_at(module, segment.span),
+            privileged: self.expansions.privileged_at(module, segment.span, privileged),
+        }
     }
 
     /// The member `name` of what `of` resolves to, seen as `sees` says: one of its items ([`Program::member_item`]),
@@ -473,9 +481,10 @@ impl Program {
 
     /// The item that `path`, written in `module` as the type of the last definition in `resolving`, names.
     fn item_at(&self, module: ModuleId, path: &ast::Path, resolving: &mut Resolving) -> Option<Binding> {
-        let (module, first) = self.first_segment(module, path)?;
-        let sees = Sees { module, privileged: &[] };
-        path.segments[1..].iter().try_fold(first, |of, segment| self.member_item(sees, &of, &segment.name, resolving))
+        let first = self.first_segment(module, path)?;
+        path.segments[1..].iter().try_fold(first, |of, segment| {
+            self.member_item(self.sees_at(module, &[], segment), &of, &segment.name, resolving)
+        })
     }
 
     /// What the type alias or `ext` type `def` is made from if that is a named type (`Vec` for `use Vec[u32] as V`),

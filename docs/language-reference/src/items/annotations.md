@@ -107,11 +107,21 @@ Code derive_field_count(&Struct s) {
    | `meta::ident(name)` | a name |
    | `meta::text(s)` | a string literal |
    | `meta::int(n)` | a number |
+   | `meta::source(s)` | code that the user wrote as a text, for example in a helper attribute |
    | `Code::empty()` | nothing |
 
 5. Holes do not work inside string literals and f-strings. Put the whole text in with `meta::text`.
 6. The names in a template are looked up in the module of the generator, so a template can use private functions of the
-   library. The names in the description of the type are looked up where the user wrote them.
+   library. The names in the description of the type, and in the code that `meta::source` adds, are looked up where the
+   user wrote them. This code sees only what the user sees: it cannot call private functions of the library, or read,
+   write or set private fields of its types, although it is a part of the generated code. The same holds for an expression
+   of the template that contains such code: in `take($(meta::source(s)) + 1)`, the sum is not converted by a private
+   `@implicit` constructor.
+7. Each piece of code from the user must be one complete name, type or expression. An open quote or bracket, or
+   `1; x = 2`, is an error at the user's text. For several statements, the user writes a block: `{ a(); b() }`.
+   An expression such as `a + b` keeps its value next to operators of the template, as if it were in parentheses.
+8. Code from the user is never joined with the text next to it: `opt_$(f.name)` is an error. Make the new name with
+   `meta::ident(f"opt_{f.name}")`.
 
 `code` is not a keyword. It starts a template only directly before `{`.
 
