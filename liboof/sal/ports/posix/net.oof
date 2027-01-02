@@ -46,24 +46,24 @@ pub enum NetErr(
 )
 
 // The network error of the helper error code `code` (`0 -% n` for a helper result `n < 0`, as in `sal.fs`).
-NetErr error(i64 code) {
-    if code == codes::REFUSED { return NetErr::Refused }
-    if code == codes::RESET { return NetErr::Reset }
-    if code == codes::ABORTED { return NetErr::Aborted }
-    if code == codes::TIMED_OUT { return NetErr::TimedOut }
-    if code == codes::ADDR_IN_USE { return NetErr::AddrInUse }
-    if code == codes::ADDR_NOT_AVAILABLE { return NetErr::AddrNotAvailable }
-    if code == codes::UNREACHABLE { return NetErr::Unreachable }
-    if code == codes::NOT_CONNECTED { return NetErr::NotConnected }
-    if code == codes::BROKEN_PIPE { return NetErr::BrokenPipe }
-    if code == codes::WOULD_BLOCK { return NetErr::WouldBlock }
-    if code == codes::INTERRUPTED { return NetErr::Interrupted }
-    if code == codes::NOT_FOUND { return NetErr::NotFound }
-    if code == codes::DENIED { return NetErr::Denied }
-    if code == codes::TOO_MANY { return NetErr::TooMany }
-    if code == codes::INVALID { return NetErr::Invalid }
-    if code == codes::UNSUPPORTED { return NetErr::Unsupported }
-    NetErr::Other
+NetErr error(i64 code) => match code {
+    codes::REFUSED => NetErr::Refused,
+    codes::RESET => NetErr::Reset,
+    codes::ABORTED => NetErr::Aborted,
+    codes::TIMED_OUT => NetErr::TimedOut,
+    codes::ADDR_IN_USE => NetErr::AddrInUse,
+    codes::ADDR_NOT_AVAILABLE => NetErr::AddrNotAvailable,
+    codes::UNREACHABLE => NetErr::Unreachable,
+    codes::NOT_CONNECTED => NetErr::NotConnected,
+    codes::BROKEN_PIPE => NetErr::BrokenPipe,
+    codes::WOULD_BLOCK => NetErr::WouldBlock,
+    codes::INTERRUPTED => NetErr::Interrupted,
+    codes::NOT_FOUND => NetErr::NotFound,
+    codes::DENIED => NetErr::Denied,
+    codes::TOO_MANY => NetErr::TooMany,
+    codes::INVALID => NetErr::Invalid,
+    codes::UNSUPPORTED => NetErr::Unsupported,
+    _ => NetErr::Other,
 }
 
 // The result of a helper call that returns a count or `-code`.

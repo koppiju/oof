@@ -24,13 +24,13 @@ pub enum ProcessErr(
 /// The process error of the helper error code `code`.
 /// Callers pass `0 -% n` for a helper result `n < 0`: the code itself for every `-code`, and for `i64::MIN`, which no
 /// helper returns, an unknown code (the `Other` error) instead of a panic.
-ProcessErr error(i64 code) {
-    if code == codes::NOT_FOUND { return ProcessErr::NotFound }
-    if code == codes::DENIED { return ProcessErr::Denied }
-    if code == codes::INTERRUPTED { return ProcessErr::Interrupted }
-    if code == codes::INVALID { return ProcessErr::Invalid }
-    if code == codes::TOO_MANY { return ProcessErr::TooMany }
-    ProcessErr::Other
+ProcessErr error(i64 code) => match code {
+    codes::NOT_FOUND => ProcessErr::NotFound,
+    codes::DENIED => ProcessErr::Denied,
+    codes::INTERRUPTED => ProcessErr::Interrupted,
+    codes::INVALID => ProcessErr::Invalid,
+    codes::TOO_MANY => ProcessErr::TooMany,
+    _ => ProcessErr::Other,
 }
 
 /// The id of the running process.

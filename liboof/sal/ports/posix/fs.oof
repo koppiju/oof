@@ -39,20 +39,20 @@ pub enum FsErr(
 /// The file system error of the helper error code `code`.
 /// Callers pass `0 -% n` for a helper result `n < 0`: the code itself for every `-code`, and for `i64::MIN`, which no
 /// helper returns, an unknown code (the `Other` error) instead of a panic.
-FsErr error(i64 code) {
-    if code == codes::NOT_FOUND { return FsErr::NotFound }
-    if code == codes::DENIED { return FsErr::Denied }
-    if code == codes::EXISTS { return FsErr::Exists }
-    if code == codes::IS_DIR { return FsErr::IsDir }
-    if code == codes::NOT_DIR { return FsErr::NotDir }
-    if code == codes::NO_SPACE { return FsErr::NoSpace }
-    if code == codes::INTERRUPTED { return FsErr::Interrupted }
-    if code == codes::INVALID { return FsErr::Invalid }
-    if code == codes::UNSUPPORTED { return FsErr::Unsupported }
-    if code == codes::NOT_EMPTY { return FsErr::NotEmpty }
-    if code == codes::BUSY { return FsErr::Busy }
-    if code == codes::TOO_MANY { return FsErr::TooMany }
-    FsErr::Other
+FsErr error(i64 code) => match code {
+    codes::NOT_FOUND => FsErr::NotFound,
+    codes::DENIED => FsErr::Denied,
+    codes::EXISTS => FsErr::Exists,
+    codes::IS_DIR => FsErr::IsDir,
+    codes::NOT_DIR => FsErr::NotDir,
+    codes::NO_SPACE => FsErr::NoSpace,
+    codes::INTERRUPTED => FsErr::Interrupted,
+    codes::INVALID => FsErr::Invalid,
+    codes::UNSUPPORTED => FsErr::Unsupported,
+    codes::NOT_EMPTY => FsErr::NotEmpty,
+    codes::BUSY => FsErr::Busy,
+    codes::TOO_MANY => FsErr::TooMany,
+    _ => FsErr::Other,
 }
 
 /// The result of a helper call that returns a count or `-code`.

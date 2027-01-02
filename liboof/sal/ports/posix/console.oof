@@ -29,14 +29,14 @@ pub enum ConsoleErr(
 /// The console error of the helper error code `code`.
 /// Callers pass `0 -% n` for a helper result `n < 0`: the code itself for every `-code`, and for `i64::MIN`, which no
 /// helper returns, an unknown code (the `Other` error) instead of a panic.
-ConsoleErr error(i64 code) {
-    if code == codes::BROKEN_PIPE { return ConsoleErr::BrokenPipe }
-    if code == codes::INTERRUPTED { return ConsoleErr::Interrupted }
-    if code == codes::NO_SPACE { return ConsoleErr::NoSpace }
-    if code == codes::INVALID { return ConsoleErr::Invalid }
-    if code == codes::NOT_TERMINAL { return ConsoleErr::NotTerminal }
-    if code == codes::BUSY { return ConsoleErr::Busy }
-    ConsoleErr::Other
+ConsoleErr error(i64 code) => match code {
+    codes::BROKEN_PIPE => ConsoleErr::BrokenPipe,
+    codes::INTERRUPTED => ConsoleErr::Interrupted,
+    codes::NO_SPACE => ConsoleErr::NoSpace,
+    codes::INVALID => ConsoleErr::Invalid,
+    codes::NOT_TERMINAL => ConsoleErr::NotTerminal,
+    codes::BUSY => ConsoleErr::Busy,
+    _ => ConsoleErr::Other,
 }
 
 // Text (`[]char`) and binary data (`[]u8`) are both bytes to the console: the functions taking or filling a buffer
