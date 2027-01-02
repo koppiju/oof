@@ -33,7 +33,22 @@ fn templates_are_code_spliced_from_parts_and_holes() {
 #[test]
 fn template_syntax_is_checked_with_the_holes_in_place() {
     err_labeled(&generator("code { impl X for { } }"), "expected", &["in this template"]);
-    err(&generator("code { u32 f( => 1 }"), "a template holds items, members of an impl or statements");
+    err(&generator("code { u32 f( => 1 }"), "a template holds items, members of an impl, statements, or elements of a list");
+}
+
+#[test]
+fn templates_hold_elements_of_lists() {
+    // the arms of a `match`, one by one
+    ok(&generator(
+        "mut arms := Code::empty()\nfor f in &s.fields {\n    arms = code {\n        $arms\n        \
+         $(meta::text(\"x\")) => $(meta::int(1)),\n        Kind::B(n) if n > 0 => { }\n    }\n}\n\
+         code {\n    u32 f(u32 n) {\n        match n {\n            $arms\n            _ => 0,\n        }\n    }\n}",
+    ));
+    // fields, parameters and arguments
+    ok(&generator("more := code { u32 a: a > 0, pub [char] b = \"x\", }\ncode {\n    struct S(\n        $more\n        u8 c,\n    )\n}"));
+    ok(&generator("more := code { mut u32 a, &mut u32 b, }\ncode {\n    u0 f(\n        $more\n    ) {}\n}"));
+    ok(&generator("more := code { 1, f(2), }\ncode {\n    u32 x = g(\n        $more\n        3,\n    )\n}"));
+    err(&generator("code { 1 => 2 3 => 4 }"), "elements of a list (arms of a `match`");
 }
 
 #[test]

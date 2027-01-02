@@ -625,7 +625,7 @@ impl Parser {
     }
 
     /// `( [ [name :] e {, [name :] e} [,] ] )`
-    fn call_args(&mut self) -> PResult<Vec<Arg>> {
+    pub(super) fn call_args(&mut self) -> PResult<Vec<Arg>> {
         self.delimited(false, |p| p.call_args_inner())
     }
 
@@ -1319,10 +1319,16 @@ impl Parser {
         let scrutinee = self.expr();
         self.brace_ends = saved;
         let scrutinee = scrutinee?;
-        self.delimited(true, |p| p.match_arms(scrutinee))
+        let arms = self.arms()?;
+        Ok(ExprKind::Match { scrutinee: Box::new(scrutinee), arms })
     }
 
-    fn match_arms(&mut self, scrutinee: Expr) -> PResult<ExprKind> {
+    /// `{ arm .. }`, the arms of a `match`.
+    pub(super) fn arms(&mut self) -> PResult<Vec<MatchArm>> {
+        self.delimited(true, |p| p.arms_inner())
+    }
+
+    fn arms_inner(&mut self) -> PResult<Vec<MatchArm>> {
         self.expect(Punct::LBrace)?;
         let mut arms = Vec::new();
         while !self.at(Punct::RBrace) && !self.at_eof() {
@@ -1338,7 +1344,7 @@ impl Parser {
             }
         }
         self.expect(Punct::RBrace)?;
-        Ok(ExprKind::Match { scrutinee: Box::new(scrutinee), arms })
+        Ok(arms)
     }
 
     /// `pattern [if guard] => (expr , | block_like [,])`; the last `,` may be omitted.

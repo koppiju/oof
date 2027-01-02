@@ -96,8 +96,9 @@ Code derive_field_count(&Struct s) {
 }
 ```
 
-1. A template contains items, functions of an `impl` block, or statements. A hole on a line of its own stands for any
-   number of these. Every other hole stands for a name, a type or an expression.
+1. A template contains items, functions of an `impl` block, statements, or elements of a list with a `,` after each: the
+   arms of a `match`, fields, parameters or arguments. A hole on a line of its own stands for any number of these. Every
+   other hole stands for a name, a type or an expression.
 2. The syntax of a template is checked when the library is compiled.
 3. A hole uses up its `Code` value. If the value is needed again, splice in a copy: `$(c.copy())`.
 4. These functions make small pieces of code:
@@ -126,6 +127,30 @@ Code derive_field_count(&Struct s) {
    different names: the template can use any name, whatever the user's module declares, and a default value `= out()` still
    calls the function of the user. A variable that the template declares with a name of the user, `$(f.name.copy()) := 0`,
    is a name of the user.
+
+The code of an implementation often grows in a loop, one step for each field. This generator collects the arms of a `match`:
+
+```oof,item
+@implements(Named)
+Code derive_named(&Enum e) {
+    mut arms := Code::empty()
+    for v in &e.variants {
+        arms = code {
+            $arms
+            $(e.ty.copy())::$(v.name.copy()) => $(meta::text(v.name.plain())),
+        }
+    }
+    code {
+        impl Named for $(e.ty.copy()) {
+            []char .name() {
+                match *this {
+                    $arms
+                }
+            }
+        }
+    }
+}
+```
 
 `code` is not a keyword. It starts a template only directly before `{`.
 

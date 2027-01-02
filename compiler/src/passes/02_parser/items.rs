@@ -608,7 +608,7 @@ impl Parser {
     }
 
     /// `( [ [pub] T name [: cond] [= value] {, ...} [,] ] )`: the fields of the struct `name` with the parameters `generics`
-    fn field_defs(&mut self, name: &Ident, generics: &[GenericParam]) -> PResult<Vec<FieldDef>> {
+    pub(super) fn field_defs(&mut self, name: &Ident, generics: &[GenericParam]) -> PResult<Vec<FieldDef>> {
         if self.at(Punct::LBrace) {
             let span = self.span();
             self.error_hint(

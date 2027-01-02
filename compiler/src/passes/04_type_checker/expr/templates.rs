@@ -48,8 +48,9 @@ impl<'p> Checker<'p> {
             let d = first.labels.into_iter().fold(self.err(first.span, first.msg), |d, (s, m)| d.local_label(s, m));
             let d = first.notes.into_iter().fold(d, |d, n| d.note(n));
             let d = d.local_label(Span::new(span.lo, content.lo), "in this template").note(
-                "a template holds items, members of an impl or statements; a hole on a line of its own stands for \
-                 any number of them, any other hole for a name, a type or an expression",
+                "a template holds items, members of an impl, statements, or elements of a list (arms of a `match`, \
+                 fields, parameters, arguments) with a `,` after each; a hole on a line of its own stands for any \
+                 number of them, any other hole for a name, a type or an expression",
             );
             self.emit(d);
         }

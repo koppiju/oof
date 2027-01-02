@@ -3,7 +3,7 @@
 //!
 //! The parser keeps the content as written and parses the holes as expressions ([`Parser::template`]). Whether the
 //! content is valid code is checked separately ([`template_syntax`], called by the type checker): with the holes
-//! replaced, it must parse as items, as members of an impl or as the statements of a block.
+//! replaced, it must parse as items, as members of an impl, as the statements of a block or as elements of a list.
 
 use super::expr::mk;
 use super::{PResult, ParseError, Parser, parse_type, with_parser_stack};
@@ -20,6 +20,12 @@ pub enum TemplateSyntax {
     Members,
     /// statements of a block, optionally ending with a value
     Body,
+    /// arms of a `match`
+    Arms,
+    /// fields of a struct or parameters of a function
+    Fields,
+    /// arguments of a call or elements of a list
+    Elements,
 }
 
 impl Parser {
@@ -93,29 +99,36 @@ impl Parser {
 }
 
 /// Checks that the content `content` of a template in `source`, with holes at `holes`, is code: items, members of
-/// an impl or the statements of a block. A hole on a line of its own stands for any number of these and is left out;
+/// an impl, the statements of a block, or a part of a list (the arms of a `match`, fields, parameters, arguments), with a
+/// `,` after each element. A hole on a line of its own stands for any number of these and is left out;
 /// any other hole stands for a name, a type or an expression and is replaced by a name. Returns what the content is,
 /// or the syntax errors (at their places in `source`) of the form that parsed furthest.
 pub fn template_syntax(source: &str, content: Span, holes: &[Span]) -> Result<TemplateSyntax, Vec<ParseError>> {
     let text = without_holes(source, content, holes);
-    let wrapped = format!("{{{text}}}");
+    let (braces, parens) = (format!("{{{text}}}"), format!("({text})"));
+    // parses `text`, the content with `before` bytes in front of it, as `syntax`
+    let attempt = |syntax: TemplateSyntax, text: &str, before: isize, parse: &dyn Fn(&mut Parser) -> PResult<()>| {
+        let mut p = Parser::new(text);
+        let parsed = parse(&mut p);
+        if parsed.is_ok() && !p.at_eof() {
+            p.push_error(ParseError::new("expected the end of the template", p.span()));
+        }
+        (syntax, shifted(p.finish(), content.lo as isize - before))
+    };
+    let of_no_struct = Ident { name: String::new(), span: content };
     let attempts = with_parser_stack(|| {
-        let items = {
-            let mut p = Parser::new(&text);
-            p.module();
-            (TemplateSyntax::Items, shifted(p.finish(), content.lo as isize))
-        };
-        let members = {
-            let mut p = Parser::new(&wrapped);
-            let _ = p.members();
-            (TemplateSyntax::Members, shifted(p.finish(), content.lo as isize - 1))
-        };
-        let body = {
-            let mut p = Parser::new(&wrapped);
-            let _ = p.block();
-            (TemplateSyntax::Body, shifted(p.finish(), content.lo as isize - 1))
-        };
-        [items, members, body]
+        [
+            attempt(TemplateSyntax::Items, &text, 0, &|p| {
+                p.module();
+                Ok(())
+            }),
+            attempt(TemplateSyntax::Members, &braces, 1, &|p| p.members().map(drop)),
+            attempt(TemplateSyntax::Body, &braces, 1, &|p| p.block().map(drop)),
+            attempt(TemplateSyntax::Arms, &braces, 1, &|p| p.arms().map(drop)),
+            attempt(TemplateSyntax::Fields, &parens, 1, &|p| p.field_defs(&of_no_struct, &[]).map(drop)),
+            attempt(TemplateSyntax::Fields, &parens, 1, &|p| p.params().map(drop)),
+            attempt(TemplateSyntax::Elements, &parens, 1, &|p| p.call_args().map(drop)),
+        ]
     });
     if let Some((kind, _)) = attempts.iter().find(|(_, errors)| errors.is_empty()) {
         return Ok(*kind);
