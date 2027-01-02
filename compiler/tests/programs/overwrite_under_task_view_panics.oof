@@ -1,7 +1,8 @@
 //@ panic: conflicts with the shared view of a running task
 // A running task holds its view of what it uses from its start to its join, so the check before the old value is
 // destroyed already sees the task: overwriting `a.slot` through `l` stops there, and no task can begin a view between
-// the destruction and the store.
+// the destruction and the store. The task may still print or not before the program stops, so it prints to stderr, which
+// the comparison of the modes ignores.
 use std.io
 use std.thread
 struct E(*mut i64 p)
@@ -16,8 +17,8 @@ u8 main() {
     &mut M l = if n > 2 { &mut a } else { &mut b }
     future := thread::spawn {
         match &a.slot {
-            S::A(e) => io::println(f"{*e.p}"),
-            S::B(v) => io::println(f"{v}"),
+            S::A(e) => io::eprintln(f"{*e.p}"),
+            S::B(v) => io::eprintln(f"{v}"),
         }
     }
     l.slot = S::B(7)
