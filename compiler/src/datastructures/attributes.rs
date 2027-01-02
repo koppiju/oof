@@ -305,6 +305,7 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
             "cancel_without_check",
             "inferred_error_set",
             "unchanged_condition",
+            "type_dependent_move",
         ],
         optional_args: false,
         doc: "silences the named warnings in the item",

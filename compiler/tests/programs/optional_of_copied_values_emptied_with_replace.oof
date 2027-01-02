@@ -7,6 +7,7 @@ struct Queue(?Job pending, u32 done)
 
 struct Slot[T](?T value)
 impl Slot[T] {
+    @allow(type_dependent_move)
     ?T mut.get() { this.value }
     ?T mut.take() { replace(&mut this.value, none) }
 }

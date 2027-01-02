@@ -187,6 +187,11 @@ For a generic type, the answer depends on the type arguments: after `struct Box[
 `Box[[char]]` is moved, and so is a `Box[&mut u32]` or a `Box[#u8]`. `@copy struct Box[T](T value)` allows only copy types for
 `T` ([Generic structs](../types/generics.md#generic-structs)).
 
+Whether a type is copied also decides whether an optional is [emptied](#moving-through-a-link): `x := this.slot` leaves `none`
+in the slot if the value is moved, but the value stays there if it is copied. If the slot must be empty afterwards, use
+[`replace`](#explicit-moves-and-swaps), which empties it for every type: `x := replace(&mut this.slot, none)`. The compiler
+[warns](../../compiler-reference/book/warnings.html#type_dependent_move) if this depends on a type parameter.
+
 The size makes no difference: a struct with a field `[u8; 4096]` is copied, too, and each copy costs time. Pass a link to it.
 
 `Copy` is also a [trait](../items/traits.md#copy), which generic code can ask for. It cannot be implemented by hand.

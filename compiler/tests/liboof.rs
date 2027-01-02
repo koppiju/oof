@@ -107,6 +107,8 @@ fn the_library_needs_no_runtime_checks() {
         let options = library_options();
         let compiled = compile(&file, None, options).unwrap_or_else(|e| panic!("{}: {}", file.display(), e.join("\n")));
         offending.extend(library_violations(&file, &compiled.report));
+        // moves in the generic code of the library that empty a place for some type arguments only
+        offending.extend(compiled.warnings.iter().filter(|w| w.contains("whether this empties")).cloned());
         let own_checks = compiled.report.items.iter().flat_map(|i| &i.entries).any(|e| library_module(&e.location).is_none());
         let is_library_op = |e: &ReportEntry| library_module(&e.location).is_some() && !checks_memory_of_the_program(e);
         let library_ops = compiled.report.items.iter().flat_map(|i| &i.entries).any(is_library_op);

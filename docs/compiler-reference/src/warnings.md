@@ -107,6 +107,13 @@ that ends it. Three ways to solve it:
 - Change `this.pending` in the loop.
 - Declare the type of the job `@affine`. Its values are then moved, and a move out of an optional leaves `none`.
 
+### `type_dependent_move`
+
+In generic code, `x := this.slot` with a field `?T slot` leaves `none` in the slot if `T` is a move type such as `[char]`, but
+the slot keeps its value if `T` is a copy type such as `u32`. Write `x := replace(&mut this.slot, none)` to empty the slot for
+every `T`, or take a link, `&this.slot`, to leave the value there. There is no warning if the function assigns to the slot, or if
+the bounds of `T` allow only copy types.
+
 ### `cancel_without_check`
 
 `f->cancel()` is called for a thread that never looks whether it was cancelled. `cancel` cannot interrupt a thread: it asks it

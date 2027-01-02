@@ -475,18 +475,18 @@ pub(crate) fn requirement_violations(
 /// generic items no code instantiates are checked too, and at their definition.
 fn check_generic_items(program: &Program, typed: &Typed, library: LibraryFns) -> Vec<Diag> {
     match monomorphization::check_instances(program, typed, library) {
-        Some((mut program, mut typed)) => mir_build::check_generic(&mut program, &mut typed),
+        Some((mut program, mut checked)) => mir_build::check_generic(&mut program, &mut checked, &typed.generic),
         None => Vec::new(),
     }
 }
 
-/// Adds the errors found on generic items (`generic`) to the diagnostics of MIR construction (`diags`), replacing
+/// Adds the errors and warnings found on generic items (`generic`) to the diagnostics of MIR construction (`diags`), replacing
 /// the same errors reported for their instances: an error is reported once, for the generic item. The diagnostics
 /// of an instance are at the same locations as those of its generic item, since its body is a copy.
 fn merge_generic_diags(diags: &mut Vec<Diag>, generic: Vec<Diag>) {
     type Key = (ModuleId, Span, Option<(ModuleId, Span)>);
     let key = |d: &Diag| -> Key { (d.module, d.span, d.labels.first().map(|l| (l.module, l.span))) };
-    let reported: std::collections::HashSet<Key> = generic.iter().map(key).collect();
+    let reported: std::collections::HashSet<Key> = generic.iter().filter(|d| d.severity == Severity::Error).map(key).collect();
     diags.retain(|d| !reported.contains(&key(d)));
     diags.extend(generic);
 }

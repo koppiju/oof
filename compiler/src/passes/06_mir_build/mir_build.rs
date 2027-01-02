@@ -55,6 +55,7 @@
 //! - `write_access.rs`: the errors for copies and links that take write access out of a frozen value,
 //! - `elaborate.rs`: drop elaboration, with the sub-modules in `elaborate/`: `move_paths`, `dataflow`,
 //!   `diagnostics`, `plan` and `rewrite`,
+//! - `type_dependent_takes.rs`: the warnings for moves in generic items that empty a place for some type arguments only,
 //! - `generic_check.rs`: the errors of generic items found once, at their definition, on their check instances,
 //! - `viewed_globals.rs`: the globals a view may be held on,
 //! - `sites.rs`: instrumentation sites and their final numbering,
@@ -84,6 +85,7 @@ mod ty_cx;
 mod view_links;
 mod viewed_globals;
 mod why_moved;
+mod type_dependent_takes;
 mod write_access;
 
 use crate::datastructures::capabilities::CapDecl;
@@ -217,7 +219,7 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
     let unpacked = lower::structs_unpacked_by_destructor(&tcx, lowered.iter().map(|l| &l.body));
     // phase 3 per body
     let mut elaborated_bodies = Vec::new();
-    for Lowered { module, mut body, mut sites } in lowered {
+    for Lowered { module, mut body, mut sites, .. } in lowered {
         cancel::checkpoint();
         let elaborated = elaborate::elaborate(&tcx, &unpacked, &mut body, &mut sites, module);
         out.diags.extend(elaborated.diags);
@@ -245,6 +247,7 @@ pub fn build(program: &Program, typed: &Typed) -> MirOutput {
 
 /// A body after phase 1 (lowering), with the module of its item and its instrumentation sites.
 struct Lowered {
+    def: DefId,
     module: ModuleId,
     body: mir::Body,
     sites: Sites,
@@ -261,7 +264,7 @@ fn lower_all(tcx: &TyCx) -> (Vec<Lowered>, Vec<Diag>) {
         let mut sites = Sites::default();
         let (body, errors) = lower::lower_body(tcx, def, hir_body, ret, &held, &mut sites);
         diags.extend(errors);
-        lowered.push(Lowered { module, body, sites });
+        lowered.push(Lowered { def, module, body, sites });
     }
     (lowered, diags)
 }

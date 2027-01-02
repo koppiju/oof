@@ -59,10 +59,13 @@ pub enum Lint {
     InferredErrorSet,
     /// a loop condition that takes a value out of a place that keeps it, because the value is copied (`loops`)
     UnchangedCondition,
+    /// a move in a generic item that empties an optional for some type arguments only (reported on its check instance:
+    /// `mir_build::type_dependent_takes`)
+    TypeDependentMove,
 }
 
 impl Lint {
-    pub const ALL: [Lint; 9] = [
+    pub const ALL: [Lint; 10] = [
         Lint::UnusedVariable,
         Lint::UnusedMut,
         Lint::UnusedImport,
@@ -72,6 +75,7 @@ impl Lint {
         Lint::CancelWithoutCheck,
         Lint::InferredErrorSet,
         Lint::UnchangedCondition,
+        Lint::TypeDependentMove,
     ];
 
     /// The name of the lint in `@allow(..)`.
@@ -86,6 +90,7 @@ impl Lint {
             Lint::CancelWithoutCheck => "cancel_without_check",
             Lint::InferredErrorSet => "inferred_error_set",
             Lint::UnchangedCondition => "unchanged_condition",
+            Lint::TypeDependentMove => "type_dependent_move",
         }
     }
 

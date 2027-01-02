@@ -127,6 +127,54 @@ mod tests {
         format!("{}{main}\n", VECTOR.replace("DROP", drop))
     }
 
+    /// The warnings of checking `src` about moves that depend on type arguments.
+    fn warnings(src: &str) -> Vec<Diag> {
+        let mut sources = Overlay::default();
+        let path = PathBuf::from("/virtual/main.oof");
+        sources.set(path.clone(), src.to_string());
+        let checked = check(&path, &Default::default(), &sources, Options::default());
+        checked.unwrap_or_else(|r| panic!("{src}: {:?}", r.diags)).warnings.into_iter().filter(|d| d.msg.starts_with("whether")).collect()
+    }
+
+    /// Whether `x := this.v` empties the optional depends on the type argument, which only `replace` and an assignment to
+    /// the place make irrelevant.
+    #[test]
+    fn moves_that_empty_a_place_for_some_type_arguments() {
+        let src = |bounds: &str, field: &str, body: &str| {
+            format!(
+                "struct Box[T](T v)\nstruct Slot[T{bounds}](?{field} v, [?{field}] all)\nimpl Slot[T{bounds}] {{\n\
+                 \x20   ?{field} mut.pull() {{\n        {}\n    }}\n}}\nu8 main() {{ 0 }}",
+                body.replace('\n', "\n        ")
+            )
+        };
+        for field in ["T", "Box[T]", "(u8, T)"] {
+            for body in ["x := this.v\nx", "this.v", "if some(x) = this.v { return some(x) }\nnone", "this.all[0]", "l := &mut this.v\n*l", "match this.v { some(x) => some(x), none => none }"] {
+                let src = src("", field, body);
+                let found = warnings(&src);
+                let [d] = &found[..] else { panic!("{src}: {found:?}") };
+                let place = if body.contains("all") { "this.all[0]" } else if body.contains("*l") { "*l" } else { "this.v" };
+                assert!(d.msg.starts_with(&format!("whether this empties `{place}`")), "{}", d.msg);
+                assert!(d.hints()[0].starts_with(&format!("write `replace(&mut {place}, none)`")), "{:?}", d.hints());
+                assert!(d.msg.ends_with("depends on the type argument for `T`"), "{}", d.msg);
+                assert!(text(&src, d.span).contains(place), "{}", text(&src, d.span));
+            }
+            for body in [
+                "replace(&mut this.v, none)",
+                "x := this.v\nthis.v = none\nx",
+                "i := 0usize\nx := this.all[i]\nthis.all[i] = none\nx",
+                "mut l := this.pull()\nx := l\nl = none\nx",
+            ] {
+                assert!(warnings(&src("", field, body)).is_empty(), "{field}: {body}");
+            }
+        }
+        assert!(warnings(&src(": Copy", "T", "this.v")).is_empty());
+        assert!(warnings(&format!("use std.num::{{ int }}\n{}", src(": int", "T", "this.v"))).is_empty());
+        assert!(warnings(&src("", "[T]", "this.v")).is_empty(), "always moved");
+        assert!(warnings(&src("", "&T", "this.v")).is_empty(), "always copied");
+        let allowed = src("", "T", "this.v").replace("?T mut.pull", "@allow(type_dependent_move)\n?T mut.pull");
+        assert!(warnings(&allowed).is_empty());
+    }
+
     #[test]
     fn destructor_of_an_uninstantiated_generic_struct_must_consume_its_owning_pointer() {
         let src = vector("", "");

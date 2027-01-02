@@ -25,9 +25,11 @@
 
 use std::collections::HashSet;
 
+use super::type_dependent_takes::type_dependent_takes;
 use super::{Lowered, TyCx, elaborate, lift, lower, lower_all};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::ModuleId;
+use crate::datastructures::types::generics::GenericItems;
 use crate::datastructures::types::sigs::Typed;
 use crate::passes::resolver::Program;
 use crate::utils::cancel;
@@ -35,14 +37,23 @@ use crate::utils::diag::Diag;
 
 /// The errors of the check instances of generic items (`program` and `typed` from `check_instances`) that hold for
 /// every type argument (see the module documentation).
-pub fn check_generic(program: &mut Program, typed: &mut Typed) -> Vec<Diag> {
+///
+/// `generic`: the generic items they are made from. The result also contains the warnings of `type_dependent_takes`.
+pub fn check_generic(program: &mut Program, typed: &mut Typed, generic: &GenericItems) -> Vec<Diag> {
     lift(program, typed);
-    let Found { mut linearity, transfers } = check(&TyCx::new(program, typed));
+    let tcx = TyCx::new(program, typed);
+    let (lowered, errors) = lower_all(&tcx);
+    let warnings: Vec<Diag> =
+        lowered.iter().flat_map(|l| type_dependent_takes(&tcx, generic, l.def, &l.body)).collect();
+    let Found { mut linearity, transfers } = check(&tcx, lowered, errors);
     if !transfers.is_empty() {
-        let with_copies = check(&TyCx::new(program, typed).assuming_copy_params());
+        let tcx = TyCx::new(program, typed).assuming_copy_params();
+        let (lowered, errors) = lower_all(&tcx);
+        let with_copies = check(&tcx, lowered, errors);
         let with_copies: HashSet<Key> = with_copies.transfers.iter().map(key).collect();
         linearity.extend(transfers.into_iter().filter(|d| with_copies.contains(&key(d))));
     }
+    linearity.extend(warnings);
     linearity
 }
 
@@ -54,13 +65,12 @@ struct Found {
     transfers: Vec<Diag>,
 }
 
-/// Lowers and elaborates the bodies of `tcx.typed`, collecting their errors.
-fn check(tcx: &TyCx) -> Found {
-    let (lowered, mut transfers) = lower_all(tcx);
+/// Elaborates the lowered bodies of `tcx.typed`, adding their errors to those of lowering (`transfers`).
+fn check(tcx: &TyCx, lowered: Vec<Lowered>, mut transfers: Vec<Diag>) -> Found {
     transfers.extend(lower::moved_fields_read_by_destructors(tcx, lowered.iter().map(|l| (l.module, &l.body))));
     let unpacked = lower::structs_unpacked_by_destructor(tcx, lowered.iter().map(|l| &l.body));
     let mut linearity = Vec::new();
-    for Lowered { module, mut body, mut sites } in lowered {
+    for Lowered { module, mut body, mut sites, .. } in lowered {
         cancel::checkpoint();
         let elaborated = elaborate::elaborate(tcx, &unpacked, &mut body, &mut sites, module);
         transfers.extend(elaborated.diags);
