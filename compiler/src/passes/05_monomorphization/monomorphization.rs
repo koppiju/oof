@@ -261,6 +261,11 @@ impl<'a> Mono<'a> {
             self.rewrite_body(&mut body, &[]);
             self.typed.statics.insert(d, (ty, body));
         }
+        let mut unknown = std::mem::take(&mut self.typed.unknown_statics);
+        for ty in unknown.values_mut() {
+            *ty = self.concrete(*ty, &[]);
+        }
+        self.typed.unknown_statics = unknown;
     }
 
     /// Rewrites the signature of the concrete function `def`: it may mention instances of generic types.

@@ -194,7 +194,6 @@ fn generators_report_errors_at_the_users_code() {
     assert_eq!(e[0].labels[0].msg, "`derive_describe` reports this for `@impl(Describe)`");
 }
 
-/// The one error of the program `POINT` with uses of `Point` as a `Describe`, whose generator fails.
 #[test]
 fn uses_of_a_trait_that_was_not_generated_are_no_errors() {
     let main = "use .describe::{ Describe }\nuse std.io\n@impl(Describe)\nstruct Point(i64 x)\n\
@@ -388,5 +387,31 @@ fn incomplete_code_of_the_user_is_an_error_at_its_text() {
     for text in ["{ mut n := 1; n += 1; n }", "1 // one"] {
         let f = spliced(SOURCE, text);
         assert!(errors(&f).is_empty(), "{text}: {:#?}", f.diags);
+    }
+}
+
+/// Asserts that the program `main` with [`LISTING`] is accepted.
+#[track_caller]
+fn accepted(main: &str) {
+    let f = front(main, LISTING);
+    assert!(errors(&f).is_empty(), "{:#?}", f.diags);
+}
+
+#[test]
+fn pure_functions_read_globals_set_at_program_start() {
+    let main = |modifier: &str, read: &str| {
+        format!(
+            "use .describe::{{ Listing }}\nuse std.random\n{modifier}u64 FACTOR = random::try_next() catch 7\n\
+             struct Key(u64 k)\nu64 factor() {{ FACTOR }}\n\
+             impl Eq for Key {{ u1 .eq(&Self other) {{ this.k * {read} == other.k }} }}\n\
+             @impl(Listing)\nstruct P(u32 n)\nu8 main() {{ (Key(1) == Key(2)) as u8 }}\n"
+        )
+    };
+    accepted(&main("", "FACTOR"));
+    accepted(&main("", "factor()"));
+    // a global that changes stays impure, also through a call
+    for read in ["FACTOR", "factor()"] {
+        let f = front(&main("@tls mut ", read), LISTING);
+        assert!(errors(&f).iter().any(|d| d.msg.contains("`@pure`")), "{:#?}", f.diags);
     }
 }

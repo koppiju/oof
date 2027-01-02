@@ -297,6 +297,9 @@ pub struct Typed {
     pub variant_ids: VariantIds,
     /// type and initializer of global variables
     pub statics: HashMap<DefId, (TyId, hir::Body)>,
+    /// the types of the global variables that `statics` leaves out while compile-time evaluation stages (D238): their
+    /// values are not known yet, and no function that is evaluated reads them; empty otherwise
+    pub unknown_statics: HashMap<DefId, TyId>,
     /// the conditions of global variables (D148): every value of the global satisfies it
     pub static_conds: HashMap<DefId, Condition>,
     /// the shared-mutable (`sync`) global variables (`docs/language-reference/src/concurrency.md#global-variables`)

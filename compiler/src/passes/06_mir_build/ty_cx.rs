@@ -486,8 +486,10 @@ impl<'a> TyCx<'a> {
         go(self, ty, &mut FxHashSet::default())
     }
 
+    /// The type of the global `def`, also of one without a value yet ([`Typed::unknown_statics`]).
     pub fn static_ty(&self, def: DefId) -> TyId {
-        self.typed.statics.get(&def).map(|(t, _)| *t).unwrap_or(self.typed.common.error)
+        let known = self.typed.statics.get(&def).map(|(t, _)| *t);
+        known.or_else(|| self.typed.unknown_statics.get(&def).copied()).unwrap_or(self.typed.common.error)
     }
 
     /// Type of the base of a place: its global or its local.

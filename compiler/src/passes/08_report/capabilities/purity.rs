@@ -457,7 +457,8 @@ fn constant_global(rel: &TypeRel, g: DefId) -> bool {
                 | TyKind::Param { .. }
         )
     };
-    typed.statics.get(&g).is_some_and(|(ty, _)| !rel.tcx.reaches(*ty, true, &indirect))
+    let known = typed.statics.contains_key(&g) || typed.unknown_statics.contains_key(&g);
+    known && !rel.tcx.reaches(rel.tcx.static_ty(g), true, &indirect)
 }
 
 /// What a call of `callee` does itself that is a side effect. A call of a function with a body is no site: its

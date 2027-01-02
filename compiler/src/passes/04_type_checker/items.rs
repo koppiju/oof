@@ -403,7 +403,9 @@ impl<'p> Checker<'p> {
     /// Keeps only the immutable globals whose initializers are constant expressions, while compile-time evaluation
     /// stages (D238): the evaluated functions read no other global. `reads` are the globals that the constant
     /// initializers read; one that reads a global without a value yet (it is not among them) is dropped too, and one
-    /// that calls a function (an implicit conversion by a constructor), as the function may do anything.
+    /// that calls a function (an implicit conversion by a constructor), as the function may do anything. The types of the
+    /// dropped ones stay known (`Typed::unknown_statics`): the checks of the
+    /// stage judge the functions that read them as the checks of the program do.
     fn keep_constant_statics(&mut self, reads: &InitDeps) {
         let mut kept = HashSet::new();
         // a global comes after those that its initializer reads
@@ -415,6 +417,7 @@ impl<'p> Checker<'p> {
             }
         }
         self.statics.retain(|d, _| kept.contains(d));
+        self.unknown_statics = self.static_tys.iter().filter(|(d, _)| !kept.contains(*d)).map(|(d, ty)| (*d, *ty)).collect();
         self.init_order.retain(|d| kept.contains(d));
         self.runtime_inits.clear();
     }

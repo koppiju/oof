@@ -65,6 +65,7 @@ impl World {
             fns: HashMap::new(),
             variant_ids: Default::default(),
             statics: HashMap::new(),
+            unknown_statics: HashMap::new(),
             static_conds: HashMap::new(),
             sync_statics: Default::default(),
             tls_statics: Default::default(),

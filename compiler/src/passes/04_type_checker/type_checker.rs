@@ -271,6 +271,8 @@ pub(super) struct Checker<'p> {
     variant_ids: VariantIds,
     static_tys: HashMap<DefId, TyId>,
     statics: HashMap<DefId, (TyId, hir::Body)>,
+    /// see [`Typed::unknown_statics`]
+    unknown_statics: HashMap<DefId, TyId>,
     /// the calls in conditions and `assume` of functions that do not declare `@pure` ([`Typed::pure_uses`])
     pure_uses: Vec<PureUse>,
     /// see [`Typed::static_conds`]
@@ -422,6 +424,7 @@ impl<'p> Checker<'p> {
             variant_ids: VariantIds::default(),
             static_tys: HashMap::new(),
             statics: HashMap::new(),
+            unknown_statics: HashMap::new(),
             pure_uses: Vec::new(),
             static_consts: HashMap::new(),
             linear_globals: HashSet::new(),
@@ -556,6 +559,7 @@ impl<'p> Checker<'p> {
             pure_uses: self.pure_uses,
             pure_fns: FxHashSet::default(),
             statics: self.statics,
+            unknown_statics: self.unknown_statics,
             static_conds: self.static_conds,
             contexts: HashMap::new(),
             joined_params: HashMap::new(),
