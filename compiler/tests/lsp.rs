@@ -3,6 +3,7 @@
 
 mod common;
 
+use std::collections::HashMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ChildStdout, Stdio};
@@ -25,6 +26,8 @@ struct Client {
     next_id: u64,
     /// the capabilities of the server (from the response to `initialize`)
     capabilities: Value,
+    /// the version of the text given last, by document
+    versions: HashMap<String, i32>,
 }
 
 impl Drop for Client {
@@ -87,7 +90,8 @@ impl Client {
                 }
             }
         });
-        let mut client = Client { child, stdin, messages, next_id: 0, capabilities: Value::Null };
+        let mut client =
+            Client { child, stdin, messages, next_id: 0, capabilities: Value::Null, versions: HashMap::new() };
         let result = client.request("initialize", json!({ "capabilities": capabilities, "initializationOptions": options }));
         client.capabilities = result["capabilities"].clone();
         assert_eq!(result["capabilities"]["textDocumentSync"]["change"], json!(1), "full synchronization");
@@ -140,20 +144,33 @@ impl Client {
 
     fn open(&mut self, uri: &str, text: &str) {
         let doc = json!({ "uri": uri, "languageId": "oof", "version": 1, "text": text });
+        self.versions.insert(uri.to_string(), 1);
         self.notify("textDocument/didOpen", json!({ "textDocument": doc }));
     }
 
     fn change(&mut self, uri: &str, version: i32, text: &str) {
         let doc = json!({ "uri": uri, "version": version });
+        self.versions.insert(uri.to_string(), version);
         self.notify("textDocument/didChange", json!({ "textDocument": doc, "contentChanges": [{ "text": text }] }));
     }
 
-    /// The diagnostics of the next `publishDiagnostics` notification for `uri`.
+    fn close(&mut self, uri: &str) {
+        self.versions.remove(uri);
+        self.notify("textDocument/didClose", json!({ "textDocument": { "uri": uri } }));
+    }
+
+    /// The diagnostics of the next `publishDiagnostics` notification for the present text of `uri` (one for an older
+    /// text may still arrive after a change).
     fn diagnostics(&mut self, uri: &str) -> Vec<Value> {
+        let version = json!(self.versions.get(uri));
         loop {
             let message = self.receive();
-            if message["method"] == json!("textDocument/publishDiagnostics") && message["params"]["uri"] == json!(uri) {
-                return message["params"]["diagnostics"].as_array().unwrap().clone();
+            let params = &message["params"];
+            if message["method"] == json!("textDocument/publishDiagnostics")
+                && params["uri"] == json!(uri)
+                && params["version"] == version
+            {
+                return params["diagnostics"].as_array().unwrap().clone();
             }
         }
     }
@@ -1048,7 +1065,7 @@ fn unsaved_modules_are_checked_with_their_program() {
     assert_eq!(diagnostics.len(), 1, "{diagnostics:#?}");
     assert_eq!(diagnostics[0]["severity"], json!(1));
     // closing the module brings back the file on disk, which has no errors
-    client.notify("textDocument/didClose", json!({ "textDocument": { "uri": util } }));
+    client.close(&util);
     assert_eq!(client.diagnostics(&util), Vec::<Value>::new());
     client.shutdown();
 }

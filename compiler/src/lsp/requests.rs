@@ -11,7 +11,7 @@ use lsp_types::{
     OneOf, ReferenceParams, RenameOptions, RenameParams, SaveOptions, SemanticTokensParams, SemanticTokensResult,
     SemanticTokensServerCapabilities, ServerCapabilities, SignatureHelpOptions, SignatureHelpParams,
     TextDocumentPositionParams, TextDocumentSyncCapability, TextDocumentSyncKind, TextDocumentSyncOptions,
-    TextDocumentSyncSaveOptions, Url, WorkDoneProgressOptions, WorkspaceEdit,
+    TextDocumentSyncSaveOptions, Url, VersionedTextDocumentIdentifier, WorkDoneProgressOptions, WorkspaceEdit,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value;
@@ -112,7 +112,7 @@ pub fn command_edit(params: Value) -> Result<ApplyWorkspaceEditParams, RequestEr
 pub struct Documents<'s> {
     pub analysis: &'s Analysis,
     /// the open documents, by path, with the URI the client opened them with
-    pub open: &'s BTreeMap<PathBuf, Url>,
+    pub open: &'s BTreeMap<PathBuf, VersionedTextDocumentIdentifier>,
     /// the contents of the open documents (and the files on disk)
     pub sources: &'s Overlay,
     /// the settings given by the client
@@ -221,9 +221,9 @@ impl Documents<'_> {
 
 /// The URI of a file as the client spelled it when it opened the file (clients may escape characters differently),
 /// or `uri` itself for files that are not open.
-pub fn client_uri(open: &BTreeMap<PathBuf, Url>, uri: Url) -> Url {
+pub fn client_uri(open: &BTreeMap<PathBuf, VersionedTextDocumentIdentifier>, uri: Url) -> Url {
     let opened = uri.to_file_path().ok().and_then(|path| open.get(&path));
-    opened.cloned().unwrap_or(uri)
+    opened.map_or(uri, |document| document.uri.clone())
 }
 
 /// The parameters of a request, or the error response if they are malformed.

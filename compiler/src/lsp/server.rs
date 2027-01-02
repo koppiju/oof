@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use lsp_types::{
     Diagnostic, DidChangeTextDocumentParams, DidCloseTextDocumentParams, DidOpenTextDocumentParams, InitializeResult,
-    LogMessageParams, MessageType, PublishDiagnosticsParams, ServerInfo, Url,
+    LogMessageParams, MessageType, PublishDiagnosticsParams, ServerInfo, TextDocumentItem, Url,
+    VersionedTextDocumentIdentifier,
 };
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -134,8 +135,8 @@ pub struct Server {
     state: State,
     /// the contents of the open documents, which the pipeline reads instead of the files on disk
     overlay: Overlay,
-    /// the open documents, by path
-    open: BTreeMap<PathBuf, Url>,
+    /// the open documents, by path: the URI and the version of the text that the client gave
+    open: BTreeMap<PathBuf, VersionedTextDocumentIdentifier>,
     /// the diagnostics in the editor, for the files that have some
     published: BTreeMap<Url, Vec<Diagnostic>>,
     /// the last front end analysis, which answers the requests
@@ -325,7 +326,8 @@ impl Server {
         match method {
             "textDocument/didOpen" => {
                 if let Some(p) = parse::<DidOpenTextDocumentParams>(params) {
-                    self.set_document(p.text_document.uri, p.text_document.text, Duration::ZERO);
+                    let TextDocumentItem { uri, version, text, .. } = p.text_document;
+                    self.set_document(VersionedTextDocumentIdentifier { uri, version }, text, Duration::ZERO);
                 }
             }
             "textDocument/didChange" => {
@@ -333,7 +335,7 @@ impl Server {
                 if let Some(p) = parse::<DidChangeTextDocumentParams>(params)
                     && let Some(change) = p.content_changes.into_iter().last()
                 {
-                    self.set_document(p.text_document.uri, change.text, self.settings.diagnostics_delay);
+                    self.set_document(p.text_document, change.text, self.settings.diagnostics_delay);
                 }
             }
             "textDocument/didClose" => {
@@ -360,10 +362,10 @@ impl Server {
     }
 
     /// Takes over the text of a document; its diagnostics are due after `delay`.
-    fn set_document(&mut self, uri: Url, text: String, delay: Duration) {
-        let Ok(path) = uri.to_file_path() else { return };
+    fn set_document(&mut self, document: VersionedTextDocumentIdentifier, text: String, delay: Duration) {
+        let Ok(path) = document.uri.to_file_path() else { return };
         self.overlay.set(path.clone(), text);
-        self.open.insert(path.clone(), uri);
+        self.open.insert(path.clone(), document);
         self.changed(Some(path), delay);
     }
 
@@ -537,7 +539,8 @@ impl Server {
     }
 
     /// Publishes the diagnostics of every open document and of every other file that has diagnostics now or had some
-    /// before (which clears them): the document edited last first, then the other open documents.
+    /// before (which clears them): the document edited last first, then the other open documents. The version of an open
+    /// document tells the client which text its diagnostics are about.
     fn publish_diagnostics<W: Write>(&mut self, out: &mut Sender<W>) -> io::Result<()> {
         self.publish(out, Scope::All)
     }
@@ -563,7 +566,8 @@ impl Server {
             if is_unchanged && (scope == Scope::Changed || (diagnostics.is_empty() && !is_open(&path))) {
                 continue;
             }
-            let params = PublishDiagnosticsParams { uri, diagnostics, version: None };
+            let version = path.and_then(|path| self.open.get(&path)).map(|document| document.version);
+            let params = PublishDiagnosticsParams { uri, diagnostics, version };
             out.notify("textDocument/publishDiagnostics", to_value(params))?;
         }
         Ok(())
