@@ -7,11 +7,15 @@
 //! over `&mut`), a mutable `lock` of it. Changes through an owner or a link held by the variable change the
 //! target, not the variable, and need no `mut`.
 //!
+//! A copy that is changed but never read is the same mistake without a pattern: `mut x := xs[i]`, `for mut x in xs`
+//! ([`ChangedCopy`]).
+//!
 //! Each variable gets at most one of the warnings: lost changes before unused before unneeded `mut`. Lost changes are
 //! a value that is never read, so the name `_..` and `@allow(unused_variable)` silence them like an unused variable.
 
+use super::places::{Access, is_place};
 use super::{Lint, Lints};
-use crate::datastructures::ir::hir::{self, Coercion, ElemAccess, ExprId, ExprKind, ForIter, LocalId, LocalKind};
+use crate::datastructures::ir::hir::{self, Coercion, ElemAccess, ExprId, ExprKind, ForIter, LocalId, LocalKind, Stmt};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::TakenOut;
@@ -32,6 +36,15 @@ struct LocalUses {
     only_assigned: Vec<bool>,
     /// the variables of `for` loops
     loop_vars: Vec<LocalId>,
+    /// the variables that start as a copy of the value in a place
+    copies: Vec<ChangedCopy>,
+}
+
+/// A variable that holds a copy of the value in the place `place`, or, one after the other, of its elements.
+struct ChangedCopy {
+    local: LocalId,
+    place: ExprId,
+    elements: bool,
 }
 
 impl LocalUses {
@@ -44,6 +57,7 @@ impl LocalUses {
             assignments: vec![Vec::new(); n],
             only_assigned: vec![true; n],
             loop_vars: Vec::new(),
+            copies: Vec::new(),
         };
         let parents = parent_exprs(body);
         let link_bindings: Vec<LocalId> = body
@@ -63,7 +77,7 @@ impl LocalUses {
                     if target.is_none() {
                         uses.reads[l.0 as usize] += 1;
                     }
-                    match assignment_through(body, &parents, id) {
+                    match assignment_through(lints, body, &parents, id) {
                         Some(span) => uses.assignments[l.0 as usize].push(span),
                         None => uses.only_assigned[l.0 as usize] = false,
                     }
@@ -75,6 +89,7 @@ impl LocalUses {
                     if let ExprKind::For { binding, .. } = e.kind {
                         uses.loop_vars.push(binding);
                     }
+                    uses.copies.extend(copies_made(lints, body, &e.kind));
                     for place in changed_places(lints, &e.kind, e.ty) {
                         if let Some(l) = roots.root(place) {
                             uses.written[l.0 as usize] = true;
@@ -108,6 +123,15 @@ impl Lints<'_> {
             {
                 if !silenced {
                     self.diags.push(self.lost_changes(module, decl, taken, *first));
+                }
+            } else if let Some(copy) = uses.copies.iter().find(|c| c.local == l)
+                && uses.only_assigned[idx]
+                // (a variable that is only replaced as a whole is just unused)
+                && uses.reads[idx] > 0
+                && let Some(first) = uses.assignments[idx].first()
+            {
+                if !silenced {
+                    self.diags.push(self.changed_copy(module, body, copy, *first));
                 }
             } else if uses.reads[idx] == 0 && decl.kind != LocalKind::Param && !silenced {
                 let loop_var = uses.loop_vars.contains(&l);
@@ -185,6 +209,33 @@ impl Lints<'_> {
             .hint(taken.in_place_hint(text, name))
             .note(Lint::UnusedVariable.allow_note())
     }
+
+    /// The warning for the variable of `copy`, which is only assigned to (`first`: the first assignment).
+    fn changed_copy(&self, module: ModuleId, body: &hir::Body, copy: &ChangedCopy, first: Span) -> Diag {
+        let (decl, place) = (body.local(copy.local), body.expr(copy.place).span);
+        let (name, text) = (&decl.name, self.text(module, place));
+        let (source, change) = match copy.elements {
+            true => (
+                format!("`{name}` is a copy of each element of this place"),
+                format!("loop over links to change the elements in place: `for {name} in &mut {text}`"),
+            ),
+            false => (
+                format!("`{name}` is a copy of the value in this place"),
+                format!("link to the place to change its value: `{name} := &mut {text}`"),
+            ),
+        };
+        let hint = match self.access(body, copy.place) {
+            Access::Mutable => change,
+            Access::Variable(l) => format!("declare `{}` `mut` and {change}", body.local(l).name),
+            Access::ReadOnly => format!("remove the change: `{text}` is read-only here, so it cannot be changed in place either"),
+        };
+        Diag::warning(module, decl.span, format!("the changes to `{name}` are lost"))
+            .local_label(place, source)
+            .local_label(first, format!("only the copy is changed here, and nothing reads `{name}` afterwards"))
+            .note(format!("`{name}` has a copy type: changing the copy does not change `{text}`"))
+            .hint(hint)
+            .note(Lint::UnusedVariable.allow_note())
+    }
 }
 
 /// The span of the keyword `mut` declaring the variable whose name is at `name`: the last `mut` before the name on
@@ -203,7 +254,7 @@ fn mut_keyword(source: &str, name: Span) -> Option<Span> {
 }
 
 /// The parent of every expression of `body`.
-fn parent_exprs(body: &hir::Body) -> Vec<Option<ExprId>> {
+pub(super) fn parent_exprs(body: &hir::Body) -> Vec<Option<ExprId>> {
     let mut parents = vec![None; body.exprs.len()];
     for (i, e) in body.exprs.iter().enumerate() {
         for c in e.kind.children().0 {
@@ -224,21 +275,45 @@ fn plain_assignment_target(body: &hir::Body, parents: &[Option<ExprId>], u: Expr
 
 /// The span of the assignment whose target is the use `u` of a variable or a part of it (`x = ..`, `x.f += ..`,
 /// `x.items[i] = ..`); `None` if the use reads, moves or links the variable.
-fn assignment_through(body: &hir::Body, parents: &[Option<ExprId>], u: ExprId) -> Option<Span> {
+fn assignment_through(lints: &Lints<'_>, body: &hir::Body, parents: &[Option<ExprId>], u: ExprId) -> Option<Span> {
     let mut child = u;
     loop {
         let parent = parents[child.0 as usize]?;
         let pe = body.expr(parent);
+        // an element of a slice, or behind a raw pointer, is no part of the variable
+        let holds_elements = |e: ExprId| {
+            matches!(lints.typed.types.kind(body.expr(e).ty), TyKind::Array { .. } | TyKind::Buffer(_))
+        };
         match pe.kind {
-            ExprKind::Field { base, .. } | ExprKind::Index { base, .. } if base == child => child = parent,
+            ExprKind::Field { base, .. } if base == child => child = parent,
+            ExprKind::Index { base, .. } if base == child && holds_elements(base) => child = parent,
             ExprKind::Assign { place, .. } if place == child => return Some(pe.span),
             _ => return None,
         }
     }
 }
 
+/// The variables that the expression `kind` declares as copies of the value in a place.
+fn copies_made(lints: &Lints<'_>, body: &hir::Body, kind: &ExprKind) -> Vec<ChangedCopy> {
+    match kind {
+        ExprKind::For { binding, iter: ForIter::Elements { seq, access: ElemAccess::Copy }, .. } => {
+            vec![ChangedCopy { local: *binding, place: *seq, elements: true }]
+        }
+        ExprKind::Block(block) => {
+            let copy = |s: &Stmt| match s {
+                Stmt::Local { local, init: Some(init) } if is_place(body, *init) && lints.typed.is_copy(body.expr(*init).ty) => {
+                    Some(ChangedCopy { local: *local, place: *init, elements: false })
+                }
+                _ => None,
+            };
+            block.stmts.iter().filter_map(copy).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// The places the expression `kind` (of type `ty`) changes in place or takes a mutable link or slice of.
-fn changed_places(lints: &Lints<'_>, kind: &ExprKind, ty: TyId) -> Vec<ExprId> {
+pub(super) fn changed_places(lints: &Lints<'_>, kind: &ExprKind, ty: TyId) -> Vec<ExprId> {
     let mutable_slice = || matches!(lints.typed.types.kind(ty), TyKind::Slice { mutable: true, .. });
     match kind {
         ExprKind::Assign { place, .. } | ExprKind::Link { mutable: true, place } => vec![*place],

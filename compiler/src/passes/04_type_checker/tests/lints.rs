@@ -135,6 +135,53 @@ fn lost_changes_of_values_taken_out_of_places() {
     clean(&copied("if some(mut e) = this.slot { e.count += 1\n this.slot = some(e) }"));
 }
 
+/// A copy of a value in a place that is only changed gets the warning, too; one that is used does not.
+#[test]
+fn lost_changes_of_copies() {
+    let src = |body: &str| {
+        format!(
+            "pub struct Item(u32 n, [u8; 2] b)\nimpl Item {{ pub u0 mut.inc() {{ this.n += 1 }} }}\n\
+             pub u0 f(&mut [Item] xs, &mut Item link, []mut u8 bytes) {{ {body} }}\nu8 main() {{ 0 }}"
+        )
+    };
+    let lost = |body: &str, hint: &str| {
+        let d = only(&src(body));
+        assert!(d.msg.starts_with("the changes to `x` are lost"), "{body}: {}", d.msg);
+        assert_eq!(d.hints(), [hint], "{body}");
+    };
+    lost("mut x := xs[0]\nx.n += 1", "link to the place to change its value: `x := &mut xs[0]`");
+    lost("mut x := xs[0]\nx.b[1] = 1", "link to the place to change its value: `x := &mut xs[0]`");
+    lost("mut x := *link\nx.n = 2", "link to the place to change its value: `x := &mut *link`");
+    let in_loop = "loop over links to change the elements in place: `for x in &mut xs`";
+    lost("for mut x in xs { x.n += 5 }", in_loop);
+    // the place cannot be changed as it is
+    let remove = |place: &str| format!("remove the change: `{place}` is read-only here, so it cannot be changed in place either");
+    lost("ys := [xs[0]]\nfor mut x in ys { x.n += 5 }", "declare `ys` `mut` and loop over links to change the elements in place: `for x in &mut ys`");
+    lost("ys := [xs[0]]\nmut x := ys[0]\nx.n += 5", "declare `ys` `mut` and link to the place to change its value: `x := &mut ys[0]`");
+    lost("l := &xs[0]\nmut x := *l\nx.n += 5", &remove("*l"));
+    for used in [
+        "mut x := xs[0]\nx.n += 1\nxs[1] = x",
+        "mut x := xs[0]\nx.n += 1\n_y := x.n",
+        "mut x := xs[0]\nx.inc()",
+        "for mut x in xs { x.n += 5\n_y := x }",
+        "for x in &mut xs { x.n += 5 }",
+        "x := &mut xs[0]\nx.n += 1",
+        // the elements of a slice are no part of the variable
+        "mut x := bytes\nx[0] = 1",
+        "mut x := Item(1, [0; 2])\nx.n += 1\ndiscard x",
+    ] {
+        let found = messages(&src(used));
+        assert!(!found.iter().any(|m| m.contains("lost")), "{used}: {found:?}");
+    }
+    clean(&src("mut _x := xs[0]\n_x.n += 1"));
+}
+
+/// A slice that a pattern copies out of a place: changing its elements changes the original.
+#[test]
+fn elements_of_a_copied_slice_are_not_lost() {
+    clean("pub struct S(?[]mut u8 s)\npub u0 f(S v) { if some(mut e) = v.s { e = e[1..]\ne[0] = 1 } }\nu8 main() { 0 }");
+}
+
 /// Arguments out of order are held by variables of the compiler, which must not hide the names in them.
 #[test]
 fn named_arguments_use_the_names_in_them() {

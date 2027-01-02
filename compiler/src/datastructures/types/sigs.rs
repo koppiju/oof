@@ -291,6 +291,8 @@ pub struct TakenOut {
     pub place: Span,
     /// the value was copied, not moved
     pub copied: bool,
+    /// the matched place can be changed
+    pub mutable: bool,
 }
 
 impl TakenOut {
@@ -306,6 +308,7 @@ impl TakenOut {
     /// makes the binding stand for the part itself.
     pub fn in_place_hint(&self, place: &str, name: &str) -> String {
         match self.copied {
+            _ if !self.mutable => format!("make the place mutable and match a mutable link to change the value in it: `&mut {place}`"),
             true => format!("match a mutable link and bind `mut {name}` to change the value in place: `&mut {place}` (with \
                              `mut {name}` alone, only the copy changes)"),
             false => format!("match a mutable link to change the value in place: `&mut {place}`"),

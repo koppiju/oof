@@ -62,6 +62,10 @@ The warning also appears as ``the changes to `t` are lost``: a pattern such as `
 new variable `t`, so changing `t` does not change `this.text`. Use a link instead: `if some(t) = &mut this.text`. See
 [bindings](../../language-reference/book/expr/match.html#bindings).
 
+The same happens to other copies: after `mut p := points[0]`, `p.x = 5` changes only `p`, and in `for mut p in points { p.x = 5 }`
+every `p` is a copy of an element. Write `p := &mut points[0]` and `for p in &mut points`. There is no warning if the copy is
+used.
+
 ### `unused_mut`
 
 A variable is declared `mut`, but nothing changes it. Remove `mut`. Changing the value that an owner or a link leads to does

@@ -23,6 +23,7 @@ mod duplicate_keys;
 mod imports;
 mod items;
 mod locals;
+mod places;
 mod templates;
 mod unreachable;
 

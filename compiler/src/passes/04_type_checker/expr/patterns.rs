@@ -279,7 +279,7 @@ impl<'p> Checker<'p> {
             // a copy of a part behind a link is not changed by mistake: `mut` changes the part itself
             && (!copied || cx.mutable && !cx.binds_links)
         {
-            self.b.taken_out_bindings.push(TakenOut { local: l, place, copied });
+            self.b.taken_out_bindings.push(TakenOut { local: l, place, copied, mutable: cx.mutable });
         }
         if let (BindingMode::Value, Some(global)) = (mode, cx.frozen_global)
             && lty != ty
