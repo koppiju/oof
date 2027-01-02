@@ -26,7 +26,6 @@ pub(super) enum TakerKind {
     /// a helper attribute with parameters
     Helper,
     /// a generator with settings
-    #[expect(dead_code, reason = "the settings of generators follow")]
     Generator,
 }
 
@@ -187,7 +186,7 @@ impl Checker<'_> {
                 return self.emit(d);
             }
             WrittenArg::BadName(place) => {
-                return self.error_hint(place.span, format!("expected the name of a {what}"), "write `name = value`");
+                return self.error_hint(place.span, format!("expected `name = value` with the name of a {what}"), "write `name = value`");
             }
         };
         let list: Vec<String> = params.iter().map(|p| format!("`{}`", p.name)).collect();

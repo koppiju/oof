@@ -14,14 +14,16 @@ use std::collections::HashSet;
 use super::Checker;
 use super::affinity::Member;
 use crate::datastructures::ir::ast;
+use crate::datastructures::ir::attr_args::impl_arg;
 use crate::datastructures::span::Span;
+use crate::datastructures::types::annotations::GeneratorRequest;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::Destructor;
 use crate::datastructures::types::ty::TyKind;
 use crate::passes::resolver::{Binding, DROP};
 use super::helper_attrs::takes_helpers;
 use crate::datastructures::attributes::{ATTRIBUTES, AttrTarget, attribute, attributes_for};
-use crate::utils::diag::Diag;
+use crate::utils::diag::{Diag, Fix};
 use crate::utils::suggest::closest;
 
 /// A struct or enum with an `@impl(..)` request: its definition, name, `copy` modifier and keyword.
@@ -233,22 +235,21 @@ impl<'p> Checker<'p> {
 
     /// The trait named by an argument of `@impl`.
     fn requested_trait(&mut self, arg: &ast::Expr) -> Option<DefId> {
-        let path = match &arg.kind {
-            ast::ExprKind::Path { path, type_args } if type_args.is_empty() => path,
-            _ => {
-                let d = self
-                    .err(arg.span, "the arguments of `@impl` must be trait names")
-                    .hint("write the traits the compiler implements, e.g. `@impl(Clone, Fmt)`");
-                self.emit(d);
-                return None;
-            }
+        let Some((path, _)) = impl_arg(arg) else {
+            let d = self
+                .err(arg.span, "the arguments of `@impl` must be trait names")
+                .note("a trait whose generator takes settings may be followed by them: `Trait(name = value)`")
+                .hint("write the traits the compiler implements, e.g. `@impl(Clone, Fmt)`");
+            self.emit(d);
+            return None;
         };
-        self.resolve_trait(path, arg.span)
+        self.resolve_trait(path, path.span)
     }
 
     /// `@impl(tr)` on the struct or enum `ty`: the `index`-th argument of the attribute `attr`.
     fn impl_request(&mut self, ty: &DeclaredType, tr: DefId, attr: &ast::Attribute, index: usize) {
         let arg = &attr.args[index];
+        let (at, settings) = impl_arg(arg).map_or((arg.span, None), |(path, settings)| (path.span, settings));
         let (def, name, tn) = (ty.def, &ty.name.name, self.program.def(tr).name.clone());
         if let Some(copy) = ty.copy
             && (Some(tr) == self.lang.clone || Some(tr) == self.lang.copy)
@@ -267,11 +268,22 @@ impl<'p> Checker<'p> {
             self.diags.push(d);
         } else if let Some(derived) = self.derived_set_mut(tr) {
             derived.insert(def);
-            self.impl_requests.insert((def, tr), arg.span);
+            self.impl_requests.insert((def, tr), at);
+            if settings.is_some() {
+                let d = self
+                    .err(arg.span, format!("`{tn}` takes no settings"))
+                    .note(format!("the compiler implements `{tn}` itself, always in the same way; settings are for the generators of libraries"))
+                    .fix(Fix::replace(format!("write `{tn}`"), Span::new(at.hi, arg.span.hi), ""));
+                self.emit(d);
+            }
             if Some(tr) == self.lang.fmt && self.is_plain_enum_item(def) {
                 self.redundant_plain_enum_fmt(ty, attr, index);
             }
-        } else if !self.generator_request(def, tr, arg.span, ty.keyword == "struct") {
+        } else if self.annotations.generators.contains_key(&tr) {
+            let settings = settings.unwrap_or_default().to_vec();
+            let request = GeneratorRequest { module: self.module, span: at, is_struct: ty.keyword == "struct", settings };
+            self.annotations.requests.insert((def, tr), request);
+        } else {
             let msg = format!("the compiler cannot implement `{}` for `{}`", tn, name);
             let why = "only `Clone`, `Fmt`, `Eq`, `Hash`, `Ord` and the traits with a generator (`@implements`) \
                        can be requested with `@impl`";

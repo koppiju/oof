@@ -127,6 +127,7 @@ pub use self::queries::{
     ConstantInstance, QueryReceiver, QueryScope, assoc_constant_instance, primitive_assoc_fns, receiver_methods,
 };
 pub use self::symbols::{SymbolDocs, collect_symbols};
+pub(crate) use self::types::primitive;
 pub use self::types::is_primitive_type;
 
 #[cfg(test)]

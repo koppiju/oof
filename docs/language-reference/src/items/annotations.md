@@ -65,8 +65,8 @@ libraries.
 A function with the attribute `@implements(Trait)` is the generator of `Trait`.
 
 1. It is a function of a module without type parameters.
-2. It has one parameter: a link to the description of a struct (`&Struct`), of an enum (`&Enum`), or of either
-   (`&Item`). It returns a `Code` and has no error clause. These types are declared in
+2. Its first parameter is a link to the description of a struct (`&Struct`), of an enum (`&Enum`), or of either
+   (`&Item`). Further parameters are its [settings](#settings). It returns a `Code` and has no error clause. These types are declared in
    [`std.meta`](../../../stdlib-reference/book/meta.html).
 3. A trait has at most one generator. `Copy`, `Clone`, `Fmt`, `Eq`, `Ord` and `Hash` cannot have one, because the
    compiler implements them itself.
@@ -204,6 +204,61 @@ use src.help::Help
 pub struct Settings(
     u32 workers                        // error: write `@about(..)`
 )
+```
+
+## Settings
+
+Some choices concern the whole implementation rather than one field. For these, a generator has *settings*: its parameters
+after the description of the type. Whoever requests the implementation gives them after the name of the trait:
+
+```oof,file=label.oof
+use std.meta::{ Code, Struct }
+use std.meta
+
+pub trait Label { [char] label() }
+
+@implements(Label)
+Code derive_label(&Struct s, u1 quoted = false, [char] prefix = "") {
+    name := if quoted { f"'{s.name}'".to_str() } else { s.name.copy() }
+    code {
+        impl Label for $(s.ty.copy()) {
+            [char] label() { $(meta::text(f"{prefix}{name}")).copy() }
+        }
+    }
+}
+```
+
+```oof
+use std.io
+use src.label::Label
+
+@impl(Label)
+pub struct Plain(u32 id)
+
+@impl(Clone, Label(quoted, prefix = "the "))
+pub struct Marked(u32 id)
+
+u8 main() {
+    io::println(Plain::label())
+    io::println(Marked::label())
+    0
+}
+```
+
+```text
+Plain
+the 'Marked'
+```
+
+1. Every setting has a default value, so that `@impl(Label)` alone always works.
+2. The types of the settings, their default values and the way to write them are those of the parameters of a
+   [helper attribute](#helper-attributes): `quoted` is short for `quoted = true`.
+3. Only generators have settings. `@impl(Clone(..))` is an error, because the compiler implements `Clone` itself.
+
+```ebnf
+impl_attribute = "@" "impl" "(" impl_trait { "," impl_trait } [ "," ] ")" ;
+impl_trait     = path [ "(" [ setting { "," setting } [ "," ] ] ")" ] ;
+setting        = [ identifier "=" ] expression | identifier ;
 ```
 
 ## Expansion

@@ -3,18 +3,21 @@
 //! what to run).
 
 use crate::datastructures::ir::ast::{self, ItemKind, TypeKind};
+use crate::datastructures::ir::attr_args::impl_arg;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::passes::resolver::{Binding, Program};
 
 /// A free function declared `@implements(Trait)`.
 #[derive(Debug, Clone)]
-pub(super) struct Generator {
+pub(super) struct Generator<'p> {
     pub(super) trait_: DefId,
     pub(super) module: ModuleId,
     pub(super) name: String,
     /// it takes a `&Item` (a struct or an enum) rather than a `&Struct` or `&Enum`
     pub(super) takes_item: bool,
+    /// its settings, the parameters after the description of the type
+    pub(super) settings: &'p [ast::Param],
 }
 
 /// A helper attribute `attr(..) for Trait name(params)`, for one of the traits it is declared for.
@@ -34,6 +37,8 @@ pub(super) struct Request<'p> {
     pub(super) span: Span,
     /// an index into the generators
     pub(super) generator: usize,
+    /// the settings for the generator, written after the trait
+    pub(super) settings: &'p [ast::Arg],
 }
 
 impl Request<'_> {
@@ -48,7 +53,7 @@ impl Request<'_> {
 }
 
 /// The generators of `program`, at most one per trait (the type checker reports a second one).
-pub(super) fn generators(program: &Program) -> Vec<Generator> {
+pub(super) fn generators(program: &Program) -> Vec<Generator<'_>> {
     let mut found: Vec<Generator> = Vec::new();
     for m in &program.modules {
         for item in &m.ast.items {
@@ -59,12 +64,13 @@ pub(super) fn generators(program: &Program) -> Vec<Generator> {
                     ast::ExprKind::Unsafe(inner) => inner.as_ref(),
                     _ => arg,
                 };
-                let Some(trait_) = trait_of(program, m.id, arg) else { continue };
+                let Some((trait_, _)) = trait_of(program, m.id, arg) else { continue };
                 if found.iter().any(|g| g.trait_ == trait_) {
                     continue;
                 }
                 let takes_item = f.sig.params.first().is_some_and(|p| type_name(&p.ty) == Some("Item"));
-                found.push(Generator { trait_, module: m.id, name: f.sig.name.name.clone(), takes_item });
+                let settings = f.sig.params.get(1..).unwrap_or_default();
+                found.push(Generator { trait_, module: m.id, name: f.sig.name.name.clone(), takes_item, settings });
             }
         }
     }
@@ -97,9 +103,10 @@ pub(super) fn requests<'p>(program: &'p Program, generators: &[Generator]) -> Ve
             }
             for attr in item.attrs.iter().filter(|a| a.name.name == "impl") {
                 for arg in &attr.args {
-                    let Some(trait_) = trait_of(program, m.id, arg) else { continue };
+                    let Some((trait_, path)) = trait_of(program, m.id, arg) else { continue };
+                    let settings = impl_arg(arg).and_then(|(_, settings)| settings).unwrap_or_default();
                     if let Some(generator) = generators.iter().position(|g| g.trait_ == trait_) {
-                        found.push(Request { module: m.id, item, span: arg.span, generator });
+                        found.push(Request { module: m.id, item, span: path.span, generator, settings });
                     }
                 }
             }
@@ -108,11 +115,11 @@ pub(super) fn requests<'p>(program: &'p Program, generators: &[Generator]) -> Ve
     found
 }
 
-/// The trait the path `e` names in `module`.
-fn trait_of(program: &Program, module: ModuleId, e: &ast::Expr) -> Option<DefId> {
-    let ast::ExprKind::Path { path, .. } = &e.kind else { return None };
+/// The trait that the argument `e` of `@impl` or `@implements` names in `module`, and its path.
+fn trait_of<'e>(program: &Program, module: ModuleId, e: &'e ast::Expr) -> Option<(DefId, &'e ast::Path)> {
+    let (path, _) = impl_arg(e)?;
     match program.resolve_path(module, path)? {
-        Binding::Def(d) if program.def(d).kind == DefKind::Trait => Some(d),
+        Binding::Def(d) if program.def(d).kind == DefKind::Trait => Some((d, path)),
         _ => None,
     }
 }

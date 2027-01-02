@@ -3,7 +3,7 @@
 //! `@arg('v', help = "text", hidden)`, or as the settings of a generator in `@impl(Trait(hidden))`. The type checker
 //! checks them, the expansion pass describes them to the generator.
 
-use super::ast::{Arg, Attribute, Expr, ExprKind, Ident};
+use super::ast::{Arg, Attribute, Expr, ExprKind, Ident, Path};
 use crate::datastructures::span::Span;
 
 /// One argument as it is written.
@@ -15,7 +15,7 @@ pub enum WrittenArg<'a> {
     Named { name: &'a Ident, value: &'a Expr },
     /// `name`, short for `name = true`. No constant is a name, so this is never a positional argument
     Flag(&'a Ident),
-    /// `place = value` where `place` is no name
+    /// `place = value` where `place` is no name, or `name: value` in `@impl(..)`
     BadName(&'a Expr),
 }
 
@@ -43,12 +43,25 @@ pub fn attribute_args(a: &Attribute) -> Vec<WrittenArg<'_>> {
     a.args.iter().map(attribute_arg).collect()
 }
 
-/// The argument `arg` of a helper attribute, where `name = value` is an assignment.
+/// The argument `arg`, where `name = value` was parsed as an assignment.
 fn attribute_arg(arg: &Expr) -> WrittenArg<'_> {
     let ExprKind::Assign { op: None, place, value } = &arg.kind else { return positional(arg) };
     match name_of(place) {
         Some(name) => WrittenArg::Named { name, value },
         None => WrittenArg::BadName(place),
+    }
+}
+
+/// An argument of `@impl(..)`: the path of the trait and the settings for its generator (`None` without parentheses).
+/// `None` if `arg` is anything else.
+pub fn impl_arg(arg: &Expr) -> Option<(&Path, Option<&[Arg]>)> {
+    let (trait_, settings) = match &arg.kind {
+        ExprKind::Call { callee, args } => (callee.as_ref(), Some(args.as_slice())),
+        _ => (arg, None),
+    };
+    match &trait_.kind {
+        ExprKind::Path { path, type_args } if type_args.is_empty() => Some((path, settings)),
+        _ => None,
     }
 }
 

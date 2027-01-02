@@ -74,9 +74,14 @@ fn generator_signatures_are_checked() {
         &format!("{meta}@implements(P) Code g(Struct s) {{ Code::empty() }}\nu8 main() {{ 0 }}"),
         "a generator takes `&Struct`, `&Enum` or `&Item`",
     );
+    err(&format!("{meta}@implements(P) Code g() {{ Code::empty() }}\nu8 main() {{ 0 }}"), "a generator takes the description of a type");
     err(
         &format!("{meta}@implements(P) Code g(&Struct s, u32 n) {{ Code::empty() }}\nu8 main() {{ 0 }}"),
-        "a generator takes exactly one parameter",
+        "the setting `n` needs a default value",
+    );
+    err(
+        &format!("{meta}@implements(P) Code g(&Struct s, u32 n = f()) {{ Code::empty() }}\nu32 f() {{ 3 }}\nu8 main() {{ 0 }}"),
+        "the default value of `n` must be a `u32` constant",
     );
     err(
         &format!("{meta}struct S(u32 a)\nimpl S {{ @implements(P) Code g(&Struct s) {{ Code::empty() }} }}\nu8 main() {{ 0 }}"),
@@ -105,4 +110,26 @@ fn generator_declarations_are_checked() {
         "`@implements` names one trait",
     );
     err("struct S(u32 a)\n@implements(S) u8 main() { 0 }", "S");
+}
+
+#[test]
+fn settings_are_checked_against_the_generator() {
+    let lib = "use std.meta::{Code, Struct}\ntrait P { u32 n(); }\n\
+               @implements(P) Code g(&Struct s, u1 strict = false, u8 depth = 4) { Code::empty() }\n\
+               trait Q { u32 q(); }\n@implements(Q) Code h(&Struct s) { Code::empty() }\n";
+    let program = |traits: &str| format!("{lib}@impl({traits}) struct S(u32 a)\nu8 main() {{ 0 }}");
+    for traits in ["P", "P()", "P(strict)", "P(strict = true, depth = 9), Clone", "P(true, 9)", "P(depth = 1), Q()"] {
+        annotations(&program(traits));
+    }
+    err_labeled(&program("P(strikt)"), "`P` has no setting `strikt`", &["the generator of `P` is declared here"]);
+    err(&program("P(strikt)"), "did you mean `strict`?");
+    err(&program("P(strict, strict = false)"), "the setting `strict` is given twice");
+    err(&program("P(depth = \"x\")"), "`depth` takes a `u8` constant [a setting in `@impl(..)` is a literal");
+    err(&program("P(depth = 256)"), "`depth` takes a `u8` constant");
+    err(&program("P(depth)"), "write `depth = ..` with a `u8` literal");
+    err(&program("P(depth: 3)"), "expected `name = value` with the name of a setting");
+    err(&program("P(true, 1, 2)"), "`P` takes 2 arguments");
+    err(&program("Q(strict)"), "`Q` takes no settings");
+    err(&program("Clone(strict)"), "`Clone` takes no settings");
+    err(&program("P[u8]"), "the arguments of `@impl` must be trait names");
 }

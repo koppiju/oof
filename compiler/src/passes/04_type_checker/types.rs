@@ -21,7 +21,7 @@ fn def_name(program: &Program, def: DefId, qualified: bool) -> ItemName {
 }
 
 /// The primitive type named `name` (`docs/language-reference/src/types/primitive.md`).
-pub(super) fn primitive(name: &str) -> Option<TyKind> {
+pub(crate) fn primitive(name: &str) -> Option<TyKind> {
     Some(match name {
         "u0" => TyKind::Unit,
         "u1" => TyKind::Bool,

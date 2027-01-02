@@ -457,3 +457,51 @@ fn names_of_templates_and_users_are_different_names() {
     let f = front("use .describe\n@impl(describe::Sum)\nstruct P(u32 total)\nu8 main() { 0 }\n", SUMS);
     assert_eq!(errors(&f)[0].msg, "cannot find value `total` in this scope", "{:#?}", f.diags);
 }
+
+/// Attributes of the same name in two libraries are ambiguous only if both traits are requested.
+#[test]
+fn equal_attributes_of_requested_traits_are_ambiguous() {
+    let library = "use std.meta::{ Code, Struct }\npub trait Other { u32 other() }\n@implements(Other)\n\
+                   Code derive_other(&Struct s) { code { impl Other for $(s.ty.copy()) { u32 other() => 1 } } }\n\
+                   pub attr(field) for Other key(u1 b = true)\n";
+    let main = |traits: &str| {
+        format!(
+            "use std.meta::{{ Code, Struct }}\nuse .describe::{{ Other }}\ntrait Mine {{ u32 mine() }}\n\
+             @implements(Mine)\nCode derive_mine(&Struct s) {{ code {{ impl Mine for $(s.ty.copy()) {{ u32 mine() => 1 }} }} }}\n\
+             attr(field) for Mine key()\n@impl({traits})\nstruct S(@key u1 v)\nu8 main() {{ 0 }}\n"
+        )
+    };
+    for traits in ["Mine", "Other"] {
+        let f = front(&main(traits), library);
+        assert!(errors(&f).is_empty(), "{traits}: {:#?}", f.diags);
+    }
+    let f = front(&main("Mine, Other"), library);
+    let found: Vec<&str> = errors(&f).iter().map(|d| d.msg.as_str()).collect();
+    assert_eq!(found, ["`@key` is ambiguous"]);
+}
+
+#[test]
+fn settings_are_passed_to_the_generator() {
+    let library = LISTING.replace("(&Item item)", "(&Item item, u1 loud = false, ?[char] mark = none, [u8] sizes = [1])");
+    assert!(library.contains("loud"));
+    let library = library.replace("    mut [char] all = new [char]\n", "    mut [char] all = f\"{loud} {mark == none} {sizes.len}:\"\n");
+    let main = |settings: &str| {
+        format!("use .describe::{{ Listing }}\n@impl(Listing{settings})\npub struct P(u32 n)\nu8 main() {{ 0 }}\n")
+    };
+    let generated = |settings: &str| {
+        let f = front(&main(settings), &library);
+        let e = &f.program.expansions.list[0];
+        (f.program.module(e.module).source[e.region.lo..e.region.hi].to_string(), errors(&f).len())
+    };
+    for (settings, expected) in [
+        ("", "false true 1:"),
+        ("(loud)", "true true 1:"),
+        ("(sizes = [2, 3], mark = \"x\")", "false false 2:"),
+        // a setting that does not fit is one error, and no code is generated
+        ("(loud = 3)", "oof::NotGenerated"),
+    ] {
+        let (code, found) = generated(settings);
+        assert!(code.contains(expected), "{settings}: {code}");
+        assert_eq!(found, (settings == "(loud = 3)") as usize);
+    }
+}

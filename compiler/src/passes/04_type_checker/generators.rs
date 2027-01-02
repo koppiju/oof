@@ -3,13 +3,16 @@
 //!
 //! The checker records the generators (`collect_generators`, while items are collected), turns every `@impl(Trait)`
 //! of a trait with a generator into a request (`structs.rs`), and checks the generators' signatures and the kinds of
-//! the requesting types once the signatures are lowered (`check_generators`). The generators ran before the type
+//! the requesting types once the signatures are lowered (`check_generators`). The parameters of a generator after the
+//! description of the type are its settings, which a request may give: `@impl(Trait(name = value))`. The generators ran before the type
 //! check (`passes::expand`); their code is part of the program the checker sees.
 
 use super::Checker;
+use super::attr_args::{DataTaker, TakerKind};
 use crate::datastructures::ir::ast;
+use crate::datastructures::ir::attr_args::setting_args;
 use crate::datastructures::span::Span;
-use crate::datastructures::types::annotations::{Generator, GeneratorInput, GeneratorRequest};
+use crate::datastructures::types::annotations::{DataParam, Generator, GeneratorInput, GeneratorRequest};
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{TyId, TyKind};
 
@@ -69,7 +72,7 @@ impl<'p> Checker<'p> {
                 self.emit(d);
                 continue;
             }
-            let generator = Generator { func, module, allows_unsafe, span: attr.span, input: None };
+            let generator = Generator { func, module, allows_unsafe, span: attr.span, input: None, settings: Vec::new() };
             if let Some(first) = self.annotations.generators.get(&tr) {
                 let name = &self.program.def(tr).name;
                 let d = self
@@ -95,17 +98,6 @@ impl<'p> Checker<'p> {
         Some(tr) == self.lang.copy || self.derived_set_mut(tr).is_some()
     }
 
-    /// `@impl(tr)` (written at `span`) on the struct or enum `def`: a request for the generator of `tr`, if it has
-    /// one.
-    pub(super) fn generator_request(&mut self, def: DefId, tr: DefId, span: Span, is_struct: bool) -> bool {
-        if !self.annotations.generators.contains_key(&tr) {
-            return false;
-        }
-        let request = GeneratorRequest { module: self.module, span, is_struct };
-        self.annotations.requests.insert((def, tr), request);
-        true
-    }
-
     /// Checks the signature of every generator, `Code name(&Struct s)` (or `&Enum`, `&Item`), and that each request
     /// comes from a kind of type its generator takes. Runs once the signatures are lowered.
     pub(super) fn check_generators(&mut self) {
@@ -113,8 +105,9 @@ impl<'p> Checker<'p> {
         let generators: Vec<(DefId, DefId)> = self.annotations.generators.iter().map(|(t, g)| (*t, g.func)).collect();
         for (tr, func) in generators {
             let input = self.generator_input(func);
+            let settings = self.generator_settings(func);
             if let Some(g) = self.annotations.generators.get_mut(&tr) {
-                g.input = input;
+                (g.input, g.settings) = (input, settings);
             }
         }
         let requests: Vec<_> = self.annotations.requests.iter().map(|(k, r)| (*k, r.clone())).collect();
@@ -167,9 +160,8 @@ impl<'p> Checker<'p> {
             let found = self.ty_str(sig.ret);
             return wrong(self, sig_ast.ret.span, format!("a generator returns `Code`, not `{found}`"));
         }
-        let [param] = sig.params.as_slice() else {
-            let span = sig_ast.params.get(1).map_or(sig_ast.name.span, |p| p.span);
-            return wrong(self, span, "a generator takes exactly one parameter".into());
+        let Some(param) = sig.params.first() else {
+            return wrong(self, sig_ast.name.span, "a generator takes the description of a type".into());
         };
         let target = match self.types.kind(param.ty) {
             TyKind::Link { mutable: false, target } => Some(*target),
@@ -189,6 +181,31 @@ impl<'p> Checker<'p> {
         input
     }
 
+    /// The settings of the generator `func`, its parameters after the first, reporting those without a default value and
+    /// those of other types than helper attributes have.
+    fn generator_settings(&mut self, func: DefId) -> Vec<DataParam> {
+        let info = &self.fn_items[&func];
+        let (module, params) = (info.module, &info.f.sig.params);
+        self.enter_module(module);
+        let Some(sig) = self.fns.get(&func) else { return Vec::new() };
+        let tys: Vec<TyId> = sig.params.iter().map(|p| p.ty).collect();
+        let mut settings = Vec::new();
+        for (p, ty) in params.iter().zip(tys).skip(1) {
+            let name = &p.name.name;
+            if p.default.is_none() {
+                let d = self
+                    .err(p.span, format!("the setting `{name}` needs a default value"))
+                    .note("the parameters of a generator after the description of the type are its settings, given as \
+                           `@impl(Trait(name = value))`; `@impl(Trait)` alone takes the default values")
+                    .hint(format!("write e.g. `u1 {name} = false`"));
+                self.emit(d);
+                continue;
+            }
+            settings.push(self.data_param(name, (ty, p.ty.span), p.default.as_deref(), TakerKind::Generator));
+        }
+        settings
+    }
+
     /// The name of `ty` if it is a struct or enum declared in `std.meta`.
     fn meta_type_name(&self, ty: TyId) -> Option<String> {
         let meta: ModuleId = self.program.module_named(META)?;
@@ -200,13 +217,14 @@ impl<'p> Checker<'p> {
         (d.module == meta).then(|| d.name.clone())
     }
 
-    /// A request on `def` for the generator of `tr`: the generator must take the kind of `def`.
+    /// A request on `def` for the generator of `tr`: the generator must take the kind of `def` and the settings.
     fn check_request(&mut self, def: DefId, tr: DefId, request: &GeneratorRequest) {
         let generator = self.annotations.generators[&tr].clone();
         self.enter_module(request.module);
         let (trait_name, type_name) = (self.program.def(tr).name.clone(), self.program.def(def).name.clone());
         let fn_name = self.program.def(generator.func).name.clone();
         let fn_span = self.program.def(generator.func).span;
+        self.check_settings(&trait_name, &generator, request);
         let Some(input) = generator.input else { return };
         if !input.accepts(request.is_struct) {
             let kind = if request.is_struct { "a struct" } else { "an enum" };
@@ -218,5 +236,27 @@ impl<'p> Checker<'p> {
                 .hint(format!("implement `{trait_name}` with `impl {trait_name} for {type_name} {{ .. }}`"));
             self.emit(d);
         }
+    }
+
+    /// The settings of `request` for the `generator` of the trait `trait_name`.
+    fn check_settings(&mut self, trait_name: &str, generator: &Generator, request: &GeneratorRequest) {
+        let (args, span) = (setting_args(&request.settings), self.program.def(generator.func).span);
+        let (Some(first), Some(last)) = (args.first(), args.last()) else { return };
+        if generator.settings.is_empty() {
+            let at = Span::new(first.span().lo, last.span().hi);
+            let d = self
+                .err(at, format!("`{trait_name}` takes no settings"))
+                .label(generator.module, span, "its generator has no parameters after the description of the type")
+                .fix(self.removal("remove the settings", at));
+            return self.emit(d);
+        }
+        let taker = DataTaker {
+            kind: TakerKind::Generator,
+            name: trait_name.to_string(),
+            params: &generator.settings,
+            module: generator.module,
+            span,
+        };
+        self.data_args(&taker, &args, request.span);
     }
 }

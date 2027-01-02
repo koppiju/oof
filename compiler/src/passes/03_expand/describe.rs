@@ -211,27 +211,28 @@ fn value(e: &ast::Expr, ty: &ast::Type) -> String {
 
 /// The `Value` of the constant `e` of the primitive type `ty`.
 fn scalar(ty: &str, e: &ast::Expr) -> String {
-    let int = |e: &ast::Expr| match &e.kind {
-        ExprKind::Lit(Lit::Int { value, .. }) => Some(*value as i128),
-        ExprKind::Unary { op: UnOp::Neg, operand } => match &strip_parens(operand).kind {
-            ExprKind::Lit(Lit::Int { value, .. }) => Some(-(*value as i128)),
-            _ => None,
-        },
-        _ => None,
-    };
     let text = match (ty, &e.kind) {
         ("f32" | "f64", ExprKind::Lit(Lit::Float { value, .. })) => Some(format!("Value::Float({value:?})")),
-        ("f32" | "f64", _) => int(e).map(|v| format!("Value::Float({v}.0)")),
+        ("f32" | "f64", _) => integer(e).map(|v| format!("Value::Float({v}.0)")),
         ("u1", ExprKind::Lit(Lit::Bool(b))) => Some(format!("Value::Bool({b})")),
         ("char", ExprKind::Lit(Lit::Char(c))) => Some(format!("Value::Char('\\x{c:02x}')")),
-        _ if is_int_type(ty) => int(e).map(|v| format!("Value::Int({v})")),
+        _ if is_int_type(ty) => integer(e).map(|v| format!("Value::Int({v})")),
         _ => None,
     };
     text.unwrap_or_else(|| "Value::Missing".into())
 }
 
+/// The value of the integer literal `e`, which may be negated.
+pub(super) fn integer(e: &ast::Expr) -> Option<i128> {
+    match &e.kind {
+        ExprKind::Lit(Lit::Int { value, .. }) => Some(*value as i128),
+        ExprKind::Unary { op: UnOp::Neg, operand } => integer(strip_parens(operand)).map(|v| -v),
+        _ => None,
+    }
+}
+
 /// `e` without parentheses around it.
-fn strip_parens(e: &ast::Expr) -> &ast::Expr {
+pub(super) fn strip_parens(e: &ast::Expr) -> &ast::Expr {
     match &e.kind {
         ExprKind::Paren(inner) => strip_parens(inner),
         _ => e,

@@ -108,6 +108,8 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
 - `count[[?u8]](x)`: type arguments may contain a type such as `?T` or `[]T` at any depth.
 - A method that reads a global set at program start, such as `u64 SEED = random::next()`, is `@pure` in a program with
   `@impl` of a library trait too, not only without one.
+- A generator can have settings: its parameters after the description of the type, each with a default value. A type gives them
+  after the name of the trait, `@impl(Serialize, Deserialize(allow_unknown_fields))`.
 - A helper attribute may be declared for several traits: `pub attr(field) for Serialize, Deserialize field(..)`. The
   attribute then works on a type with `@impl` of one of them, and the generators of all of them read it.
 - The parameters of helper attributes can have default values, `attr(field) for Serialize field(u1 skip = false)`. The name of

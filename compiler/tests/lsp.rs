@@ -1168,6 +1168,34 @@ fn hover_on_a_request_shows_the_generated_code() {
     client.shutdown();
 }
 
+/// The settings of a generator in `@impl(Trait(..))` are its parameters: they are completed, and hover shows them.
+#[test]
+fn settings_of_generators_are_completed_and_shown() {
+    let main = uri(&workspace("generator_settings").join("main.oof"));
+    let program = |requests: &str| {
+        format!(
+            "use std.meta::{{ Code, Struct }}\ntrait Count {{ u32 count() }}\n@implements(Count)\n\
+             Code derive_count(&Struct s, u1 strict = false, u8 depth = 4) {{\n    code {{\n        \
+             impl Count for $(s.ty.copy()) {{\n            u32 count() => 2\n        }}\n    }}\n}}\n\
+             @impl({requests})\npub struct Point(i32 x, i32 y)\nu8 main() {{ Point::count() as u8 }}\n"
+        )
+    };
+    let mut client = Client::start();
+    let text = program("Count(strict, depth = 2)");
+    client.open(&main, &text);
+    assert!(client.diagnostics(&main).is_empty());
+    let hover = client.hover(&main, &text, "strict, depth = 2", 0).unwrap();
+    assert!(hover.contains("u1 strict"), "{hover}");
+    let text = program("Count(strict, )");
+    client.change(&main, 2, &text);
+    assert_eq!(client.completions_after(&main, &text, "Count(strict, ", 0), ["depth: u8 depth = 4"]);
+    let text = program("Clone, ");
+    client.change(&main, 3, &text);
+    let items = client.completions_after(&main, &text, "@impl(Clone, ", 0);
+    assert!(items.contains(&"Count: @impl(Count)".to_string()), "{items:?}");
+    client.shutdown();
+}
+
 /// Hover over a function with a bare `!` shows the error set inferred from its body (D249).
 #[test]
 fn hover_shows_an_inferred_error_set() {

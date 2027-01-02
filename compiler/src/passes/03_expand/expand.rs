@@ -8,7 +8,7 @@
 //! 2. **Run**: one stage of the pipeline, as compile-time evaluation runs it (`const_stages::check_stage`): the
 //!    program's sources with a function per request appended to the requesting module,
 //!    `[char] __oofc_expand_3() { derive(&Struct(..)).text() }`, which describes the type (`describe`), calls the
-//!    generator and returns the text of the `Code` it returns. The added code resolves its names in `std.meta`, the
+//!    generator with the settings of the request (`settings`) and returns the text of the `Code` it returns. The added code resolves its names in `std.meta`, the
 //!    generator's name in the generator's module (scopes, `datastructures::expansions`). Each function runs on the
 //!    MIR interpreter, sandboxed (no input or output) and within [`STEP_LIMIT`] steps.
 //! 3. **Splice** (`splice`): the text becomes a region appended to the requesting module's source; the parts
@@ -27,6 +27,7 @@ mod parts;
 mod placeholder;
 mod report;
 mod requests;
+mod settings;
 mod splice;
 #[cfg(test)]
 mod tests;
@@ -268,7 +269,8 @@ impl<'p> Stage<'p> {
             let name_lo = m.source.len() + text.len();
             text.push_str(&generator.name);
             let name = Span::new(name_lo, name_lo + generator.name.len());
-            text.push_str(&format!("(&{}).text() }}\n", description.text));
+            let settings = settings::settings(&m.source, r.settings, generator.settings);
+            text.push_str(&format!("(&{}{settings}).text() }}\n", description.text));
             let function = Span::new(start, m.source.len() + text.len());
             stage.added.push((r.module, function, name));
             stage.generator_modules.push(generator.module);

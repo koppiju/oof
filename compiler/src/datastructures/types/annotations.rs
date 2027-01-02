@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use crate::datastructures::ir::ast::Arg;
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::TyId;
@@ -40,7 +41,7 @@ impl GeneratorInput {
 }
 
 /// A function declared `@implements(Trait)`: it produces the impl of `Trait` for each type that requests it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Generator {
     /// the generator function
     pub func: DefId,
@@ -52,16 +53,21 @@ pub struct Generator {
     pub span: Span,
     /// what it takes; `None` while its signature is not checked or if the signature is wrong
     pub input: Option<GeneratorInput>,
+    /// the settings that `@impl(Trait(name = value))` gives it, its parameters after the description; each has a
+    /// default value
+    pub settings: Vec<DataParam>,
 }
 
 /// An `@impl(Trait)` on a struct or enum whose trait has a generator.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct GeneratorRequest {
     /// the module of the requesting type
     pub module: ModuleId,
     /// the trait's name in the attribute
     pub span: Span,
     pub is_struct: bool,
+    /// the settings for the generator, as written after the trait
+    pub settings: Vec<Arg>,
 }
 
 /// A kind of place a helper attribute may be written on.

@@ -8,6 +8,7 @@
 
 use crate::datastructures::builtins::{self, Builtin};
 use crate::datastructures::ir::ast::{self, ItemKind, NodeId};
+use crate::datastructures::ir::attr_args::{WrittenArg, impl_arg, setting_args};
 use crate::datastructures::ir::hir::{self, ExprId};
 use crate::datastructures::span::Span;
 use crate::datastructures::symbols::{Entity, Reference, SymbolTable};
@@ -138,8 +139,22 @@ impl<'a> Walker<'a, '_> {
     /// The traits named by `@impl(..)` among `attrs`.
     fn impl_requests(&mut self, attrs: &[ast::Attribute]) {
         for arg in attrs.iter().filter(|a| a.name.name == "impl").flat_map(|a| &a.args) {
-            if let ast::ExprKind::Path { path, .. } = &arg.kind {
-                self.item_path(path);
+            let Some((path, settings)) = impl_arg(arg) else { continue };
+            self.item_path(path);
+            self.settings(path, settings.unwrap_or_default());
+        }
+    }
+
+    /// The names of the settings `args` for the generator of the trait `path`: they are its parameters.
+    fn settings(&mut self, path: &ast::Path, args: &[ast::Arg]) {
+        let Some(Binding::Def(tr)) = self.program.resolve_path(self.module, path) else { return };
+        let Some(generator) = self.typed.annotations.generators.get(&tr) else { return };
+        let params = self.param_names(generator.func);
+        for arg in setting_args(args) {
+            if let WrittenArg::Named { name, .. } | WrittenArg::Flag(name) = arg
+                && let Some(param) = params.get(&name.name)
+            {
+                self.record(name.span, *param);
             }
         }
     }

@@ -8,7 +8,9 @@ use lsp_types::{CompletionItem, CompletionItemKind, Documentation, InsertTextFor
 use crate::datastructures::attributes::{ATTRIBUTES, AttrSpec, AttrTarget, attribute, attributes_for};
 use crate::datastructures::capabilities::Capability;
 use crate::datastructures::ir::ast::{self, ItemKind};
-use crate::passes::resolver::Layer;
+use crate::datastructures::span::Span;
+use crate::datastructures::types::def::DefId;
+use crate::passes::resolver::{Binding, Layer};
 
 use super::super::FileView;
 use super::super::context::is_name_char;
@@ -23,6 +25,8 @@ pub(super) enum AttrSite<'s> {
     Inner,
     /// an argument of the attribute `name`, inside its parentheses, after the arguments `written`
     Args { name: &'s str, written: Vec<&'s str> },
+    /// a setting of the generator of `trait_` (a path) in `@impl(Trait(`, after the settings `written`
+    Setting { trait_: &'s str, written: Vec<&'s str> },
 }
 
 /// The attribute position at `start` (the start of the name being written), if it is one.
@@ -39,9 +43,47 @@ pub(super) fn attribute_site(source: &str, start: usize) -> Option<AttrSite<'_>>
     let at = line.rfind('@')?;
     let rest = line[at + 1..].strip_prefix('!').unwrap_or(&line[at + 1..]);
     let (name, args) = rest.split_once('(')?;
-    let simple = |s: &str| s.chars().all(|c| is_name_char(c) || c == ',' || c.is_whitespace());
-    let written = args.split(',').map(str::trim).filter(|a| !a.is_empty()).collect();
-    (!name.is_empty() && name.chars().all(is_name_char) && simple(args)).then_some(AttrSite::Args { name, written })
+    if name.is_empty() || !name.chars().all(is_name_char) {
+        return None;
+    }
+    let (written, open) = written_args(args)?;
+    match open {
+        None => Some(AttrSite::Args { name, written }),
+        Some((trait_, settings)) if name == "impl" => match written_args(settings)? {
+            (written, None) => Some(AttrSite::Setting { trait_, written }),
+            _ => None,
+        },
+        Some(_) => None,
+    }
+}
+
+/// An argument that is not closed yet: the name before its `(` and the text after it.
+type OpenArg<'s> = (&'s str, &'s str);
+
+/// The names of the arguments in `args`, up to the one being written, whose name starts at the end of `args` or, with
+/// arguments of its own that are not closed, is the second result. `None` if no name can start at the end.
+fn written_args(args: &str) -> Option<(Vec<&str>, Option<OpenArg<'_>>)> {
+    let (mut written, mut start, mut depth, mut open) = (Vec::new(), 0, 0u32, 0);
+    let name = |arg: &'_ str| -> usize { arg.find(['(', '=']).unwrap_or(arg.len()) };
+    for (i, c) in args.char_indices() {
+        match c {
+            '(' => {
+                open = if depth == 0 { i } else { open };
+                depth += 1;
+            }
+            ')' => depth = depth.checked_sub(1)?,
+            ',' if depth == 0 => {
+                let arg = &args[start..i];
+                written.push(arg[..name(arg)].trim());
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    match depth {
+        0 => args[start..].trim().is_empty().then_some((written, None)),
+        _ => Some((written, Some((args[start..open].trim(), &args[open + 1..])))),
+    }
 }
 
 impl FileView<'_> {
@@ -103,9 +145,58 @@ impl FileView<'_> {
                 let unusable = self.underivable(start);
                 let item = |arg: &&str| plain_item(arg, CompletionItemKind::VALUE, &format!("@{name}({arg})"), Rank::Item);
                 let open = spec.args.iter().filter(|a| !written.contains(*a) && !unusable.contains(*a));
-                open.map(item).collect()
+                let mut items: Vec<CompletionItem> = open.map(item).collect();
+                if *name == "impl" {
+                    items.extend(self.generated_traits().filter(|i| !written.contains(&i.label.as_str())));
+                }
+                items
             }
+            AttrSite::Setting { trait_, written } => self.setting_items(trait_, written),
         }
+    }
+
+    /// The traits in scope that a generator implements.
+    fn generated_traits(&self) -> impl Iterator<Item = CompletionItem> {
+        let program = &self.analysis.program;
+        let generators = self.analysis.typed.iter().flat_map(|t| t.annotations.generators.keys());
+        let visible = generators.filter(|t| program.trait_in_scope(self.module, **t));
+        visible.map(|t| {
+            let name = &program.def(*t).name;
+            plain_item(name, CompletionItemKind::VALUE, &format!("@impl({name})"), Rank::Item)
+        })
+    }
+
+    /// The settings of the generator of the trait `path` that are not `written` yet: `name` for a `u1`, `name = ` for
+    /// others.
+    fn setting_items(&self, path: &str, written: &[&str]) -> Vec<CompletionItem> {
+        let program = &self.analysis.program;
+        let segments = path.split("::").map(|s| ast::Ident { name: s.trim().to_string(), span: Span::default() }).collect();
+        let path = ast::Path { segments, span: Span::default() };
+        let Some(Binding::Def(tr)) = program.resolve_path(self.module, &path) else { return Vec::new() };
+        let generator = self.analysis.typed.as_ref().and_then(|t| t.annotations.generators.get(&tr));
+        let Some(func) = generator.and_then(|g| self.fn_params(g.func)) else { return Vec::new() };
+        let (source, params) = func;
+        let open = params.iter().skip(1).filter(|p| !written.contains(&p.name.name.as_str()));
+        let item = |p: &ast::Param| {
+            let name = &p.name.name;
+            let mut item = plain_item(name, CompletionItemKind::FIELD, &source[p.span.lo..p.span.hi], Rank::Item);
+            if source[p.ty.span.lo..p.ty.span.hi].trim_start_matches('?') != "u1" {
+                item.insert_text = Some(format!("{name} = "));
+            }
+            item
+        };
+        open.map(item).collect()
+    }
+
+    /// The source of the module of the free function `func` and its parameters.
+    fn fn_params(&self, func: DefId) -> Option<(&str, &[ast::Param])> {
+        let program = &self.analysis.program;
+        let module = program.module(program.def(func).module);
+        let name = program.def(func).span;
+        module.ast.items.iter().find_map(|item| match &item.kind {
+            ItemKind::Fn(f) if f.sig.name.span == name => Some((module.source.as_str(), f.sig.params.as_slice())),
+            _ => None,
+        })
     }
 
     /// Whether `start` lies inside an `impl`, trait or `extern` block of the module.
@@ -301,6 +392,12 @@ mod tests {
         assert_eq!(site("x\n@!"), Some(AttrSite::Inner));
         assert_eq!(site("@impl("), Some(AttrSite::Args { name: "impl", written: vec![] }));
         assert_eq!(site("@impl(Clone, "), Some(AttrSite::Args { name: "impl", written: vec!["Clone"] }));
+        assert_eq!(site("@impl(A(x, n = 1), Fmt, "), Some(AttrSite::Args { name: "impl", written: vec!["A", "Fmt"] }));
+        let setting = |written| Some(AttrSite::Setting { trait_: "ser::Read", written });
+        assert_eq!(site("@impl(Clone, ser::Read("), setting(vec![]));
+        assert_eq!(site("@impl(ser::Read(strict, n = 1, "), setting(vec!["strict", "n"]));
+        assert_eq!(site("@impl(ser::Read(n = "), None);
+        assert_eq!(site("@impl(Clone) "), None);
         assert_eq!(site("f(x, "), None);
         assert_eq!(site("a.b"), None);
     }

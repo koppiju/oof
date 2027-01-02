@@ -92,7 +92,8 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         doc: "lets the compiler implement the listed traits field by field: `Clone` (a deep copy), `Fmt` (formatting \
               as `Point(x: 1, y: 2)` or `Some(1)`), `Eq` (`==`: the variant, then every field), `Hash` (`std.hash`: \
               the variant, then every field) and `Ord` (`<`: the variant, then every field, lexicographic); a trait \
-              with a generator (`@implements`) is implemented by its generator",
+              with a generator (`@implements`) is implemented by its generator, which may take settings \
+              (`Trait(name = value)`)",
     },
     AttrSpec {
         name: "implements",
@@ -100,7 +101,8 @@ pub const ATTRIBUTES: &[AttrSpec] = &[
         args: &["Trait", "unsafe Trait"],
         optional_args: false,
         doc: "declares the function the generator of the trait: it writes the impl for every struct or enum declared \
-              `@impl(Trait)`; with `unsafe`, the generated code may contain `unsafe` code",
+              `@impl(Trait)`; with `unsafe`, the generated code may contain `unsafe` code; its parameters after the \
+              first are settings, which `@impl(Trait(name = value))` gives",
     },
     AttrSpec {
         name: "implicit",
