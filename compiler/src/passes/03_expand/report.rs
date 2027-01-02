@@ -3,9 +3,9 @@
 
 use super::parts;
 use super::requests::{Generator, Request};
+use crate::datastructures::const_values::NotEvaluable;
 use crate::datastructures::span::Span;
 use crate::interpreter::Stop;
-use crate::passes::const_stages::NotEvaluable;
 use crate::passes::parser::ParseError;
 use crate::utils::diag::Diag;
 use crate::utils::excerpt;
@@ -43,24 +43,17 @@ fn headline(generator: &Generator, trait_name: &str, request: &Request) -> Strin
     format!("the generator `{}` of `{trait_name}` failed for `{}`", generator.name, request.type_name())
 }
 
-/// `d` with the code that prevents the run: where it is, and the calls that reach it.
-fn prevented(d: Diag, n: &NotEvaluable) -> Diag {
-    let calls = n.chain.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", which calls ");
-    let who = if calls.is_empty() { "it".to_string() } else { format!("it calls {calls}, which") };
-    d.label(n.at.0, n.at.1, format!("this {}", n.what)).note(format!("{who} {}", n.what))
-}
-
 /// The run of `generator` for `request` failed (`failure` says why); `at` is the generator's declaration.
 pub(super) fn failed(request: &Request, generator: &Generator, trait_name: &str, at: Span, failure: &Failure) -> Diag {
     let d = Diag::error(request.module, request.span, headline(generator, trait_name, request))
         .label(generator.module, at, "the generator runs at compile time")
         .note("`@impl(..)` runs the trait's generator while the program is compiled");
     match failure {
-        Failure::NotEvaluable(n) => prevented(d, n).hint(
+        Failure::NotEvaluable(n) => n.explain(d, "it").hint(
             "a generator runs only code without `extern` functions, `unsafe`, shared storage, tasks and globals \
              computed at run time; build the code without it",
         ),
-        Failure::OnlyAtRunTime(n) => prevented(d, n).hint(
+        Failure::OnlyAtRunTime(n) => n.explain(d, "it").hint(
             "a generator sees only the declaration it is run for: neither arguments nor the environment, files, the \
              clock, random numbers or addresses; build the code without them",
         ),

@@ -87,6 +87,7 @@ fn stand_in(body: &mut Body, value: Option<(Lit, TyId)>, never: TyId) {
         value: ExprId(0),
         unresolved_names: Vec::new(),
         folded_constants: Vec::new(),
+        pattern_constants: Vec::new(),
         post_check: None,
     };
 }

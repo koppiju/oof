@@ -9,6 +9,12 @@ fn mk(kind: PatKind, span: Span) -> Pat {
     Pat { id: DUMMY_ID, kind, span }
 }
 
+/// The pattern of the constant `name`, named without a module.
+fn constant_named(name: ast::Ident) -> Pat {
+    let span = name.span;
+    mk(PatKind::Path(ast::Path { segments: vec![name], span }), span)
+}
+
 impl Parser {
     /// `alternative {| alternative}`
     pub(super) fn pattern(&mut self) -> PResult<Pat> {
@@ -59,7 +65,8 @@ impl Parser {
                     let binding = Box::new(self.type_pattern_binding()?);
                     Ok(mk(PatKind::Typed { ty, binding }, self.span_from(lo)))
                 } else {
-                    Ok(mk(PatKind::Path(path), self.span_from(lo)))
+                    let constant = mk(PatKind::Path(path), self.span_from(lo));
+                    self.range_from(constant)
                 }
             }
             TokenKind::Ident(_) => {
@@ -69,6 +76,9 @@ impl Parser {
                     let path = ast::Path { span: name.span, segments: vec![name] };
                     let fields = self.variant_sub_patterns()?;
                     return Ok(mk(PatKind::Variant { path, fields }, self.span_from(lo)));
+                }
+                if self.at_range_operator() {
+                    return self.range_from(constant_named(name));
                 }
                 Ok(mk(PatKind::Binding { is_mut: false, name }, self.span_from(lo)))
             }
@@ -98,17 +108,38 @@ impl Parser {
             }
             _ => {
                 let lit = self.literal_pat()?;
-                let inclusive = self.at(Punct::DotDotEq);
-                if inclusive || self.at(Punct::DotDot) {
-                    self.bump();
-                    let hi = self.literal_pat()?;
-                    let kind = PatKind::Range { lo: Box::new(lit), hi: Box::new(hi), inclusive };
-                    Ok(mk(kind, self.span_from(lo)))
-                } else {
-                    Ok(lit)
-                }
+                self.range_from(lit)
             }
         }
+    }
+
+    fn at_range_operator(&self) -> bool {
+        self.at(Punct::DotDot) || self.at(Punct::DotDotEq)
+    }
+
+    /// The range pattern whose lower bound `lo` has been parsed, if `..` or `..=` follows; otherwise `lo` alone.
+    fn range_from(&mut self, lo: Pat) -> PResult<Pat> {
+        if !self.at_range_operator() {
+            return Ok(lo);
+        }
+        let start = lo.span.lo;
+        let inclusive = self.at(Punct::DotDotEq);
+        self.bump();
+        let hi = self.range_bound()?;
+        Ok(mk(PatKind::Range { lo: Box::new(lo), hi: Box::new(hi), inclusive }, self.span_from(start)))
+    }
+
+    /// The upper bound of a range pattern: a literal, or the name of a constant.
+    fn range_bound(&mut self) -> PResult<Pat> {
+        let lo = self.span().lo;
+        if self.nth_is(1, Punct::ColonColon) || self.at_kw(Keyword::SelfType) {
+            let path = self.path()?;
+            return Ok(mk(PatKind::Path(path), self.span_from(lo)));
+        }
+        if self.at_ident() {
+            return Ok(constant_named(self.expect_ident()?));
+        }
+        self.literal_pat()
     }
 
     /// Whether a type pattern (`T name`, D249) starts here: a type in brackets (`[char] msg`), or a name followed
@@ -167,6 +198,15 @@ impl Parser {
             TokenKind::Keyword(Keyword::True) if !negative => Lit::Bool(true),
             TokenKind::Keyword(Keyword::False) if !negative => Lit::Bool(false),
             TokenKind::Str(text) if !negative => Lit::Str(text),
+            TokenKind::Ident(name) if negative => {
+                let span = Span { lo, hi: self.span().hi };
+                let hint = format!(
+                    "declare a constant with the negative value, or compare in a guard: `x if x == -{name} => ..` \
+                     (`*x` for a matched link)"
+                );
+                self.error_hint("a constant in a pattern cannot be negated", span, &hint);
+                return Err(super::Fatal);
+            }
             _ if negative => return Err(self.unexpected("integer literal")),
             _ => return Err(self.unexpected("pattern")),
         };

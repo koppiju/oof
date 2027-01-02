@@ -1,6 +1,7 @@
 //! Type patterns (D249, `docs/language-reference/src/errors.md#matching-error-unions`): `T p` matches the values of
 //! the member `T` of an error union (`[char] msg =>`, `u32 code =>`, `ParseErr e =>`).
 
+use super::constant_patterns::path_of;
 use super::patterns::PatCtx;
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::PatKind;
@@ -26,7 +27,14 @@ impl Checker<'_> {
             self.report_no_member(written, member, ty, span);
         }
         let inner_ty = if is_member { member } else { self.common.error };
-        let pat = self.check_pat(binding, inner_ty, &cx.payload(), bound);
+        let pat = match &binding.kind {
+            // `T NAME` declares a variable, which cannot take the name of a constant
+            ast::PatKind::Binding { is_mut, name } if self.names_constant(&path_of(name), inner_ty) => {
+                let kind = self.check_binding_pat(name, *is_mut, inner_ty, &cx.payload(), bound);
+                self.add_pat(kind, inner_ty, binding.span, binding.id)
+            }
+            _ => self.check_pat(binding, inner_ty, &cx.payload(), bound),
+        };
         match is_member {
             true => PatKind::Member { member, pat },
             false => PatKind::Wild,

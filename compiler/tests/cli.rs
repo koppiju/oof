@@ -797,6 +797,38 @@ fn static_stack_covers_the_recursion_of_destructors() {
     assert_eq!(code, Some(0), "{stderr}");
 }
 
+/// The IR file `file` of a program with the items `items`, whose `main` calls the function `f` with a number that
+/// the compiler does not know.
+fn ir_of(name: &str, items: &str, file: &str) -> String {
+    let dir = common::target_tmp().join("constants_ir");
+    std::fs::create_dir_all(&dir).unwrap();
+    let source = dir.join(format!("{name}.oof"));
+    let main = "u8 main() { f(process::pid()) as u8 }";
+    std::fs::write(&source, format!("use std.process\n{items}\n{main}\n")).unwrap();
+    let exe = dir.join(name);
+    let out = common::command(env!("CARGO_BIN_EXE_oofc")).arg("build").arg(&source).arg("-o").arg(&exe).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    std::fs::read_to_string(exe.with_extension("c.d").join(file)).unwrap()
+}
+
+/// A `match` on constants compiles to one jump on the value, like a `match` on the literals.
+#[test]
+fn a_match_on_constants_is_a_switch() {
+    // (values far apart, for which no table of results is made)
+    let switch = |name: &str, arms: &str| {
+        let constants = "u32 A = 2\nu32 B = 3000\nu32 C = 700\nu32 D = 110_000\n";
+        let items = format!("{constants}u32 f(u32 n) {{ match n {{ {arms} }} }}");
+        let ir = ir_of(name, &items, "oof_program.opt.ll");
+        let start = ir.find("switch i32").unwrap_or_else(|| panic!("no switch in {ir}"));
+        ir[start..start + ir[start..].find(']').unwrap()].to_string()
+    };
+    let constants = switch("switch_constants", "A => 5, B => n / 3, C => 14, D => 3, _ => 1");
+    for case in ["i32 2,", "i32 3000,", "i32 700,", "i32 110000,"] {
+        assert!(constants.contains(case), "{constants}");
+    }
+    assert_eq!(constants, switch("switch_literals", "2 => 5, 3000 => n / 3, 700 => 14, 110_000 => 3, _ => 1"));
+}
+
 /// A stack check sets the limit of its thread when it first runs: a program with stack checks starts like one without
 /// (nothing runs before `main`).
 #[test]

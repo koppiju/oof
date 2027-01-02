@@ -1,15 +1,16 @@
 //! The expressions that compile-time evaluation computes (*sites*), found in the syntax trees of the program's own
 //! modules: the array lengths, repetition counts and values given for const parameters that call a function, the
-//! initializers of immutable integer or `char` globals that call one, every initializer of a global declared
-//! `@const`, and the static assertions `assert(cond)`. Constant expressions without calls stay with the type
-//! checker, which folds them itself.
+//! initializers of immutable integer or `char` globals that call one, those of `u1` globals that the type checker does
+//! not compute itself (`plain`), every initializer of a global declared `@const`, and the static assertions
+//! `assert(cond)`. Constant expressions without calls stay with the type checker, which folds them itself.
 
+use super::plain::is_plain_truth;
 use super::units::{Refs, Units, has_call, idents};
 use crate::datastructures::ir::ast::{self, Item, ItemKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::ModuleId;
 use crate::passes::parser::{ConstPosition, const_exprs};
-use crate::passes::resolver::Program;
+use crate::passes::resolver::{ModuleData, Program};
 use crate::utils::diag::Diag;
 
 /// The index of a site in the list [`collect`] returns.
@@ -22,24 +23,39 @@ pub(super) enum SiteKind {
     Length,
     /// a value given for a const parameter
     ConstArg,
-    /// the initializer of the global `name`, of the integer or `char` type `ty`
+    /// the initializer of the global `name`, of the scalar type `ty`
     Global { name: String, ty: Scalar, required: bool },
     /// a static assertion
     Assert,
 }
 
-/// An integer type or `char`, as a global's type is written.
+/// An integer type, `char` or `u1`, as a global's type is written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Scalar {
     pub(super) bytes: usize,
     pub(super) signed: bool,
+    /// the type is `u1`
+    truth: bool,
 }
 
 impl Scalar {
-    /// The type named `name` if it is an integer type or `char` (`usize` and `isize` have 8 bytes on every target
+    pub(super) const U1: Scalar = Scalar { bytes: 1, signed: false, truth: true };
+
+    /// The type `ty`, if it is written as the name of a scalar type.
+    pub(super) fn written(ty: &ast::Type) -> Option<Scalar> {
+        match &ty.kind {
+            ast::TypeKind::Path { path, args } if path.segments.len() == 1 && args.is_empty() => {
+                Scalar::named(&path.segments[0].name)
+            }
+            _ => None,
+        }
+    }
+
+    /// The type named `name` if it is an integer type, `char` or `u1` (`usize` and `isize` have 8 bytes on every target
     /// the compiler builds for).
     fn named(name: &str) -> Option<Scalar> {
         let (signed, bits) = match name {
+            "u1" => return Some(Scalar::U1),
             "char" => (false, "8"),
             "usize" | "isize" => (name == "isize", "64"),
             _ => (name.starts_with('i'), name.strip_prefix(['i', 'u'])?),
@@ -51,7 +67,7 @@ impl Scalar {
             "64" => 8,
             _ => return None,
         };
-        Some(Scalar { bytes, signed })
+        Some(Scalar { bytes, signed, truth: false })
     }
 
     /// The value of the little-endian `bytes` of this type.
@@ -110,9 +126,9 @@ impl Site {
     /// The value of the result bytes of the site's function.
     pub(super) fn decode(&self, bytes: &[u8]) -> i128 {
         match &self.kind {
-            SiteKind::Length | SiteKind::ConstArg => Scalar { bytes: 8, signed: true }.decode(bytes),
+            SiteKind::Length | SiteKind::ConstArg => Scalar { bytes: 8, signed: true, truth: false }.decode(bytes),
             SiteKind::Global { ty, .. } => ty.decode(bytes),
-            SiteKind::Assert => Scalar { bytes: 1, signed: false }.decode(bytes),
+            SiteKind::Assert => Scalar::U1.decode(bytes),
         }
     }
 }
@@ -143,7 +159,7 @@ pub(super) fn collect(program: &Program, units: &Units) -> (Vec<Site>, Vec<Diag>
             }
         }
         for item in &m.ast.items {
-            match global_site(&m.source, item) {
+            match global_site(program, m, item) {
                 Ok(Some((span, kind))) => sites.push(site(span, kind)),
                 Ok(None) => {}
                 Err(d) => diags.push(Diag { module: m.id, ..d }),
@@ -156,22 +172,21 @@ pub(super) fn collect(program: &Program, units: &Units) -> (Vec<Site>, Vec<Diag>
 
 /// The site of the initializer of `item` if it is a global that compile-time evaluation computes, or the error that
 /// its type cannot be computed (for a global declared `@const`; the module of the error is filled in by the caller).
-fn global_site(src: &str, item: &Item) -> Result<Option<(Span, SiteKind)>, Diag> {
+fn global_site(program: &Program, m: &ModuleData, item: &Item) -> Result<Option<(Span, SiteKind)>, Diag> {
     let ItemKind::Static(s) = &item.kind else { return Ok(None) };
     let required = item.attrs.iter().find(|a| a.name.name == "const");
     let constant = s.modifier == ast::DeclModifier::None && !item.attrs.iter().any(|a| a.name.name == "tls");
-    let scalar = match &s.ty.kind {
-        ast::TypeKind::Path { path, args } if path.segments.len() == 1 && args.is_empty() => {
-            Scalar::named(&path.segments[0].name)
-        }
-        _ => None,
+    let scalar = Scalar::written(&s.ty);
+    let computed = |ty: Scalar| match ty {
+        Scalar::U1 => !is_plain_truth(program, m.id, &s.value),
+        _ => has_call(&m.source, s.value.span),
     };
     let name = s.name.name.clone();
     match (required, constant, scalar) {
         (Some(attr), false, _) => Err(super::report::mutable_const(attr.span, s)),
         (Some(attr), true, None) => Err(super::report::unsupported_const_type(attr.span, s)),
         (Some(_), true, Some(ty)) => Ok(Some((s.value.span, SiteKind::Global { name, ty, required: true }))),
-        (None, true, Some(ty)) if has_call(src, s.value.span) => {
+        (None, true, Some(ty)) if computed(ty) => {
             Ok(Some((s.value.span, SiteKind::Global { name, ty, required: false })))
         }
         _ => Ok(None),
@@ -188,7 +203,8 @@ mod tests {
         assert_eq!(i8_.decode(&[0xff]), -1);
         assert_eq!(Scalar::named("u8").unwrap().decode(&[0xff]), 255);
         assert_eq!(Scalar::named("u64").unwrap().decode(&u64::MAX.to_le_bytes()), u64::MAX as i128);
-        assert_eq!(Scalar::named("char").unwrap(), Scalar { bytes: 1, signed: false });
-        assert!(Scalar::named("f64").is_none() && Scalar::named("u1").is_none());
+        assert_eq!(Scalar::named("char").unwrap(), Scalar { bytes: 1, signed: false, truth: false });
+        assert_eq!(Scalar::named("u1").unwrap().decode(&[1]), 1);
+        assert!(Scalar::named("f64").is_none() && Scalar::named("u0").is_none());
     }
 }

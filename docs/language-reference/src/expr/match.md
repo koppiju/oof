@@ -47,16 +47,17 @@ an [`if`](control-flow.md#if-as-an-expression).
 ```ebnf
 pattern      = alternative { "|" alternative } ;
 alternative  = "_"
-             | [ "mut" ] identifier                           (* a variable *)
-             | literal_pat [ ( ".." | "..=" ) literal_pat ]   (* a constant or a range *)
-             | string_literal
+             | [ "mut" ] identifier                           (* a variable, a variant or a constant *)
+             | literal_pat | string_literal
+             | range_bound ( ".." | "..=" ) range_bound
              | "none"
              | "some" "(" pattern ")"
-             | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]     (* a variant *)
+             | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]     (* a variant or a constant *)
              | "(" pattern "," pattern { "," pattern } [ "," ] ")"      (* a tuple *)
              | type ( [ "mut" ] identifier | "_" )            (* a member of an error union *)
              | "(" pattern ")" ;
 literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
+range_bound  = literal_pat | path ;                           (* the path of a constant *)
 ```
 
 | Pattern | Fits |
@@ -65,6 +66,7 @@ literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
 | `x`, `mut x` | every value, and gives it the name `x` |
 | `5`, `-1`, `'a'`, `true` | this value |
 | `1..10`, `'a'..='z'` | a value in this range |
+| `LIMIT`, `codes::DENIED`, `i64::MAX` | the value of this [constant](#constants) |
 | `"GET"` | this text ([below](#string-patterns)) |
 | `none`, `some(p)` | the empty optional; an optional whose content fits `p` |
 | `V`, `E::V` | the variant `V` of the enum `E` |
@@ -75,13 +77,72 @@ literal_pat  = [ "-" ] int_literal | char_literal | "true" | "false" ;
 
 Patterns can be nested: `some(Circle(r))`.
 
-- **Names of variants.** A single name that is a variant of the matched enum means that variant; every other name is a
-  new variable. So a misspelled variant is a variable that fits everything. The compiler then warns that this
-  variable is never used, or that the arms below can never run.
+- **Names.** A single name that is a variant of the matched enum means that variant, and the name of a
+  [constant](#constants) means its value. Every other name is a new variable. So a misspelled variant or constant is a
+  variable that fits everything. The compiler then warns that this variable is never used, or that the arms below can
+  never run, and names the similar variant or constant.
 - A pattern for a variant or a tuple must name every part; write `_` for the ones that do not matter.
 - The alternatives of `|` cannot contain variables.
-- Constants cannot be used in patterns. Compare them in a [guard](#guards).
 - Links and owners need no special pattern: matching a `&Shape` or a `*Shape` looks at the shape behind it.
+
+### Constants
+
+The name of a constant fits the value of the constant, as if this value were written there. Constants can be used
+wherever a literal can: in `|`, inside of other patterns, and as a bound of a range:
+
+```oof
+use std.io
+
+i64 NOT_FOUND = 2
+i64 DENIED = 3
+i64 FIRST_CUSTOM = 1000
+
+[]char explain(i64 code) {
+    match code {
+        NOT_FOUND | DENIED      => "no access",
+        FIRST_CUSTOM..=i64::MAX => "an error of the program",
+        _                       => "unknown",
+    }
+}
+
+u8 main() {
+    io::println(f"{explain(3)}, {explain(1234)}")
+    0
+}
+```
+
+```text
+no access, an error of the program
+```
+
+- A constant is a [global variable](../items/globals.md) without `mut`, `sync` and `@tls`, or an
+  [associated constant](../items/traits.md#associated-constants) such as `i64::MAX` or `Self::LIMIT`. It must be visible,
+  as in an expression.
+- Its type must be the type of the matched part: an integer type, `char`, `u1`, `[]char`, or an enum if the constant holds
+  a variant without payload.
+- The compiler must know the value. A global variable that is
+  [computed when the program starts](../items/globals.md#run-time-initializers), a constant parameter `N` and a constant of
+  a type parameter such as `T::MAX` cannot be patterns; compare them in a [guard](#guards): `x if x == N => ..`
+  (`x if *x == N => ..` if a link is matched).
+- A name with `::` is never a variable, so a misspelled `codes::DENEID` is an error.
+- A constant cannot be negated in a pattern. Declare one with the negative value.
+
+```oof,error
+@tls mut u32 current = 0
+
+u8 kind(u32 n) {
+    match n {
+        current => 1,             // error: `current` is a variable, not a constant
+        _       => 0,
+    }
+}
+```
+
+**Constants with the same value.** Two constants may have the same value, perhaps only on some systems, such as the error
+codes `AGAIN` and `WOULD_BLOCK`. A `match` may have an arm for each of them. The first arm that fits runs, as always, and
+there is no warning that the second one can never run. The warning only appears if an arm could not run whatever the values
+of the constants were, for example if it names the same constant again or stands below `_`. (The constants of the built-in
+types, such as `u8::MAX`, count as numbers here.)
 
 ### String patterns
 
@@ -108,6 +169,8 @@ u8 main() {
 ```text
 1
 ```
+
+A constant of the type `[]char` can stand in place of the text: `GET | "HEAD" => 0`.
 
 In an `if`, a text is compared with `==` instead of a pattern.
 
@@ -189,7 +252,8 @@ u32 letter(char c) {
 }
 ```
 
-The error names a value that is missing, such as `` `Rect(_, _)` not covered ``. An arm that can never run, because the
+The error names a value that is missing, such as `` `Rect(_, _)` not covered ``. [Constants](#constants) count with their
+values: `u8::MIN..LIMIT` and `LIMIT..=u8::MAX` cover every `u8`. An arm that can never run, because the
 arms above it cover everything, gets a warning.
 
 If a test before the `match` rules out the other values, write [`unreachable`](control-flow.md#unreachable) for them. The

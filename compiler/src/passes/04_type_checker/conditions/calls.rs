@@ -18,7 +18,7 @@ use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::passes::type_checker::Checker;
-use crate::passes::type_checker::assoc_consts::ConstValue;
+use crate::passes::type_checker::const_scalars::ConstValue;
 use crate::passes::type_checker::consts::ConstScope;
 use crate::passes::type_checker::{name_span, path_str};
 use crate::passes::type_checker::expr::methods::MethodLookup;

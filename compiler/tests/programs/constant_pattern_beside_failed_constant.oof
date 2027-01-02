@@ -1,0 +1,20 @@
+//@ compile-fail: the value of `SHARE` cannot be computed at compile time
+// `SMALL` needs the value of `SHARE`, whose computation panics: the pattern adds no error of its own.
+i32 parts() {
+    7
+}
+
+@const
+i32 SHARE = 10 / (parts() - 7)
+u1 SMALL = (SHARE as f64) < 1.5
+
+u8 rank(u1 b) {
+    match b {
+        SMALL => 1,
+        _ => 2,
+    }
+}
+
+u8 main() {
+    rank(true)
+}

@@ -125,6 +125,9 @@ fn private_constants_are_not_read_in_other_modules() {
         "u8 first([u8; T::HID] a) { a[0] }",
         "u0 g() { [u8; T::HID] a = [0; 9]\n discard a }",
         "trait Mk { usize mk() }\nimpl Mk for T { usize mk() { Self::HID } }",
+        "u8 g(usize n) { match n { T::HID => 1, _ => 2 } }",
+        "u8 g(usize n) { match n { 0 | 3..=T::HID => 1, _ => 2 } }",
+        "u8 g(?usize n) { if some(T::HID) = n { 1 } else { 2 } }",
     ] {
         let diags = check_with_lib(lib, "T", code);
         let error = diags.errors().next().unwrap_or_else(|| panic!("{code}: no error"));

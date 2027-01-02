@@ -11,9 +11,9 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use super::STEP_LIMIT;
-use super::evaluable::{self, NotEvaluable};
+use super::evaluable;
 use super::sites::{Site, SiteId};
-use crate::datastructures::const_values::{CONST_FN_PREFIX, ConstValues};
+use crate::datastructures::const_values::{CONST_FN_PREFIX, ConstValues, NotEvaluable};
 use crate::datastructures::dependencies::Dependencies;
 use crate::datastructures::expansions::Expansions;
 use crate::datastructures::library::{LibraryFns, PreludeModules};
@@ -48,6 +48,24 @@ pub(super) enum Failure {
     OnlyAtRunTime(NotEvaluable),
     /// the computation tried input or output (what it tried first)
     Io(&'static str),
+}
+
+impl Failure {
+    /// The code that needs what compile-time evaluation does not have, if that is why the site has no value.
+    pub(super) fn reason(self) -> Option<NotEvaluable> {
+        match self {
+            Failure::NotEvaluable(n) | Failure::OnlyAtRunTime(n) => Some(n),
+            Failure::Stopped(_) | Failure::Io(_) => None,
+        }
+    }
+}
+
+/// Why a stage computed nothing: its program does not compile.
+pub(super) struct Rejected {
+    /// the errors, located in the original program
+    pub(super) errors: Vec<Diag>,
+    /// the sites of the stage in whose own functions errors are
+    pub(super) sites: Vec<SiteId>,
 }
 
 /// The result of evaluating a site: the bytes of its value, or why it has none.
@@ -102,18 +120,18 @@ fn function_name(id: SiteId) -> String {
 }
 
 /// Computes the sites `ready` of `sites` in one stage, with what is `known` so far (values, and the pending sites the
-/// type checker skips). The result bytes or the failure per site; the errors of the stage's pipeline (mapped to the
-/// original program) if it rejected the extended program.
+/// type checker skips). The result bytes or the failure per site; the errors of the stage's pipeline if it rejected
+/// the extended program.
 pub(super) fn run(
     program: &Program,
     sources: Sources,
     sites: &[Site],
     ready: &[SiteId],
     known: &ConstValues,
-) -> Result<Vec<(SiteId, Evaluation)>, Vec<Diag>> {
+) -> Result<Vec<(SiteId, Evaluation)>, Rejected> {
     let (extended, added) = extend(program, sources.provider, sites, ready);
     let checked = check_stage(sources, &extended, known.for_stage(), |_| Expansions::default()).map_err(
-        |(stage_modules, diags)| Locator { program, sites, added: &added, stage_modules }.errors(diags),
+        |(stage_modules, diags)| Locator { program, sites, added: &added, stage_modules }.rejected(diags),
     )?;
     let stage_modules = checked.program.modules.iter().map(|m| m.name.clone()).collect();
     let locator = Locator { program, sites, added: &added, stage_modules };
@@ -210,9 +228,11 @@ struct Locator<'a> {
 }
 
 impl Locator<'_> {
-    /// The errors among `diags`, located in the original program.
-    fn errors(&self, diags: Vec<Diag>) -> Vec<Diag> {
-        diags.into_iter().filter(|d| d.severity == Severity::Error).map(|d| self.locate(d)).collect()
+    /// The errors among `diags`, which rejected the stage.
+    fn rejected(&self, diags: Vec<Diag>) -> Rejected {
+        let errors: Vec<Diag> = diags.into_iter().filter(|d| d.severity == Severity::Error).collect();
+        let sites = errors.iter().filter_map(|d| self.added_at(self.original(d.module)?, d.span)).map(|a| a.site).collect();
+        Rejected { errors: errors.into_iter().map(|d| self.locate(d)).collect(), sites }
     }
 
     /// The failure of `site`, with the code that prevents its evaluation located in the original program.
@@ -229,7 +249,7 @@ impl Locator<'_> {
     }
 
     /// The diagnostic `d` located in the original program: a location the program does not have moves to the first
-    /// site of the stage (the primary one) or is dropped (a label).
+    /// site of the stage (the primary one) or is dropped (a label, a fix).
     fn locate(&self, mut d: Diag) -> Diag {
         let first = &self.sites[self.added[0].site];
         (d.module, d.span) = self.location(d.module, d.span).unwrap_or((first.module, first.span));
@@ -240,21 +260,33 @@ impl Locator<'_> {
             }
             None => false,
         });
+        let length = self.program.module(d.module).source.len();
+        d.fixes.retain(|f| f.edits.iter().all(|e| e.span.hi <= length));
         d.parts = None;
         d
+    }
+
+    /// The module of the original program that the stage's module `module` is.
+    fn original(&self, module: ModuleId) -> Option<ModuleId> {
+        self.program.module_named(self.stage_modules.get(module.0 as usize)?)
+    }
+
+    /// The function added to the module `original` in which `span` starts.
+    fn added_at(&self, original: ModuleId, span: Span) -> Option<&Added> {
+        let in_function =
+            |a: &&Added| self.sites[a.site].module == original && a.function.lo <= span.lo && span.lo < a.function.hi;
+        self.added.iter().find(in_function)
     }
 
     /// The location in the original program of `span` in the stage's module `module`: the same module (by name) and
     /// span, or for a location in an added function, the site's expression. `None` for a module the program does
     /// not have.
     fn location(&self, module: ModuleId, span: Span) -> Option<(ModuleId, Span)> {
-        let original = self.program.module_named(self.stage_modules.get(module.0 as usize)?)?;
+        let original = self.original(module)?;
         if span.lo < self.program.module(original).source.len() {
             return Some((original, span));
         }
-        let in_function =
-            |a: &&Added| self.sites[a.site].module == original && a.function.lo <= span.lo && span.lo < a.function.hi;
-        let a = self.added.iter().find(in_function)?;
+        let a = self.added_at(original, span)?;
         let site = self.sites[a.site].span;
         let in_copy = span.lo >= a.copy && span.hi <= a.copy + (site.hi - site.lo);
         Some((original, if in_copy { Span::new(site.lo + span.lo - a.copy, site.lo + span.hi - a.copy) } else { site }))

@@ -1,19 +1,20 @@
 //! Patterns and `match` (`docs/language-reference/src/expr/match.md`); the exhaustiveness check is in `exhaustiveness.rs`.
 
 use super::Expect;
-use super::string_patterns::string_alternatives;
+use super::constant_patterns::{Bound, ConstantKey, PatternValue, path_of};
 use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, BindingMode, Coercion, ExprId, ExprKind, LocalId, LocalKind, PatId, PatKind};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{DefId, DefKind};
+use crate::datastructures::types::def::{DefId, DefKind, ModuleId};
 use crate::datastructures::types::sigs::{TakenOut, VariantSig};
 use crate::datastructures::types::ty::{TyId, TyKind};
-use crate::passes::resolver::Binding;
+use crate::passes::resolver::{Binding, Program};
 use crate::passes::type_checker::place::PlaceMut;
 use crate::passes::type_checker::types::int_suffix_ty;
 use crate::passes::type_checker::{Checker, path_str, plural};
 use crate::utils::diag::{Diag, Fix, Label};
 use crate::utils::why_moved;
+use crate::utils::suggest::closest;
 
 /// How the scrutinee of a pattern is reached; determines the binding modes
 /// (`docs/language-reference/src/expr/match.md#bindings`).
@@ -36,6 +37,10 @@ pub(super) struct PatCtx {
     pub in_payload: bool,
     /// the pattern matches an element of a tuple (D153)
     pub in_tuple: bool,
+    /// how many owners and links the pattern was looked through to match what they lead to
+    pub pointers: usize,
+    /// the `ext` type of the scrutinee, which is matched as its representation (D150)
+    pub ext: Option<TyId>,
     /// the scrutinee is this place (not a temporary value): parts bound by value are taken out of it (D173)
     pub place: Option<Span>,
 }
@@ -43,12 +48,12 @@ pub(super) struct PatCtx {
 impl PatCtx {
     /// The context of the sub-patterns of a variant or `some` pattern.
     pub(super) fn payload(&self) -> PatCtx {
-        PatCtx { in_payload: true, ..self.clone() }
+        PatCtx { in_payload: true, pointers: 0, ext: None, ..self.clone() }
     }
 
     /// The context of the sub-patterns of a tuple pattern.
     fn tuple_elements(&self) -> PatCtx {
-        PatCtx { in_tuple: true, ..self.clone() }
+        PatCtx { in_tuple: true, pointers: 0, ext: None, ..self.clone() }
     }
 }
 
@@ -71,8 +76,10 @@ impl<'p> Checker<'p> {
     /// The scrutinee `s` (checked already, written at `span`) prepared for matching, as [`Self::check_scrutinee`].
     pub(super) fn scrutinee_of(&mut self, s: ExprId, span: Span) -> (ExprId, PatCtx, TyId) {
         // the values of an `ext` type are matched as values of its representation (D150)
+        let written = self.ety(s);
         let s = self.representation(s);
         let t = self.ety_default(s);
+        let ext = matches!(self.kind_of(written), TyKind::Ext { .. }).then_some(written);
         if let TyKind::Link { mutable, target } = self.kind_of(t)
             && matches!(self.kind_of(target), TyKind::Optional(_))
         {
@@ -87,6 +94,8 @@ impl<'p> Checker<'p> {
                 frozen_global: None,
                 in_payload: false,
                 in_tuple: false,
+                pointers: 0,
+                ext: None,
                 place: None,
             };
             return (d, cx, target);
@@ -112,6 +121,8 @@ impl<'p> Checker<'p> {
             frozen_global,
             in_payload: false,
             in_tuple: false,
+            pointers: 0,
+            ext,
             place,
         };
         (s, cx, t)
@@ -199,9 +210,15 @@ impl<'p> Checker<'p> {
                     .fix(Fix::replace("remove `mut`", Span::new(p.span.lo, name.span.lo), ""));
                 self.emit(d);
             }
-            let path = ast::Path { segments: vec![name.clone()], span: name.span };
-            return self.check_pat(&ast::Pat { kind: ast::PatKind::Path(path), ..p.clone() }, ty, cx, bound);
+            return self.check_pat(&ast::Pat { kind: ast::PatKind::Path(path_of(name)), ..p.clone() }, ty, cx, bound);
         }
+        // the name of a constant stands for its value; with `mut` it is a variable that would hide the constant
+        if let ast::PatKind::Binding { is_mut: false, name } = &p.kind
+            && self.names_constant(&path_of(name), ty)
+        {
+            return self.check_pat(&ast::Pat { kind: ast::PatKind::Path(path_of(name)), ..p.clone() }, ty, cx, bound);
+        }
+        let mut key = None;
         let pk = match &p.kind {
             ast::PatKind::Wild => PatKind::Wild,
             ast::PatKind::Binding { is_mut, name } => self.check_binding_pat(name, *is_mut, ty, cx, bound),
@@ -213,7 +230,11 @@ impl<'p> Checker<'p> {
                 Some(Err(b)) => PatKind::Bool(b),
                 None => PatKind::Wild,
             },
-            ast::PatKind::Range { lo, hi, inclusive } => self.check_range_pat(lo, hi, *inclusive, ty, span),
+            ast::PatKind::Range { lo, hi, inclusive } => {
+                let (kind, constants) = self.check_range_pat((lo, hi), *inclusive, ty, cx, span);
+                key = constants;
+                kind
+            }
             ast::PatKind::None => match kind {
                 TyKind::Optional(_) => PatKind::None,
                 _ => {
@@ -242,22 +263,32 @@ impl<'p> Checker<'p> {
                 if let Some(v) = self.set_variant_by_path(path, ty) {
                     return self.variant_pat(v, ty, span, origin);
                 }
-                self.check_const_pat(path, ty, span)
+                match self.constant_pat(path, ty, cx, (span, origin)) {
+                    Some((kind, constant)) => {
+                        key = constant;
+                        kind
+                    }
+                    None => self.check_const_pat(path, ty, span),
+                }
             }
             ast::PatKind::Variant { path, fields } => self.check_variant_payload_pat(path, fields, ty, cx, bound, span),
             ast::PatKind::Tuple(elems) => self.check_tuple_pat(elems, ty, cx, bound, span),
-            ast::PatKind::Or(alts) if string_alternatives(alts).is_some() => {
-                self.string_pattern(string_alternatives(alts).unwrap_or_default(), ty, (span, origin))
-            }
-            ast::PatKind::Or(alts) => self.check_or_pat(alts, ty, cx, span),
+            ast::PatKind::Or(alts) => match self.string_alternatives(alts, ty, cx) {
+                Some(texts) => self.string_pattern(texts, ty, (span, origin)),
+                None => self.check_or_pat(alts, ty, cx, span),
+            },
             ast::PatKind::Typed { ty: written, binding } => self.check_type_pat(written, binding, ty, cx, bound, span),
         };
-        self.add_pat(pk, ty, span, origin)
+        let id = self.add_pat(pk, ty, span, origin);
+        if let Some(key) = key {
+            self.b.constant_keys.insert(id, key);
+        }
+        id
     }
 
     /// The binding `name` (`mut` if `is_mut`) of a part of type `ty`: declares its local; reports a name bound twice
     /// in the pattern (`bound` holds the names bound so far).
-    fn check_binding_pat(
+    pub(super) fn check_binding_pat(
         &mut self,
         name: &ast::Ident,
         is_mut: bool,
@@ -295,12 +326,20 @@ impl<'p> Checker<'p> {
         PatKind::Binding { local: l, mode }
     }
 
-    /// The range pattern `lo..hi` (`lo..=hi` if `inclusive`) against a scrutinee of type `ty`: its bounds must be
-    /// literals and the range must not be empty.
-    fn check_range_pat(&mut self, lo: &ast::Pat, hi: &ast::Pat, inclusive: bool, ty: TyId, span: Span) -> PatKind {
-        let (Some(l), Some(h)) = (self.range_pat_bound(lo, ty), self.range_pat_bound(hi, ty)) else {
-            return PatKind::Wild;
+    /// The range pattern `lo..hi` (`lo..=hi` if `inclusive`) against a scrutinee of type `ty`, with the constants that
+    /// bound it: its bounds must be literals or constants and the range must not be empty.
+    fn check_range_pat(
+        &mut self,
+        (lo, hi): (&ast::Pat, &ast::Pat),
+        inclusive: bool,
+        ty: TyId,
+        cx: &PatCtx,
+        span: Span,
+    ) -> (PatKind, Option<ConstantKey>) {
+        let (Some(lo), Some(hi)) = (self.range_pat_bound(lo, ty, cx), self.range_pat_bound(hi, ty, cx)) else {
+            return (PatKind::Wild, None);
         };
+        let (l, h) = (lo.1, hi.1);
         if (inclusive && l > h) || (!inclusive && l >= h) {
             let d = self
                 .err(span, "this range pattern is empty")
@@ -308,28 +347,46 @@ impl<'p> Checker<'p> {
                 .hint("swap the bounds, or use `..=` to include the upper bound");
             self.emit(d);
         }
-        PatKind::Range { lo: l, hi: h, inclusive }
+        (PatKind::Range { lo: l, hi: h, inclusive }, ConstantKey::range(lo, hi, inclusive))
     }
 
-    /// The value of the bound `q` of a range pattern against a scrutinee of type `ty`; `None` after an error.
-    fn range_pat_bound(&mut self, q: &ast::Pat, ty: TyId) -> Option<i128> {
-        match &q.kind {
+    /// The bound `q` of a range pattern against a scrutinee of type `ty`; `None` after an error.
+    fn range_pat_bound(&mut self, q: &ast::Pat, ty: TyId, cx: &PatCtx) -> Option<Bound> {
+        let value = match &q.kind {
             ast::PatKind::Lit { negative, lit } => match self.lit_pat_value(*negative, lit, ty, q.span)? {
-                Ok(v) => Some(v),
-                Err(_) => {
-                    self.error_hint(q.span, "range patterns are not allowed for `u1`", "match `true` and `false` separately");
-                    None
-                }
+                Ok(v) => return Some((None, v)),
+                Err(_) => None,
             },
-            _ => {
+            ast::PatKind::Path(path) if self.names_constant(path, ty) => {
+                let constant = self.named_value(path, ty, cx, (q.span, q.id))?;
+                match constant.value {
+                    PatternValue::Number(v) => return Some((constant.open_def(), v)),
+                    PatternValue::Bool(_) => None,
+                    PatternValue::Text(_) | PatternValue::Variant(_) => Some("a number or character"),
+                }
+            }
+            ast::PatKind::Path(path) => {
+                if self.lookup_path(path).is_none() {
+                    self.report_unknown_pattern_name(path, ty, true, q.span);
+                    return None;
+                }
+                Some("a literal or a constant")
+            }
+            _ => Some("a literal or a constant"),
+        };
+        match value {
+            None => {
+                self.error_hint(q.span, "range patterns are not allowed for `u1`", "match `true` and `false` separately")
+            }
+            Some(needed) => {
                 let d = self
-                    .err(q.span, "the bounds of a range pattern must be literals")
+                    .err(q.span, format!("the bound of a range pattern must be {needed}"))
                     .note("the values a pattern matches are known at compile time")
-                    .hint("write an integer or character literal, or test the value in a guard (`if ..`)");
+                    .hint("write an integer or character, or test the value in a guard (`if ..`)");
                 self.emit(d);
-                None
             }
         }
+        None
     }
 
     /// The path `path` in a pattern that names no variant directly: a variant of the scrutinee's enum without a
@@ -397,7 +454,7 @@ impl<'p> Checker<'p> {
         if arity_ok { PatKind::Variant { def: d, fields: subs } } else { PatKind::Wild }
     }
 
-    /// The alternatives `alts` of `|`: they cannot bind variables, and string literals can only be alternatives of
+    /// The alternatives `alts` of `|`: they cannot bind variables, and texts can only be alternatives of
     /// each other (handled by the caller).
     fn check_or_pat(&mut self, alts: &[ast::Pat], ty: TyId, cx: &PatCtx, span: Span) -> PatKind {
         let strings_before = self.b.string_patterns.len();
@@ -462,15 +519,17 @@ impl<'p> Checker<'p> {
         if !tuple && !matches!(p.kind, ast::PatKind::Variant { .. } | ast::PatKind::Path(_)) {
             return None;
         }
+        let pointers = cx.pointers + 1;
         let (target, cx) = match self.kind_of(ty) {
             TyKind::Owner { mutable, target: t } => {
                 let (frozen, frozen_owners) = (cx.frozen || !mutable, cx.frozen_owners || !mutable);
-                (t, PatCtx { frozen, frozen_owners, ..cx.clone() })
+                (t, PatCtx { frozen, frozen_owners, pointers, ..cx.clone() })
             }
             TyKind::Link { mutable, target } => {
                 let frozen = cx.frozen || !mutable;
                 let mutable = mutable && !cx.frozen;
-                (target, PatCtx { binds_links: true, mutable, immovable: None, frozen, frozen_owners: false, ..cx.clone() })
+                let frozen_owners = false;
+                (target, PatCtx { binds_links: true, mutable, immovable: None, frozen, frozen_owners, pointers, ..cx.clone() })
             }
             _ => return None,
         };
@@ -534,20 +593,14 @@ impl<'p> Checker<'p> {
             Some(Binding::Def(d)) if self.program.def(d).kind == DefKind::Variant => d,
             Some(_) => {
                 let d = self
-                    .err(span, format!("`{}` is not an enum variant", name))
-                    .note("a pattern with a path matches an enum variant")
+                    .err(span, format!("`{}` is neither an enum variant nor a constant", name))
+                    .note("a pattern with a path matches a variant or the value of a constant")
                     .hint("bind the value with a plain name, or name a variant: `Enum::Variant`");
                 self.emit(d);
                 return None;
             }
             None => {
-                let d = self
-                    .err(span, format!("cannot find enum variant `{}`", name));
-                let d = self.hidden_nested_type(d, path, Some(ty)).unwrap_or_else(|d| match self.private_item(path) {
-                    Some(private) => self.private_item_explained(d, private),
-                    None => d.hint("name the variant with its enum (`Enum::Variant`) and check the spelling"),
-                });
-                self.emit(d);
+                self.report_unknown_pattern_name(path, ty, false, span);
                 return None;
             }
         };
@@ -770,10 +823,16 @@ impl<'p> Checker<'p> {
         let pats: Vec<&ast::Pat> = arms.iter().map(|a| &a.pat).collect();
         let (s, cx, ty) = self.check_scrutinee(scrutinee, &pats);
         let mut out = Vec::new();
+        let mut known = Vec::new();
         for arm in arms {
             self.b.push_scope();
             let mut bound = Vec::new();
+            let errors = self.diags.errors().count();
+            self.b.unguarded_pattern = arm.guard.is_none().then_some(arm.pat.span);
             let pat = self.check_pat(&arm.pat, ty, &cx, &mut bound);
+            self.b.unguarded_pattern = None;
+            let unknown = std::mem::take(&mut self.b.unknown_pattern) || self.diags.errors().count() > errors;
+            known.push(!unknown);
             let b = self.common.bool;
             let outer = self.b.guard_bindings.len();
             let bindings = self.value_bindings(pat);
@@ -789,7 +848,7 @@ impl<'p> Checker<'p> {
         let s = self.linked_scrutinee(s, &pats);
         // a scrutinee that was reported already has no values to cover
         if !matches!(self.kind_of(ty), TyKind::Error) {
-            self.check_arms_coverage(&out, arms, ty, scrutinee.span);
+            self.check_arms_coverage(&out, &known, arms, ty, scrutinee.span);
         }
         let mut bodies: Vec<ExprId> = out.iter().map(|a| a.body).collect();
         let ty = match self.branches_type(ex, &mut bodies) {
@@ -818,19 +877,49 @@ impl<'p> Checker<'p> {
     }
 
     /// Warns about arms whose values are all matched by earlier (unguarded) arms, and reports a value of the
-    /// scrutinee type `ty` that no arm matches (`exhaustiveness.rs`).
-    fn check_arms_coverage(&mut self, out: &[hir::Arm], arms: &[ast::MatchArm], ty: TyId, scrutinee_span: Span) {
+    /// scrutinee type `ty` that no arm matches (`exhaustiveness.rs`). The values of the arms whose patterns are not
+    /// `known`, because they have errors or wait for a later stage of constants, are unknown: nothing is said about
+    /// them, nor about values they may match.
+    fn check_arms_coverage(
+        &mut self,
+        out: &[hir::Arm],
+        known: &[bool],
+        arms: &[ast::MatchArm],
+        ty: TyId,
+        scrutinee_span: Span,
+    ) {
         let mut seen: Vec<PatId> = Vec::new();
-        for (arm, ast_arm) in out.iter().zip(arms) {
-            if !seen.is_empty() && !self.is_useful(&seen, arm.pat, ty) {
+        // the first arm that is only a new variable
+        let mut catch_all: Option<&ast::Ident> = None;
+        for ((arm, ast_arm), _) in out.iter().zip(arms).zip(known).filter(|(_, known)| **known) {
+            let unreachable = !seen.is_empty()
+                && !self.is_useful(&seen, arm.pat, ty)
+                && !self.is_reachable_in_principle(&seen, arm.pat, ty);
+            if unreachable {
                 let msg = "unreachable match arm: all its values are matched by earlier arms";
-                let d = Diag::warning(self.module, ast_arm.pat.span, msg)
-                    .hint("remove the arm, or move it before the arms that match its values");
-                self.diags.push(d);
+                let mut d = Diag::warning(self.module, ast_arm.pat.span, msg);
+                if let Some(name) = catch_all {
+                    let variable = format!("`{}` is a new variable, which every value fits", name.name);
+                    d = d.local_label(name.span, variable);
+                    if let Some(meant) = self.constant_or_variant_like(&name.name, ty) {
+                        d = d.hint(format!("a similar name exists: `{meant}`"));
+                    }
+                } else if let Some(first) = seen.iter().copied().find(|p| !self.is_useful(&[*p], arm.pat, ty)) {
+                    d = d.local_label(self.b.pat(first).span, "this arm matches them already");
+                }
+                self.diags.push(d.hint("remove the arm, or move it before the arms that match its values"));
             }
             if arm.guard.is_none() {
                 seen.push(arm.pat);
+                if let (PatKind::Binding { .. }, ast::PatKind::Binding { name, .. }) =
+                    (&self.b.pat(arm.pat).kind, &ast_arm.pat.kind)
+                {
+                    catch_all.get_or_insert(name);
+                }
             }
+        }
+        if known.contains(&false) {
+            return;
         }
         if let Some(w) = self.missing_value(&seen, ty) {
             let ts = self.ty_str(ty);
@@ -841,4 +930,22 @@ impl<'p> Checker<'p> {
             self.emit(d);
         }
     }
+
+    /// The variant of the matched type `ty` or the visible constant that the new variable `name` may be a misspelling
+    /// of.
+    fn constant_or_variant_like(&mut self, name: &str, ty: TyId) -> Option<String> {
+        let variants = match self.pointee_or_self(ty) {
+            t if let TyKind::Enum { def, .. } = self.kind_of(t) => self.program.children(def).to_vec(),
+            _ => Vec::new(),
+        };
+        let variants = variants.iter().map(|v| self.program.def(*v).name.as_str());
+        closest(name, variants.chain(visible_constants(self.program, self.module))).map(str::to_string)
+    }
+}
+
+/// The names of the globals that can be named alone in `module`.
+pub(in crate::passes::type_checker) fn visible_constants(program: &Program, module: ModuleId) -> impl Iterator<Item = &str> {
+    program.visible_names(module).into_iter().filter(move |n| {
+        matches!(program.lookup(module, n), Some(Binding::Def(d)) if program.def(d).kind == DefKind::Static)
+    })
 }

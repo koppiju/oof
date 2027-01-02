@@ -1120,6 +1120,12 @@ fn match_expressions_and_patterns() {
         e("match e { IoErr::DENIED | IoErr::BROKEN_PIPE => 1, (x) => 2 }"),
         "(match e (IoErr::DENIED | IoErr::BROKEN_PIPE => 1) (x => 2))"
     );
+    // constants, also as the bounds of ranges
+    assert_eq!(
+        e("match n { codes::DENIED..=i64::MAX => 1, 0..LIMIT => 2, LIMIT..=9 => 3, LIMIT => 4 }"),
+        "(match n (codes::DENIED..=i64::MAX => 1) (0..LIMIT => 2) (LIMIT..=9 => 3) (LIMIT => 4))"
+    );
+    assert_eq!(e("match n { some((LOW..HIGH, _)) => 1 }"), "(match n (some((LOW..HIGH, _)) => 1))");
     assert_eq!(e("match v { Self::V(_, mut y) => y }"), "(match v (Self::V(_, mut y) => y))");
     assert_eq!(e("match v { some(some(x)) => x }"), "(match v (some(some(x)) => x))");
     assert_eq!(e("match v { }"), "(match v )");
@@ -1181,6 +1187,8 @@ fn tuple_errors() {
 fn pattern_errors() {
     assert_eq!(expr_errors("match v { 1.5 => 1 }")[0].0, "expected pattern, found floating point literal");
     assert_eq!(expr_errors("match v { -'a' => 1 }")[0].0, "expected integer literal, found character literal");
+    let negated = ("a constant in a pattern cannot be negated".to_string(), "-LIMIT".to_string());
+    assert_eq!(expr_errors("match v { -LIMIT => 1 }"), [negated]);
     // after an error in one arm, the following arms are still parsed
     let (expr, errors) = parse_expr("match v { 1.5 => 1, y => 2 }");
     assert_eq!(errors.len(), 1);

@@ -1,0 +1,10 @@
+//@ compile-fail: 'SECRET' is private to module
+// A constant that is not visible cannot be named in a pattern either.
+use .modules.codes
+
+u8 main() {
+    match 9 {
+        codes::SECRET => 1,
+        _ => 0,
+    }
+}

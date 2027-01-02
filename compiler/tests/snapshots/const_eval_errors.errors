@@ -8,9 +8,9 @@ Error: the value of `RATIO` cannot be computed at compile time
     │ ─┬─  
     │  ╰─── the value of `RATIO` cannot be computed at compile time
     │ 
-    │ Help: give `RATIO` an integer type, or remove `@const` to compute it when the program starts
+    │ Help: use an integer type, `char` or `u1`, or remove `@const` to compute `RATIO` when the program starts
     │ 
-    │ Note: compile-time evaluation computes integers and `char`s in this version (0.0.17)
+    │ Note: compile-time evaluation computes integers, `char`s and `u1` values
 ────╯
 
 Error: `STEPS` is mutable, so it cannot be `@const`

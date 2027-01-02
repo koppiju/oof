@@ -20,7 +20,9 @@ use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::sigs::TakenOut;
 use crate::datastructures::types::ty::{TyId, TyKind};
+use crate::passes::type_checker::expr::visible_constants;
 use crate::utils::diag::{Diag, Edit, Fix};
+use crate::utils::suggest::closest;
 
 /// How the locals of a body are used.
 struct LocalUses {
@@ -163,6 +165,12 @@ impl Lints<'_> {
         let d = d.local_label(decl.span, format!("`{name}` is declared here")).note(
             "a variable that is never read is most often a mistake: a forgotten use, or a use of another variable",
         );
+        // in a pattern, a misspelt constant is a new variable
+        let meant = closest(name, visible_constants(self.program, module)).filter(|_| decl.kind == LocalKind::Binding);
+        let d = match meant {
+            Some(meant) => d.hint(format!("a similar name exists: the constant `{meant}`")),
+            None => d,
+        };
         let d = match (decl.kind, loop_var) {
             (_, true) => d,
             (LocalKind::Var, _) => d.hint(

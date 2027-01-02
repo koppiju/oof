@@ -87,6 +87,17 @@ pub(super) struct BodyCx {
     pub unresolved_names: Vec<(Span, TyId)>,
     /// see [`hir::Body::folded_constants`]
     pub folded_constants: Vec<(ExprId, DefId)>,
+    /// see [`hir::Body::pattern_constants`]
+    pub pattern_constants: Vec<hir::PatternConstant>,
+    /// the patterns written with constants whose values are choices of the program (`expr/exhaustiveness.rs`)
+    pub constant_keys: FxHashMap<PatId, super::expr::ConstantKey>,
+    /// the pattern of the arm being checked, if the arm has no guard: a comparison can become its guard
+    /// (`expr/constant_patterns.rs`)
+    pub unguarded_pattern: Option<Span>,
+    /// whether the pattern being checked names a constant that a later stage of compile-time evaluation computes
+    pub unknown_pattern: bool,
+    /// whether the reachability of an arm is examined for all values that its constants could have
+    pub constants_open: bool,
     pub params: Vec<LocalId>,
     /// the locals in scope by name, those declared by a part of the user in generated code after a mark ([`SPLICED`])
     pub scopes: Vec<FxHashMap<String, LocalId>>,
@@ -491,6 +502,7 @@ impl<'p> Checker<'p> {
             value,
             unresolved_names: b.unresolved_names.into_iter().map(|(s, t)| (s, self.resolve_default(t))).collect(),
             folded_constants: b.folded_constants,
+            pattern_constants: b.pattern_constants,
             post_check: None,
         }
     }

@@ -1,0 +1,77 @@
+Error: `ARGS` cannot be used as a pattern: its value is not known at compile time
+    ╭─[ tests/programs/constant_pattern_run_time.oof:14:9 ]
+    │
+  8 │ usize ARGS = process::args().len
+    │              ───────┬─┬─────────  
+    │                     ╰───────────── this reads the command-line arguments
+    │                       │           
+    │                       ╰─────────── this is the value of `ARGS`
+    │ 
+ 14 │         ARGS => 1,
+    │         ──┬─  
+    │           ╰─── `ARGS` cannot be used as a pattern: its value is not known at compile time
+    │ 
+    │ Help: bind the value and compare it in a guard: `x if x == ARGS => ..`
+    │ 
+    │ Note 1: it calls `process::args`, which reads the command-line arguments
+    │ 
+    │ Note 2: the values that a pattern matches are known at compile time
+────╯
+
+Error: `MORE` cannot be used as a pattern: its value is not known at compile time
+    ╭─[ tests/programs/constant_pattern_run_time.oof:15:9 ]
+    │
+  8 │ usize ARGS = process::args().len
+    │              ───────┬───────  
+    │                     ╰───────── this reads the command-line arguments
+  9 │ usize MORE = ARGS + 1
+    │              ────┬───  
+    │                  ╰───── this is the value of `MORE`
+    │ 
+ 15 │         MORE => 2,
+    │         ──┬─  
+    │           ╰─── `MORE` cannot be used as a pattern: its value is not known at compile time
+    │ 
+    │ Help: bind the value and compare it in a guard: `x if x == MORE => ..`
+    │ 
+    │ Note 1: it calls `process::args`, which reads the command-line arguments
+    │ 
+    │ Note 2: the values that a pattern matches are known at compile time
+────╯
+
+Error: mismatched types: expected `&usize`, found the constant `ARGS` of type `usize`
+    ╭─[ tests/programs/constant_pattern_run_time.oof:22:9 ]
+    │
+  8 │ usize ARGS = process::args().len
+    │       ──┬─  
+    │         ╰─── `ARGS` is declared here with the type `usize`
+    │ 
+ 22 │         ARGS => 1,
+    │         ──┬─  
+    │           ╰─── mismatched types: expected `&usize`, found the constant `ARGS` of type `usize`
+    │ 
+    │ Help: match a value of type `usize`, or compare in a guard: `x if *x == ARGS => ..`
+    │ 
+    │ Note: the matched value has type `&usize`, so every pattern must match values of that type
+────╯
+
+Error: `ALONE` cannot be used as a pattern: its value is not known at compile time
+    ╭─[ tests/programs/constant_pattern_run_time.oof:29:9 ]
+    │
+ 10 │ u1 ALONE = process::args().len == 1
+    │            ───────┬────┬───────────  
+    │                   ╰────────────────── this reads the command-line arguments
+    │                        │             
+    │                        ╰───────────── this is the value of `ALONE`
+    │ 
+ 29 │         ALONE => 1,
+    │         ──┬──  
+    │           ╰──── `ALONE` cannot be used as a pattern: its value is not known at compile time
+    │ 
+    │ Help: bind the value and compare it in a guard: `x if x == ALONE => ..`
+    │ 
+    │ Note 1: it calls `process::args`, which reads the command-line arguments
+    │ 
+    │ Note 2: the values that a pattern matches are known at compile time
+────╯
+

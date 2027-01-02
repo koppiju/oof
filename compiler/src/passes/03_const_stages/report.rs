@@ -2,7 +2,6 @@
 //! code that prevents it, and gives a hint.
 
 use super::sites::{Site, SiteKind};
-use super::evaluable::NotEvaluable;
 use super::stage::Failure;
 use crate::datastructures::ir::ast::StaticItem;
 use crate::datastructures::span::Span;
@@ -24,8 +23,8 @@ pub(super) fn unsupported_const_type(attr: Span, s: &StaticItem) -> Diag {
     let name = &s.name.name;
     Diag::error(ModuleId(0), s.ty.span, format!("the value of `{name}` cannot be computed at compile time"))
         .local_label(attr, "`@const` asks for a value computed at compile time")
-        .note("compile-time evaluation computes integers and `char`s in this version (0.0.17)")
-        .hint(format!("give `{name}` an integer type, or remove `@const` to compute it when the program starts"))
+        .note("compile-time evaluation computes integers, `char`s and `u1` values")
+        .hint(format!("use an integer type, `char` or `u1`, or remove `@const` to compute `{name}` when the program starts"))
 }
 
 /// Why the value of `site` is needed at compile time, for the label at the site.
@@ -38,13 +37,6 @@ fn needed_because(site: &Site) -> String {
     }
 }
 
-/// `d` with the code that prevents the evaluation: where it is, and the calls that reach it.
-fn prevented(d: Diag, n: &NotEvaluable) -> Diag {
-    let calls = n.chain.iter().map(|f| format!("`{f}`")).collect::<Vec<_>>().join(", which calls ");
-    let who = if calls.is_empty() { "the expression".to_string() } else { format!("it calls {calls}, which") };
-    d.label(n.at.0, n.at.1, format!("this {}", n.what)).note(format!("{who} {}", n.what))
-}
-
 /// The value of `site` could not be computed: `failure` says why.
 pub(super) fn failed(site: &Site, failure: &Failure) -> Diag {
     let msg = match &site.kind {
@@ -54,12 +46,12 @@ pub(super) fn failed(site: &Site, failure: &Failure) -> Diag {
     };
     let d = Diag::error(site.module, site.span, msg).local_label(site.span, needed_because(site));
     match failure {
-        Failure::NotEvaluable(n) => prevented(d, n).hint(
+        Failure::NotEvaluable(n) => n.explain(d, "the expression").hint(
             "compile-time evaluation runs only code without `extern` functions, `unsafe`, shared storage, \
                        tasks and globals computed at run time; compute the value without it",
         ),
         Failure::OnlyAtRunTime(n) => {
-            let d = prevented(d, n).note(
+            let d = n.explain(d, "the expression").note(
                 "what only a run of the program has (its arguments, the environment, files, the clock, random numbers, \
                  addresses) is not there while the program is compiled",
             );

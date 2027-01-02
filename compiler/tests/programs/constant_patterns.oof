@@ -1,0 +1,132 @@
+//@ run
+// The names of constants are patterns that match the value of the constant: alone, in `|`, as the bounds of ranges and
+// inside of other patterns.
+use std.io
+use .modules.codes
+use .modules.codes::{DENIED as REFUSED}
+
+u32 BASE = 100
+u32 LIMIT = BASE * 2 + 1
+char SEPARATOR = ':'
+u1 STRICT = LIMIT > 5
+[]char HEAD = "HEAD"
+[]char ALIAS = HEAD
+
+@copy
+enum Color(Red, Green, Blue)
+
+Color DEFAULT = Color::Green
+
+@copy
+struct Port(u16 number)
+
+impl Port {
+    pub u16 HTTP = 80
+
+    []char kind(u16 number) {
+        match number {
+            Self::HTTP => "http",
+            0..Port::HTTP => "low",
+            u16::MAX => "last",
+            _ => "high",
+        }
+    }
+}
+
+// `AGAIN` and `WOULD_BLOCK` have the same value: the first arm runs, and there is no warning
+[]char name(i64 code) {
+    match code {
+        codes::NOT_FOUND | 77 => "not found",
+        REFUSED => "denied",
+        codes::AGAIN => "again",
+        codes::WOULD_BLOCK => "would block",
+        i64::MIN..=-1 => "negative",
+        _ => "other",
+    }
+}
+
+u32 size(u32 n) {
+    match n {
+        0..BASE => 0,
+        BASE => 1,
+        BASE..=LIMIT => 2,
+        _ => 3,
+    }
+}
+
+u32 nested(?(u32, char) value) {
+    match value {
+        some((LIMIT, SEPARATOR)) => 1,
+        some((LIMIT | BASE, _)) => 2,
+        some((_, SEPARATOR)) => 3,
+        some(_) => 4,
+        none => 5,
+    }
+}
+
+u32 flag(u1 b) {
+    match b {
+        STRICT => 1,
+        false => 0,
+    }
+}
+
+u32 method([]char text) {
+    match text {
+        codes::GET | "PUT" => 1,
+        ALIAS => 2,
+        _ => 3,
+    }
+}
+
+u32 color(&Color c) {
+    match c {
+        DEFAULT => 1,
+        Red => 2,
+        Color::Blue => 3,
+    }
+}
+
+ext u64 as Meters
+
+Meters MARATHON = 42_195
+
+u32 distance(Meters m) {
+    match m {
+        MARATHON => 1,
+        _ => 0,
+    }
+}
+
+// the value is known in the arm, so the index needs no check
+usize SECOND = 1
+
+u8 second(usize i, &[u8; 3] values) {
+    match i {
+        SECOND => values[i],
+        _ => 0,
+    }
+}
+
+// a function that the compiler runs, with a constant pattern
+u32 weight(u32 n) {
+    match n {
+        LIMIT => 7,
+        _ => 1,
+    }
+}
+
+u32 WEIGHT = weight(201)
+
+u8 main() {
+    for code in [2, 77, 3, 11, -4, 5] { io::println(name(code)) }
+    for number in [80u16, 79, 65535, 81] { io::println(Port::kind(number)) }
+    io::println(f"{size(3)} {size(100)} {size(201)} {size(202)}")
+    io::println(f"{nested(some((201, ':')))} {nested(some((100, 'x')))} {nested(some((1, ':')))} {nested(some((1, 'a')))} {nested(none)}")
+    io::println(f"{flag(true)} {flag(false)} {method("GET")} {method("PUT")} {method("HEAD")} {method("X")}")
+    io::println(f"{color(&Color::Red)} {color(&Color::Green)} {color(&Color::Blue)} {weight(5)} {WEIGHT}")
+    [u8; 3] values = [5, 6, 7]
+    io::println(f"{distance(42_195)} {distance(7)} {second(1, &values)} {second(2, &values)}")
+    if BASE = size(3) + 100 { io::println("equal") }
+    0
+}

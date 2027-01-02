@@ -1,0 +1,37 @@
+//@ compile-fail: `ARGS` cannot be used as a pattern
+//@ compile-fail: `MORE` cannot be used as a pattern
+//@ compile-fail: `ALONE` cannot be used as a pattern
+// A global that is computed when the program starts cannot be a pattern: the error names the call that needs the run,
+// also through another global, and through `u1` globals.
+use std.process
+
+usize ARGS = process::args().len
+usize MORE = ARGS + 1
+u1 ALONE = process::args().len == 1
+
+u32 count(usize n) {
+    match n {
+        ARGS => 1,
+        MORE => 2,
+        _ => 3,
+    }
+}
+
+u32 through_a_link(&usize n) {
+    match n {
+        ARGS => 1,
+        _ => 2,
+    }
+}
+
+u32 alone(u1 b) {
+    match b {
+        ALONE => 1,
+        _ => 2,
+    }
+}
+
+u8 main() {
+    n := 1usize
+    (count(n) + through_a_link(&n) + alone(true)) as u8
+}

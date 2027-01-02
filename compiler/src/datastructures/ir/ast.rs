@@ -963,17 +963,17 @@ pub struct Pat {
 pub enum PatKind {
     /// `_`
     Wild,
-    /// `x`, `mut x`
+    /// `x`, `mut x`; without `mut` also a variant (D116) or constant named alone, which the type checker tells apart
     Binding { is_mut: bool, name: Ident },
     /// `3`, `-3`, `'a'`, `true`
     Lit { negative: bool, lit: Lit },
-    /// `1..=9`, `'a'..='z'`
+    /// `1..=9`, `'a'..='z'`, `MIN..=i64::MAX`: the bounds are literals ([`PatKind::Lit`]) or constants ([`PatKind::Path`])
     Range { lo: Box<Pat>, hi: Box<Pat>, inclusive: bool },
     /// `none`
     None,
     /// `some(p)`
     Some(Box<Pat>),
-    /// `E::V`, `IoErr::DENIED`
+    /// `E::V`, `IoErr::DENIED`, or a constant: `codes::DENIED`
     Path(Path),
     /// `E::V(p, q)`
     Variant { path: Path, fields: Vec<Pat> },

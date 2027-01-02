@@ -1,8 +1,9 @@
 //! Compile-time evaluation (D238, `docs/language-reference/src/items/globals.md#compile-time-evaluation`): computes
 //! the values of the constant expressions that call functions (array lengths `[T; f(3)]`, values given for const
-//! parameters `Matrix[f64, size(2)]`, initializers of globals, `@const` globals, static assertions) by running the
-//! functions in the MIR interpreter, before the program is type-checked. It runs between the resolver (03) and the
-//! type checker (04), so it shares the number of the pass it follows.
+//! parameters `Matrix[f64, size(2)]`, initializers of globals, `@const` globals, static assertions) and of `u1` globals
+//! that compare values of the program's own types, by running the functions in the MIR interpreter, before the program
+//! is type-checked. It runs between the resolver (03) and the type checker (04), so it shares the number of the pass
+//! it follows.
 //!
 //! **The staging problem.** Array lengths and const arguments are needed by the type checker, but the functions that
 //! compute them only run once they have been type-checked, monomorphized and lowered to MIR. The pass keeps the
@@ -23,20 +24,21 @@
 //! once; a program needs as many stages as its longest chain of values computed from each other's types.
 
 mod evaluable;
+mod plain;
 mod report;
 mod sites;
 mod stage;
 mod units;
 
-pub use self::evaluable::{NotEvaluable, check as check_evaluable, reached};
+pub use self::evaluable::{check as check_evaluable, reached};
 pub use self::stage::{Extended, Sources, StageErrors, check_stage};
 
 use std::collections::VecDeque;
 
 use self::sites::{Site, SiteId, SiteKind};
-use self::stage::Evaluation;
+use self::stage::{Evaluation, Failure, Rejected};
 use self::units::{UnitId, Units};
-use crate::datastructures::const_values::{ConstSite, ConstValues};
+use crate::datastructures::const_values::{ConstSite, ConstValues, Uncomputed};
 use crate::passes::resolver::Program;
 use crate::utils::diag::Diags;
 use crate::utils::fx_hash::{FxHashMap, FxHashSet};
@@ -65,6 +67,7 @@ pub fn run(program: &mut Program, sources: Sources, diags: &mut Diags) {
     }
     let needs: Vec<Vec<SiteId>> = sites.iter().map(|s| needed_sites(&units, &sites, s)).collect();
     let mut states = vec![State::Pending; sites.len()];
+    let mut reasons: Vec<(SiteId, Uncomputed)> = Vec::new();
     while states.contains(&State::Pending) {
         let ready: Vec<SiteId> = (0..sites.len())
             .filter(|&s| states[s] == State::Pending && needs[s].iter().all(|&t| states[t] != State::Pending))
@@ -77,7 +80,10 @@ pub fn run(program: &mut Program, sources: Sources, diags: &mut Diags) {
             })
             .collect();
         if !blocked.is_empty() {
-            blocked.into_iter().for_each(|s| states[s] = State::Failed);
+            for s in blocked {
+                states[s] = State::Failed;
+                reasons.push((s, Uncomputed::Rejected(Vec::new())));
+            }
             continue;
         }
         if ready.is_empty() {
@@ -88,22 +94,41 @@ pub fn run(program: &mut Program, sources: Sources, diags: &mut Diags) {
         match stage::run(program, sources, &sites, &ready, &known) {
             Ok(results) => {
                 for (id, result) in results {
-                    states[id] = settle(&sites[id], result, diags);
+                    states[id] = settle(&sites[id], &result, diags);
+                    reasons.extend(result.err().and_then(Failure::reason).map(|why| (id, Uncomputed::AtRunTime(why))));
                 }
             }
-            // a global without `@const` whose computation does not compile is initialized at run time; the others
-            // are tried again without it
-            Err(_) if ready.iter().any(|&s| !sites[s].required()) => {
-                ready.iter().filter(|&&s| !sites[s].required()).for_each(|&s| states[s] = State::Failed);
+            // the globals without `@const` whose computation does not compile are initialized at run time; the others
+            // are tried again without them
+            Err(rejected) if ready.iter().any(|&s| !sites[s].required()) => {
+                for s in given_up(&sites, &ready, &rejected) {
+                    states[s] = State::Failed;
+                    reasons.push((s, Uncomputed::Rejected(rejected.errors.clone())));
+                }
             }
-            Err(errors) => {
+            Err(rejected) => {
                 // the errors are the program's (the final type check finds them too): nothing more is computed
-                diags.list.extend(errors);
-                states.iter_mut().filter(|s| **s == State::Pending).for_each(|s| *s = State::Failed);
+                diags.list.extend(rejected.errors);
+                for s in (0..sites.len()).filter(|&s| states[s] == State::Pending).collect::<Vec<_>>() {
+                    states[s] = State::Failed;
+                    reasons.push((s, Uncomputed::Rejected(Vec::new())));
+                }
             }
         }
     }
-    program.consts = known_values(program, &sites, &states);
+    let mut known = known_values(program, &sites, &states);
+    for (id, why) in reasons {
+        known.insert_uncomputed(&program.module(sites[id].module).name, sites[id].span, why);
+    }
+    program.consts = known;
+}
+
+/// The globals without `@const` among the sites `ready` that a stage is tried again without after it was `rejected`:
+/// those whose own computations have errors. If there are none, the errors are in code that all of them may need.
+fn given_up(sites: &[Site], ready: &[SiteId], rejected: &Rejected) -> Vec<SiteId> {
+    let optional: Vec<SiteId> = ready.iter().copied().filter(|&s| !sites[s].required()).collect();
+    let faulty: Vec<SiteId> = optional.iter().copied().filter(|s| rejected.sites.contains(s)).collect();
+    if faulty.is_empty() { optional } else { faulty }
 }
 
 /// The sites whose units the computation of `site` may reach.
@@ -113,10 +138,10 @@ fn needed_sites(units: &Units, sites: &[Site], site: &Site) -> Vec<SiteId> {
 }
 
 /// The state of a site after its evaluation: its value, or the failure (reported for a site that requires a value).
-fn settle(site: &Site, result: Evaluation, diags: &mut Diags) -> State {
+fn settle(site: &Site, result: &Evaluation, diags: &mut Diags) -> State {
     match result {
         Ok(bytes) => {
-            let value = site.decode(&bytes);
+            let value = site.decode(bytes);
             if site.kind == SiteKind::Assert && value == 0 {
                 diags.push(report::assertion_failed(site));
             }
@@ -124,7 +149,7 @@ fn settle(site: &Site, result: Evaluation, diags: &mut Diags) -> State {
         }
         Err(failure) => {
             if site.required() {
-                diags.push(report::failed(site, &failure));
+                diags.push(report::failed(site, failure));
             }
             State::Failed
         }

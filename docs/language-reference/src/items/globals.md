@@ -139,6 +139,8 @@ expressions, and the initial values of global variables often are. A constant ex
 
 An overflow or a division by zero in such an expression is a compile error.
 
+A global variable with a constant value can be used as a [pattern](../expr/match.md#constants) in a `match`.
+
 **The types of the operands.** An operator of a constant expression computes in the type of its operands and has the
 result it has in a function: `~0u8 / 128 + 1` is 2, because `~0u8` is 255. A literal without a suffix has the type of the
 other operand. If neither operand shows a type, both have the declared type of the global. Operands of two types compute
@@ -185,7 +187,7 @@ u32 D = C
 ## Compile-time evaluation
 
 The compiler can run ordinary functions. It does so where a constant is needed, and for the initial values of global
-variables that are integers or `char`s:
+variables that are integers, `char`s or `u1` values:
 
 ```oof
 use std.io
@@ -222,8 +224,9 @@ u8 main() {
 ```
 
 Calls are evaluated in array lengths and repetition counts (`[0; f(3)]`), in values for constant parameters
-(`Ring[f(2)]`) and in the initial values of global variables. The result is an integer or a `char`; for an array
-length or a constant parameter, an integer.
+(`Ring[f(2)]`) and in the initial values of global variables. The result is an integer, a `char` or a `u1`; for an
+array length or a constant parameter, an integer. A comparison of values whose order or equality the program declares,
+such as `u1 URGENT = LEVEL > Level::Low`, is evaluated in the same way.
 
 **What can be evaluated.** The function, and every function it calls, must do without
 

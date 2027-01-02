@@ -1,0 +1,21 @@
+//@ compile-fail: cannot find value `missing`
+// The values of `BELOW` and `SAME` are not computed because of the error in `smallest`, which is the only thing to report.
+i32 smallest() {
+    missing
+}
+
+u1 NEGATIVE = smallest() < 0
+u1 BELOW = 0.5 < 1.5
+u1 SAME = BELOW
+
+u8 rank(u1 b) {
+    match b {
+        NEGATIVE => 1,
+        SAME => 2,
+        _ => 3,
+    }
+}
+
+u8 main() {
+    rank(true)
+}

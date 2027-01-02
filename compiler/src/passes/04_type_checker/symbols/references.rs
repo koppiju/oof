@@ -458,11 +458,27 @@ impl<'a> Walker<'a, '_> {
 
     /// The path of a variant pattern: a single name is resolved by the type checker (D116).
     fn pattern_path(&mut self, node: NodeId, path: &ast::Path) {
-        let bare = self.body.as_ref().and_then(|scope| scope.pattern_variants.get(&node)).copied();
+        let variant = self.body.as_ref().and_then(|scope| scope.pattern_variants.get(&node)).copied();
+        let bare = self.pattern_constant(node).or(variant);
         match (path.segments.as_slice(), bare) {
             ([segment], Some(v)) => self.record_def(segment.span, v),
-            _ => self.item_path(path),
+            _ => {
+                self.item_path(path);
+                // a constant of a built-in type (`u32::MAX`) is not in the namespaces
+                if let Some(constant) = self.pattern_constant(node)
+                    && let Some(name) = path.segments.last()
+                    && self.resolve(path).len() < path.segments.len()
+                {
+                    self.record_def(name.span, constant);
+                }
+            }
         }
+    }
+
+    /// The constant that the type checker found for the pattern `node`.
+    fn pattern_constant(&self, node: NodeId) -> Option<DefId> {
+        let constants = &self.body.as_ref()?.body.pattern_constants;
+        constants.iter().find(|c| c.node == node).map(|c| c.def)
     }
 
     /// A path naming a type, trait or variant.
@@ -815,10 +831,11 @@ impl<'a> Walker<'a, '_> {
 
     fn pat(&mut self, pat: &ast::Pat) {
         match &pat.kind {
-            // a bare variant name (D116) is a binding in the AST
+            // a bare name of a variant (D116) or constant is a binding in the AST
             ast::PatKind::Binding { name, .. } => {
-                if let Some(v) = self.body.as_ref().and_then(|scope| scope.pattern_variants.get(&pat.id)) {
-                    self.record_def(name.span, *v);
+                let variant = self.body.as_ref().and_then(|scope| scope.pattern_variants.get(&pat.id)).copied();
+                if let Some(def) = self.pattern_constant(pat.id).or(variant) {
+                    self.record_def(name.span, def);
                 }
             }
             ast::PatKind::Wild | ast::PatKind::Lit { .. } | ast::PatKind::None => {}

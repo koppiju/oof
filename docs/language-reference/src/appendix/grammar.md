@@ -279,18 +279,21 @@ See [Pattern matching](../expr/match.md).
 ```ebnf
 pattern         = alternative { "|" alternative } ;
 alternative     = "_"
-                | [ "mut" ] identifier                                   // binds the value
-                | literal_pat [ ( ".." | "..=" ) literal_pat ]
+                | [ "mut" ] identifier                                   // binds the value, or a variant or constant
+                | literal_pat | string_literal
+                | range_bound ( ".." | "..=" ) range_bound
                 | "none"
                 | "some" "(" pattern ")"
-                | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // variant
+                | path [ "(" [ pattern { "," pattern } [ "," ] ] ")" ]   // variant or constant
                 | unary_type ( [ "mut" ] identifier | "_" )              // type: a member of an error union
                 | "(" pattern "," pattern { "," pattern } [ "," ] ")"    // tuple
                 | "(" pattern ")" ;
-literal_pat     = [ "-" ] int_literal | char_literal | string_literal | "true" | "false" ;
+literal_pat     = [ "-" ] int_literal | char_literal | "true" | "false" ;
+range_bound     = literal_pat | path ;                                   // the path of a constant
 ```
 
-A single name is a variant if the matched enum has a variant of this name. Otherwise it binds the value.
+A single name is a variant if the matched enum has a variant of this name, and a
+[constant](../expr/match.md#constants) if a global variable has this name. Otherwise it binds the value.
 
 ## Types
 

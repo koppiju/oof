@@ -10,10 +10,17 @@
 //! bounds of all literal and range patterns in it, so that every piece is either inside or outside of each
 //! pattern. Types whose values patterns cannot distinguish (structs, floating point numbers, links, ...) have no
 //! finite set of constructors: only wildcards and bindings cover them.
+//!
+//! **Constants.** A constant in a pattern counts as its value. But two constants may have the same value by chance, on
+//! one system and not on another (`AGAIN` and `WOULD_BLOCK`), and an arm for each of them is right. So an arm is
+//! reported as unreachable only if it is one whatever the values of the constants are: a second look treats the
+//! patterns of different constants as different, and a constant as a value that only itself, a wildcard or arms that
+//! cover the whole type match ([`Checker::is_reachable_in_principle`]).
 
 use crate::datastructures::ir::hir::{PatId, PatKind};
 use crate::datastructures::types::def::{DefId, DefKind};
 use crate::datastructures::types::ty::{TyId, TyKind};
+use super::ConstantKey;
 use crate::passes::type_checker::Checker;
 
 /// A constructor of values, as far as patterns can distinguish them.
@@ -78,6 +85,35 @@ impl<'p> Checker<'p> {
         self.useful(rows, vec![Some(p)], &[ty]).is_some()
     }
 
+    /// Whether the pattern `p`, all of whose values the patterns `earlier` match, would match one that they do not if the
+    /// constants in them had other values.
+    pub(super) fn is_reachable_in_principle(&mut self, earlier: &[PatId], p: PatId, ty: TyId) -> bool {
+        if self.b.constant_keys.is_empty() {
+            return false;
+        }
+        self.b.constants_open = true;
+        let reachable = self.is_useful(earlier, p, ty);
+        self.b.constants_open = false;
+        reachable
+    }
+
+    /// The matrix `rows` for a vector whose first pattern is written with the constants `key` (if any), whatever their
+    /// values are: of the rows written with constants, those with the same ones match (all its values), and the others
+    /// are dropped, since they may match other values.
+    fn open_rows(&self, rows: Vec<Row>, key: Option<ConstantKey>) -> Vec<Row> {
+        let of_row = |r: &Row| r[0].and_then(|p| self.b.constant_keys.get(&p)).copied();
+        rows.into_iter()
+            .filter_map(|mut r| match of_row(&r) {
+                None => Some(r),
+                own if own == key => {
+                    r[0] = None;
+                    Some(r)
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
     /// A value of type `ty` (in pattern syntax) that none of the patterns `arms` matches, if there is one.
     pub(super) fn missing_value(&mut self, arms: &[PatId], ty: TyId) -> Option<String> {
         let rows = arms.iter().map(|q| vec![Some(*q)]).collect();
@@ -98,6 +134,13 @@ impl<'p> Checker<'p> {
                 self.useful(rows.clone(), q, tys)
             });
         }
+        let (head, rows) = match self.b.constants_open {
+            true => {
+                let key = head.and_then(|p| self.b.constant_keys.get(&p)).copied();
+                (head.filter(|_| key.is_none()), self.open_rows(rows, key))
+            }
+            false => (head, rows),
+        };
         let heads: Vec<Ctor> = rows.iter().filter_map(|r| self.head_ctor(r[0])).collect();
         match head.and_then(|p| self.head_ctor(Some(p))) {
             Some(Ctor::Range(lo, hi)) => {

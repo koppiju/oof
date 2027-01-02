@@ -64,6 +64,15 @@ fn unused_bindings_of_loops_and_patterns() {
     assert_eq!(messages(&main("?u32 o = some(1)\nif some(v) = o { }")), ["warning: the variable `v` is never used"]);
 }
 
+/// An unused variable of a pattern may be a misspelt constant, which the warning names.
+#[test]
+fn unused_bindings_that_resemble_constants() {
+    let program = |arm: &str| format!("i64 NOT_FOUND = 2\nu8 main() {{ match NOT_FOUND {{ {arm} => 1 }} }}\n");
+    let hint = "hint: a similar name exists: the constant `NOT_FOUND`".to_string();
+    assert!(only(&program("NOT_FUOND")).notes.contains(&hint));
+    assert!(!only(&program("code")).notes.iter().any(|n| n.contains("similar")));
+}
+
 #[test]
 fn unused_variables_that_are_silenced() {
     // `_`, parameters, used variables, `@allow`

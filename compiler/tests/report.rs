@@ -94,6 +94,29 @@ fn const_eval_errors_name_what_only_a_run_has() {
     compare("const_eval_depends_on_run.errors", &errors);
 }
 
+/// The errors of globals in patterns that are computed when the program starts: each names the call that needs the run,
+/// and the guard for the type of the matched value.
+#[test]
+fn constant_patterns_name_what_needs_the_run() {
+    let (_, errors) = check_output("constant_pattern_run_time.oof", &[]);
+    assert_eq!(errors.matches("Error:").count(), 4, "{errors}");
+    compare("constant_pattern_run_time.errors", &errors);
+}
+
+/// A constant in a pattern whose value is missing because of another error of the program: only that one is reported.
+#[test]
+fn constant_patterns_are_not_blamed_for_other_errors() {
+    for (program, error) in [
+        ("constant_pattern_beside_overflow.oof", "this arithmetic always overflows: the result 2147483648 does not fit `i32`"),
+        ("constant_pattern_beside_unknown_name.oof", "cannot find value `missing` in this scope"),
+        ("constant_pattern_beside_failed_constant.oof", "the value of `SHARE` cannot be computed at compile time"),
+    ] {
+        let (_, errors) = check_output(program, &[]);
+        assert_eq!(errors.matches("Error:").count(), 1, "{program}: {errors}");
+        assert!(errors.contains(&format!("Error: {error}")), "{program}: {errors}");
+    }
+}
+
 /// Values computed at compile time that need each other: one error labels every value of the cycle.
 #[test]
 fn const_eval_cycle_labels_the_whole_cycle() {

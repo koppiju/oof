@@ -70,6 +70,7 @@ mod retired;
 mod sources;
 mod const_errors;
 mod const_generics;
+mod const_scalars;
 mod consts;
 mod copying;
 mod ctors;
@@ -389,8 +390,10 @@ pub(super) struct Checker<'p> {
     /// globals and associated constants whose constant value is being computed, each for the one before it (to
     /// detect cycles)
     const_evaluating: Vec<DefId>,
+    /// the errors because of which the computations of globals and associated constants failed
+    const_failures: HashMap<DefId, Diag>,
     /// the folded values of associated constants for the type arguments of their impls (`assoc_consts`)
-    assoc_const_cache: HashMap<(DefId, Vec<TyId>), Option<assoc_consts::ConstValue>>,
+    assoc_const_cache: HashMap<(DefId, Vec<TyId>), Option<const_scalars::ConstValue>>,
 
     /// the module whose code is being checked (for name lookup and diagnostics)
     module: ModuleId,
@@ -490,6 +493,7 @@ impl<'p> Checker<'p> {
             foreign_links: Summaries::default(),
             const_cache: HashMap::new(),
             const_evaluating: Vec::new(),
+            const_failures: HashMap::new(),
             assoc_const_cache: HashMap::new(),
             module: program.root,
             self_ty: None,

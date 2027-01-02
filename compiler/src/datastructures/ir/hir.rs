@@ -89,9 +89,23 @@ pub struct Body {
     /// the uses of associated constants that the type checker replaced by their values (D201), with the constant
     /// each one names: editors find the constant through them
     pub folded_constants: Vec<(ExprId, DefId)>,
+    /// the constants named in patterns, which the type checker replaced by their values as well
+    pub pattern_constants: Vec<PatternConstant>,
     /// a postcondition written with `assume` (D-2026-12-21j): the local that stands for the result (named like the
     /// function) and the `u1` expression checked at every normal return
     pub post_check: Option<(LocalId, ExprId)>,
+}
+
+/// A constant named in a pattern (`codes::DENIED`, `i64::MAX`), for editors: the pattern itself holds the value.
+#[derive(Debug, Clone)]
+pub struct PatternConstant {
+    /// the pattern (or bound of a range pattern) that names it, and where
+    pub node: NodeId,
+    pub span: Span,
+    pub def: DefId,
+    pub ty: TyId,
+    /// its value if that is a number, `char` or `u1`
+    pub value: Option<Lit>,
 }
 
 impl Body {
@@ -182,6 +196,7 @@ impl Body {
             folded_constants: (self.folded_constants.iter())
                 .filter_map(|(e, c)| Some((*x.expr_map.get(e)?, *c)))
                 .collect(),
+            pattern_constants: self.pattern_constants.clone(),
             post_check,
         }
     }

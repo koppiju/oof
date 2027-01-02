@@ -264,6 +264,7 @@ pub i64 taken(Cents c) { c.value }
 @copy struct Secret(pub i64 value)
 pub i64 open() { 1 }
 i64 closed() { 2 }
+i64 HIDDEN = 78
 pub trait Help { i64 help() }
 pub attr(struct) for Help via([char] text)
 @implements(Help)
@@ -328,6 +329,26 @@ fn names_see_what_their_author_sees_in_code_from_both() {
         let f = spliced(hole, text);
         assert!(errors(&f).first().is_some_and(|d| d.msg.contains(message)), "{hole}: {:#?}", f.diags);
     }
+}
+
+#[test]
+fn constant_patterns_see_what_their_author_sees() {
+    // private constants of the generator's module are patterns in its template only
+    let own = "match c.value { HIDDEN | Cents::SECRET => 1, _ => 2 }";
+    let f = spliced(own, "x");
+    assert!(errors(&f).is_empty(), "{:#?}", f.diags);
+    for (pattern, message) in [
+        ("describe::Cents::SECRET", "constant `describe::Cents::SECRET` is private"),
+        ("Cents::SECRET", "constant `Cents::SECRET` is private"),
+        ("0..Cents::SECRET", "constant `Cents::SECRET` is private"),
+        ("describe::HIDDEN", "'HIDDEN' is private to module"),
+    ] {
+        let f = spliced(SOURCE, &format!("match 77i64 {{ {pattern} => 1, _ => 2 }}"));
+        assert!(errors(&f).first().is_some_and(|d| d.msg.contains(message)), "{pattern}: {:#?}", f.diags);
+    }
+    // the name alone is a new variable of the user
+    let f = spliced(SOURCE, "match 77i64 { HIDDEN => HIDDEN }");
+    assert!(errors(&f).is_empty(), "{:#?}", f.diags);
 }
 
 #[test]

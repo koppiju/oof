@@ -1,5 +1,6 @@
-//! String literals as patterns (D167, `docs/language-reference/src/expr/match.md#string-patterns`): `"GET"` (or
-//! `"GET" | "HEAD"`) matches a `[]char` part whose bytes equal one of the texts.
+//! String literals, and constants that hold a text, as patterns (D167,
+//! `docs/language-reference/src/expr/match.md#string-patterns`): `"GET"` (or `"GET" | "HEAD"`) matches a `[]char` part
+//! whose bytes equal one of the texts.
 //!
 //! A string pattern binds the matched part to a hidden variable, and its arm tests the text in its guard, before
 //! the arm's own guard: `"GET" => a` is `s if std.cmp::slice_eq(s, "GET") => a`. During a guard a binding denotes
@@ -7,6 +8,7 @@
 //! as covering its values, which is right for strings: there are infinitely many, so a `match` on text needs a `_`
 //! arm.
 
+use super::patterns::PatCtx;
 use crate::datastructures::ir::ast::{self, BinOp};
 use crate::datastructures::ir::hir::{BindingMode, ExprId, ExprKind, LocalId, LocalKind, PatKind};
 use crate::datastructures::span::Span;
@@ -14,26 +16,22 @@ use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::body::StringPattern;
 
-/// The texts of `"a" | "b" | ..` if every alternative is a string literal.
-pub(super) fn string_alternatives(alts: &[ast::Pat]) -> Option<Vec<Vec<u8>>> {
-    alts.iter()
-        .map(|a| match &a.kind {
-            ast::PatKind::Lit { negative: false, lit: ast::Lit::Str(t) } => Some(t.clone()),
-            _ => None,
-        })
-        .collect()
-}
-
 impl<'p> Checker<'p> {
+    /// The texts of `"a" | GET | ..` against a part of type `ty`, if every alternative is a string literal or a constant
+    /// text.
+    pub(super) fn string_alternatives(&mut self, alts: &[ast::Pat], ty: TyId, cx: &PatCtx) -> Option<Vec<Vec<u8>>> {
+        let texts = self.is_text_slice(ty) && alts.iter().all(|a| self.may_be_text(a, ty));
+        // (an alternative without a text has been reported)
+        texts.then(|| alts.iter().filter_map(|a| self.pattern_text(a, ty, cx)).collect())
+    }
+
     /// The pattern of the string literals `texts` against a part of type `ty`: a hidden binding, tested by the arm's
     /// guard ([`Checker::with_string_tests`]). Only `[]char` parts can be matched against text.
     pub(super) fn string_pattern(&mut self, texts: Vec<Vec<u8>>, ty: TyId, (span, origin): (Span, ast::NodeId)) -> PatKind {
-        let text_part = match self.kind_of(ty) {
-            TyKind::Slice { elem, .. } => self.kind_of(elem) == TyKind::Char,
-            TyKind::Error => return PatKind::Wild,
-            _ => false,
-        };
-        if !text_part {
+        if self.kind_of(ty) == TyKind::Error {
+            return PatKind::Wild;
+        }
+        if !self.is_text_slice(ty) {
             let ts = self.ty_str(ty);
             let sequence = matches!(self.kind_of(ty), TyKind::Buffer(_) | TyKind::Array { .. });
             let d = self

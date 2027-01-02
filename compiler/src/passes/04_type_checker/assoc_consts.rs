@@ -12,6 +12,7 @@
 //! checking, also for the array lengths in the fields of structs.
 
 use super::Checker;
+use super::const_scalars::ConstValue;
 use super::consts::{ConstScope, int_ty_of};
 use super::expr::is_builtin_receiver;
 use super::types::primitive;
@@ -22,28 +23,6 @@ use crate::datastructures::types::def::{DefId, ModuleId};
 use crate::datastructures::types::ty::{IntTy, TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::utils::diag::Diag;
-
-/// The value of a folded constant.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum ConstValue {
-    /// an integer or `char` (a byte)
-    Int(i128),
-    Float(f64),
-    Bool(bool),
-}
-
-impl ConstValue {
-    /// The value as a HIR literal of a value of type `ty` (integers in two's complement, as the type checker
-    /// stores literals).
-    pub(super) fn literal(self, ty: &TyKind) -> hir::Lit {
-        match (self, ty) {
-            (ConstValue::Int(v), TyKind::Char) => hir::Lit::Char(v as u8),
-            (ConstValue::Int(v), _) => hir::Lit::Int(v as u128),
-            (ConstValue::Float(v), _) => hir::Lit::Float(v),
-            (ConstValue::Bool(b), _) => hir::Lit::Bool(b),
-        }
-    }
-}
 
 impl Checker<'_> {
     /// The associated constant that `path` with the type arguments `explicit` names in the current context (`u32::MAX`,
@@ -154,8 +133,11 @@ impl Checker<'_> {
             return None;
         }
         let key = (f, args.to_vec());
-        if let Some(v) = self.assoc_const_cache.get(&key) {
-            return *v;
+        if let Some(v) = self.assoc_const_cache.get(&key).copied() {
+            if v.is_none() && let Some(error) = self.const_failures.get(&f).cloned() {
+                self.fail_evaluated_constants(&error);
+            }
+            return v;
         }
         if self.const_evaluating.contains(&f) {
             return None;
@@ -167,9 +149,8 @@ impl Checker<'_> {
         let (value, ret) = (info.f.body.as_ref().and_then(|b| b.tail.as_deref()), &info.f.sig.ret);
         let ty = self.lower_ty(ret);
         let ty = self.types.subst(ty, args);
-        let expected = self.arithmetic_ty(ty);
-        let v = value.and_then(|e| self.eval_constant(e, args, expected));
-        let v = v.and_then(|v| self.fit_constant(v, ty));
+        let scope = ConstScope { module: self.module, args };
+        let v = value.and_then(|e| self.eval_constant(scope, e, ty));
         self.restore_context(saved);
         self.const_evaluating.pop();
         self.assoc_const_cache.insert(key, v);
@@ -193,55 +174,6 @@ impl Checker<'_> {
         Some(e)
     }
 
-    /// Evaluates the value `e` of a constant in its declaration's context; `args` are the impl's type arguments,
-    /// `ty` is the type of the constant if that is an integer type. An integer expression is a constant expression
-    /// like any other; what remains here are floats, `u1` values and the conversions to floats.
-    fn eval_constant(&mut self, e: &ast::Expr, args: &[TyId], ty: Option<IntTy>) -> Option<ConstValue> {
-        use ast::ExprKind as K;
-        use ConstValue::*;
-        let scope = ConstScope { module: self.module, args };
-        if let Ok(v) = self.const_int_in(scope, e, ty) {
-            return Some(Int(v));
-        }
-        Some(match &e.kind {
-            K::Lit(ast::Lit::Float { value, .. }) => Float(*value),
-            K::Lit(ast::Lit::Bool(b)) => Bool(*b),
-            K::Paren(inner) => self.eval_constant(inner, args, None)?,
-            K::Block(b) if b.stmts.is_empty() => self.eval_constant(b.tail.as_deref()?, args, None)?,
-            K::Unary { op, operand } => match (op, self.eval_constant(operand, args, None)?) {
-                (ast::UnOp::Neg, Float(v)) => Float(-v),
-                (ast::UnOp::Not, Bool(b)) => Bool(!b),
-                _ => return None,
-            },
-            K::Binary { op, lhs, rhs } => {
-                binary(*op, self.eval_constant(lhs, args, None)?, self.eval_constant(rhs, args, None)?)?
-            }
-            K::Cast { expr, ty } => {
-                let ty = self.lower_ty_in(scope, ty);
-                let TyKind::Float(f) = self.kind_of(ty) else { return None };
-                match self.eval_constant(expr, args, None)? {
-                    Int(v) => Float(f.round(v as f64)),
-                    Float(v) => Float(f.round(v)),
-                    Bool(_) => return None,
-                }
-            }
-            K::Path { path, type_args } => {
-                let (f, inner) = self.assoc_constant_in(scope, path, type_args)?;
-                self.assoc_constant_folded(f, &inner)?
-            }
-            K::Call { callee, args: call_args }
-                if let Some((_, x)) = self.converted_value(scope.module, callee, call_args) =>
-            {
-                self.eval_constant(x, args, None)?
-            }
-            K::Call { callee, args: call_args } if call_args.is_empty() => {
-                let (op, ty) = self.type_query(scope, callee)?;
-                Bool((op == CixOp::IsSigned).then(|| ty.is_signed())?)
-            }
-            _ => return None,
-        })
-    }
-
     /// The associated constant that `path` with the type arguments `type_args` names in `scope`, with the type arguments
     /// of its impl. (What is wrong with the type arguments is reported where the expression is checked.)
     pub(super) fn assoc_constant_in(
@@ -260,7 +192,7 @@ impl Checker<'_> {
 
     /// The type query of `cix.num` that the callee `bits[T]` of a call in `scope` names, with the integer type it is
     /// asked for.
-    fn type_query(&mut self, scope: ConstScope<'_>, callee: &ast::Expr) -> Option<(CixOp, IntTy)> {
+    pub(super) fn type_query(&mut self, scope: ConstScope<'_>, callee: &ast::Expr) -> Option<(CixOp, IntTy)> {
         let (path, ty_arg) = generic_callee(callee)?;
         let op = self.type_query_named(scope.module, path)?;
         let ty = self.lower_ty_in(scope, &ty_arg);
@@ -296,22 +228,6 @@ impl Checker<'_> {
         };
         op.is_type_query().then_some(op)
     }
-
-    /// The value `v` as a value of the constant's type `ty`, if it is one: an integer in the type's range, a
-    /// `char`, a float (rounded to `f32`), a `u1`.
-    fn fit_constant(&mut self, v: ConstValue, ty: TyId) -> Option<ConstValue> {
-        match (v, self.kind_of(ty)) {
-            (ConstValue::Int(v), TyKind::Int(it)) => {
-                let (lo, hi) = it.range();
-                (lo..=hi).contains(&v).then_some(ConstValue::Int(v))
-            }
-            (ConstValue::Int(v), TyKind::Char) => (0..=u8::MAX as i128).contains(&v).then_some(ConstValue::Int(v)),
-            (ConstValue::Int(v), TyKind::Float(f)) => Some(ConstValue::Float(f.round(v as f64))),
-            (ConstValue::Float(v), TyKind::Float(f)) => Some(ConstValue::Float(f.round(v))),
-            (ConstValue::Bool(b), TyKind::Bool) => Some(ConstValue::Bool(b)),
-            _ => None,
-        }
-    }
 }
 
 /// The function and the one type argument of a callee `f[T]` (written as brackets after a path, or with the
@@ -328,25 +244,4 @@ fn generic_callee(callee: &ast::Expr) -> Option<(&ast::Path, ast::Type)> {
         },
         _ => None,
     }
-}
-
-/// A binary operator on constants that are no integers: the arithmetic of floats and the logic of `u1`.
-fn binary(op: ast::BinOp, a: ConstValue, b: ConstValue) -> Option<ConstValue> {
-    use ast::BinOp::*;
-    use ConstValue::*;
-    Some(match (a, b) {
-        (Float(a), Float(b)) => Float(match op {
-            Add => a + b,
-            Sub => a - b,
-            Mul => a * b,
-            Div => a / b,
-            _ => return None,
-        }),
-        (Bool(a), Bool(b)) => Bool(match op {
-            And => a && b,
-            Or => a || b,
-            _ => return None,
-        }),
-        _ => return None,
-    })
 }

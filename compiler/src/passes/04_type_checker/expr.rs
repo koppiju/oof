@@ -11,6 +11,7 @@ pub(super) mod claims;
 mod collect;
 mod collections;
 mod concurrency;
+mod constant_patterns;
 mod control_flow;
 mod default_args;
 mod else_errors;
@@ -66,7 +67,9 @@ use crate::passes::lexer::FloatSuffix;
 use crate::passes::resolver::Binding;
 use crate::utils::diag::Diag;
 
+pub(super) use constant_patterns::ConstantKey;
 pub(super) use memory::is_builtin_receiver;
+pub(super) use patterns::visible_constants;
 
 /// What the context expects of an expression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

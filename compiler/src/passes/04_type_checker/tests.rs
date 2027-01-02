@@ -11,6 +11,7 @@ mod claims;
 mod collect;
 mod collections;
 mod conditions;
+mod constant_patterns;
 mod concurrency;
 mod const_generics;
 mod control_flow;

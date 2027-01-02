@@ -10,15 +10,15 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, HashSet, VecDeque};
 
-use super::assoc_consts::ConstValue;
 use super::coerce::int_widens;
 use super::conditions;
 use super::const_errors::{self, ConstError};
+use super::const_scalars::ConstValue;
 use super::expr::unparen;
 use super::infer::default_int_ty;
 use super::types::int_suffix_ty;
 use super::{Checker, name_span, path_str};
-use crate::datastructures::const_values::ConstSite;
+use crate::datastructures::const_values::{ConstSite, Uncomputed};
 use crate::datastructures::cix::CixOp;
 use crate::datastructures::ir::{ast, hir};
 use crate::datastructures::span::Span;
@@ -136,26 +136,60 @@ impl<'p> Checker<'p> {
     /// evaluation computes it, or a global that it reads. In the final check: whether its computation failed, which
     /// has been reported. Then nothing is reported about `e`.
     pub(super) fn const_pending(&self, module: ModuleId, e: &ast::Expr) -> bool {
-        !self.program.consts.is_empty() && self.reads_pending(module, e, &mut HashSet::new())
+        let pending = |m, span| (self.computed_const(m, span) == Some(ConstSite::Pending)).then_some(());
+        !self.program.consts.is_empty() && self.find_read(module, e, &mut HashSet::new(), &pending).is_some()
     }
 
-    /// [`Self::const_pending`]; `seen`: the globals visited so far.
-    fn reads_pending(&self, module: ModuleId, e: &ast::Expr, seen: &mut HashSet<DefId>) -> bool {
+    /// Why compile-time evaluation has no value for the constant expression `e` of `module`, if it tried to compute it or
+    /// a global that it reads.
+    pub(super) fn uncomputed_reason(&self, module: ModuleId, e: &ast::Expr) -> Option<&'p Uncomputed> {
+        let reason = |m, span| self.program.consts.uncomputed_reason(&self.program.module(m).name, span);
+        self.find_read(module, e, &mut HashSet::new(), &reason)
+    }
+
+    /// Whether an error is reported already in the constant expression `e` of `module` or in the value of a global that
+    /// it reads.
+    pub(super) fn has_reported_error(&self, module: ModuleId, e: &ast::Expr) -> bool {
+        let reported =
+            |m, span: Span| self.diags.errors().any(|d| d.module == m && span.contains(d.span)).then_some(());
+        self.find_read(module, e, &mut HashSet::new(), &reported).is_some()
+    }
+
+    /// The first thing that `find` gives for an operand of the constant expression `e` of `module` or for the value of
+    /// a global that it reads; `seen`: the globals visited so far.
+    fn find_read<T>(
+        &self,
+        module: ModuleId,
+        e: &ast::Expr,
+        seen: &mut HashSet<DefId>,
+        find: &impl Fn(ModuleId, Span) -> Option<T>,
+    ) -> Option<T> {
         use ast::ExprKind as K;
-        if let Some(site) = self.computed_const(module, e.span) {
-            return site == ConstSite::Pending;
+        if let Some(found) = find(module, e.span) {
+            return Some(found);
+        }
+        // (a value that was computed needs nothing else)
+        if self.computed_const(module, e.span).is_some() {
+            return None;
         }
         match &e.kind {
-            K::Paren(x) | K::Unary { operand: x, .. } | K::Cast { expr: x, .. } => self.reads_pending(module, x, seen),
-            K::Block(b) => b.tail.as_ref().is_some_and(|x| self.reads_pending(module, x, seen)),
-            K::Binary { lhs, rhs, .. } => self.reads_pending(module, lhs, seen) || self.reads_pending(module, rhs, seen),
+            K::Paren(x) | K::Unary { operand: x, .. } | K::Cast { expr: x, .. } => self.find_read(module, x, seen, find),
+            K::Block(b) => self.find_read(module, b.tail.as_ref()?, seen, find),
+            K::Binary { lhs, rhs, .. } => {
+                self.find_read(module, lhs, seen, find).or_else(|| self.find_read(module, rhs, seen, find))
+            }
+            K::Call { callee, args } => {
+                let (_, x) = self.converted_value(module, callee, args)?;
+                self.find_read(module, x, seen, find)
+            }
             K::Path { path, .. } => match self.program.resolve_path(module, path) {
                 Some(Binding::Def(d)) if seen.insert(d) => {
-                    self.static_items.get(&d).is_some_and(|(m, _, s)| self.reads_pending(*m, &s.value, seen))
+                    let (m, _, s) = self.static_items.get(&d)?;
+                    self.find_read(*m, &s.value, seen, find)
                 }
-                _ => false,
+                _ => None,
             },
-            _ => false,
+            _ => None,
         }
     }
 
@@ -331,7 +365,7 @@ impl<'p> Checker<'p> {
     /// The integer type that the constant expression `e` of `scope` shows, if any: that of a literal with a
     /// suffix, of a conversion, of a global or an associated constant of an integer type, of `sizeof`, and of the
     /// operators on them (the common type of the operands, the type of the shifted operand). Reports nothing.
-    fn shown_int_ty(&mut self, scope: ConstScope<'_>, e: &ast::Expr) -> Option<IntTy> {
+    pub(super) fn shown_int_ty(&mut self, scope: ConstScope<'_>, e: &ast::Expr) -> Option<IntTy> {
         use ast::ExprKind as K;
         if self.computed_const(scope.module, e.span).is_some() {
             return None;
@@ -467,6 +501,10 @@ impl<'p> Checker<'p> {
         };
         if Self::is_mutable_static(item, s) {
             return Err(const_errors::mutable_global(at, &s.name, *module));
+        }
+        // (its computed value is not a number)
+        if matches!(&s.ty.kind, ast::TypeKind::Path { path, .. } if path_str(path) == "u1") {
+            return Err(ConstError::not_constant(at.0, at.1));
         }
         self.const_static(d).map_err(|error| const_errors::in_global(error, &self.program.def(d).name, at))
     }
@@ -775,7 +813,7 @@ fn literal(at: (ModuleId, Span), v: i128, ty: Option<IntTy>) -> Result<i128, Con
 
 /// The type in which an operator computes whose operands show the types `l` and `r`: the one of them that the
 /// other one widens to, if any.
-fn common_int_ty(l: IntTy, r: IntTy) -> Option<IntTy> {
+pub(super) fn common_int_ty(l: IntTy, r: IntTy) -> Option<IntTy> {
     if l == r || int_widens(r, l) {
         Some(l)
     } else {
@@ -801,7 +839,7 @@ fn in_both_types(
 
 /// The literals (with their signs) whose common type the expression `e` has: those of its operators, without the
 /// amounts of shifts. `None` if `e` consists of anything else than literals and operators.
-fn literal_values(e: &ast::Expr) -> Option<Vec<i128>> {
+pub(super) fn literal_values(e: &ast::Expr) -> Option<Vec<i128>> {
     use ast::ExprKind as K;
     match &e.kind {
         K::Lit(ast::Lit::Int { value, .. }) => Some(vec![i128::from(*value)]),

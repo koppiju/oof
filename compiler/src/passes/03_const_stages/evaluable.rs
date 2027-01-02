@@ -9,26 +9,16 @@
 //! output, and everything only a run of the program has, such as its arguments, files and the clock) stops the
 //! evaluation when it is reached, with the reason (`interpreter::Sandbox`; [`reached`] says where).
 
+use crate::datastructures::const_values::NotEvaluable;
 use crate::datastructures::ir::hir::{ExprKind, Intrinsic};
 use crate::datastructures::span::Span;
-use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::def::DefId;
 use crate::datastructures::types::sigs::Typed;
 use crate::driver::Checked;
 use crate::interpreter::{OnlyAtRunTime, StopFrame};
 use crate::passes::resolver::Program;
 use crate::utils::fx_hash::FxHashSet;
 use crate::utils::items::item_path;
-
-/// Why a function is not const-evaluable: what it does, where, and the chain of calls that reaches it.
-#[derive(Debug, Clone)]
-pub struct NotEvaluable {
-    /// what the function does ("calls the foreign function `strlen`")
-    pub what: String,
-    /// where it does it
-    pub at: (ModuleId, Span),
-    /// the functions from the evaluated one to the one that does it, as messages name them
-    pub chain: Vec<String>,
-}
 
 /// Where the evaluation of `checked` stopped because it needed something of the program's run: in the program's own
 /// code, with the calls that lead from there to the first function of the library.

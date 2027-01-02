@@ -168,6 +168,15 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `char`s: texts (`[]char PREFIX = "get_"`), arrays and structs.
 - The editor shows the doc comment of a field or variant with an attribute in front, and of an item whose doc comment stands
   after its attributes.
+- The compiler computes the initial values of `u1` globals too, also with `@const` and if they call functions or compare
+  values of your own types: `u1 URGENT = LEVEL > Level::Low`.
+- An associated constant of type `f32` or `f64` has the value that a function computes: `f64 HALF = 7 / 2` was 3, and
+  arithmetic on `f32` values was not rounded after each operation.
+- Constants are patterns: `match code { NOT_FOUND => .., codes::DENIED | 77 => .., LIMIT..=i64::MAX => .., _ => .. }` compares
+  with the values of the constants, wherever a literal can stand. Integers, `char`, `u1`, texts and variants without
+  payload are supported, and the compiler must know the value. Two constants may have the same value: the first arm runs, and
+  the second one is not reported as unreachable. An unknown name in a pattern is still a new variable; if a constant has a
+  similar name, the warnings about the variable and about the arms below it say so.
 - Raw strings: in `r"\d+\.\d*"`, a backslash is an ordinary character. `r#".."#` may contain `"`.
 - Texts over several lines stand between `"""` and `"""`. The text starts on the line after the opening quotes, and the
   indentation of the closing quotes is removed from every line. `r""" .. """` and `f""" .. """` work as well.

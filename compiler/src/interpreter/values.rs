@@ -143,6 +143,13 @@ mod tests {
     }
 
     #[test]
+    fn integers_are_rounded_once() {
+        let f32_ = ScalarTy { size: 4, class: Class::Float };
+        // 2^53 + 2^29 + 1 lies above the middle of two `f32` values, as an `f64` exactly in the middle
+        assert_eq!(convert(9_007_199_791_611_905, ScalarTy::U64, f32_), u64::from(9_007_200_328_482_816f32.to_bits()));
+    }
+
+    #[test]
     fn fits_checks_the_range() {
         assert!(fits(127, I8) && !fits(128, I8) && fits(-128, I8));
         assert!(!fits(-1, U8) && fits(255, U8));

@@ -1,0 +1,11 @@
+// Constants that `constant_patterns.oof` matches; `constant_pattern_private.oof` may not name `SECRET`.
+pub i64 NOT_FOUND = 2
+pub i64 DENIED = 3
+pub i64 AGAIN = 11
+pub i64 WOULD_BLOCK = AGAIN
+pub []char GET = "GET"
+
+i64 SECRET = 9
+
+/// Whether `code` is the private one.
+pub u1 is_secret(i64 code) { code == SECRET }

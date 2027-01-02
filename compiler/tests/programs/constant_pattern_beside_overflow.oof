@@ -1,0 +1,17 @@
+//@ compile-fail: this arithmetic always overflows
+// The value of `BELOW` is computed by running code at compile time, which needs a program without errors: the overflow in
+// the value of `BAD` is what is wrong, not the pattern.
+i32 LEAST = -2147483648
+u1 BAD = (-LEAST) < 3
+u1 BELOW = 0.5 < 1.5
+
+u8 rank(u1 b) {
+    match b {
+        BELOW => 1,
+        _ => 2,
+    }
+}
+
+u8 main() {
+    rank(BAD)
+}

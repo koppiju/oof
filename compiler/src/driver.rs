@@ -287,8 +287,9 @@ fn front_end_once(
     program.consts = consts.clone();
     diags.list.extend(errors.iter().cloned());
     let typed = timing::time("type check", || check_program_with(&program, &mut diags, library));
-    if !errors.is_empty() {
-        // the errors of a stage's pipeline are found again by the type check
+    if diags.has_errors() {
+        // the type check finds the errors of a stage's pipeline again, and those that it reports at a pattern that
+        // needs the value of a constant
         diags.list = complete(std::mem::take(&mut diags.list));
     }
     let symbols = timing::time("symbols", || collect_symbols(&program, &typed));
@@ -300,7 +301,7 @@ fn front_end_once(
 }
 
 /// `diags` without the errors that a stage of the evaluation at compile time found and the type check found again: the
-/// one of the type check takes the place of the first, which may lack the labels and fixes in code of the stage.
+/// later one takes the place of the first, which may lack the labels and fixes in code of the stage.
 fn complete(diags: Vec<Diag>) -> Vec<Diag> {
     let mut out: Vec<Diag> = Vec::new();
     for d in diags {
