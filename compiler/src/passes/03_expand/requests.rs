@@ -48,13 +48,18 @@ pub(super) struct Request<'p> {
 }
 
 impl Request<'_> {
+    /// The name of the requesting type in its declaration.
+    pub(super) fn type_ident(&self) -> Option<&ast::Ident> {
+        match &self.item.kind {
+            ItemKind::Struct(s) => Some(&s.name),
+            ItemKind::Enum(e) => Some(&e.name),
+            _ => None,
+        }
+    }
+
     /// The name of the requesting type.
     pub(super) fn type_name(&self) -> &str {
-        match &self.item.kind {
-            ItemKind::Struct(s) => &s.name.name,
-            ItemKind::Enum(e) => &e.name.name,
-            _ => "?",
-        }
+        self.type_ident().map_or("?", |name| &name.name)
     }
 }
 

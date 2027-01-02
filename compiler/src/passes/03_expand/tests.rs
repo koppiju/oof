@@ -733,6 +733,13 @@ fn a_part_of_the_user_is_one_operand() {
 }
 
 #[test]
+fn default_values_name_the_types_declared_inside_the_struct() {
+    let library = library("Help", "enum Kind(Library)", "discard $d; discard Kind::Library; 1");
+    no_errors(&helped(&library, "struct Err(enum Kind(BAD, EOF) kind = Kind::EOF)"));
+    no_errors(&helped(&library, "struct Tree[T](struct Node(i64 n, ?T x) node = Node(1, none))"));
+}
+
+#[test]
 fn empty_and_long_code_of_the_user() {
     for text in ["", "  ", "/* later */"] {
         let f = spliced(SOURCE, text);

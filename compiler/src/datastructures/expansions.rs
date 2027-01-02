@@ -48,12 +48,15 @@ pub struct Scope {
     pub origin: Origin,
     /// where the user wrote the code in `span`, in the source of `module`, if it is a part of the user and that is known
     pub written: Option<Span>,
+    /// for a part of the user: the name of the type that asked for the code. The types declared inside this type need no
+    /// prefix in `span`, as in its declaration.
+    pub declared_for: Option<Span>,
 }
 
 impl Scope {
     /// The scope of code of a generator, or of the compiler, at `span` of `module`, whose names resolve in `resolves_in`.
     pub fn own(module: ModuleId, span: Span, resolves_in: ModuleId) -> Scope {
-        Scope { module, span, resolves_in, origin: Origin::Own, written: None }
+        Scope { module, span, resolves_in, origin: Origin::Own, written: None, declared_for: None }
     }
 }
 
@@ -142,6 +145,12 @@ impl Expansions {
     /// Where the user wrote the code at `span` of `module`, if it lies in a part of generated code that came from the user.
     fn written_at(&self, module: ModuleId, span: Span) -> Option<Span> {
         self.innermost(module, span).and_then(|s| s.written)
+    }
+
+    /// The place in `module` whose nested types the code at `span` can name without a prefix: for a part of generated code
+    /// that came from the user, the declaration it came from.
+    pub fn nested_types_seen_from(&self, module: ModuleId, span: Span) -> Span {
+        self.innermost(module, span).and_then(|s| s.declared_for).unwrap_or(span)
     }
 
     /// Whether the code at `span` of `module` is a part of generated code that came from the user.

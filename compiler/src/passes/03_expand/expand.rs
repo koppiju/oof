@@ -80,6 +80,8 @@ struct Region {
     /// the parts of `span` that came from the user's declaration
     user: Vec<SplicedPart>,
     request: Span,
+    /// the name of the requesting type in its declaration
+    declared: Span,
     trait_name: String,
     type_name: String,
     generator: String,
@@ -103,6 +105,7 @@ impl Expanded {
                 resolves_in: module,
                 origin,
                 written,
+                declared_for: Some(r.declared),
             }));
             list.push(Expansion {
                 module,
@@ -227,6 +230,7 @@ impl Expanded {
             span: Span::new(lo, lo + text.len()),
             user: user.into_iter().map(user_part).collect(),
             request: request.span,
+            declared: request.type_ident().map_or(request.span, |name| name.span),
             trait_name: program.def(generator.trait_).name.clone(),
             type_name: request.type_name().to_string(),
             generator: generator.name.clone(),

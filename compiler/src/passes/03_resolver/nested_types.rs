@@ -107,11 +107,13 @@ impl Program {
     /// declaration and the `impl` blocks of the struct (and of the types inside it), where it hides an item of the
     /// module with the same name.
     pub fn nested_type_in_scope(&self, module: ModuleId, path: &ast::Path) -> Option<DefId> {
-        let scope = self.nested_types.scopes.get(&module)?.innermost(path.span)?;
+        let scopes = self.nested_types.scopes.get(&module)?;
+        let first = path.segments[0].span;
         // code from a generator's template names the items of the generator's module only
-        if self.expansions.scope_at(module, path.segments[0].span) != module {
+        if self.expansions.scope_at(module, first) != module {
             return None;
         }
+        let scope = scopes.innermost(self.expansions.nested_types_seen_from(module, first))?;
         let name = path.segments[0].name.as_str();
         let mut named = self.nested_types.chain(scope.of).filter_map(|d| self.nested_types.inside(d, name));
         named.find(|d| self.is_nested_type_visible(*d, module))
