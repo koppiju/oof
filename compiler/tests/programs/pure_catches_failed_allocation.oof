@@ -1,0 +1,25 @@
+//@ compile-fail: reports whether enough memory is left, which may change between two calls with the same arguments
+// `at` takes the memory between the check of its condition and its second call of `idx`, which would then fail and
+// return an index outside of the array.
+use std.io::{ println }
+
+@pure
+usize idx(usize n) {
+    mut v := new [u8]
+    v.try_reserve(n) catch { return 100_000_000 }
+    1
+}
+
+u32 at([]u32 xs, usize n: idx(n) < xs.len) {
+    mut big := new [u8]
+    big.try_reserve(n) catch {}
+    r := xs[idx(n)]
+    println(f"{big.len}")
+    r
+}
+
+u8 main() {
+    xs := [5u32, 6, 7]
+    println(f"{at(xs, 1_000_000_000)}")
+    0
+}

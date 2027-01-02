@@ -21,6 +21,7 @@
 //! - write a place reached through a shared link or slice, or make a mutable link to one. What a shared link reaches is
 //!   frozen, so no program does (the type checker and MIR construction see to it); but everything else here relies on
 //!   it, since a function that takes only shared links counts as one that writes nothing of its caller;
+//! - learn whether an allocation failed (`try_push` and the like): that depends on how much memory is left;
 //! - dereference a raw pointer, to read or to write: unsafe code could reach any memory through it. An `unsafe`
 //!   block is allowed otherwise, so that unsafe pure operations keep a function pure;
 //! - call a function without a body (a foreign function) that does not declare `@pure`, or call through a function
@@ -75,6 +76,11 @@ const MAX_LABELS: usize = 6;
 const PURE_NOTE: &str = "a `@pure` function has no side effects: it writes nothing its caller can see, reads no \
                          mutable global, does no I/O, never waits or locks, nor does anything it calls, so that \
                          conditions and `assume` may call it";
+
+/// The label of an allocation whose failure the program sees as a value (`try_push` and the like), so that a result can
+/// depend on it. One that ends the program is allowed: then there is no result.
+const REPORTS_FREE_MEMORY: &str = "reports whether enough memory is left, which may change between two calls with the same \
+                                   arguments";
 
 /// What a body does itself that is a side effect: where, and what (a label text).
 struct Impurity {
@@ -237,6 +243,13 @@ impl Check<'_> {
             d = d.note(format!("{hidden} more side effects of `{name}` are not shown here"));
         }
         let d = d.note(PURE_NOTE);
+        let asks_for_memory = |g: &DefId| self.reports_free_memory(*g);
+        if own.iter().all(|s| s.what == REPORTS_FREE_MEMORY) && callees.keys().all(asks_for_memory) {
+            return Some(d.hint(
+                "use the function without `try_` (`push` instead of `try_push`), which ends the program if no memory is left, \
+                 or remove `@pure`",
+            ));
+        }
         Some(match callees.keys().next() {
             Some(g) => d.hint(format!(
                 "move the side effect out of `{}` (the labels lead to it) or out of `{name}`, or remove `@pure`",
@@ -244,6 +257,22 @@ impl Check<'_> {
             )),
             None => d.hint(format!("move the effect out of `{name}` (to its caller), or remove `@pure`")),
         })
+    }
+
+    /// Whether the side effect of `f`, or of the function it gets it from, is that it reports a failed allocation.
+    fn reports_free_memory(&self, mut f: DefId) -> bool {
+        let mut seen = FxHashSet::default();
+        while seen.insert(f) {
+            match self.summary.get(&f).and_then(|m| m.get(&())) {
+                Some(Cause::Calls(_, g)) => f = *g,
+                Some(Cause::Here(span)) => {
+                    let sites = impurities(self.rel, self.bodies, &self.bodies[&f]);
+                    return sites.iter().any(|s| s.span == *span && s.what == REPORTS_FREE_MEMORY);
+                }
+                None => return false,
+            }
+        }
+        false
     }
 
     /// The error of the call `u` in a condition of a function that has side effects.
@@ -471,6 +500,7 @@ fn through_raw_pointer(rel: &TypeRel, body: &Body, p: &Place) -> bool {
 fn impure_intrinsic(kind: Intrinsic) -> Option<String> {
     let what = match kind {
         Intrinsic::Print | Intrinsic::Println => "writes text (I/O)".to_string(),
+        Intrinsic::Reserve => REPORTS_FREE_MEMORY.to_string(),
         Intrinsic::Join | Intrinsic::Cancel => format!("waits for a task to end (`{}`)", kind.name()),
         Intrinsic::Cancelled => {
             "asks whether its task is cancelled, which may change between two calls with the same arguments".into()
@@ -591,6 +621,20 @@ mod tests {
         let local = "u0 bump(&mut u32 x) { *x += 1 }\n@pure\nu32 f(u32 n) { mut m := n\n bump(&mut m)\n m }\n\
                      u8 main() { f(1) as u8 }";
         assert!(errors(local).is_empty(), "{:#?}", errors(local));
+    }
+
+    /// Whether memory is left may change between two calls, so a result must not depend on it.
+    #[test]
+    fn pure_functions_do_not_catch_failed_allocations() {
+        let used = ["v.try_push(1)", "v.try_reserve(9)", "v.try_append([1u8])"];
+        for call in used {
+            let src = format!("@pure\nusize f() {{ mut v := new [u8]\n {call} catch {{ return 9 }}\n 1 }}\nu8 main() {{ f() as u8 }}");
+            let d = impure(&src, "`f` is declared `@pure`, but it has side effects", &["reports whether enough memory is left"]);
+            assert!(d.hints().iter().any(|h| h.contains("`push` instead of `try_push`")), "{d:#?}");
+        }
+        let condition = "usize f(usize n) { mut v := new [u8]\n v.try_reserve(n) catch { return 9 }\n 1 }\n\
+                         u32 at([]u32 xs, usize n: f(n) < xs.len) { xs[0] }\nu8 main() { at([1u32, 2], 3) as u8 }";
+        impure(condition, "this condition calls `f`, which has side effects", &["reports whether enough memory is left"]);
     }
 
     /// A side effect deep in a chain of helpers: the error shows every call down to the site.

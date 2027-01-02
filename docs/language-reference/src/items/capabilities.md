@@ -147,6 +147,8 @@ A `@pure` function
   one, and no `mut.` before its name,
 - reads only global variables that never change and that own no memory and hold no links,
 - does no input or output, does not lock, wait or start tasks,
+- does not see whether an allocation failed: `try_push`, `try_reserve` and `try_append` are not allowed, because their
+  result depends on how much memory is left. `push`, which ends the program then, is allowed,
 - uses no raw pointers,
 - calls only functions without side effects. These need no attribute, since the compiler follows the calls. A foreign
   function must be declared `@pure`.

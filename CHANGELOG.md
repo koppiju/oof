@@ -19,6 +19,9 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   replaced by `exp2(y)`. So safe code could read and write outside of arrays. NaN is always printed as `nan` now
   (never `-nan`), and `min` and `max` take -0.0 as smaller than 0.0. Every program and thread starts with the usual rounding
   mode, even if a library changed it before (`crtfastmath.o`).
+- **Safety:** a `@pure` function, or one called in a condition, can no longer catch a failed allocation (`try_push`,
+  `try_reserve`, `try_append`): its result depended on how much memory was left, so a condition could hold at the call and not
+  in the function. Use `push`, which ends the program if no memory is left.
 - **Breaking:** `mul_add` of `std.math` and `cix.float` is removed. Write `x.fma(b, c)` to round once, or `x * b + c` to round
   twice.
 - **Breaking:** `cflags` in `poof.toml` and `OOFC_CFLAGS` accept only flags for clang that are known to keep floating point
