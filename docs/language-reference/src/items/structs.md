@@ -308,12 +308,14 @@ init_decl = { attribute } [ "pub" ] "Self" "init" "(" [ params ] ")" [ error_cla
 ```
 
 1. In the `impl` blocks of the struct, `Self(..)` always means the field-wise constructor. An `init` uses it to build
-   the value. There is no half-built value before that, and so no `this` in a constructor.
+   the value. There is no half-built value before that, and so no `this` in a constructor. In another module, an `impl` of
+   a trait for the struct can use `Self(..)` only if the field-wise constructor is
+   [visible there](visibility.md#construction) and not replaced (rule 4).
 2. `T(..)` chooses among all constructors that are visible at the call, by the rules of
    [overload resolution](../expr/calls.md#overload-resolution). Names of arguments help to choose: `Point(both: 7)`.
 3. All `init` of a type have different parameter types and the same visibility.
 4. An `init` that takes exactly the field types *replaces* the field-wise constructor. It can check or change the values,
-   and nobody can go around it, except `Self(..)` in the type's own `impl` blocks:
+   and nobody can go around it, except `Self(..)` in the `impl` blocks in the module of the type:
 
    ```oof
    use std.io

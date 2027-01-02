@@ -1,0 +1,15 @@
+//@ compile-fail: the field-wise constructor of `Ratio` is private to its module
+// All fields of `Ratio` are public, but its `init` replaces the field-wise constructor: another module cannot go around
+// it with `Self(..)`.
+use src.modules.measured::Ratio
+
+trait Forge { Self forge() }
+
+impl Forge for Ratio {
+    Self forge() { Self(1, -2) }
+}
+
+u8 main() {
+    discard Ratio::forge()
+    0
+}

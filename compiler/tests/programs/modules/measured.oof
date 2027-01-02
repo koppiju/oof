@@ -1,0 +1,30 @@
+// Types for `self_constructor_*.oof`: `Self(..)` in an impl of a trait that is in another module than the type.
+pub trait Unit { Self unit() }
+
+// `init` with the field types replaces the field-wise constructor: the denominator is always positive
+@copy
+pub struct Ratio(pub i32 num, pub i32 den)
+
+impl Ratio {
+    pub Self init(i32 num, i32 den) {
+        if den < 0 { return Self(-num, -den) }
+        Self(num, den)
+    }
+}
+
+impl Unit for Ratio {
+    Self unit() { Self(1, 1) }
+}
+
+// only `first` and the impls of this module make one: `at` is always 0
+@copy
+pub struct Marked[T: Copy](pub T value, usize at)
+
+impl Marked[T: Copy] {
+    pub Self first(T value) { Self(value, 0) }
+    pub usize .at() { this.at }
+}
+
+impl Unit for Marked[u8] {
+    Self unit() { Self(1, 0) }
+}

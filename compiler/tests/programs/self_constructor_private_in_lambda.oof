@@ -1,0 +1,17 @@
+//@ compile-fail: the field-wise constructor of `Cents` is private to its module
+// A lambda in an impl of a trait for a type of another module does not reach its private fields through `Self(..)`.
+use src.modules.money::Cents
+
+trait Forge { Self forge() }
+
+impl Forge for Cents {
+    Self forge() {
+        make := (i64 cents) => Self(cents)
+        make(-1)
+    }
+}
+
+u8 main() {
+    discard Cents::forge()
+    0
+}

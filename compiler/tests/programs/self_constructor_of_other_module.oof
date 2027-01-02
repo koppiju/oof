@@ -1,0 +1,28 @@
+//@ run
+// Impls of a trait may call `Self(..)` in the module of the type, and everywhere if the constructor is public. In other
+// modules, `T(..)` calls the public `init`.
+use std.io
+use src.modules.measured::{ Marked, Ratio, Unit }
+use src.modules.money::Rgb
+
+trait Forge { Self forge() }
+
+impl Forge for Rgb {
+    Self forge() { Self(1, g: 2, b: 3) }
+}
+
+impl Forge for Ratio {
+    Self forge() { Ratio(1, -2) }
+}
+
+T unit[T: Unit]() { T::unit() }
+
+u8 main() {
+    c := Rgb::forge()
+    r := Ratio::forge()
+    m := unit[Marked[u8]]()
+    io::println(f"{c.r} {c.g} {c.b}")
+    io::println(f"{r.num}/{r.den} {unit[Ratio]().num}")
+    io::println(f"{m.value} {m.at()} {Marked::first(true).at()}")
+    0
+}

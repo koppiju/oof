@@ -573,14 +573,7 @@ impl<'p> Checker<'p> {
     /// returned (to continue checking the call); `value`: the argument the call would consume (the value before
     /// `->`, or the first argument), for the error about a private destructor.
     pub(super) fn check_visible_fns(&mut self, name: &str, fs: &[DefId], span: Span, value: Option<Span>) -> Vec<DefId> {
-        let visible: Vec<DefId> = fs
-            .iter()
-            .copied()
-            .filter(|f| {
-                let d = self.program.def(*f);
-                d.is_pub || self.sees_privates_of(d.module)
-            })
-            .collect();
+        let visible: Vec<DefId> = fs.iter().copied().filter(|f| self.is_visible_fn(*f)).collect();
         if visible.is_empty() && !fs.is_empty() {
             if let Some((owner, dtor)) = fs.iter().find_map(|f| self.destructor_owner(*f)) {
                 self.report_private_destructor(owner, dtor, span, value);
@@ -874,8 +867,9 @@ impl<'p> Checker<'p> {
 
     /// `Self(..)` in an impl of a struct: a call of the field-wise constructor (never of an `init`, so that
     /// a constructor builds its value without recursion or ambiguity; D71), with the type arguments of `Self` unless
-    /// given explicitly. In an impl of an enum, which has no field-wise constructor, it calls one of its constructors
-    /// `init`; in an impl of an extension type, it is the call of its name. `None` if `path` is not `Self`.
+    /// given explicitly. An impl of a trait may be in another module than the struct, where that constructor may be
+    /// private. In an impl of an enum, which has no field-wise constructor, it calls one of its constructors `init`; in
+    /// an impl of an extension type, it is the call of its name. `None` if `path` is not `Self`.
     fn check_self_ctor_call(
         &mut self,
         path: &ast::Path,
@@ -903,6 +897,14 @@ impl<'p> Checker<'p> {
         }
         self.check_explicit_count(def, known.len(), span);
         let cands = [self.field_wise_cand(def, &known, ex)];
+        // in the module of the struct, `Self(..)` even goes around an `init` that replaces the constructor (D140)
+        if !self.sees_privates_of(self.program.def(def).module) {
+            let replacing = self.replacing_ctor(def, &known);
+            if replacing.is_some() || !self.ctor_is_public(def) {
+                self.report_private_self_ctor(def, &known, replacing, span);
+                return Some(self.reject_call(args, span, origin));
+            }
+        }
         Some(self.resolve_ctor_call(def, &cands, args, span, origin))
     }
 
@@ -928,6 +930,11 @@ impl<'p> Checker<'p> {
     /// its fields are `pub`.
     fn ctor_is_public(&self, def: DefId) -> bool {
         self.struct_items.get(&def).is_some_and(|(_, item, s)| item.is_pub && s.fields.iter().all(|f| f.is_pub))
+    }
+
+    /// The constructor `init` with the field types that replaces the field-wise one of `def[known]` (D140), if one does.
+    fn replacing_ctor(&mut self, def: DefId, known: &[TyId]) -> Option<DefId> {
+        self.replacing_ctors(def).into_iter().find(|f| self.path_type_args(*f, known).is_some())
     }
 
     /// A constructor call `T(..)` of the struct or enum `def` (D71,
@@ -1031,13 +1038,11 @@ impl<'p> Checker<'p> {
         let ctors = self.ctors_of(def);
         for f in &ctors {
             let Some(known) = self.path_type_args(*f, known) else { continue };
-            let d = self.program.def(*f);
-            let cands = if d.is_pub || self.sees_privates_of(d.module) { &mut accessible } else { &mut hidden };
+            let cands = if self.is_visible_fn(*f) { &mut accessible } else { &mut hidden };
             cands.push(self.cand_of(*f, false, &known, ex));
         }
         // an `init` with the field types replaces the field-wise constructor (D140); an enum has none
-        let replaced = self.replacing_ctors(def).into_iter().any(|f| self.path_type_args(f, known).is_some());
-        if self.structs.contains_key(&def) && !replaced {
+        if self.structs.contains_key(&def) && self.replacing_ctor(def, known).is_none() {
             let field_wise = self.field_wise_cand(def, known, ex);
             if self.sees_privates_of(self.program.def(def).module) || self.ctor_is_public(def) {
                 accessible.push(field_wise);
@@ -1088,9 +1093,7 @@ impl<'p> Checker<'p> {
                       private fields is built through its public constructors `pub Self init(..)`",
         };
         let msg = match taking {
-            Some([only]) if only.def == def => {
-                format!("the field-wise constructor of `{}` is private to its module", name)
-            }
+            Some([only]) if only.def == def => private_field_wise_msg(&name),
             Some(_) => format!("the constructors of `{}` that take these arguments are private to its module", name),
             None => format!("the constructors of `{}` are private to its module", name),
         };
@@ -1108,6 +1111,72 @@ impl<'p> Checker<'p> {
             None => d,
         };
         self.emit(d);
+    }
+
+    /// Reports a call `Self(..)` in an impl for `def[known]` outside of the module of the struct `def`, where its
+    /// field-wise constructor is not accessible: it has private fields, or the constructor `replacing` replaces it.
+    fn report_private_self_ctor(&mut self, def: DefId, known: &[TyId], replacing: Option<DefId>, span: Span) {
+        let name = self.program.def(def).name.clone();
+        let label = self.def_label(def, format!("`{name}` is declared here"));
+        let d = self.err(span, private_field_wise_msg(&name)).with_label(label);
+        let d = match replacing.filter(|_| self.ctor_is_public(def)) {
+            Some(init) => d
+                .with_label(self.def_label(init, "this constructor with the field types replaces the field-wise one"))
+                .note(format!(
+                    "`Self(..)` is always the field-wise constructor, and only the module declaring `{name}` may go around \
+                     a constructor `init` that replaces it"
+                ))
+                .hint(self.replacing_ctor_hint(&name, init, known)),
+            None => d
+                .note(format!(
+                    "`Self(..)` is always the field-wise constructor, which sets the private fields; outside of the \
+                     module declaring `{name}` it is only accessible if the type and all its fields are `pub`"
+                ))
+                .hint(self.public_ctor_hint(def, &name, known)),
+        };
+        self.emit(d);
+    }
+
+    /// How to build a value of `name[known]`, whose field-wise constructor `init` replaces, in another module: by a
+    /// call of `init` if the code may call it.
+    fn replacing_ctor_hint(&mut self, name: &str, init: DefId, known: &[TyId]) -> String {
+        if !self.is_visible_fn(init) {
+            return format!(
+                "call a public function that returns a `{name}`, or declare the constructor `init` `pub` and call it as \
+                 `{name}(..)`"
+            );
+        }
+        match self.missing_ctor_bound(init, known) {
+            Some(bound) => format!("the constructor `init` needs `{bound}`: add this bound, and call it as `{name}(..)`"),
+            None => format!("call the constructor `init` instead: `{name}(..)`"),
+        }
+    }
+
+    /// How to build a value of `def[known]` (`name`), which has private fields, in another module.
+    fn public_ctor_hint(&mut self, def: DefId, name: &str, known: &[TyId]) -> String {
+        let ctors = self.ctors_of(def);
+        match ctors.into_iter().any(|f| self.is_visible_fn(f) && self.path_type_args(f, known).is_some()) {
+            true => format!("call a public constructor of `{name}`: `{name}(..)`"),
+            false => format!(
+                "call a public function that returns a `{name}`, or declare a constructor `pub Self init(..)` in the \
+                 module of `{name}`"
+            ),
+        }
+    }
+
+    /// Whether the function `f` may be called in the code being checked.
+    fn is_visible_fn(&self, f: DefId) -> bool {
+        let d = self.program.def(f);
+        d.is_pub || self.sees_privates_of(d.module)
+    }
+
+    /// A bound (`T: Ord`) of the impl of `f` that the type arguments `known` of its type do not satisfy, if there is one.
+    fn missing_ctor_bound(&mut self, f: DefId, known: &[TyId]) -> Option<String> {
+        let args = self.path_type_args(f, known)?;
+        let params = self.generics_of(f).params.into_iter().zip(args);
+        let mut bounds = params.flat_map(|(p, ty)| p.bounds.into_iter().map(move |bound| (ty, bound)));
+        let (ty, bound) = bounds.find(|(ty, bound)| !self.implements(*ty, *bound))?;
+        Some(format!("{}: {}", self.ty_str(ty), self.program.def(bound).name))
     }
 
     /// The candidate for the field-wise constructor of `def`: one parameter per field, with its default value.
@@ -1179,4 +1248,9 @@ impl<'p> Checker<'p> {
         let init = self.add_expr(ExprKind::VariantInit { variant: def, fields: resolved.args }, ty, span, origin);
         self.wrap_prelude(resolved.prelude, init)
     }
+}
+
+/// The error for a call of the field-wise constructor of the struct `name` where it is not accessible.
+fn private_field_wise_msg(name: &str) -> String {
+    format!("the field-wise constructor of `{name}` is private to its module")
 }

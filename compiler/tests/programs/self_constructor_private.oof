@@ -1,0 +1,15 @@
+//@ compile-fail: the field-wise constructor of `Cents` is private to its module
+// `Self(..)` in an impl of a trait does not set the private fields of a type of another module, just as `Cents(..)`
+// does not.
+use src.modules.money::Cents
+
+trait Forge { Self forge() }
+
+impl Forge for Cents {
+    Self forge() { Self(-1) }
+}
+
+u8 main() {
+    discard Cents::forge()
+    0
+}

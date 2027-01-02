@@ -25,18 +25,6 @@ fn implicit_calls(t: &Typed) -> usize {
     main_body(t).exprs.iter().filter(implicit).count()
 }
 
-/// Checks a program of the modules `main` (the root) and `units`.
-fn check_with_units(main: &str, units: &str) -> Diags {
-    let mut diags = Diags::default();
-    let mut sources = crate::passes::resolver::Overlay::default();
-    let root = std::path::PathBuf::from("/virtual/main.oof");
-    sources.set(root.clone(), main.to_string());
-    sources.set(std::path::PathBuf::from("/virtual/units.oof"), units.to_string());
-    let program = crate::passes::resolver::load_program_from(&root, &sources, &mut diags);
-    check_program(&program, &mut diags);
-    diags
-}
-
 #[test]
 fn values_convert_where_the_target_type_is_known() {
     let items = "struct Reading(Celsius at)\nCelsius warm() { 21.5 }\nu0 show(Celsius c) { }\n";
@@ -144,9 +132,9 @@ fn implicit_constructors_infer_no_type_arguments() {
 fn implicit_constructors_must_be_visible() {
     let units = "@copy pub struct Celsius(f64 deg)\nimpl Celsius {\n    @implicit Self init(f64 d) { Self(d) }\n}\n\
                  @copy pub struct Meters(f64 m)\nimpl Meters {\n    @implicit pub Self init(f64 m) { Self(m) }\n}\n";
-    let diags = check_with_units("use .units::{Meters}\nu8 main() { Meters m = 2.0\n0 }\n", units);
+    let diags = check_with_module("use .units::{Meters}\nu8 main() { Meters m = 2.0\n0 }\n", ("units", units));
     assert!(!diags.has_errors(), "{:#?}", diags.list);
-    let diags = check_with_units("use .units::{Celsius}\nu8 main() { Celsius c = 2.0\n0 }\n", units);
+    let diags = check_with_module("use .units::{Celsius}\nu8 main() { Celsius c = 2.0\n0 }\n", ("units", units));
     assert!(diags.errors().any(|d| d.msg.contains("mismatched types: expected `Celsius`")), "{:#?}", diags.list);
 }
 

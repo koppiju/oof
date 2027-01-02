@@ -1,0 +1,16 @@
+//@ compile-fail: the field-wise constructor of `Marked` is private to its module
+// The same for an instance of a generic type, with named arguments.
+use src.modules.measured::Marked
+
+trait Forge { Self forge() }
+
+impl Forge for Marked[u16] {
+    Self forge() { Self(at: 100, value: 7) }
+}
+
+T forged[T: Forge]() { T::forge() }
+
+u8 main() {
+    discard forged[Marked[u16]]()
+    0
+}

@@ -52,6 +52,7 @@ mod traits;
 mod tuples;
 mod union_enums;
 mod user_index;
+mod visibility;
 mod whole_slices;
 
 use std::collections::HashSet;
@@ -84,6 +85,18 @@ fn ok(src: &str) -> Typed {
     let errors: Vec<&String> = diags.errors().map(|d| &d.msg).collect();
     assert!(errors.is_empty(), "unexpected errors: {:#?}\nin:\n{}", errors, src);
     typed
+}
+
+/// Checks a program of the root module `main` and the module `name` next to it.
+fn check_with_module(main: &str, (name, source): (&str, &str)) -> Diags {
+    let mut diags = Diags::default();
+    let mut sources = crate::passes::resolver::Overlay::default();
+    let root = std::path::PathBuf::from("/virtual/main.oof");
+    sources.set(root.clone(), main.to_string());
+    sources.set(root.with_file_name(format!("{name}.oof")), source.to_string());
+    let program = crate::passes::resolver::load_program_from(&root, &sources, &mut diags);
+    check_program(&program, &mut diags);
+    diags
 }
 
 /// Like [`ok`], with the definitions of the checked source itself (not of the library modules every program

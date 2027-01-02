@@ -86,6 +86,8 @@ u0 move_away(&mut Point p) {
 
 A value of a struct is created by naming its fields: `Point(1, 2)`. Other modules can do this only if the struct
 **and all its fields** are public, since they would set the private fields otherwise.
+The same is true for `Self(1, 2)`, when a module implements its own trait for a type of another module: there, call a
+public constructor of the type.
 
 A module that hides fields offers another way: a constructor `init` marked `pub`
 ([User-defined constructors](structs.md#user-defined-constructors)), as `Account` above, or a public function that
