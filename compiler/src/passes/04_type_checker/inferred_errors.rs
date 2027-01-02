@@ -185,7 +185,7 @@ impl<'p> Checker<'p> {
         self.check_fn_body(f);
         self.probing_errors = false;
         self.bodies.remove(&f);
-        self.moved_out.remove(&f);
+        self.taken_out.remove(&f);
         let ok = self.diags.list[diags..].iter().all(|d| d.severity != Severity::Error);
         self.diags.list.truncate(diags);
         self.pure_uses.truncate(pure_uses);

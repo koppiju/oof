@@ -260,10 +260,10 @@ fn duplicate_pattern_bindings_name_the_first_one() {
     assert_eq!(d.labels_by_line(src), vec!["6: `x` is first bound here"]);
 }
 
-/// D173: a binding that holds a value moved out of a place is changed: the error suggests matching a mutable link to
-/// the place, never `mut e` (the warning about lost changes is a lint, `tests/lints.rs`).
+/// D173: a binding that holds a value taken out of a place is changed: the error suggests matching a mutable link to
+/// the place, never `mut e` alone (the warning about lost changes is a lint, `tests/lints.rs`).
 #[test]
-fn changes_of_values_moved_out_of_places() {
+fn changes_of_values_taken_out_of_places() {
     let table = "@affine struct Slot(u32 count)\nstruct Table(?Slot slot)\nimpl Table {\n";
     let src = |body: &str| format!("{table}    u0 mut.bump() {{ {body} }}\n}}\nu8 main() {{ 0 }}");
     err_labeled(
@@ -272,6 +272,17 @@ fn changes_of_values_moved_out_of_places() {
         &["`e` holds the value moved out of `this.slot`", "the pattern moves the matched value out of this place"],
     );
     let (_, diags) = check(&src("if some(e) = &mut this.slot { e.count += 1 }"));
+    assert!(diags.list.is_empty(), "{:?}", diags.list);
+    // a copied value: through the link, `mut` is needed, too
+    let copied = |body: &str| src(body).replace("@affine ", "");
+    err_labeled(
+        &copied("if some(e) = this.slot { e.count += 1 }"),
+        "hint: match a mutable link and bind `mut e` to change the value in place: `&mut this.slot` (with `mut e` alone, only \
+         the copy changes)",
+        &["`e` is a copy of the value in `this.slot`", "the pattern copies the matched value out of this place"],
+    );
+    err(&copied("if some(e) = &mut this.slot { e.count += 1 }"), "hint: declare the variable `mut`: `mut e`");
+    let (_, diags) = check(&copied("if some(mut e) = &mut this.slot { e.count += 1 }"));
     assert!(diags.list.is_empty(), "{:?}", diags.list);
 }
 

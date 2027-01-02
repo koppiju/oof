@@ -73,8 +73,8 @@ impl<'p> Checker<'p> {
                 if kind == LocalKind::This {
                     return (vec![], "change the object through `this.field`, or call a `mut.` method".into());
                 }
-                if let Some(moved_out) = self.moved_out_immutability(l) {
-                    return moved_out;
+                if let Some(taken_out) = self.taken_out_immutability(l) {
+                    return taken_out;
                 }
                 let label = self.here(span, format!("`{name}` is declared here without `mut`"));
                 (vec![label], format!("declare the variable `mut`: `mut {name}`"))

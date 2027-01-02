@@ -111,10 +111,10 @@ fn changes_that_need_mut() {
     );
 }
 
-/// D173: a `mut` binding that holds a value moved out of a place and is only changed gets the warning that the
+/// D173: a `mut` binding that holds a value taken out of a place and is only changed gets the warning that the
 /// changes are lost, and no other warning about the same variable.
 #[test]
-fn lost_changes_of_values_moved_out_of_places() {
+fn lost_changes_of_values_taken_out_of_places() {
     let table = "@affine struct Slot(u32 count)\npub struct Table(?Slot slot)\nimpl Table {\n";
     let src = |body: &str| format!("{table}    pub u0 mut.bump() {{ {body} }}\n}}\nu8 main() {{ 0 }}");
     let d = only(&src("if some(mut e) = this.slot { e.count += 1 }"));
@@ -126,6 +126,13 @@ fn lost_changes_of_values_moved_out_of_places() {
     // the changed value is used, or the matched value was a temporary: nothing is lost
     clean(&src("if some(mut e) = this.slot { e.count += 1\n this.slot = some(e) }"));
     clean(&src("if some(mut e) = some(Slot(1)) { e.count += 1\ndiscard e }"));
+    // the same for a copied value
+    let copied = |body: &str| src(body).replace("@affine ", "");
+    let d = only(&copied("if some(mut e) = this.slot { e.count += 1 }"));
+    assert_eq!(d.msg, "the changes to `e` are lost");
+    assert!(d.hints()[0].starts_with("match a mutable link and bind `mut e` to change the value in place: `&mut this.slot`"));
+    clean(&copied("if some(mut e) = &mut this.slot { e.count += 1 }"));
+    clean(&copied("if some(mut e) = this.slot { e.count += 1\n this.slot = some(e) }"));
 }
 
 /// Arguments out of order are held by variables of the compiler, which must not hide the names in them.

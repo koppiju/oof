@@ -283,6 +283,36 @@ pub struct PureUse {
     pub span: Span,
 }
 
+/// A binding of a pattern that holds a value taken out of a place (D173).
+#[derive(Debug, Clone)]
+pub struct TakenOut {
+    pub local: hir::LocalId,
+    /// the matched place
+    pub place: Span,
+    /// the value was copied, not moved
+    pub copied: bool,
+}
+
+impl TakenOut {
+    /// The label of the matched place.
+    pub fn label(&self) -> &'static str {
+        match self.copied {
+            true => "the pattern copies the matched value out of this place",
+            false => "the pattern moves the matched value out of this place",
+        }
+    }
+
+    /// The hint for changing the matched place, written `place`, through the binding `name`. A copy type needs `mut`, which
+    /// makes the binding stand for the part itself.
+    pub fn in_place_hint(&self, place: &str, name: &str) -> String {
+        match self.copied {
+            true => format!("match a mutable link and bind `mut {name}` to change the value in place: `&mut {place}` (with \
+                             `mut {name}` alone, only the copy changes)"),
+            false => format!("match a mutable link to change the value in place: `&mut {place}`"),
+        }
+    }
+}
+
 /// Output of the front end.
 #[derive(Debug, Clone)]
 pub struct Typed {
@@ -343,9 +373,9 @@ pub struct Typed {
     pub bodies: HashMap<DefId, hir::Body>,
     /// the default values of parameters and fields; the bodies contain them where calls leave arguments out
     pub defaults: DefaultValues,
-    /// the bindings of each body (generic ones included) that hold a value a pattern moved out of a place, with the
-    /// span of the place (D173); the lint about lost changes reads them
-    pub moved_out: HashMap<DefId, Vec<(hir::LocalId, Span)>>,
+    /// the bindings of each body (generic ones included) that hold a value a pattern took out of a place (D173); the lint
+    /// about lost changes reads them
+    pub taken_out: HashMap<DefId, Vec<TakenOut>>,
     /// the test functions (`@test`), in declaration order; the program is built with them only for testing
     /// (`Options::tests`), otherwise they are removed before monomorphization
     pub tests: Vec<DefId>,

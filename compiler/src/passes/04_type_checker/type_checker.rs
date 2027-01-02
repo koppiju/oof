@@ -60,7 +60,6 @@ mod default_conditions;
 mod defaults;
 mod entry_hooks;
 mod exports;
-mod moved_out;
 mod coerce;
 mod conditions;
 mod field_conds;
@@ -110,6 +109,7 @@ mod shared_globals;
 mod signatures;
 mod structs;
 mod symbols;
+mod taken_out;
 mod termination;
 mod test_fns;
 mod test_inputs;
@@ -154,7 +154,7 @@ use crate::datastructures::types::foreign_links::Summaries;
 use crate::datastructures::types::generics::{GenericItems, Generics, InheritedImpl, LangItems, TraitImpl, TraitSig};
 use crate::datastructures::types::goals::Goals;
 use crate::datastructures::types::implements::ImplIndex;
-use crate::datastructures::types::sigs::{EnumSig, VariantIds, ExtSig, FnSig, PureUse, StructSig, Typed};
+use crate::datastructures::types::sigs::{EnumSig, VariantIds, ExtSig, FnSig, PureUse, StructSig, TakenOut, Typed};
 use crate::datastructures::types::test_plans::{SutTarget, TestPlan};
 use crate::datastructures::types::ty::{Common, TyId, Types};
 use crate::passes::resolver::{Binding, Program};
@@ -293,8 +293,8 @@ pub(super) struct Checker<'p> {
     bodies: HashMap<DefId, hir::Body>,
     /// the default values of parameters and fields (`defaults.rs`)
     defaults: defaults::Defaults<'p>,
-    /// see [`Typed::moved_out`]
-    moved_out: HashMap<DefId, Vec<(hir::LocalId, Span)>>,
+    /// see [`Typed::taken_out`]
+    taken_out: HashMap<DefId, Vec<TakenOut>>,
     /// see [`Typed::tests`]
     tests: Vec<DefId>,
     /// see [`Typed::test_plans`]
@@ -440,7 +440,7 @@ impl<'p> Checker<'p> {
             runtime_inits: HashSet::new(),
             bodies: HashMap::new(),
             defaults: defaults::Defaults::default(),
-            moved_out: HashMap::new(),
+            taken_out: HashMap::new(),
             tests: Vec::new(),
             test_plans: HashMap::new(),
             test_suts: HashMap::new(),
@@ -585,7 +585,7 @@ impl<'p> Checker<'p> {
             expected_names: self.expected_names,
             bodies: self.bodies,
             defaults: self.defaults.values,
-            moved_out: self.moved_out,
+            taken_out: self.taken_out,
             tests: self.tests,
             test_plans: self.test_plans,
             test_suts: self.test_suts,

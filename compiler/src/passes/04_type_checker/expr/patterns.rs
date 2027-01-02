@@ -6,7 +6,7 @@ use crate::datastructures::ir::ast;
 use crate::datastructures::ir::hir::{self, BindingMode, Coercion, ExprId, ExprKind, LocalId, LocalKind, PatId, PatKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, DefKind};
-use crate::datastructures::types::sigs::VariantSig;
+use crate::datastructures::types::sigs::{TakenOut, VariantSig};
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::passes::type_checker::place::PlaceMut;
@@ -35,7 +35,7 @@ pub(super) struct PatCtx {
     pub in_payload: bool,
     /// the pattern matches an element of a tuple (D153)
     pub in_tuple: bool,
-    /// the scrutinee is this place (not a temporary value): parts bound by value are moved out of it (D173)
+    /// the scrutinee is this place (not a temporary value): parts bound by value are taken out of it (D173)
     pub place: Option<Span>,
 }
 
@@ -275,9 +275,11 @@ impl<'p> Checker<'p> {
         let (mode, lty) = self.binding_mode(name, is_mut, ty, cx);
         let l = self.b.add_local(&name.name, lty, is_mut, LocalKind::Binding, name.span);
         if let (BindingMode::Value, Some(place)) = (mode, cx.place)
-            && !self.is_copy(lty)
+            && let copied = self.is_copy(lty)
+            // a copy of a part behind a link is not changed by mistake: `mut` changes the part itself
+            && (!copied || cx.mutable && !cx.binds_links)
         {
-            self.b.moved_out_bindings.push((l, place));
+            self.b.taken_out_bindings.push(TakenOut { local: l, place, copied });
         }
         if let (BindingMode::Value, Some(global)) = (mode, cx.frozen_global)
             && lty != ty

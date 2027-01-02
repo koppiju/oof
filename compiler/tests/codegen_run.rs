@@ -87,7 +87,7 @@ impl World {
             cix: Default::default(),
             builtin_methods: Vec::new(),
             bodies: HashMap::new(),
-            moved_out: HashMap::new(),
+            taken_out: HashMap::new(),
             tests: Vec::new(),
             test_plans: HashMap::new(),
             test_suts: HashMap::new(),

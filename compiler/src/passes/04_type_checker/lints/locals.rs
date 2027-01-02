@@ -1,4 +1,4 @@
-//! Unused variables, `mut` that is never needed, and changes to a value a pattern moved out of a place that are lost
+//! Unused variables, `mut` that is never needed, and changes to a value a pattern took out of a place that are lost
 //! (D173, `docs/language-reference/src/expr/match.md#bindings`).
 //!
 //! A variable is *read* by every use except as the target of a plain assignment (`x = ..`); it *needs `mut`* if a
@@ -14,6 +14,7 @@ use super::{Lint, Lints};
 use crate::datastructures::ir::hir::{self, Coercion, ElemAccess, ExprId, ExprKind, ForIter, LocalId, LocalKind};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::{DefId, ModuleId};
+use crate::datastructures::types::sigs::TakenOut;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::utils::diag::{Diag, Edit, Fix};
 
@@ -90,7 +91,7 @@ impl Lints<'_> {
     pub(super) fn check_locals(&mut self, def: DefId, body: &hir::Body) {
         let module = self.program.def(def).module;
         let uses = LocalUses::of(self, body);
-        let moved_out = self.typed.moved_out.get(&def).map(Vec::as_slice).unwrap_or_default();
+        let taken_out = self.typed.taken_out.get(&def).map(Vec::as_slice).unwrap_or_default();
         for (i, decl) in body.locals.iter().enumerate() {
             let (l, idx) = (LocalId(i as u32), i);
             // (the result in a postcondition written with `assume` is the function's name, not a variable)
@@ -98,15 +99,15 @@ impl Lints<'_> {
             if !decl.has_source_name() || decl.kind == LocalKind::This || result {
                 continue;
             }
-            let moved_from = moved_out.iter().find(|(b, _)| *b == l).map(|(_, place)| *place);
+            let taken = taken_out.iter().find(|t| t.local == l);
             let silenced = decl.name.starts_with('_') || self.allowed(def, Lint::UnusedVariable);
-            if let Some(place) = moved_from
+            if let Some(taken) = taken
                 && decl.mutable
                 && uses.only_assigned[idx]
                 && let Some(first) = uses.assignments[idx].first()
             {
                 if !silenced {
-                    self.diags.push(self.lost_changes(module, decl, place, *first));
+                    self.diags.push(self.lost_changes(module, decl, taken, *first));
                 }
             } else if uses.reads[idx] == 0 && decl.kind != LocalKind::Param && !silenced {
                 let loop_var = uses.loop_vars.contains(&l);
@@ -166,18 +167,22 @@ impl Lints<'_> {
         d.note(Lint::UnusedMut.allow_note())
     }
 
-    /// The warning for the `mut` binding `decl` holding a value moved out of `place`, which is only assigned to
-    /// (`first`: the first assignment): the changes are destroyed with the binding instead of reaching the place.
-    fn lost_changes(&self, module: ModuleId, decl: &hir::LocalDecl, place: Span, first: Span) -> Diag {
-        let (name, text) = (&decl.name, self.text(module, place));
-        Diag::warning(module, decl.span, format!("the changes to `{name}` are lost"))
-            .local_label(place, "the pattern moves the matched value out of this place")
-            .local_label(first, format!("`{name}` is changed here, but never used afterwards"))
-            .note(format!(
+    /// The warning for the `mut` binding `decl` holding the value `taken` out of a place, which is only assigned to
+    /// (`first`: the first assignment): the changes are lost with the binding instead of reaching the place.
+    fn lost_changes(&self, module: ModuleId, decl: &hir::LocalDecl, taken: &TakenOut, first: Span) -> Diag {
+        let (name, text) = (&decl.name, self.text(module, taken.place));
+        let why = match taken.copied {
+            true => format!("`{name}` is a copy of the value in `{text}`: changing it does not change `{text}`"),
+            false => format!(
                 "`{name}` holds the value moved out of `{text}`: changing it does not change `{text}`, and the changed \
                  value is destroyed with `{name}`"
-            ))
-            .hint(format!("match a mutable link to change the value in place: `&mut {text}`"))
+            ),
+        };
+        Diag::warning(module, decl.span, format!("the changes to `{name}` are lost"))
+            .local_label(taken.place, taken.label())
+            .local_label(first, format!("`{name}` is changed here, but never used afterwards"))
+            .note(why)
+            .hint(taken.in_place_hint(text, name))
             .note(Lint::UnusedVariable.allow_note())
     }
 }

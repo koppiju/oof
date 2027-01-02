@@ -11,6 +11,7 @@ use crate::datastructures::ir::ast::NodeId;
 use crate::datastructures::ir::hir::{self, ExprId, LocalId, PatId};
 use crate::datastructures::span::Span;
 use crate::datastructures::types::def::DefId;
+use crate::datastructures::types::sigs::TakenOut;
 use crate::datastructures::types::ty::{TyId, TyKind};
 use crate::passes::resolver::Binding;
 use crate::utils::diag::{Diag, Fix, Label};
@@ -124,8 +125,8 @@ pub(super) struct BodyCx {
     /// the variables that the patterns of the guards around the code being checked bind by value: until the arm is taken
     /// they denote the matched parts themselves, which the guard may change (`expr/for_loops.rs`)
     pub guard_bindings: Vec<LocalId>,
-    /// the bindings that hold a value a pattern moved out of a place (the span of the matched place, D173)
-    pub moved_out_bindings: Vec<(LocalId, Span)>,
+    /// the bindings that hold a value a pattern took out of a place (D173)
+    pub taken_out_bindings: Vec<TakenOut>,
     /// the bindings that hold a mutable link copied out of a shared global, which only reads (`shared_globals.rs`)
     pub shared_global_links: Vec<(LocalId, DefId)>,
     /// what the `OptBind` nodes of the optional chains being checked stand for (`expr/optionals.rs`)
@@ -477,9 +478,9 @@ impl<'p> Checker<'p> {
         self.check_open_types();
         let b = std::mem::take(&mut self.b);
         if let Some(owner) = b.owner
-            && !b.moved_out_bindings.is_empty()
+            && !b.taken_out_bindings.is_empty()
         {
-            self.moved_out.insert(owner, b.moved_out_bindings.clone());
+            self.taken_out.insert(owner, b.taken_out_bindings.clone());
         }
         hir::Body {
             owner: b.owner.expect("body without owner"),

@@ -344,8 +344,8 @@ u8 main() {
 ```
 
 Without a `&mut` link, `mut n` is a copy that the arm may change for itself. A common mistake is to match the value and
-change what was taken out: `if some(mut slot) = this.slots[i] { slot.count += 1 }` empties the slot and loses the
-change. The compiler warns about it.
+change what was taken out: `if some(mut slot) = this.slots[i] { slot.count += 1 }` changes a copy, or, if the slot has a
+move type, empties the array element, and loses the change. The compiler warns about it.
 
 ### Links into a payload beyond the arm
 
