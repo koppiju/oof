@@ -1,0 +1,41 @@
+// Tasks hold read views of the object of a global at the same time, and write views of objects of their own that have
+// the same type: no update of a view state gets lost.
+use std.io
+use std.thread
+struct Node(i64 v)
+struct Cur(&Node at, i64 n)
+*mut Node shared = new Node(1)
+
+i64 value(&Cur c) { c.at.v }
+
+i64 hold(&Cur c, &Cur d, i64 depth) {
+    lock *c.at as k {
+        mut s := k.v + value(d)
+        if depth > 0 { s +%= hold(d, c, depth - 1) }
+        s
+    }
+}
+
+u0 add(&mut Node n, &Cur c) { lock *n as mut m { m.v += value(c) } }
+
+i64 work() {
+    mut s := 0i64
+    mine := new Node(5)
+    other := new Node(5)
+    mut curs := new [Cur(shared, 1), Cur(mine, 2)]
+    for i in 0..30_000 {
+        s +%= hold(&curs[0], &curs[i as usize % 2], 2)
+        add(other, &curs[i as usize % 2])
+        add(mine, &curs[0])
+    }
+    curs.clear()
+    s
+}
+
+u8 main() {
+    a := thread::spawn work()
+    b := thread::spawn work()
+    s := work()
+    io::println(f"{a->join() == s} {b->join() == s}")
+    0
+}
