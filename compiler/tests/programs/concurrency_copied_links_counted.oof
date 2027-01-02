@@ -1,0 +1,31 @@
+//@ run
+// A copy of a value that stores a link counts the link when it is passed to a task and when a task returns it, in an
+// optional and in arrays of both lengths: the node is linked while the results live, and unlinked when they are gone.
+use std.io
+use std.thread
+
+struct Node(u32 value)
+@copy
+struct Ref(&sync Node node, u8 tag)
+
+?Ref wrapped(Ref r) { some(r) }
+[Ref; 3] repeated(Ref r) { [r; 3] }
+?[Ref; 70] long(?Ref r) { if some(x) = r { some([x; 70]) } else { none } }
+
+u8 main() {
+    *sync Node node = new Node(1)
+    {
+        r := Ref(&*node, 1)
+        s := Ref(&*node, 2)
+        a := thread::spawn wrapped(r)
+        b := thread::spawn repeated(s)
+        c := thread::spawn { long(some(r)) }
+        x := a->join()
+        y := b->join()
+        z := c->join()
+        io::println(f"while the results live: {unlinked(node)}")
+        io::println(f"{x != none} {y[2].tag} {z != none}")
+    }
+    io::println(f"after: {unlinked(node)}")
+    0
+}

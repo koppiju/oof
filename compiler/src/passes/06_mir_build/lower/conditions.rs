@@ -147,7 +147,7 @@ impl Builder<'_, '_> {
             if let (Some(Operand::Const(k)), Some(ty)) = (ops.get(j).cloned(), ty_of(j)) {
                 let t = self.temp(ty);
                 self.assign(Place::local(t), Rvalue::Use(Operand::Const(k)));
-                ops[j] = Operand::Copy(Place::local(t));
+                ops[j] = self.materialize(Operand::Copy(Place::local(t)), ty);
             }
         }
         let place_of = |j: u32| ops.get(j as usize).and_then(Operand::place).cloned();

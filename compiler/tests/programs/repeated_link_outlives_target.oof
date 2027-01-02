@@ -1,0 +1,31 @@
+//@ panic: in destroy failed: the object is destroyed or relocated while links to it still exist
+// `[&*n; 3]` makes three links, and the array gives back three when it ends. With only one of them counted, the
+// links stored in `a` and `b` would not show in the count: `destroy` would free the node, and `read` read it.
+use std.io
+
+struct Node(u64 value)
+struct State(?*Node node, ?&Node a, ?&Node b)
+
+u64 three_times(&mut State s) {
+    if some(n) = &s.node {
+        links := [&*n; 3]
+        s.a = some(links[0])
+        return links[1].value
+    }
+    0
+}
+
+u0 link(&mut State s) { if some(n) = &s.node { s.b = some(&*n) } }
+
+u0 destroy(&mut State s) { s.node = none }
+
+u64 read(&State s) { if some(a) = s.a { a.value } else { 0 } }
+
+u8 main() {
+    mut s := State(some(new Node(7)), none, none)
+    io::println(f"{three_times(&mut s)}")
+    link(&mut s)
+    destroy(&mut s)
+    io::println(f"{read(&s)}")
+    0
+}
