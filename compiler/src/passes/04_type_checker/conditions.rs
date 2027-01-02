@@ -593,6 +593,7 @@ impl Checker<'_> {
                         let Some(index) = fields.iter().position(|f| f.name == name.name) else {
                             return self.no_field(name, ty);
                         };
+                        self.check_field_visible(def, &name.name, fields[index].is_pub, name.span);
                         let fty = self.struct_field_tys(def, &args)[index];
                         path.push(TermStep::Field { index: index as u32, name: name.name.clone() });
                         Ok((b, path, fty))

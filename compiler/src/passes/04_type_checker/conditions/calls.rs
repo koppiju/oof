@@ -20,7 +20,7 @@ use crate::passes::resolver::Binding;
 use crate::passes::type_checker::Checker;
 use crate::passes::type_checker::assoc_consts::ConstValue;
 use crate::passes::type_checker::consts::ConstScope;
-use crate::passes::type_checker::name_span;
+use crate::passes::type_checker::{name_span, path_str};
 use crate::passes::type_checker::expr::methods::MethodLookup;
 
 /// An argument of a call in a condition: a lowered term, or a literal that takes the type of its parameter.
@@ -68,6 +68,12 @@ impl Checker<'_> {
         scope: &CondScope,
     ) -> Option<Lowered<Term>> {
         let (f, args) = self.assoc_constant_in(ConstScope { module: self.module, args: &[] }, path, type_args)?;
+        let name = name_span(path);
+        if !self.sees_fn(f, name) {
+            let d = self.private_constant(f, &path_str(path), (self.module, name));
+            self.emit(d);
+            return Some(Err(Reported));
+        }
         let ty = self.assoc_constant_ty(f, &args);
         Some(match (self.assoc_constant_folded(f, &args), self.kind_of(ty)) {
             (Some(ConstValue::Int(c)), TyKind::Char) => Ok(Term::Char(c as u8)),

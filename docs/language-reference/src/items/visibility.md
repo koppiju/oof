@@ -59,7 +59,8 @@ Some things have no `pub` of their own:
 ## Rules
 
 1. Another module can name `m::x` or import `x` from `m` only if `x` is public.
-2. A private field cannot be read, written or linked to in another module, however the value is reached.
+2. A private field cannot be read, written or linked to in another module, however the value is reached. This and rule 3
+   also hold for [conditions](../conditions.md).
 3. A private function of a type cannot be called or used as a value in another module, and a private constant of a type
    cannot be read there.
 4. A public function may return a value of a private type. Other modules can use the value (`x := make()`), but they

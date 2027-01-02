@@ -147,3 +147,22 @@ fn private_functions_are_not_called_in_conditions_of_other_modules() {
         assert!(diags.errors().next().is_some_and(|d| d.msg.ends_with("is private")), "{code}: {diags:#?}");
     }
 }
+
+/// Nor do they read anything that code at the same place could not read.
+#[test]
+fn private_fields_and_constants_are_not_read_in_conditions_of_other_modules() {
+    let lib = "pub struct T(pub usize at, usize hid, pub In part)\npub struct In(u8 deep)\nimpl T { pub usize SEEN = 2\n usize HID = 9 }";
+    accepted(lib, "T", "u0 f(&T t: t.at < T::SEEN) { }");
+    for (code, private) in [
+        ("u0 f(&T t: t.hid == 0) { }", "field `hid` of `T`"),
+        ("u0 f(&T t: t.part.deep == 0) { }", "field `deep` of `In`"),
+        ("u0 f(usize n: n < T::HID) { }", "constant `T::HID`"),
+        ("struct S(usize n: n < T::HID)", "constant `T::HID`"),
+        ("u0 f() { usize n: n < T::HID = 1\n discard n }", "constant `T::HID`"),
+        ("u0 f(&T t) { ensure t.hid == 0 }", "field `hid` of `T`"),
+    ] {
+        let diags = check_with_lib(lib, "T", code);
+        assert!(diags.errors().next().is_some_and(|d| d.msg == format!("{private} is private")), "{code}: {diags:#?}");
+    }
+    ok(&format!("{lib}\nu0 f(&T t: t.hid < T::HID && t.part.deep == 0) {{ }}\nu8 main() {{ 0 }}"));
+}

@@ -110,7 +110,7 @@ A snapshot of the work towards 0.0.6–0.0.9 for trying it out; see the language
   `@impl` of a library trait too, not only without one.
 - Templates `code { .. }` can hold the arms of a `match`, fields, parameters and arguments, with a `,` after each, so that a
   generator can collect them in a loop.
-- The condition of a parameter or field cannot call private functions of other modules.
+- The condition of a parameter, variable or field cannot use the private functions, fields and constants of other modules.
 - `cond` of a `Field` in `std.meta` is the condition of the field (`u32 hi: lo <= hi`), so that generated code can test it
   before it calls the constructor.
 - A generator can have settings: its parameters after the description of the type, each with a default value. A type gives them
